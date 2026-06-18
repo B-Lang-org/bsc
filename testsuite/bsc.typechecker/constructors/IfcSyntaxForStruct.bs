@@ -1,0 +1,42 @@
+package IfcSyntaxForStruct where
+
+-- Interface syntax which constructs a struct is reported
+
+struct Foo =
+  bar :: Int 8
+
+type FooAlias = Foo
+
+struct Pair t =
+  first  :: t
+  second :: t
+
+type BoolPair = Pair Bool
+
+-- an interface statement in a module, naming the struct
+mkFoo1 :: Module Foo
+mkFoo1 = module
+  interface Foo
+    bar = 0
+
+-- an interface statement in a module, with no name
+mkFoo2 :: Module Foo
+mkFoo2 = module
+  interface
+    bar = 0
+
+-- an interface expression
+foo3 :: Foo
+foo3 = interface Foo
+         bar = 0
+
+-- through a type alias
+foo4 :: FooAlias
+foo4 = interface FooAlias
+         bar = 0
+
+-- through a type alias which applies type arguments
+pair5 :: BoolPair
+pair5 = interface BoolPair
+          first = True
+          second = False

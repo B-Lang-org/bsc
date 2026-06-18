@@ -1,0 +1,43 @@
+package IfcSyntaxForStruct_NoWarning where
+
+-- None of these is reported as interface syntax which constructs a struct
+
+struct Null = {}
+
+interface Ifc =
+  get :: Bool
+
+type IfcAlias = Ifc
+
+-- A module with no interface statement.  BSC adds its result, which is
+-- a struct here: () is the struct PrimUnit.
+mkUnit1 :: Module ()
+mkUnit1 = module
+  r :: Reg Bool <- mkReg False
+  rules
+    "flip": when True ==> r := not r
+
+mkUnit2 :: Module ()
+mkUnit2 = module {}
+
+mkNull3 :: Module Null
+mkNull3 = module
+  r :: Reg Bool <- mkReg False
+
+-- interface syntax which constructs an interface, also through an alias
+ifc4 :: Ifc
+ifc4 = interface Ifc
+         get = True
+
+ifc5 :: IfcAlias
+ifc5 = interface IfcAlias
+         get = True
+
+mkIfc6 :: Module Ifc
+mkIfc6 = module
+  interface
+    get = True
+
+-- the other direction: struct syntax which constructs an interface
+ifc7 :: Ifc
+ifc7 = Ifc { get = True }

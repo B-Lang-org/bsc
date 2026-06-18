@@ -176,3 +176,19 @@ compile_fail_error Unbound_Pattern.bsv T0007
 # XXX Test for other situations?
 
 # ----------
+
+# Interface syntax used to construct a struct is reported (T0168),
+# also through a type alias
+compile_pass_warning IfcSyntaxForStruct.bs T0168 5
+compare_file [make_bsc_output_name IfcSyntaxForStruct.bs]
+
+compile_pass_warning IfcSyntaxForStructBSV.bsv T0168 4
+compare_file [make_bsc_output_name IfcSyntaxForStructBSV.bsv]
+
+# No warning for the result that BSC adds to a module which defines no
+# interface, for interface syntax used to construct an interface, or
+# for struct syntax used to construct an interface
+compile_pass_no_warning IfcSyntaxForStruct_NoWarning.bs
+compile_pass_no_warning IfcSyntaxForStructBSV_NoWarning.bsv
+
+# ----------
