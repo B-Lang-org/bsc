@@ -1508,8 +1508,8 @@ Extract each type of statement, making sure to preserve the order
 >            (bvi_out_resets, bvis7) = partition isOutputReset bvis6
 >            out_resets = [ r | (ISBVI _ (BVI_output_reset r)) <- bvi_out_resets ]
 >
->            -- parameters in particular need to remain in order,
->            -- because instantiaion in v95 syntax uses positional args
+>            -- parameters remain in the order of their declaration, which
+>            -- is the order of the named parameters of each instance
 >            (bvi_args, bvis8) = partition isArg bvis7
 >            args = [ a | (ISBVI _ (BVI_arg a)) <- bvi_args ]
 >

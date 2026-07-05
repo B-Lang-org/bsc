@@ -727,6 +727,8 @@ data ErrMsg =
             Position -- ^ previous decl position
 
         | EForeignNotBit String String
+        | EForeignWidthNotBare String String
+        | EForeignParamName String String -- ^ function, type variable
         | EPartialTypeApp String Integer Integer -- synonym (# expected) (# given)
         | ENotStructId String
         | ENotStructUpd String
@@ -1942,6 +1944,22 @@ getErrorText (EMultipleDecl name prevPos) =
 getErrorText (EForeignNotBit i t) =
   (Type 12, empty, hdr $$ text "Type:" <+> nest 2 (text t))
   where hdr = s2par ("Foreign function " ++ ishow i ++ " has a non-Bit argument or result.")
+getErrorText (EForeignWidthNotBare i t) =
+  (Type 162, empty, hdr $$ text "Width:" <+> nest 2 (text t))
+  where hdr = s2par ("Foreign function " ++ ishow i ++ " has a bit width" ++
+                     " that is computed from a type variable." ++
+                     " Widths are passed to the module as instance" ++
+                     " parameters named by the type variables, so a" ++
+                     " derived width must be given its own variable.")
+getErrorText (EForeignParamName i n) =
+  (Type 172, empty,
+   s2par ("Foreign function " ++ ishow i ++ " has the numeric type" ++
+          " variable " ++ quote n ++ ", which cannot be the name of a" ++
+          " Verilog parameter." ++
+          " The numeric type arguments are passed to the module as" ++
+          " instance parameters named by the type variables, so each" ++
+          " name must contain only letters, digits, $ and _, cannot" ++
+          " begin with $ or a digit and cannot be a Verilog keyword."))
 getErrorText (EPartialTypeApp i expected given) =
     (Type 13, empty,
      s2par ("Partially applied type synonym: " ++ ishow i) $$

@@ -1,4 +1,4 @@
-// Test that the $signed functions are out of the generated code
+// Test the display of signed data (the generated code uses $signed)
 
 (* synthesize *)
 module sysSigned() ;
