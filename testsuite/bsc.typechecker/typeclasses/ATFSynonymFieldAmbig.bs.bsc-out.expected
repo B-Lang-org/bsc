@@ -1,0 +1,16 @@
+checking package dependencies
+compiling ATFSynonymFieldAmbig.bs
+Error: "ATFSynonymFieldAmbig.bs", line 29, column 0: (T0033)
+  There is not enough explicit type information to deduce the types of all
+  expressions. Consider adding more type declarations to help resolve this
+  ambiguity.
+    An ambiguous type was introduced at "ATFSynonymFieldAmbig.bs", line 30,
+    column 19
+    This type resulted from:
+      The proviso ATFSynonymFieldAmbig.Describe (ATFSynonymFieldAmbig.SBox
+      a__) introduced in or at the following locations:
+	"ATFSynonymFieldAmbig.bs", line 30, column 9
+      The proviso ATFSynonymFieldAmbig.Container a__ Prelude.Bool introduced
+      in or at the following locations:
+	"ATFSynonymFieldAmbig.bs", line 21, column 11
+	"ATFSynonymFieldAmbig.bs", line 30, column 34

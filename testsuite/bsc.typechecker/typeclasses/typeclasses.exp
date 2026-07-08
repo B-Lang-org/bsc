@@ -89,7 +89,17 @@ compile_pass ATFInInstHeadDetermined.bs
 compile_pass ATFInjective.bs
 compile_pass ATFFieldAccess.bs
 compile_pass ATFPartialApp.bs
+# A field type that reaches an ATF through a type synonym must not make
+# the auto-derived Generic instance fail with a spurious T0029
+compile_pass ATFSynonymField.bs
+# With a type annotation the struct's type parameter is known (see
+# ATFSynonymFieldAmbig below for the same code without one)
+compile_pass ATFSynonymFieldAnnot.bs
+# A synonym with more arguments than parameters, or passed without its
+# arguments to another synonym, must not stop the unifier
+compile_pass ATFSynonymOverApplied.bs
 
+compile_verilog_pass ATFSynonymFieldUse.bs
 compile_verilog_pass ATFSizeOf.bs
 compile_verilog_pass ATFPoly.bs
 compile_verilog_pass ATFSynthIfc.bs
@@ -145,6 +155,13 @@ compile_fail_error ATFInInstHead.bs T0156
 compare_file ATFInInstHead.bs.bsc-out
 compile_fail_error ATFInInstHeadBiDirectional.bs T0156
 compare_file ATFInInstHeadBiDirectional.bs.bsc-out
+# A field type behind a synonym behaves like the type function itself:
+# the struct's type parameter is ambiguous without an annotation, and
+# reading the field at a concrete type needs the class context
+compile_fail_error ATFSynonymFieldAmbig.bs T0033
+compare_file ATFSynonymFieldAmbig.bs.bsc-out
+compile_fail_error ATFSynonymFieldUnifyError.bs T0030
+compare_file ATFSynonymFieldUnifyError.bs.bsc-out
 compile_fail_error ATFResultNotDetermined.bs T0155
 compare_file ATFResultNotDetermined.bs.bsc-out
 compile_fail_error ATFUnifyError.bs T0030

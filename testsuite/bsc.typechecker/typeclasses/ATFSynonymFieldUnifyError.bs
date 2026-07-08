@@ -1,0 +1,24 @@
+package ATFSynonymFieldUnifyError where
+
+-- Like ATFFieldUnifyError, with the type function behind a type
+-- synonym: reading a field of type `ElemSyn f' as a Bool needs the
+-- context Container f Bool, which is missing (T0030).
+
+class Container f e | f -> e where
+  type Elem f = e
+  wrap   :: e -> f
+  unwrap :: f -> e
+
+type ElemSyn f = Elem f
+
+data Box a = Box a
+
+instance Container (Box a) a where
+  wrap = Box
+  unwrap (Box x) = x
+
+struct Holder f =
+  val :: ElemSyn f
+
+getBool :: Holder a -> Bool
+getBool h = h.val
