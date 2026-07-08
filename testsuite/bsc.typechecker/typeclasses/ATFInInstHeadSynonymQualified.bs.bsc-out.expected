@@ -1,0 +1,6 @@
+checking package dependencies
+compiling ./ATFInInstHeadSynonymLib.bs
+compiling ATFInInstHeadSynonymQualified.bs
+Error: "ATFInInstHeadSynonymQualified.bs", line 11, column 38: (T0156)
+  Type function `ATFInInstHeadSynonymLib.Elem' cannot be used in an instance
+  head

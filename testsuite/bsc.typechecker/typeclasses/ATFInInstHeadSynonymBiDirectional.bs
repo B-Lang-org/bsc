@@ -1,0 +1,23 @@
+package ATFInInstHeadSynonymBiDirectional where
+
+-- Like ATFInInstHeadBiDirectional, with the type function behind a
+-- type synonym: the position is determined by one functional
+-- dependency but is a source of the other, so the type function is
+-- rejected there.
+
+class Container f e | f -> e where
+  type Elem f = e
+  wrap :: e -> f
+
+data Box a = Box a
+
+instance Container (Box a) a where
+  wrap = Box
+
+type ElemSyn f = Elem f
+
+class Bar a b | a -> b, b -> a where
+  bar :: a -> b
+
+instance Bar (Box a) (ElemSyn (Box a)) where
+  bar (Box x) = x

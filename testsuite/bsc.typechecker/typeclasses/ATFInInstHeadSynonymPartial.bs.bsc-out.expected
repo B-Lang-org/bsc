@@ -1,0 +1,5 @@
+checking package dependencies
+compiling ATFInInstHeadSynonymPartial.bs
+Error: "ATFInInstHeadSynonymPartial.bs", line 17, column 17: (T0013)
+  Partially applied type synonym: `ATFInInstHeadSynonymPartial.Syn'
+  The synonym expects 2 arguments but was used with 1 arguments.
