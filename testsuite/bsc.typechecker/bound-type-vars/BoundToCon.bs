@@ -1,0 +1,5 @@
+package BoundToCon() where
+
+-- a bound variable of kind * meets Bool: the unifier must not bind it
+f :: a -> Bool
+f x = x
