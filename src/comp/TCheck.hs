@@ -2635,6 +2635,43 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
                             then return ([], emptySBs)
                             else satisfy eqs uds
 
+    -- Escape check: a type variable quantified at this definition
+    -- must not leak into the type of anything bound outside it.
+    -- The unifier never substitutes such a variable, but an outer
+    -- type variable may be bound TO a type that mentions it.  If
+    -- such a binding survives to here, an enclosing binding would
+    -- generalize or instantiate this definition's quantified
+    -- variable, which is unsound.  The check comes after the last
+    -- solve of this definition and reads the substitution anew: a
+    -- defaulted type can complete the inputs of a functional
+    -- dependency, and the improvement can bind an outer variable;
+    -- the solve of the ground contexts above can extend the
+    -- substitution as well.
+    -- The assumptions include what the implicit condition binds
+    -- ("as", not "as0"): those variables are bound outside the
+    -- definition's type variables.  No type is traversed for a
+    -- definition that binds no type variable.
+    s_esc <- getSubst
+    let escaped_vs
+          | null vs_bound_here = []
+          | otherwise =
+              let as_tvs = S.fromList (tv (apSub s_esc as))
+              in  filter (`S.member` as_tvs) vs_bound_here
+    case escaped_vs of
+      [] -> return ()
+      (esc_v : _) ->
+        let -- a generated name means nothing to the user: the
+            -- quantified variable of a field or method is freshly
+            -- instantiated, and the typechecker names temporaries
+            esc_name  = if isNewTVar esc_v then "" else pfpString esc_v
+            -- a set: each name once, in a fixed order
+            capturers = S.toList $ S.fromList
+                            [ pfpString ai
+                            | (ai :>: asc) <- as
+                            , not (isBadId ai)
+                            , S.member esc_v (S.fromList (tv (apSub s_esc asc))) ]
+        in  err (getPosition i, EBoundTyVarEscape esc_name capturers)
+
     -- Apply the substitution to the code fragments
     let alts'' = apSub s alts'                  -- new alternatives
         me''   = apSub s me'                    -- update guards

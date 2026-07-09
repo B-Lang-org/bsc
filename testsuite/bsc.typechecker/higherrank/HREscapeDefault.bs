@@ -1,0 +1,19 @@
+package HREscapeDefault where
+
+-- The result position of Pick is fixed only when the type of the
+-- overloaded literal is defaulted to String.  It then makes the type
+-- of "v", which is bound outside the field, equal to the field's own
+-- type variable.
+
+class Pick s a b | s a -> b where
+  pick :: s -> a -> b -> a
+
+instance Pick String a a where
+  pick _ _ z = z
+
+struct R =
+  rep :: (a -> a) -> a -> a
+
+bad :: R
+bad = letseq h v = R { rep = \ fn x -> pick (fromString "x") x v }
+      in h True

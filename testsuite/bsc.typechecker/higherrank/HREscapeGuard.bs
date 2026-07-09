@@ -1,0 +1,11 @@
+package HREscapeGuard where
+
+-- The implicit condition of a method is not inside the method's
+-- quantifier: "f" would get the method's type variable in its type.
+interface Sel =
+  sel :: a -> a
+
+mkSel :: Sel
+mkSel =
+  interface Sel
+    sel d = f d  when f <- id
