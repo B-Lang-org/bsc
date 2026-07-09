@@ -1,0 +1,10 @@
+package TwoDeps where
+
+-- Two dependencies leave the same instance uncovered: one warning,
+-- naming each variable once.
+
+class E a b c | a -> b c, a b -> c where
+  e :: a -> b -> c
+
+instance E (Maybe x) y z where
+  e _ _ = _

@@ -1,0 +1,12 @@
+package SynonymDropsParam where
+
+-- The synonym drops its parameter, so the input position is just
+-- Bool and nothing determines "a".
+
+type Ignore a = Bool
+
+class C x y | x -> y where
+  c :: x -> y
+
+instance C (Ignore a) a where
+  c _ = _
