@@ -1,0 +1,120 @@
+# Tests for committing to coherent instance matches (ordered-clause
+# fundep semantics).  The text of the T0159 message is compared in
+# ../order (FdStability, FdOrder).
+
+# the selected clause's determined output conflicts with the demanded
+# type: final under ordered clauses, fall-through under the legacy flag
+# (erase first: a stale .bo from a previous run's legacy-variant pass
+# would let `bsc -u' skip the recompile and "compile")
+erase LegacyHatch.bo
+compile_fail_error LegacyHatch.bsv T0159
+erase LegacyHatch.bo
+compile_pass LegacyHatch.bsv {-legacy-defer-instances}
+
+# a committed match's unsatisfiable numeric proviso is reported with
+# the obligation and its use site, not backed out
+erase CommitAncestry.bo
+compile_fail CommitAncestry.bsv
+compare_file CommitAncestry.bsv.bsc-out
+
+# --------------------
+# What ordered-clause commitment assumes
+
+# a type synonym at an input position selects the same clause as
+# its expansion (passing proves the specific clause was selected)
+compile_pass SynonymInput.bsv
+
+# a given and a catch-all instance of the same class: the given
+# discharges the instance's subgoals
+compile_pass GivenBlocksCommit.bsv
+
+# a given that could discharge a constraint whole blocks the commit of
+# a match that reduces to that constraint: fails without the check,
+# passes with the legacy flag
+compile_pass GivenBlocksNestedCommit.bs
+
+# the incoherent annotation allows output-driven fall-through
+# with no legacy flag (the coherent twin is LegacyHatch above)
+erase IncoherentFallThrough.bo
+compile_pass IncoherentFallThrough.bsv
+
+# sole-instance output determination commits while the output
+# position is still a metavariable
+compile_pass OutputDetermined.bsv
+
+# reporting stays anchored to the user-written predicate through
+# a two-layer instance chain (root pred, use site, leaf obligation)
+compile_fail ChainAncestry.bsv
+compare_file ChainAncestry.bsv.bsc-out
+
+# cross-branch enumeration -- the catch-all is reachable through
+# the Nothing branch, and specific clauses are walked before it
+compile_pass CrossBranch.bsv
+
+# the annotated class still falls through under the legacy flag
+erase IncoherentFallThrough.bo
+compile_pass IncoherentFallThrough.bsv {-legacy-defer-instances}
+
+# output determination through a partial commit
+compile_pass PartialOutputCommit.bsv
+
+# the residual is rooted -- reported as the user-written L1#(a),
+# with the L2#(a) it reduced to as the dependency
+compile_fail WeakChainRoot.bsv
+compare_file WeakChainRoot.bsv.bsc-out
+
+# a committed match whose residual context is not yet reducible must
+# defer, not fail: the context's type functions (e.g. an ATF of the
+# instance's input) reduce once ordinary unification grounds the
+# input, which can happen after the commit.  Regression for a tag
+# that reaches a derived DefaultValue only through a higher-order
+# synonym and two type functions.
+erase DeferCommittedResidual.bo
+compile_pass DeferCommittedResidual.bs
+
+# same, with a second instance sharing the output type: proves the
+# resolution is structural unification, not reverse instance lookup
+erase DeferCommittedResidualTwoInstances.bo
+compile_pass DeferCommittedResidualTwoInstances.bs
+
+# --------------------
+# Commits that must, and must not, happen
+
+# compiles only because a match is committed: the context of the
+# committed instance then fixes a type that is otherwise ambiguous
+erase CommitRequired.bo
+compile_pass CommitRequired.bs
+erase CommitRequired.bo
+compile_fail_error CommitRequired.bs T0033 1 {-legacy-defer-instances}
+
+
+# a constraint first solved before its input is known selects the same
+# instance as when the input is known from the start (under both
+# index implementations)
+compile_fail_error InputSelectsLate.bs T0159
+compile_fail_error InputSelectsLate.bs T0159 1 {-legacy-inst-index}
+
+# an input that is a type variable of the definition may select an
+# earlier instance at a call site: not resolved inside the definition
+compile_fail_error InputSelectsRigid.bs T0030
+compile_fail_error InputSelectsRigid.bs T0030 1 {-legacy-inst-index}
+
+# a conflict is not reported as final (T0159) while the inputs may
+# still select an earlier instance
+compile_fail_error ConflictNotFinal.bsv T0031
+
+# a commit must not include an incoherent match made below it: the
+# instance is selected once the type is known (1), not before (2)
+test_c_veri_bs_modules IncoherentNestedPartial {} sysIncoherentNestedPartial.out.expected
+
+# the same for a match that only -incoherent-instance-matches allows
+test_c_veri_bs_modules_options IncoherentFlagNested {} {-incoherent-instance-matches} sysIncoherentFlagNested.out.expected
+
+# a conflict with the instances is not final while a given may still
+# discharge the constraint
+compile_pass GivenAfterConflict.bs
+
+# whether an earlier instance applies depends on the caller: not
+# resolved inside the function, with or without the legacy flag
+compile_fail_error OverlapBoundVars.bsv T0030
+compile_fail_error OverlapBoundVars.bsv T0030 1 {-legacy-defer-instances}
