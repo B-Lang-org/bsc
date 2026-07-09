@@ -1,0 +1,14 @@
+package TwoVars where
+
+-- Two undetermined variables: the warning names them in the order in
+-- which the instance writes them, even when other code mentions the
+-- same names in a different order first.
+
+unrelated :: aaa -> zzz -> aaa
+unrelated v _ = v
+
+class C a b c | a -> b c where
+  c :: a -> b -> c
+
+instance C (Maybe x) zzz aaa where
+  c _ _ = _
