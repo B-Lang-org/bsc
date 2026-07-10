@@ -2864,12 +2864,16 @@ getErrorText (EInvalidSizedLiteral lit sz) =
 getErrorText (ECtxErrPrimParam ty poss hasVar) =
     (Type 133, empty,
      let s = if (length poss > 1) then "s" else ""
-         intro_msg =
-           s2par ("Parameters to imported modules can be of type " ++
-                  "Integer, String, Real, or any type which has an " ++
-                  "instance of Bits. A parameter of type " ++ quote ty ++
-                  " is declared at the following position" ++ s ++ ":") $$
-           nest 2 (vcat (map (text . prPosition) (nub poss)))
+         intro = "Parameters to imported modules can be of type " ++
+                 "Integer, String, Real, or any type which has an " ++
+                 "instance of Bits. A parameter of type " ++ quote ty
+         intro_msg
+           -- the error is reported at the only declaration
+           | null poss = s2par (intro ++ " is declared here.")
+           | otherwise =
+               s2par (intro ++ " is declared at the following position" ++
+                      s ++ ":") $$
+               nest 2 (vcat (map (text . prPosition) (nub poss)))
          proviso_msg ps =
            s2par ("Perhaps a proviso is needed:") $$
            -- should only be one Bits proviso, but just in case...
@@ -2881,12 +2885,16 @@ getErrorText (ECtxErrPrimParam ty poss hasVar) =
 getErrorText (ECtxErrPrimPort ty poss hasVar) =
     (Type 134, empty,
      let s = if (length poss > 1) then "s" else ""
-         intro_msg =
-           s2par ("Ports of imported modules can be of any type which " ++
-                  "has an instance of Bits. " ++
-                  "A port of type " ++ quote ty ++
-                  " is declared at the following position" ++ s ++ ":") $$
-           nest 2 (vcat (map (text . prPosition) (nub poss)))
+         intro = "Ports of imported modules can be of any type which " ++
+                 "has an instance of Bits. " ++
+                 "A port of type " ++ quote ty
+         intro_msg
+           -- the error is reported at the only declaration
+           | null poss = s2par (intro ++ " is declared here.")
+           | otherwise =
+               s2par (intro ++ " is declared at the following position" ++
+                      s ++ ":") $$
+               nest 2 (vcat (map (text . prPosition) (nub poss)))
          proviso_msg ps =
            s2par ("Perhaps a proviso is needed:") $$
            -- should only be one Bits proviso, but just in case...
