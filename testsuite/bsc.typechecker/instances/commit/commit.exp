@@ -126,3 +126,17 @@ compile_pass GivenAfterConflict.bs
 # resolved inside the function, with or without the legacy flag
 compile_fail_error OverlapBoundVars.bsv T0030
 compile_fail_error OverlapBoundVars.bsv T0030 1 {-legacy-defer-instances}
+
+# whether an earlier instance may still capture the predicate is asked
+# with the unguarded unifier: with the predicate's variable rigid, a
+# guarded check would call the output conflict at the less specific
+# instance final and name that instance as selected; the report is the
+# one at the definition, which names the true obligation (the expected
+# output also has the warning T0160 for the uncovered catch-all)
+compile_fail ModalCapture.bs
+compare_file ModalCapture.bs.bsc-out
+
+# without the catch-all instance the report is a conflict, and it
+# names the instance that the argument selects, not a later one
+compile_fail_error ConflictNamesSelected.bs T0159
+compare_file ConflictNamesSelected.bs.bsc-out
