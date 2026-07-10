@@ -1,0 +1,17 @@
+package ConflictNamesSelected where
+
+-- The argument (Maybe Bool) selects the first instance.  Its result
+-- differs from the required (Maybe t) only at "t", which the signature
+-- fixes.  The second instance also takes the argument, with a result
+-- that can never fit; it must not be reported as the selected one.
+class TC x y | x -> y where
+    tcVal :: x -> y
+
+instance TC (Maybe Bool) (Maybe Bool) where
+    tcVal _ = Nothing
+
+instance TC (Maybe w) Bool where
+    tcVal _ = True
+
+foo :: t -> Maybe t
+foo _ = tcVal (Just True)
