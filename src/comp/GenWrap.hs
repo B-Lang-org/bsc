@@ -15,7 +15,8 @@ import Control.Monad(when, foldM, filterM, zipWithM)
 import Control.Monad.Except(ExceptT, runExceptT, throwError)
 import Control.Monad.State(StateT, runStateT, lift, gets, get, put)
 import PFPrint
-import Position(Position, noPosition, getPositionLine, cmdPosition)
+import Position(Position, noPosition, getPositionLine, cmdPosition,
+                getMostUsefulPosition)
 import Error(internalError, EMsg, EMsgs(..), ErrMsg(..), ErrorHandle, bsError)
 import ErrorMonad(ErrorMonad, convErrorMonadToIO)
 import Flags(Flags)
@@ -1118,7 +1119,12 @@ genTo pps ty mk =
                    fnp = mkTypeProxyExpr $ TAp (cTCon idStrArg) $ cTStr (fieldPathName prefixes f) (getIdPosition f)
                -- XXX idEmpty is a horrible way to know no more selection is required
                let ec = if f == idEmpty then sel else CSelect sel (setInternal f)
-               let e = CApply (CVar idToWrapField) [fnp, prefix, arg_names, result, ec]
+               -- positioned at the field, so the WrapField proviso this
+               -- mints reports there rather than at "Unknown position";
+               -- for a field of a library interface (or an element of a
+               -- Vector) at the interface type, which the user wrote
+               let wpos = getMostUsefulPosition [getPosition f, getPosition ty] noPosition
+               let e = CApply (CVar (setIdPosition wpos idToWrapField)) [fnp, prefix, arg_names, result, ec]
                return [CLValue (binId prefixes f) [CClause [] [] e] []]
 
 -- --------------------
@@ -1212,7 +1218,8 @@ genFrom pps ty var =
               -- Call fromWrapField with a proxy for the field name as a type level string,
               -- and the field selection from the unwrapped module.
               let fnp = mkTypeProxyExpr $ TAp (cTCon idStrArg) $ cTStr (fieldPathName prefixes f) (getIdPosition f)
-              let e = CApply (CVar idFromWrapField) [fnp, sel binf]
+              let wpos = getMostUsefulPosition [getPosition f, getPosition ty] noPosition
+              let e = CApply (CVar (setIdPosition wpos idFromWrapField)) [fnp, sel binf]
               return (f, e, qs)
 
 
@@ -1628,7 +1635,8 @@ mkFromBind true_ifc_ids var ft =
               -- Call fromWrapField with a proxy for the field name as a type level string,
               -- and the field selection from the unwrapped module.
               let fnp = mkTypeProxyExpr $ TAp (cTCon idStrArg) $ cTStr (fieldPathName prefixes f) (getIdPosition f)
-              let e = CApply (CVar idFromWrapField) [fnp, sel binf]
+              let wpos = getMostUsefulPosition [getPosition f, getPosition var] noPosition
+              let e = CApply (CVar (setIdPosition wpos idFromWrapField)) [fnp, sel binf]
               return (f, e, qs)
 
 

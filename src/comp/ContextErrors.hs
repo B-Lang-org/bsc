@@ -729,7 +729,9 @@ isSelectionResultErr pos vp@(VPred vpi _) c arr val = do
       Just (Reduction _ _ us _ _) ->
         let real_val = (apSub us val_var)
         in  -- compare the return result
-            case (mgu bound_tyvars val real_val) of
+            -- for the choice of message only: could the demanded
+            -- and instance-determined types ever agree?
+            case (mguModal bound_tyvars val real_val) of
               Nothing ->
                   let (arr', real_val', val') = niceTypes (arr, real_val, val)
                   in  return $ Just $
@@ -765,7 +767,9 @@ isUpdateArgErr pos vp@(VPred vpi _) c arr val = do
       Just (Reduction _ _ us _ _) ->
         let real_val = (apSub us val_var)
         in  -- compare the return result
-            case (mgu bound_tyvars val real_val) of
+            -- for the choice of message only: could the demanded
+            -- and instance-determined types ever agree?
+            case (mguModal bound_tyvars val real_val) of
               Nothing ->
                   let (arr', real_val', val') = niceTypes (arr, real_val, val)
                   in  return $ Just $
@@ -801,7 +805,9 @@ isWriteArgErr pos vp@(VPred vpi _) c arr val = do
       Just (Reduction _ _ us _ _) ->
         let real_val = (apSub us val_var)
         in  -- compare the return result
-            case (mgu bound_tyvars val real_val) of
+            -- for the choice of message only: could the demanded
+            -- and instance-determined types ever agree?
+            case (mguModal bound_tyvars val real_val) of
               Nothing ->
                   let (arr', real_val', val') = niceTypes (arr, real_val, val)
                   in  return $ Just $
@@ -1039,7 +1045,6 @@ findReducedPreds ds vps = do
           let dvs = (tv vp) ++ bvs
           SolveResult reduce_res _ _ <- reducePredsAggressive (Just dvs) (eds ++ eps) [vp]
           case (reduce_res) of
-            -- shouldn't reduce away entirely
             [] -> internalError ("findReducedPreds: reduces: " ++
                                  ppReadable vp)
             -- didn't reduce at all
