@@ -1,5 +1,6 @@
 # Makefile
 all_tests.mk
+/timing.txt
 
 # Testsuite
 bsc.sum

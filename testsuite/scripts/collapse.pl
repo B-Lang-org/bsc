@@ -1,10 +1,11 @@
 #! perl -nw
 BEGIN{
   $total=0;
+  @m=(0,0,0);
+  $seconds=qr/\d+(?:\.\d+)?/;
 }
-#global runtest time.out has a weird format
-next unless ($n,$c,$b,$a) = m!^([^,]*), ([^,]*), ([^,]*), ([^,]*)!;
-die "unexpected time format $_" unless $n=~s/^check_//;
+next unless ($n,$c,$b,$a) =
+  /^check_([^,]+), ($seconds), ($seconds), ($seconds)(?:, .*|$)/;
 $x{$n}+=(1*$a);
 $m[0]+=(1*$a);
 $y{$n}+=$b;
@@ -32,8 +33,7 @@ for (sort {$y{$a}<=>$y{$b}} keys %y){
 }
 sub printline {
   for(0..2){
-    unless ($m[$_]) {$m[$_]=0.001}  #avoid division by zero
-    printf '%8.1f (%3.0f%%) ',$_[$_],$_[$_]/$m[$_]*100;
+    printf '%8.1f (%3.0f%%) ',$_[$_],$m[$_] ? $_[$_]/$m[$_]*100 : 0;
   }
   printf "  %5d  %s\n",$_[3],$_[4];
 }
