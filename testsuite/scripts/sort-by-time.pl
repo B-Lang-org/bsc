@@ -1,88 +1,59 @@
 #! perl -w
-unless ($ENV{"RUN_TESTCASES_IN_ORDER_OF_TIME"}) {
-  &simple_output;
-}
+use strict;
+use Cwd qw(abs_path getcwd);
+use File::Basename qw(dirname);
+use File::Spec;
+use FindBin;
+use POSIX qw(isfinite);
 
-unless(defined($ARGV[0]) and $ARGV[0]) {
-  # if $ARGV[0] eq "" we choose to go the simple_output path rather than
-  # try to run the null tool, looking only in directories beginning with
-  # a period, which is silly
-  &simple_output;  #does not return
-}
+# The timing file uses paths relative to the suite root, even when
+# run-tests-setup is invoked in a test subdirectory.
+my $root = abs_path("$FindBin::Bin/..");
+my $subdir = File::Spec->abs2rel(getcwd(), $root);
+my $tool = shift // "";
+$tool =~ s{^\./+}{};
+$tool =~ s{/+$}{};
+$tool = "bsc" unless length $tool;
 
-#this path will only work from the top level, which is where this
-#script is supposed to be called
-$TIME_FILE='timing.txt';
-open FI,$TIME_FILE or die;
-unless (open FI,$TIME_FILE) {
-  print STDERR "file $TIME_FILE not found, continuing without it...\n";
-  #simply echo the input if no time file
-  &simple_output;  #does not return
-}
-
-
-#output of
-#find . -name time.out -exec cat '{}' \; | perl scripts/times.by-directory.pl
-
-#print STDERR "reading time\n";
-while(<FI>){
-  die "time file format error $_" unless /^\s*(\S+) (.+)/;
-  $time{$2}=$1;
-  push @alltimes,$1;
-}
-die "nothing found in timing file" unless @alltimes;
-@alltimes=sort @alltimes;
-
-#if we do not know the actual time, guess the median
-$median_time=$alltimes[int((scalar@alltimes)/2)];
-
-#$median_time=9999; useful for debugging
-
-
-#print STDERR "median_time $median_time\n";
-open FI,"find . -name '*.exp' | grep '^\\./$ARGV[0]\\.' | " 
-  or die "finding exp files failed";
-
-#print STDERR "reading lines\n";
-while(<FI>){
-  push @lines,$_
-}
-
-#print STDERR "done ",scalar@lines,"\n";
-
-#for(@lines){  print &get_time($_)," ",$_;}
-
-@sorted=sort {&get_time($b) <=> &get_time($a)} @lines;
-
-$skip_slowest=($ENV{"SKIP_SLOWEST_TESTCASES"} || 0);
-for$i(0..$#sorted){
-  for($sorted[$i]){
-    if ($i<$skip_slowest){
-      print STDERR "skipping slow testcase: $_";
-    } else {
-      print
+open my $find, "-|", "find", ".", "-name", "*.exp" or die "find: $!";
+my @tests;
+while (<$find>) {
+    if ($subdir eq ".") {
+        next if m{^\./(?:site\.exp$|config/|lib/)};
+        next unless m{^\./\Q$tool\E[/.]};
+    } elsif ($tool ne "bsc") {
+        next unless m{^\./\Q$tool\E[/.]};
     }
-  }}
-
-
-sub get_time {
-  my $a=shift;
-  #File::Spec would be a more portable way of doing the following regex
-  if ($a =~ m!^\./(.+)/.*\.exp$!){
-    #note that the regex intentionally does not match any exp files on
-    #the top level.  If the user is calling from an internal directory
-    #node, then no timing information is used.
-    my $dir=$1;
-    if(defined($time{$dir})){
-      $time{$dir}
-    } else { $median_time }
-  } else { $median_time } }
-
-
-sub simple_output {
-  if ($ARGV[0]){
-    exec "find . -name '*.exp' | grep '^\\./$ARGV[0]\\.'";
-  } else {
-    exec 'find','.','-name','*.exp';
-  }
+    push @tests, $_;
 }
+close $find or die "Test discovery failed (find status $?)\n";
+
+my %time;
+my $history = "$root/timing.txt";
+if ($ENV{RUN_TESTCASES_IN_ORDER_OF_TIME} && open(my $fh, "<", $history)) {
+    while (<$fh>) {
+        if (/^\s*(\d+(?:\.\d+)?)\s+(\S+)\s*$/ && isfinite($1)) {
+            $time{$2} = $1;
+        } else {
+            chomp;
+            warn "Ignoring malformed line in $history: $_\n";
+        }
+    }
+}
+
+if (%time) {
+    my @times = sort { $a <=> $b } values %time;
+    my $median = $times[int(@times / 2)];
+    my %cost;
+    for my $test (@tests) {
+        my $dir = File::Spec->catdir($subdir, dirname($test));
+        $cost{$test} = $time{$dir} // $median;
+    }
+    @tests = sort { $cost{$b} <=> $cost{$a} } @tests;
+    my $skip = $ENV{SKIP_SLOWEST_TESTCASES} || 0;
+    die "Invalid SKIP_SLOWEST_TESTCASES\n" unless $skip =~ /^\d+$/;
+    warn "skipping slow testcase: $_" for splice @tests, 0, $skip;
+}
+
+die "No tests found for tool '$tool' in " . getcwd() . "\n" unless @tests;
+print @tests;

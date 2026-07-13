@@ -119,32 +119,45 @@ LOCALCHKCMD ?= $(RUNTESTENV) $(RUNTEST) $(RUNTESTFLAGS) *.exp
 localcheck: $(LOCALCHECKPREREQUISITES)
 	$(LOCALCHKCMD)
 
-# This creates the file 'all_tests.mk', that is used by the 'run-tests'
-# target in the 'parallel.mk' file.  It also checks for duplicates
-# which can cause problems.
-.PHONY: run-tests-setup
-run-tests-setup:
-	perl $(CONFDIR)/scripts/sort-by-time.pl $(tool) \
-		| awk '{t=t " " $$0} END{print "ALL_TESTS :=" t}' \
-		> $(CONFDIR)/all_tests.mk
-	perl $(CONFDIR)/scripts/sort-by-time.pl $(tool) \
-		| perl $(CONFDIR)/scripts/double-directory.pl
+tool ?= bsc
 
+# Publish the list only after discovery and duplicate checking succeed.
+.PHONY: run-tests-setup
+run-tests-setup: export TEST_TOOL = $(tool)
+run-tests-setup:
+	@set -e; \
+	list="$(CONFDIR)/all_tests.mk"; \
+	trap 'rm -f "$$list.paths" "$$list.new"' EXIT; \
+	perl $(CONFDIR)/scripts/sort-by-time.pl "$$TEST_TOOL" > "$$list.paths"; \
+	perl $(CONFDIR)/scripts/double-directory.pl < "$$list.paths"; \
+	awk '{t=t " " $$0} END{if (!NR) exit 1; print "ALL_TESTS :=" t}' "$$list.paths" > "$$list.new"; \
+	mv "$$list.new" "$$list"
 
 INIT ?= FORCE_INITIALIZE=$(tool)
 PARALLEL_FLAGS ?= $(INIT) LOCAL_TIME_WALK=1
 
 
-#the reason this is a rule rather than a separate script is so we do not need to hunt down
-#CONFDIR again inside the script.
+# Keep the previous history on untimed runs or if timing collection fails.
+# Only the timing block is optional. Summary errors still fail the run.
 .PHONY: generate-stats
 generate-stats:
 	@echo ""
 	@echo "                ===  CUMULATIVE SUMMARY ==="
-	@find . -name time.out -exec cat '{}' \; | perl $(CONFDIR)/scripts/collapse.pl
-	@echo ""
-	@echo "=== Top 100 longest testcases ==="
-	@find . -name time.out -exec cat '{}' \; | perl $(CONFDIR)/scripts/times-by-directory.pl  | head -100
+	-@set -e; \
+	history="$(CONFDIR)/timing.txt"; \
+	trap 'rm -f "$$history.raw" "$$history.new" "$$history.merged"' EXIT; \
+	find . -name time.out -type f -exec cat '{}' + > "$$history.raw"; \
+	perl $(CONFDIR)/scripts/collapse.pl < "$$history.raw"; \
+	perl $(CONFDIR)/scripts/times-by-directory.pl < "$$history.raw" > "$$history.new"; \
+	echo "=== Top 100 longest testcases ==="; \
+	head -100 "$$history.new"; \
+	if [ -s "$$history.new" ]; then \
+		if [ -f "$$history" ]; then \
+			awk '!seen[$$2]++' "$$history.new" "$$history" > "$$history.merged"; \
+			mv "$$history.merged" "$$history.new"; \
+		fi; \
+		mv "$$history.new" "$$history"; \
+	fi
 	@echo ""
 	@echo "=== Brief list of results ==="
 	@find . -name '*.sum' | sort | perl $(CONFDIR)/scripts/process-summary-file.pl

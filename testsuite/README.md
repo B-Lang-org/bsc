@@ -172,6 +172,23 @@ There are also `checkparallel` and `fullparallel` targets,
 which are versions of `check` and `fullcheck` that run the
 tests in parallel.
 
+At the top level, the parallel targets collect tests under `bsc.*`.
+Use `tool=bsc.bluetcl/commands` to select a directory.  From a test
+subdirectory, the default is to run all tests below it.  An empty
+selection stops the run.
+
+To start the longest-running directories first, set
+`RUN_TESTCASES_IN_ORDER_OF_TIME=1` in the environment.
+
+    $ RUN_TESTCASES_IN_ORDER_OF_TIME=1 make -j8 fullparallel
+
+Parallel runs update `testsuite/timing.txt` when per-directory timing
+samples are available.  Untimed runs leave previous measurements intact.
+Without usable history, tests run in discovery order.  With history,
+unmeasured directories use the median time.  Setting
+`SKIP_SLOWEST_TESTCASES=N` in this mode omits the first N directories,
+so the result covers only part of the suite.
+
 > **NOTE**: These targets may have issues to be fixed.
 
 ### Disabling types of tests
