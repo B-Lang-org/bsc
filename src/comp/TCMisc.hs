@@ -2023,9 +2023,8 @@ byInstIsReducible (VPred i p) ii = do
     (mv, Inst e _ (ps :=> h) _) <- newInst ii (getPredPositions p)
     bound_tyvars <- getBoundTVs
     let p_bare = removePredPositions p
-    return $
-        (matchTopIsReducible bound_tyvars h p_bare,
-         earlierInstanceMayCapture p_bare h)
+    m <- matchTopIsReducible bound_tyvars h p_bare
+    return (m, earlierInstanceMayCapture p_bare h)
 
 
 -- This is like "matchTop" except that we need to try matching first
@@ -2040,13 +2039,16 @@ byInstIsReducible (VPred i p) ii = do
 --  * Match () if the predicate matches (or could, after refinement,
 --    match) this instance
 --  * NoMatch for no conclusion from this instance
-matchTopIsReducible :: [TyVar] -> Pred -> Pred -> Match ()
+--
+-- In TI because the unify path must normalize type functions under
+-- the trial substitution before judging the determined positions.
+matchTopIsReducible :: [TyVar] -> Pred -> Pred -> TI (Match ())
 matchTopIsReducible bound_tyvars p1@(IsIn c1 ts1) p2@(IsIn c2 ts2) =
   if c1 /= c2 then
-      NoMatch
+      return NoMatch
   else
       let
-          try_match :: [Bool] -> Match ()
+          try_match :: [Bool] -> TI (Match ())
           try_match bs =
               let nbs = map not bs
                   v1 = (boolCompress nbs ts1)
@@ -2055,33 +2057,53 @@ matchTopIsReducible bound_tyvars p1@(IsIn c1 ts1) p2@(IsIn c2 ts2) =
                   mv = matchList v1 v2
                   -- whether the non-fundeps unify
                   uv = mgu bound_tyvars v1 v2
-                  -- check if the fundeps unify, given a subst for non-fundeps
-                  check_fds s =
-                      case (mgu bound_tyvars
-                                (apSub s (boolCompress bs ts1))
-                                (apSub s (boolCompress bs ts2))) of
-                        Nothing -> False
-                        Just _  -> True
+                  -- check if the fundeps unify, given a subst for the
+                  -- non-fundeps.  Normalize type functions under the
+                  -- trial substitution first: a predicate arising from
+                  -- a derived instance's context carries ATF
+                  -- applications of its inputs (e.g. "AssocPred tag"),
+                  -- which only reduce once the substitution grounds
+                  -- the inputs.  Comparing them unreduced against the
+                  -- instance's ground outputs misjudges a
+                  -- satisfiable-after-refinement predicate as never
+                  -- reducible, and fail-fast context reduction then
+                  -- reports a committed reduction's residual that
+                  -- ordinary unification would have discharged.
+                  check_fds s = do
+                      fd1 <- mapM normT (apSub s (boolCompress bs ts1))
+                      fd2 <- mapM normT (apSub s (boolCompress bs ts2))
+                      return (isJust (mgu bound_tyvars fd1 fd2))
               in
                   case (mv) of
                     Nothing ->
                         -- doesn't match, so try unify
                         case (uv) of
-                           Nothing -> NoMatch
-                           Just (s,ty_eqs)  ->
-                               if (check_fds s && null ty_eqs)
-                               then Match ()
-                               else NoMatch
+                           Nothing -> return NoMatch
+                           Just (s,ty_eqs)
+                             | not (null ty_eqs) -> return NoMatch
+                             | otherwise -> do
+                               fds_ok <- check_fds s
+                               return (if fds_ok then Match () else NoMatch)
                     Just s  ->
                         -- the inputs match: the shared row core renders
                         -- the conclusive answer (a conflict is final
                         -- pending the caller's earlier-unifiable check)
-                        case matchFDRow bound_tyvars matchList ts1 ts2 bs of
+                        return $ case matchFDRow bound_tyvars matchList ts1 ts2 bs of
                           Match _  -> Match ()
                           Conflict -> Conflict
                           NoMatch  -> NoMatch
       in
-          firstMatch (map try_match (funDeps c1))
+          -- the rows join as in firstMatch; stop at the first row that
+          -- matches, since the remaining rows cannot change the answer
+          let rows conflict [] =
+                  return (if conflict then Conflict else NoMatch)
+              rows conflict (bs:bss) = do
+                  m <- try_match bs
+                  case m of
+                    Match () -> return (Match ())
+                    Conflict -> rows True bss
+                    NoMatch  -> rows conflict bss
+          in  rows False (funDeps c1)
 
 
 byExplPredIsReducible :: VPred -> EPred -> TI (Match ())

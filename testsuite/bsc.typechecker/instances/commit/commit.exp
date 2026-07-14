@@ -87,6 +87,14 @@ compile_pass CommitRequired.bs
 erase CommitRequired.bo
 compile_fail_error CommitRequired.bs T0033 1 {-legacy-defer-instances}
 
+# the residual of a committed match left at a top-level definition
+compile_pass TopLevelResidual.bs
+
+# ... also when a functional dependency, not a ground type, fixes it
+erase TopLevelResidualFundep.bo
+compile_pass TopLevelResidualFundep.bs
+erase TopLevelResidualFundep.bo
+compile_fail_error TopLevelResidualFundep.bs T0033 1 {-legacy-defer-instances}
 
 # a constraint first solved before its input is known selects the same
 # instance as when the input is known from the start (under both
