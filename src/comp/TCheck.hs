@@ -2537,6 +2537,15 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
 
     ---- End: Section which Lennart marked with XXXX
 
+    -- ORDER of the remaining stages: the solver batch below only
+    -- discharges predicates (the solver decides, it does not bind type
+    -- variables), and the final "uds" solve reduces only ground
+    -- predicates.  Defaulting, between the two, does extend the
+    -- substitution; the numeric residuals of its candidates are
+    -- decided inside "defaultClasses".  If the solver ever binds
+    -- variables, or the final solve is given non-ground predicates,
+    -- these stages have to be repeated until nothing changes.
+
     -- The one solver batch of this definition: the satisfy passes
     -- above leave their numeric residuals unsolved (see the
     -- satisfy/satisfyStream contract in TCMisc); prove them now, in
