@@ -26,6 +26,11 @@ import qualified Data.Set as S
 import Data.IORef(IORef, newIORef, readIORef, atomicModifyIORef')
 import Data.Maybe(isJust, fromJust)
 import System.IO.Unsafe(unsafePerformIO)
+#if defined(DO_INTERNAL_CHECKS)
+import GHC.Exts.Heap(Box, asBox, getBoxedClosureData,
+                     GenClosure(..), allClosures)
+import Id(getIdString)
+#endif
 
 import ErrorUtil(internalError)
 import IOUtil(progArgs)
@@ -37,7 +42,7 @@ import CType(Type(..), CType, TyCon(..), TyVar(..), Kind(..),
              cTApplys, cTVar, cTCon, cTNum, cTStr)
 import Pragma(IfcPragma(..))
 import StdPrel(tiArrow)
-import Eval(NFData(..), rnf3, rnf2, rnf)
+import Eval(NFData(..), rnf2, deepseq)
 import PPrint
 import PFPrint
 import Position(noPosition)
@@ -82,12 +87,15 @@ data IKind
 -- never serializes, never prints, and never participates in
 -- comparison or intern keys.
 data IType
-        = ITForAll_ {-# UNPACK #-} !Int !VarSet !Id !IKind IType
-        | ITAp_ {-# UNPACK #-} !Int !VarSet IType IType
+        = ITForAll_ {-# UNPACK #-} !Int !VarSet !Id !IKind !IType
+        | ITAp_ {-# UNPACK #-} !Int !VarSet !IType !IType
         | ITVar_ !Id
         | ITCon_ !Id !IKind !TISort
         | ITNum !Integer
         | ITStr !FString
+        -- (all fields are strict, and the smart constructors force
+        -- the kind and the sort deep: NFData relies on WHNF == deep NF
+        -- for every constructor)
 
 pattern ITForAll :: Id -> IKind -> IType -> IType
 pattern ITForAll i k t <- ITForAll_ _ _ i k t
@@ -309,7 +317,9 @@ mkITVar :: Id -> IType
 mkITVar i
     | getIdQual i /= fsEmpty =
         internalError ("IType.mkITVar: qualified type variable: " ++ show i)
-    | otherwise = ITVar_ (tidyTypeId i)
+    | otherwise =
+        let ti = tidyTypeId i
+        in  ti `deepseq` assertConstructedNF "mkITVar" (ITVar_ ti)
 
 -- ITCon leaves are interned by qualified name.  Soundness rests on
 -- the one-tycon-per-qualified-name invariant (front-end enforced,
@@ -351,13 +361,24 @@ mkITCon i k s
         TConTable m0 <- readIORef tconTable
         case M.lookup key m0 of
           Just t  -> return t
-          Nothing -> atomicModifyIORef' tconTable (go (getIdQual i, getIdBase i))
+          Nothing -> do
+              -- deep NF at construction (once per unique tycon; TISort
+              -- can embed a whole CType), so NFData can stop at the
+              -- interned node.  The node is built and checked before
+              -- the table update: an exception raised inside the
+              -- update function (a broken payload, the assertion)
+              -- would be stored in the table and raised again by
+              -- every later access.
+              let ti = tidyTypeId i
+                  ts = tidySort (getIdQual i) s
+              t <- return $! (ti `deepseq` k `deepseq` ts `deepseq`
+                              assertConstructedNF "mkITCon" (ITCon_ ti k ts))
+              atomicModifyIORef' tconTable (go (getIdQual i, getIdBase i) t)
   where
-    go key st@(TConTable m) =
+    go key t st@(TConTable m) =
         case M.lookup key m of
-          Just t  -> (st, t)
-          Nothing -> let t = ITCon_ (tidyTypeId i) k (tidySort (getIdQual i) s)
-                     in  (TConTable (M.insert key t m), t)
+          Just t' -> (st, t')
+          Nothing -> (TConTable (M.insert key t m), t)
 
 -- --------------------------------
 -- The intern table
@@ -441,14 +462,27 @@ internAp f a = unsafePerformIO $ do
     InternTable m0 _ <- readIORef internTable
     case M.lookup key m0 of
       Just t  -> return t
-      Nothing -> atomicModifyIORef' internTable (go key)
+      Nothing -> do
+          -- deep NF at construction (children are already deep by
+          -- induction), so NFData can stop at interned nodes.  The set
+          -- needs no deepseq: its field is strict, a Set in WHNF holds
+          -- evaluated elements, and rnf of an Id stops at WHNF.  A
+          -- deepseq would walk the whole set for every new node, also
+          -- where the union returned an existing set by pointer.
+          -- The key and the set are evaluated before the table update
+          -- and the assertion runs after it, so the update function
+          -- forces nothing new: it looks the key up and allocates the
+          -- node (see mkITCon).
+          let fvs | ftvCacheEnabled = fTVarSet f `vsUnionCanon` fTVarSet a
+                  | otherwise       = vsEmpty
+          t <- key `seq` fvs `seq`
+               atomicModifyIORef' internTable (go key fvs)
+          return $! assertConstructedNF "internAp" t
   where
-    go key st@(InternTable m n) =
+    go key fvs st@(InternTable m n) =
         case M.lookup key m of
           Just t  -> (st, t)
-          Nothing -> let fvs | ftvCacheEnabled = fTVarSet f `vsUnionCanon` fTVarSet a
-                             | otherwise       = vsEmpty
-                         t = ITAp_ n fvs f a
+          Nothing -> let t = ITAp_ n fvs f a
                      in  (InternTable (M.insert key t m) (n+1), t)
 
 {-# NOINLINE mkITForAll #-}
@@ -458,16 +492,22 @@ mkITForAll i k t = unsafePerformIO $ do
     InternTable m0 _ <- readIORef internTable
     case M.lookup key m0 of
       Just t' -> return t'
-      Nothing -> atomicModifyIORef' internTable (go key)
+      Nothing -> do
+          -- deep NF at construction: the binder, the kind, the key
+          -- and the set are forced before the table update, and the
+          -- assertion runs after it; see internAp
+          let fvs | ftvCacheEnabled = vsDeleteCanon ti (fTVarSet t)
+                  | otherwise       = vsEmpty
+          t' <- ti `deepseq` k `deepseq` key `seq` fvs `seq`
+                atomicModifyIORef' internTable (go key fvs)
+          return $! assertConstructedNF "mkITForAll" t'
   where
     -- binder Ids are type-embedded Ids like any other: normalized
     ti = tidyTypeId i
-    go key st@(InternTable m n) =
+    go key fvs st@(InternTable m n) =
         case M.lookup key m of
           Just t' -> (st, t')
-          Nothing -> let fvs | ftvCacheEnabled = vsDeleteCanon ti (fTVarSet t)
-                             | otherwise       = vsEmpty
-                         t' = ITForAll_ n fvs ti k t
+          Nothing -> let t' = ITForAll_ n fvs ti k t
                      in  (InternTable (M.insert key t' m) (n+1), t')
 
 -- The smart constructor behind the ITAp pattern synonym.  It first
@@ -509,6 +549,106 @@ mkNumConT i =
         ITNum i
 
 -- --------------------------------
+-- Deep-NF construction assertion (internal-checks builds only)
+--
+-- rnf below trusts that every node leaving a smart constructor is
+-- already in deep normal form.  A build with -DDO_INTERNAL_CHECKS
+-- (make install-src DO_INTERNAL_CHECKS=1 at the top of the tree, or
+-- make DO_INTERNAL_CHECKS=1 in src/comp) verifies that invariant
+-- physically:
+-- when a node is built, the closure graphs of its components are
+-- walked with ghc-heap and any suspension found (thunk, ap, selector)
+-- is an internalError naming the constructor that stored it.  IType
+-- children are checked to WHNF only -- they were verified when they
+-- were themselves constructed, the same induction rnf relies on -- so
+-- the check is proportional to the new node's own payload, paid once
+-- per unique node, and never re-walks the shared DAG.  (ITNum/ITStr
+-- are built raw: their single strict fields are unboxed-at-WHNF
+-- values, so there is nothing to walk.)
+--
+-- This is a build mode rather than a run-time flag because the check
+-- needs ghc-heap: the CPP guard keeps that dependency, and the walk,
+-- out of production builds.
+
+assertConstructedNF :: String -> IType -> IType
+#if defined(DO_INTERNAL_CHECKS)
+{-# NOINLINE assertConstructedNF #-}
+assertConstructedNF site t = unsafePerformIO $ do
+    -- components forced deep at construction vs. components checked
+    -- to WHNF only.  IType children are trusted by induction.  The
+    -- free-variable set is evaluated throughout once it is in WHNF
+    -- (Set is strict in its elements and subtrees, and an Id in WHNF
+    -- is as deep as rnf sees), so a walk over it would only cost its
+    -- size again for every new node.
+    let (deep, whnf) = case t of
+          ITForAll_ _ fvs i k b -> ([asBox i, asBox k], [asBox fvs, asBox b])
+          ITAp_ _ fvs f a       -> ([], [asBox fvs, asBox f, asBox a])
+          ITVar_ i              -> ([asBox i], [])
+          ITCon_ i k s          -> ([asBox i, asBox k, asBox s], [])
+          ITNum n               -> ([asBox n], [])
+          ITStr s               -> ([asBox s], [])
+    mapM_ walk deep
+    mapM_ whnfClosure whnf
+    return t
+  where
+    -- The report names the kind of suspension, the site and the
+    -- node's own name, read from strict fields.  It does not show
+    -- the node: that would force the suspension it reports, and it
+    -- would print the shared DAG below an application as a tree.
+    bad :: String -> IO a
+    bad what = return $! internalError
+                   ("IType.assertConstructedNF: " ++ what
+                    ++ " stored by " ++ site ++ " in " ++ node)
+    node = case t of
+          ITForAll_ _ _ i _ _ -> "ITForAll " ++ getIdString i
+          ITAp_ {}            -> "ITAp"
+          ITVar_ i            -> "ITVar " ++ getIdString i
+          ITCon_ i _ _        -> "ITCon " ++ getIdString i
+          ITNum _             -> "ITNum"
+          ITStr _             -> "ITStr"
+    -- dereference indirections; reject suspensions
+    whnfClosure :: Box -> IO (GenClosure Box)
+    whnfClosure b = do
+        c <- getBoxedClosureData b
+        case c of
+          IndClosure { indirectee = b' }       -> whnfClosure b'
+          BlackholeClosure { indirectee = b' } -> do
+              -- An evaluated thunk that awaits collection points at
+              -- its value.  One still under evaluation points at the
+              -- thread that owns it or at the queue of threads that
+              -- wait for it; ghc-heap decodes those as one of the
+              -- four closures below (GHC 9.4 to 9.14).  They are not
+              -- data, and a walk over them need not end.
+              c' <- getBoxedClosureData b'
+              case c' of
+                TSOClosure {}           -> bad "thunk under evaluation"
+                BlockingQueueClosure {} -> bad "thunk under evaluation"
+                OtherClosure {}         -> bad "thunk under evaluation"
+                UnsupportedClosure {}   -> bad "thunk under evaluation"
+                _                       -> whnfClosure b'
+          ThunkClosure {}    -> bad "thunk"
+          APClosure {}       -> bad "thunk (AP)"
+          SelectorClosure {} -> bad "thunk (selector)"
+          APStackClosure {}  -> bad "thunk (AP_STACK)"
+          _                  -> return c
+    walk :: Box -> IO ()
+    walk b = do
+        c <- whnfClosure b
+        case c of
+          -- Id in WHNF is as deep as rnf can see: pos/mfs/fs are
+          -- strict fields of types that are strict all the way down,
+          -- and id_props is provenance -- exempt from the invariant
+          -- just as it is invisible to Id's WHNF-only rnf (tidying
+          -- sets it to [], but unoptimized record updates can leave a
+          -- benign thunk of that [] behind).
+          ConstrClosure { modl = "Id", name = "Id" } -> return ()
+          _ -> mapM_ walk (allClosures c)
+#else
+assertConstructedNF _ t = t
+{-# INLINE assertConstructedNF #-}
+#endif
+
+-- --------------------------------
 -- Show instance
 --
 -- Hand-written to print the historical constructor names without the
@@ -533,13 +673,12 @@ instance Show IType where
 
 -- --------------------------------
 -- NFData Instances
+-- Every constructor is brought to deep normal form when it is built
+-- (see internAp/mkITForAll/mkITCon/mkITVar), so rnf stops at the node.
+-- DO_INTERNAL_CHECKS builds verify this at every construction; see
+-- assertConstructedNF above.
 instance NFData IType where
-    rnf (ITForAll i k t) = rnf3 i k t
-    rnf (ITAp a b) = rnf2 a b
-    rnf (ITVar i) = rnf i
-    rnf (ITCon i k s) = rnf3 i k s
-    rnf (ITNum i) = rnf i
-    rnf (ITStr s) = rnf s
+    rnf t = t `seq` ()
 
 instance NFData IKind where
     rnf IKStar = ()
