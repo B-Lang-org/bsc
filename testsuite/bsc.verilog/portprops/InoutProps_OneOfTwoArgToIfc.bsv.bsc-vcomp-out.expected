@@ -13,4 +13,5 @@ io_ifc                        IO     8 inout
 -----
 
 Verilog file created: sysInoutProps_OneOfTwoArgToIfc.v
+Elaborated module file created: sysInoutProps_OneOfTwoArgToIfc.ba
 All packages are up to date.

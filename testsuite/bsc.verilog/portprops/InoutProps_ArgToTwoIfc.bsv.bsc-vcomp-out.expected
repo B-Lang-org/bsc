@@ -13,4 +13,5 @@ io_b                          IO    32 inout
 -----
 
 Verilog file created: sysInoutProps_ArgToTwoIfc.v
+Elaborated module file created: sysInoutProps_ArgToTwoIfc.ba
 All packages are up to date.
