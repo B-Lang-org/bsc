@@ -1,0 +1,16 @@
+checking package dependencies
+compiling InoutProps_OneOfTwoArgToIfc.bsv
+code generation for sysInoutProps_OneOfTwoArgToIfc starts
+=== IOproperties (InoutProps_OneOfTwoArgToIfc sysInoutProps_OneOfTwoArgToIfc):
+Name                         I/O  size props
+CLK                            I     1 unused
+RST_N                          I     1 unused
+unused_arg                    IO    16 unused
+used_arg                      IO     8 inout
+io_ifc                        IO     8 inout
+
+
+-----
+
+Verilog file created: sysInoutProps_OneOfTwoArgToIfc.v
+All packages are up to date.
