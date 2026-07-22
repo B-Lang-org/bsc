@@ -1,0 +1,57 @@
+package TaskResultReaders where
+
+import TaskResultLive
+
+interface Sample =
+  sample :: Bit 8
+
+{-# synthesize mkSample #-}
+mkSample :: Bit 8 -> Module Sample
+mkSample x = module
+  interface
+    sample = x
+
+interface Results =
+  samples :: Bit 32
+
+-- Bypassing leaves a direct instance argument, with or without a second reader.
+{-# synthesize sysTaskResultReaders #-}
+sysTaskResultReaders :: Module Results
+sysTaskResultReaders = module
+  w :: Wire (Bit 8) <- mkBypassWire
+  shared :: Wire (Bit 8) <- mkBypassWire
+  a <- mkSample w
+  b <- mkSample shared
+  held <- mkReg 0
+  derived <- mkReg 0
+
+  rules
+    when True ==> do
+      v <- fetch_value
+      s <- fetch_shared
+      h <- fetch_hidden
+      i <- fetch_inline
+      let x = i + 1
+      w := v
+      shared := s
+      held := s
+      derived := x
+      $display "%d %d" h x
+
+  interface
+    samples = a.sample ++ b.sample ++ held ++ derived
+
+-- With DPI, the only reader of the task result is the translated-off wide call.
+interface Wide =
+  value :: Bit 128
+
+{-# synthesize sysTaskResultWide #-}
+sysTaskResultWide :: Module Wide
+sysTaskResultWide = module
+  held <- mkReg 0
+  rules
+    when True ==> do
+      v <- fetch_wide_arg
+      held := widen v
+  interface
+    value = held

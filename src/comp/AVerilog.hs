@@ -408,12 +408,24 @@ aVerilog errh flags pps aspack ffmap =
             groupMuxDefs vDef signal_info defmap5
 
 
-        -- Foreign block decls (should be no corresponding defs)
-        -- Foreign block decls include directly written by foreign calls
-        -- as well as defs inlinded into foreign blocks.
-        foreign_writes = concatMap afc_writes $ concatMap snd fs
+        -- Foreign blocks assign task results and definitions inlined into them.
+        foreign_block_ids = concatMap afc_writes (concatMap snd fs) ++
+                            defs_in_foreign_blocks
+        foreign_block_id_set = S.fromList foreign_block_ids
+
+        -- Instance arguments can read task results directly. A foreign call
+        -- returning via an argument reads its operands only under translate_off.
+        visible_reads =
+            [ v | d@(ADef i _ e _) <- ds
+                , i `S.notMember` foreign_block_id_set
+                , not (isAFunCallWithRetAsArg vco ffmap e)
+                , v <- aVars d ] ++
+            aVars (aspkg_state_instances aspack)
+        synth_live_ids = S.fromList (filter (`S.member` foreign_block_id_set)
+                                            visible_reads)
         (foreign_decls_group, defmap7) =
-            groupForeignBlockDefs vDef (foreign_writes ++ defs_in_foreign_blocks) defmap6
+            groupForeignBlockDefs vDef isPreDeclared synth_live_ids
+                                  foreign_block_ids defmap6
 
         -- -----
         -- other
@@ -708,22 +720,39 @@ groupMuxDefs vDef si ds =
         (mux_decl_group, mux_def_group, other_defs)
 
 -- returns
---  * group for decls (of regs for foreign function assignments)
+--  * groups for decls (of regs for foreign function assignments)
 --  * remaining ADefs
 -- Does not return a group of defs because these decls are assigned
 -- in the foreign function block.
-groupForeignBlockDefs :: (ADef -> [VMItem]) -> [AId] -> M.Map AId ADef ->
-                ([VMItem], M.Map AId ADef)
-groupForeignBlockDefs _ [] ds = ([], ds)
-groupForeignBlockDefs vDef foreign_block_ids  ds =
+-- A decl whose value is read by synthesized logic is emitted outside
+-- the translate_off group: hiding the only declaration of a
+-- synthesis-visible reference would leave it undeclared.
+groupForeignBlockDefs :: (ADef -> [VMItem]) -> (VMItem -> Bool) ->
+                S.Set AId -> [AId] ->
+                M.Map AId ADef -> ([VMItem], M.Map AId ADef)
+groupForeignBlockDefs _ _ _ [] ds = ([], ds)
+groupForeignBlockDefs vDef isPreDeclared synth_live_ids foreign_block_ids ds =
     let (foreign_defs, other_defs) = findADefs foreign_block_ids ds
-        (foreign_vdecls, foreign_vdefs) = mkVDeclsAndDefs vDef foreign_defs
+        (live_defs, sim_defs) =
+            partition (\ (ADef i _ _ _) -> i `S.member` synth_live_ids)
+                      foreign_defs
+        decls defs =
+            let (vs, assigns) = mkVDeclsAndDefs vDef defs
+            in (filter (not . isPreDeclared) vs, assigns)
+        (live_vdecls, live_vdefs) = decls live_defs
+        (sim_vdecls, sim_vdefs) = decls sim_defs
+        live_group =
+            vGroupWithComment False live_vdecls
+                ["registers read by synthesized logic, assigned only in simulation"]
         comment = ["declarations used by system tasks"]
-        foreign_vgroup = VMGroup { vg_translate_off = True
-                                 , vg_body = [foreign_vdecls]
-                                 }
-    in case foreign_vdefs of
-         [] -> ([VMComment comment foreign_vgroup], other_defs)
+        sim_vgroup = VMGroup { vg_translate_off = True
+                             , vg_body = [sim_vdecls]
+                             }
+        sim_group = if null sim_vdecls
+                    then []
+                    else [VMComment comment sim_vgroup]
+    in case live_vdefs ++ sim_vdefs of
+         [] -> (live_group ++ sim_group, other_defs)
          _  -> internalError ("groupForeignBlockDefs: " ++ ppReadable (foreign_block_ids, ds))
 
 -- ----------
