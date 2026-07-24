@@ -437,4 +437,70 @@ if {$vtest == 1} {
 }
 
 # ----------
+# Test the Classic (BH) syntax for doc, on the module (via the
+# properties pragma) and on bindings in the module body
 
+compile_verilog_pass CommentClassic.bs
+if {$vtest == 1} {
+    # module-level comments at the top of the file, in source order
+    # across two properties pragmas
+    find_regexp mkCommentClassic.v {
+// foo
+// bar
+// quux
+// glurph bloop
+//
+//
+
+`ifdef BSV_ASSIGNMENT_DELAY}
+
+    # on an inlined register
+    find_regexp mkCommentClassic.v {
+  // register the_r
+  // This is a register
+  reg the_r}
+
+    # with separate declaration and binding
+    find_regexp mkCommentClassic.v {
+  // register r2
+  // This is also a register
+  reg r2}
+
+    # multiple doc pragmas accumulate, "\n" in a string starts a new line
+    find_regexp mkCommentClassic.v {
+  // submodule f1
+  // This is a FIFO
+  // Foo
+  // Bar
+  (FIFO|wire)}
+
+    # without a type, and with the pragma on the line of the binding
+    find_regexp mkCommentClassic.v {
+  // register r3
+  // This binding has no type
+  reg r3}
+
+    # before and after a separate declaration
+    find_regexp mkCommentClassic.v {
+  // register r4
+  // Before the declaration
+  // After the declaration
+  reg r4}
+}
+
+# A doc pragma needs the instance name of a variable binding
+compile_verilog_fail_error CommentClassicOnPattern.bs P0005
+if {$vtest == 1} {
+    find_n_strings CommentClassicOnPattern.bs.bsc-vcomp-out {Unexpected "_"} 1
+}
+
+# It is not accepted in an action block
+compile_verilog_fail_error CommentClassicInAction.bs P0005
+if {$vtest == 1} {
+    find_n_strings CommentClassicInAction.bs.bsc-vcomp-out {Unexpected "doc"} 1
+}
+
+# It is a type error in a "do" block which is not a module body
+compile_verilog_fail_error CommentClassicInDo.bs T0113
+
+# ----------

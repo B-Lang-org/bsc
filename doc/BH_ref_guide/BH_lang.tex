@@ -2365,6 +2365,30 @@ If you do not want to use the value returned by {\nterm{exp}}, you can
 use {\nterm{exp}} as a statement by itself (no need for the
 {\qbs{\nterm{varId} <-}} part).
 
+A statement that binds a variable can be preceded by one or more
+\te{doc} pragmas:
+
+\gram{stmt}{\many{\nterm{docPragma} \opt{\term{;}}} \nterm{varId} \opt{\term{::} \nterm{ctxType}} \term{<-} \nterm{exp}}
+
+\gram{docPragma}{\term{\{-\#} \term{doc} \term{=} \nterm{string} \term{\#-\}}}
+
+The pragmas need the instance name that the variable gives, so they
+are not accepted before a pattern.  They are only valid in a module
+body, and are not accepted in an \te{action} block.  When the type of
+the variable is declared in a separate statement, the pragmas can be
+written before the declaration, between the declaration and the
+binding, or in both places.
+
+The strings are carried through to the generated {\veri} code as
+comments on the instance.  They precede the instantiation of a
+separately synthesized module or a primitive, and the signal
+declaration of a register.  For an instance that leaves no such place,
+such as a module which is not separately synthesized, they appear in
+the header at the beginning of the generated module, under the name of
+the instance.  Each string starts a new comment line, and so does each
+newline (\te{{\BSL}n}) in a string.
+\index{doc@\te{doc} (pragma)}
+
 Statements can also be \te{let} statements, which are used for
 ordinary value bindings (the left-hand side identifier and the
 right-hand side expression can be of any type).
@@ -3452,7 +3476,8 @@ A number of properties can be specified for a module which affects
 \gramalt{\term{bitBlast}}\\
 \gramalt{\term{CLK} \term{=} \nterm{varName}}\\
 \gramalt{\term{RSTN} \term{=} \nterm{varName}}\\
-\gramalt{\term{options} \term{=} \term{\LBRACE} \many{\nterm{string} \term{,}} \term{\RBRACE}}
+\gramalt{\term{options} \term{=} \term{\LBRACE} \many{\nterm{string} \term{,}} \term{\RBRACE}}\\
+\gramalt{\term{doc} \term{=} \nterm{string}}
 
 \gram{varName}{\nterm{varId} \alt \nterm{conId} \alt \nterm{string}}
 
@@ -3485,6 +3510,13 @@ specify the name of the reset, the default is \te{RST{\US}N}.
 \litem{\te{options}}
 specify additional compiler flags that override the current compiler flags
 (as given on the command line).
+\litem{\te{doc}}
+attach a comment to the module, which appears in the header at the
+beginning of the generated {\veri} module.  The property can be given
+multiple times, also in several \te{properties} pragmas for the module;
+the comments appear in source order.  Each string starts a new comment
+line, and so does each newline (\te{{\BSL}n}) in a string.  The property
+does not by itself request code generation (see \te{verilog}).
 \end{list}
 
 The \te{alwaysReady} and \te{alwaysEnabled} properties are useful when the generated
