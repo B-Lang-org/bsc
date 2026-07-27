@@ -4,6 +4,36 @@
 
 set here [file join [absolute $srcdir] $subdir]
 
+# Exercise the template guard without reporting its expected failures to DejaGnu.
+proc test_m4_macros { here } {
+    set input [file join $here macros.expected.post-m4-stage1]
+    set fd [open $input w]
+    puts $fd {1LIVE SECOND 1a2LOST SplitLOST LOST_0 `LOST' # LOST}
+    close $fd
+
+    set child [interp create]
+    $child eval [list proc check_m4_macros [info args check_m4_macros] [info body check_m4_macros]]
+    $child eval {
+        set failures {}
+        proc fail {msg} { lappend ::failures $msg }
+        proc note {msg} {}
+    }
+    set opts [list "-DLIVE=value -DOTHER=x" -DSECOND -DLOST=y]
+    $child eval [list check_m4_macros $opts $input]
+    set failures [$child eval {set failures}]
+    interp delete $child
+    file delete $input
+
+    set source [file join $here macros.expected]
+    set expected "m4 template `$source' has no active substitution for `LOST'"
+    if { $failures eq [list $expected] } {
+        pass "m4 checks active template substitutions"
+    } else {
+        fail "m4 checks active template substitutions: $failures"
+    }
+}
+test_m4_macros $here
+
 ###########
 #
 # Test the -help, -print-flags, and -print-flags-raw output
@@ -11,7 +41,6 @@ set here [file join [absolute $srcdir] $subdir]
 # (These will fail when new options are added.)
 #
 
-# XXX m4_process can't take multiple options
 m4_process "-DBLUESPECDIR=[get_default_bsdir]" \
     bsc.help.out.expected  bsc.help.out.expected.post-m4
 
@@ -224,9 +253,7 @@ proc do_m4 { outfile } {
     global bsdir
     global here
 
-    # XXX m4_process can't take multiple options
-    m4_process "-DBLUESPECDIR=$bsdir" $outfile $outfile.post-m4-stage1
-    m4_process "-DHERE=$here" $outfile.post-m4-stage1 $outfile.post-m4
+    m4_process "-DBLUESPECDIR=$bsdir" "-DHERE=$here" $outfile $outfile.post-m4
 }
 
 do_m4 bsc.path_dup_no_bdir.out.expected
