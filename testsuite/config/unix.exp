@@ -889,16 +889,50 @@ proc exit_status { cmd expected_status logfile } {
 # m4 functions
 #
 
-proc m4_process { m4_options infile outfile } {
+# Copying actual output over an expected file can bake in a build path.
+# Ask m4 whether each definition affects the output. A quoted name, a
+# comment or part of a longer identifier is not a substitution.
+proc check_m4_macros { m4_options infile } {
+    regsub {\.post-m4(-stage[0-9]+)?$} $infile "" source
+    if { [file extension $source] in {.atsexpand .ats-out} } {
+        # Compiler dumps are generated inputs, not checked-in templates.
+        return
+    }
+    foreach option $m4_options {
+        if { ![regexp {^-D([A-Za-z_][A-Za-z0-9_]*)(?:=|$)} $option - macro] } {
+            continue
+        }
+        if { [catch {
+            set a [exec m4 {*}$m4_options "-D$macro=__probe_a__" $infile]
+            set b [exec m4 {*}$m4_options "-D$macro=__probe_b__" $infile]
+        }] } {
+            # Leave input errors to the real invocation.
+            continue
+        }
+        if { $a eq $b } {
+            fail "m4 template `$source' has no active substitution for `$macro'"
+            note "Restore `$macro' if a literal value replaced it, or remove the unused -D option."
+        }
+    }
+}
+
+# Pass options separately so a replacement value may itself contain " -D".
+proc m4_process { args } {
     global srcdir
     global subdir
+
+    if { [llength $args] < 3 } {
+        error "usage: m4_process option ?option ...? infile outfile"
+    }
+    set m4_options [lrange $args 0 end-2]
+    lassign [lrange $args end-1 end] infile outfile
 
     set here [absolute $srcdir]
     cd [file join $here $subdir]
 
+    check_m4_macros $m4_options $infile
     verbose -log "Generating expected output"
-#    set status [exec_with_log "m4_process" "m4 $m4_options $infile > $outfile"]
-    exec m4 $m4_options $infile > $outfile
+    exec m4 {*}$m4_options $infile > $outfile
 
     cd $here
 }
