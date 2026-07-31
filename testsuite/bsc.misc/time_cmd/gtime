@@ -1,0 +1,5 @@
+#!/bin/sh
+# Not GNU time: records that it was tried, then rejects its arguments.
+: > gtime-tried.out
+echo "gtime: unrecognized option" >&2
+exit 2
