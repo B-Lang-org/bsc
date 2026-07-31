@@ -55,7 +55,8 @@ TEST_SYSTEMC_INC ?= $(pkg-config --variable includedir systemc --silence-errors)
 TEST_SYSTEMC_LIB ?= $(pkg-config --variable libarchdir systemc --silence-errors)
 TEST_SYSTEMC_CXXFLAGS ?=
 
-STATS_FILE ?= $(CONFDIR)/time.out
+# Keep wrapper totals separate from the time.out files for individual commands.
+STATS_FILE ?= $(CONFDIR)/runtest.time.out
 
 # The default test options should match what the user uses -- NOTHING
 TEST_BSC_OPTIONS ?=
@@ -77,9 +78,16 @@ RUNTESTENV = MAKEFLAGS= BSCTEST=1 \
 	PATH="$(BLUESPECDIR)/../bin:$(PATH)"
 
 
-## Track the overall time it took to run  runtest.  Make sure this command is the same as in unix.exp.
-#TIME = /usr/bin/time -a -o $(STATS_FILE) -f "runtest, %S, %U, %e"
+## Optionally time each runtest invocation with GNU time. Uncomment one
+## example or set TIME on the command line. For parallel runs the target
+## is the .exp file, and the worker runs in its directory.
 TIME =
+TIME_DIR = $(patsubst $(CONFDIR)/%,%,$(abspath $(dir $@)))
+TIME_FORMAT = check_runtest, %S, %U, %e, testsuite/$(patsubst $(CONFDIR),.,$(TIME_DIR))
+## Linux
+#TIME = /usr/bin/time -a -o "$(STATS_FILE)" -f "$(TIME_FORMAT)"
+## macOS (brew install gnu-time)
+#TIME = gtime -a -o "$(STATS_FILE)" -f "$(TIME_FORMAT)"
 
 ## use RTFLAGS to pass runtest flag from the make file.
 ## E.g., make RTFLAGS = '-v -v ' foo.check     to get reasonable debug info.
@@ -103,12 +111,12 @@ check:	$(CHECKPREREQUISITES)
 
 .PHONY: fullparallel-setup
 fullparallel-setup:
-	time $(MAKE) clean
-	time $(MAKE) enablelongtests
+	$(MAKE) clean
+	$(MAKE) enablelongtests
 
 .PHONY: checkparallel-setup
 checkparallel-setup:
-	time $(MAKE) clean
+	$(MAKE) clean
 
 
 ## Allows override of local check command for top level makefile.
