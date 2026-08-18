@@ -1,0 +1,10 @@
+package NonHaskellOperatorLexError((»»)) where
+
+-- An operator that GHC's lexer rejects, followed by a lexical error.
+-- After a lexical error the token list has no end, and the check for
+-- such operators has to stop there.
+
+(»») :: Bit 8 -> Bit 8 -> Bit 8
+x »» y = x + y
+
+{- this comment is not closed

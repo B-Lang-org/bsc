@@ -1,0 +1,10 @@
+package DemotedNonHaskellOperatorUser(result2) where
+
+import DemotedNonHaskellOperator
+
+-- A package that imports one whose operator errors are demoted.
+-- The warnings for the imported package are reported when that package
+-- is compiled, not when this one is.
+
+result2 :: Bit 8 -> (Bit 8, Bit 8)
+result2 x = x »» 1

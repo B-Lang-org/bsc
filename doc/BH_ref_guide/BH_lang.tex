@@ -18,6 +18,9 @@
 \DeclareUnicodeCharacter{00B9}{\ensuremath{^1}}
 \DeclareUnicodeCharacter{00D7}{\ensuremath{\times}}
 \DeclareUnicodeCharacter{00F7}{\ensuremath{\div}}
+\DeclareUnicodeCharacter{226A}{\ensuremath{\ll}}
+\DeclareUnicodeCharacter{226B}{\ensuremath{\gg}}
+\DeclareUnicodeCharacter{2A20}{\ensuremath{\gg}}
 \usepackage[T1]{fontenc}
 \usepackage{latexsym}
 \usepackage{makeidx}
@@ -249,13 +252,13 @@
   {\center
    \small
    \boxedverbatim}
-  {\endboxedverbatim 
+  {\endboxedverbatim
   {\endcenter} }
 
 \newenvironment{centerboxverbatim}
   {\center
    \boxedverbatim}
-  {\endboxedverbatim 
+  {\endboxedverbatim
   {\endcenter }}
 
 
@@ -1620,10 +1623,7 @@ can be used for convenience.
 	      {\alt} \term{§}
 	      {\alt} \term{¨}
 	      {\alt} \term{©}
-	      {\alt} \term{ª}
-	      {\alt} \term{«}
 	      {\alt} $\term{¬}$
-%T1	      {\alt} \term{­}
 	      {\alt} \term{®}
 	      {\alt} \term{¯}
 	      {\alt} \term{°}
@@ -1631,23 +1631,59 @@ can be used for convenience.
 	      {\alt}
 	} \\
 \grammore{
-	             $\term{²}$
-	      {\alt} $\term{³}$
-	      {\alt} \term{´}
-	      {\alt} $\term{µ}$
+	             \term{´}
 	      {\alt} \term{¶}
 	      {\alt} \term{·}
 	      {\alt} \term{¸}
-	      {\alt} $\term{¹}$
-	      {\alt} \term{º}
-	      {\alt} \term{»}
-	      {\alt} \term{¼}
-	      {\alt} \term{½}
-	      {\alt} \term{¾}
 	      {\alt} \term{¿}
 	      {\alt} $\term{×}$
 	      {\alt} $\term{÷}$
         }
+
+Any other Unicode symbol character (general categories Sm, Sc, Sk and
+So), such as ≪ (U+226A), ≫ (U+226B) and ⨠ (U+2A20), is also a
+\nterm{symbol}.
+
+Some characters that older versions of {\BH} accepted in operators are
+no longer valid there, as part of unifying {\BH}'s lexical syntax with
+Haskell's: an operator containing a character that GHC's lexer does not
+accept is rejected with error P0227.  These are the ISO 8859-1
+characters ª, «, ², ³, µ, ¹, º, », ¼, ½ and ¾, the soft hyphen (U+00AD),
+and a comma (U+002C) that directly follows another operator character.
+The following table suggests replacements for the removed characters:
+\begin{center}
+  \begin{tabular}[t]{|l|p{3.2in}|}
+    \hline
+    removed & suggested replacement \\
+    \hline
+    « (U+00AB) & ≪ (U+226A, MUCH LESS-THAN) \\
+    » (U+00BB) & ≫ (U+226B, MUCH GREATER-THAN) \\
+    » (U+00BB) & ⨠ (U+2A20, Z NOTATION SCHEMA PIPING), as adopted by
+        the \te{Pull}, \te{Push} and \te{RPush} libraries \\
+    ª, µ, º (U+00AA, U+00B5, U+00BA) & none needed as operators; these
+        are letters in Unicode, and remain valid in identifiers after
+        the first character.  At the start of a token they are still
+        read as operator characters, and so are rejected there \\
+    ¹, ², ³ (U+00B9, U+00B2, U+00B3) & ordinary digits; these
+        characters remain valid in identifiers after the first
+        character, as in Haskell \\
+    ¼, ½, ¾ (U+00BC to U+00BE) & no close equivalent (÷ remains a valid
+        operator character); they remain valid in identifiers after
+        the first character, as in Haskell \\
+    comma (U+002C) & none; write the operator without it \\
+    soft hyphen (U+00AD) & none; write the operator without it \\
+    \hline
+  \end{tabular}
+\end{center}
+Code that used the \te{»} (U+00BB) operator of the \te{Pull}, \te{Push}
+and \te{RPush} libraries has to use \te{⨠} (U+2A20) or the function
+\te{pipe}.
+The flag \te{-demote-errors P0227} turns the error into a warning for
+operators that a design defines itself; it does not bring back the
+library operator.
+
+(Due to font limitations, the U+2A20 character is rendered above with
+an approximate glyph; the code point is authoritative.)
 
 \index{infix operators!predefined}
 \index{infix operators!precedence}
