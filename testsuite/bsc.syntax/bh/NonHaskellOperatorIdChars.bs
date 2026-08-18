@@ -1,0 +1,16 @@
+package NonHaskellOperatorIdChars(xµ, xªº, x², x½) where
+
+-- After the first character of an identifier, these characters are
+-- identifier characters, as they are for GHC, so nothing is reported.
+
+xµ :: Bit 8
+xµ = 1
+
+xªº :: Bit 8
+xªº = 2
+
+x² :: Bit 8
+x² = 3
+
+x½ :: Bit 8
+x½ = 4

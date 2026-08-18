@@ -27,7 +27,7 @@
 > import Type
 > import IntLit
 > import Error(internalError, EMsg, WMsg, ErrMsg(..),
->              ErrorHandle, bsError, exitOK)
+>              ErrorHandle, bsError, splitDemotedErrors, exitOK)
 > import Flags(Flags, DumpFlag(..),
 >              stdlibNames, disableAssertions, preprocessOnly, genName)
 > import Util
@@ -1270,15 +1270,22 @@ TYPE CLASSES AND INSTANCES
 > pClassicDefinition :: Attribute -> SV_Parser [ImperativeStatement]
 > pClassicDefinition (Attribute name (AVString pos classicText))
 >     | getIdString name == "bluespec_classic_def" =
->     do let lflags = Lex.LFlags { Lex.lf_is_stdlib = False,
+>     do flags <- getParserFlags
+>        let lflags = Lex.LFlags { Lex.lf_is_stdlib = False,
 >                                  Lex.lf_allow_sv_kws = False }
 >            classicTokens = Lex.lexStartWithPos lflags pos classicText
 >            lexErrs = [(errpos, Lex.convLexErrorToErrMsg err)
 >                       | Lex.Token errpos (Lex.L_error err) <- classicTokens]
->        case (lexErrs, Parse.parse CParser.pDefnsAndEOF classicTokens) of
->          (err : _, _) -> failWithErr err -- lexical error
+>            -- the check that Depend.parseSrc' makes for a Classic file
+>            (opWarns, opErrs) =
+>                splitDemotedErrors flags
+>                    (Lex.nonHaskellOperatorErrors classicTokens)
+>        case (opErrs ++ take 1 lexErrs,
+>              Parse.parse CParser.pDefnsAndEOF classicTokens) of
+>          (errs@(_ : _), _) -> failWithErrs errs -- operator or lexical error
 >          (_, Right (results@((defs,x):rest))) ->
->              return [ISClassicDefns pos defs]
+>              do mapM_ parseWarn opWarns
+>                 return [ISClassicDefns pos defs]
 >          (_, Right []) -> internalError "CVParser.pClassicDefinition: parse returned Right []"
 >          (_, Left (errs, toks)) ->
 >              failWithErr (CParser.errSyntax (filter (not . null) errs) toks)

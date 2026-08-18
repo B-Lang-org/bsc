@@ -114,6 +114,11 @@ compile_pass ModuleParametersNoKeyword.bsv
 compile_pass ModuleParametersInModule.bsv
 compile_pass ModuleParametersInTypeclass.bsv
 
+# Github issue #970 - Classic text in a bluespec_classic_def attribute gets
+# the check for operator characters that GHC's lexer would reject
+compile_fail_error ClassicDefNonHaskellOperator.bsv P0227 2
+compile_pass_warning ClassicDefNonHaskellOperator.bsv P0227 2 "-demote-errors P0227"
+
 # tests optional method parameters in method definition
 compile_pass OptionalMethodTypes.bsv
 

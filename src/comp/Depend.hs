@@ -22,7 +22,8 @@ import Backend
 import Pragma(Pragma(..),PProp(..))
 import Position(noPosition, filePosition)
 import Error(internalError, EMsg, ErrMsg(..), ErrorHandle, bsError,
-             exitFailWith, bsWarning, WMsg)
+             bsWarningsAndErrors, splitDemotedErrors, exitFailWith,
+             bsWarning, WMsg)
 import PFPrint
 import FStringCompat
 import Lex
@@ -400,11 +401,23 @@ parseSrc' True errh flags filename inp = do
   start flags DFparsed
   let lflags = LFlags { lf_is_stdlib = stdlibNames flags,
                         lf_allow_sv_kws = not outlaw_sv_kws_as_classic_ids }
-  case chkParse pPackage (lexStart lflags (mkFString filename) inp) of
-      Right pkg -> do t <- dump errh flags t DFparsed dumpnames pkg
-                      let ws = classicWarnings pkg
-                      return (pkg, t, ws)
-      Left errs -> bsError errh errs
+      tokens = lexStart lflags (mkFString filename) inp
+      lex_errs = nonHaskellOperatorErrors tokens
+  -- Force the scan before parsing, so that the extra reference doesn't
+  -- retain the whole token list for the duration of the parse.
+  _ <- CE.evaluate (length lex_errs)
+  case chkParse pPackage tokens of
+      Right pkg -> do -- A demoted operator error is returned with the
+                      -- parser's warnings, so that it is reported only
+                      -- when the package is compiled.
+                      let (lex_warns, lex_errs') =
+                              splitDemotedErrors flags lex_errs
+                      when (not (null lex_errs')) $ bsError errh lex_errs'
+                      t <- dump errh flags t DFparsed dumpnames pkg
+                      return (pkg, t, lex_warns ++ classicWarnings pkg)
+      -- The operator errors are still demotable when the parse fails.
+      Left errs -> do bsWarningsAndErrors errh [] lex_errs errs
+                      internalError "Depend.parseSrc': no parse error"
 parseSrc' False errh flags filename inp =
   -- BSV parser
   bsvParseString errh flags filename (baseName $ dropSuf filename) inp
