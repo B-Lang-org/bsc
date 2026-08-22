@@ -328,8 +328,8 @@ convertSchedules flags creation_time top_id def_clk def_rst sb_map ff_map
                       , val_enum
                       , mkBool has_init
                       , mkUInt64 first_edge
-                      , mkUInt64 lo
                       , mkUInt64 hi
+                      , mkUInt64 lo
                       ]
 
         -- calls for setting up initial reset
