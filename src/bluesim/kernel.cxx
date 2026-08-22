@@ -892,8 +892,8 @@ tClock bk_define_clock(tSimStateHdl simHdl,
                        tClockValue initial_value,
                        tBool       has_initial_value,
                        tTime       first_edge,
-                       tTime       phase1_duration,
-                       tTime       phase0_duration)
+                       tTime       high_duration,
+                       tTime       low_duration)
 {
   if ((simHdl == NULL) || (simHdl->queue == NULL) || (name == NULL))
     return BAD_CLOCK_HANDLE;
@@ -906,9 +906,9 @@ tClock bk_define_clock(tSimStateHdl simHdl,
   ci.initial_value = initial_value;
   ci.has_initial_value = (has_initial_value != 0);
   ci.initial_delay = first_edge;
-  ci.low_phase_length = phase0_duration;
-  ci.high_phase_length = phase1_duration;
-  ci.period = phase0_duration + phase1_duration;
+  ci.low_phase_length = low_duration;
+  ci.high_phase_length = high_duration;
+  ci.period = low_duration + high_duration;
   ci.negedge_at = 0llu;
   ci.posedge_at = 0llu;
   ci.combinational_at = 0llu;
