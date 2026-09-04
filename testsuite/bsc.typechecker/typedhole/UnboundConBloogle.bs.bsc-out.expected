@@ -1,0 +1,6 @@
+checking package dependencies
+compiling UnboundConBloogle.bs
+Error: "UnboundConBloogle.bs", line 4, column 9: (T0003)
+  Unbound constructor `Rnd_Nearest_Even'
+  bloogle found these exact name matches:
+    FloatingPoint Rnd_Nearest_Even :: RoundMode

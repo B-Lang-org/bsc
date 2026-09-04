@@ -518,6 +518,7 @@ defaultFlags bluespecdir = Flags {
         backend = Nothing,
         bdir = Nothing,
         biasMethodScheduling = False,
+        bloogleDb = Nothing,
         bluespecDir = bluespecdir,
         cIncPath = [],
         cLibPath = [],
@@ -1107,6 +1108,13 @@ externalFlags = [
         ("bias-method-scheduling",
          (Toggle (\f x -> f {biasMethodScheduling=x}) (showIfTrue biasMethodScheduling),
           "schedule methods before rules when possible", Hidden)),
+
+        ("bloogle-db",
+         -- an empty path removes the database of an earlier flag
+         (Arg "path" (\f s -> Left (f {bloogleDb = if null s then Nothing
+                                                   else Just s}))
+                                        (Just (FRTMaybeString bloogleDb)),
+          "bloogle database used to suggest matches for typed holes and unbound names", Visible)),
 
         ("check-assert",
          (Toggle (\f x -> f {testAssert=x}) (showIfTrue testAssert),
@@ -1826,6 +1834,7 @@ showFlagsRaw flags =
           ("backend", show (backend flags)),
           ("bdir", show (bdir flags)),
           ("biasMethodScheduling", show (biasMethodScheduling flags)),
+          ("bloogleDb", show (bloogleDb flags)),
           ("bluespecDir", show (bluespecDir flags)),
           ("cDebug", show (cDebug flags)),
           ("cFlags", show (cFlags flags)),

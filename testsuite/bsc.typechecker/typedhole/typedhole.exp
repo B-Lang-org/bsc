@@ -72,3 +72,92 @@ if { $vtest == 1 } {
 # holes in BSV
 compile_pass_warning HoleBsv.bsv T0169 2
 compare_file HoleBsv.bsv.bsc-out
+
+# -----
+
+#
+# with -bloogle-db, typed holes and unbound names carry bloogle
+# suggestions.  The stand-in "bloogle" script of this directory is put
+# first on the PATH; it records its calls in "bloogle-calls.out".
+#
+
+global env
+set here [file join [absolute $srcdir] $subdir]
+set path_save $env(PATH)
+set env(PATH) "$here:$path_save"
+erase bloogle-calls.out
+
+# a typed hole gets approximate (type search) matches, at most five
+compile_pass_warning HoleBloogle.bs T0169 1 {-bloogle-db fake.db}
+compare_file HoleBloogle.bs.bsc-out
+
+# the query does not depend on the syntax of the source file
+compile_pass_warning HoleBloogleBsv.bsv T0169 1 {-bloogle-db fake.db}
+compare_file HoleBloogleBsv.bsv.bsc-out
+
+# a hole whose type is not determined is not looked up
+compile_pass_warning HoleBloogleUndetermined.bs T0169 1 {-bloogle-db undetermined.db}
+
+# and neither is a warning that is suppressed
+compile_pass HoleBloogleSuppressed.bs {-bloogle-db suppressed.db -suppress-warnings T0169}
+
+# an unbound variable gets exact name matches
+compile_fail_error UnboundBloogle.bs T0004 1 {-bloogle-db fake.db}
+compare_file UnboundBloogle.bs.bsc-out
+
+# for a qualified name, only the matches in that package
+compile_fail_error UnboundQualBloogle.bs T0004 1 {-bloogle-db fake.db}
+compare_file UnboundQualBloogle.bs.bsc-out
+compile_fail_error UnboundQualBloogleBsv.bsv T0004 1 {-bloogle-db fake.db}
+compare_file UnboundQualBloogleBsv.bsv.bsc-out
+
+# an operator
+compile_fail_error UnboundOpBloogle.bs T0004 1 {-bloogle-db fake.db}
+compare_file UnboundOpBloogle.bs.bsc-out
+
+# an unbound type constructor, also when it is the name of a class
+compile_fail_error UnboundTyConBloogle.bs T0007 1 {-bloogle-db fake.db}
+compare_file UnboundTyConBloogle.bs.bsc-out
+compile_fail_error UnboundClassBloogle.bs T0007 1 {-bloogle-db fake.db}
+compare_file UnboundClassBloogle.bs.bsc-out
+
+# an unbound data constructor, field and package
+compile_fail_error UnboundConBloogle.bs T0003 1 {-bloogle-db fake.db}
+compare_file UnboundConBloogle.bs.bsc-out
+compile_fail_error UnboundFieldBloogle.bs T0005 1 {-bloogle-db fake.db}
+compare_file UnboundFieldBloogle.bs.bsc-out
+compile_fail_error UnboundPkgBloogle.bs T0117 1 {-bloogle-db fake.db}
+compare_file UnboundPkgBloogle.bs.bsc-out
+
+# a name that is unbound in several places is looked up once, also
+# when the compiler continues after the errors
+compile_fail_error UnboundRepeatBloogle.bs T0004 3 {-bloogle-db repeat.db}
+compare_file UnboundRepeatBloogle.bs.bsc-out
+compile_fail_error UnboundRepeatBloogle.bs T0004 3 {-bloogle-db continue.db -continue-after-errors}
+compare_file UnboundRepeatBloogle.bs.bsc-out UnboundRepeatBloogle.bs.bsc-out.continue.expected
+
+# the number of lookups in one run is limited
+compile_fail_error UnboundLimitBloogle.bs T0004 33 {-bloogle-db limit.db}
+find_n_strings UnboundLimitBloogle.bs.bsc-out {bloogle found} 32
+
+# no suggestions, and no other message, when the program fails
+compile_fail_error UnboundBloogle.bs T0004 1 {-bloogle-db broken.db}
+compare_file UnboundBloogle.bs.bsc-out UnboundBloogle.bs.bsc-out.plain.expected
+
+# an empty path removes the database of an earlier flag
+compile_fail_error UnboundBloogle.bs T0004 1 {-bloogle-db fake.db -bloogle-db ""}
+compare_file UnboundBloogle.bs.bsc-out UnboundBloogle.bs.bsc-out.plain.expected
+
+# without the flag the program is not run
+compile_fail_error UnboundBloogle.bs T0004
+compare_file UnboundBloogle.bs.bsc-out UnboundBloogle.bs.bsc-out.plain.expected
+
+set env(PATH) $path_save
+
+# no suggestions when the program is not found, or does not have the
+# database
+compile_fail_error UnboundBloogle.bs T0004 1 {-bloogle-db fake.db}
+compare_file UnboundBloogle.bs.bsc-out UnboundBloogle.bs.bsc-out.plain.expected
+
+# the calls that the stand-in recorded
+compare_file bloogle-calls.out

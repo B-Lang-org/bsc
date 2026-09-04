@@ -1,0 +1,4 @@
+package UnboundQualBloogle(unboundQual) where
+
+unboundQual :: List (Bit 8) -> Bit 8
+unboundQual = List.head

@@ -1,0 +1,4 @@
+checking package dependencies
+compiling UnboundBloogle.bs
+Error: "UnboundBloogle.bs", line 4, column 17: (T0004)
+  Unbound variable `head'

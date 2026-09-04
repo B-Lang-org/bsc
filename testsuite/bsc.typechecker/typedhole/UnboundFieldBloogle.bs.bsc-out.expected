@@ -1,0 +1,11 @@
+checking package dependencies
+compiling UnboundFieldBloogle.bs
+Error: "UnboundFieldBloogle.bs", line 4, column 19: (T0005)
+  Unbound field `deq'. Perhaps the name was mis-spelled or the type has not
+  been imported.
+  bloogle found these exact name matches:
+    AlignedFIFOs deq :: AlignedFIFO a -> Action
+    BRAM deq :: GetS a -> Action
+    Clocks deq :: SyncFIFOIfc a_type -> Action
+    Clocks deq :: SyncFIFO0Ifc -> Action
+    Clocks deq :: FIFOF_MC a -> Action

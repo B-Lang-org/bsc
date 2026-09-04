@@ -1,0 +1,12 @@
+checking package dependencies
+compiling HoleBloogleBsv.bsv
+Warning: "HoleBloogleBsv.bsv", line 8, column 18: (T0169)
+  Typed hole `__' has the inferred type:
+    function Bit#(8) f(Bit#(8) x1, Bit#(8) x2)
+  bloogle found these approximate matches:
+    Prelude min :: (a -> a -> a)
+    Prelude max :: (a -> a -> a)
+    Prelude (&) :: (a -> a -> a)
+    Prelude (^) :: (a -> a -> a)
+    Prelude (~^) :: (a -> a -> a)
+All packages are up to date.

@@ -1,0 +1,4 @@
+package HoleBloogle(holeBloogle) where
+
+holeBloogle :: Bit 8 -> Bit 8 -> Bit 8
+holeBloogle = __

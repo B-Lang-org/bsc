@@ -1,0 +1,5 @@
+package UnboundConBloogle(y) where
+
+y :: Bool
+y = case Rnd_Nearest_Even of
+      _ -> True

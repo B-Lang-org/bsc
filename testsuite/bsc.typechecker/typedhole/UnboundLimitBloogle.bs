@@ -1,0 +1,100 @@
+package UnboundLimitBloogle() where
+
+c01 :: Bit 8
+c01 = u01
+
+c02 :: Bit 8
+c02 = u02
+
+c03 :: Bit 8
+c03 = u03
+
+c04 :: Bit 8
+c04 = u04
+
+c05 :: Bit 8
+c05 = u05
+
+c06 :: Bit 8
+c06 = u06
+
+c07 :: Bit 8
+c07 = u07
+
+c08 :: Bit 8
+c08 = u08
+
+c09 :: Bit 8
+c09 = u09
+
+c10 :: Bit 8
+c10 = u10
+
+c11 :: Bit 8
+c11 = u11
+
+c12 :: Bit 8
+c12 = u12
+
+c13 :: Bit 8
+c13 = u13
+
+c14 :: Bit 8
+c14 = u14
+
+c15 :: Bit 8
+c15 = u15
+
+c16 :: Bit 8
+c16 = u16
+
+c17 :: Bit 8
+c17 = u17
+
+c18 :: Bit 8
+c18 = u18
+
+c19 :: Bit 8
+c19 = u19
+
+c20 :: Bit 8
+c20 = u20
+
+c21 :: Bit 8
+c21 = u21
+
+c22 :: Bit 8
+c22 = u22
+
+c23 :: Bit 8
+c23 = u23
+
+c24 :: Bit 8
+c24 = u24
+
+c25 :: Bit 8
+c25 = u25
+
+c26 :: Bit 8
+c26 = u26
+
+c27 :: Bit 8
+c27 = u27
+
+c28 :: Bit 8
+c28 = u28
+
+c29 :: Bit 8
+c29 = u29
+
+c30 :: Bit 8
+c30 = u30
+
+c31 :: Bit 8
+c31 = u31
+
+c32 :: Bit 8
+c32 = u32
+
+c33 :: Bit 8
+c33 = u33
