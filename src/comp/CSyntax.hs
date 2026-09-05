@@ -52,6 +52,8 @@ module CSyntax(
         leftCon,
         anyExpr,
         anyExprAt,
+        idTypedHoleAt,
+        isTypedHoleId,
         anyTExpr,
         noType,
         cTApply,
@@ -96,7 +98,7 @@ import Util(itos, log2, fromJustOrErr)
 import Data.Maybe(listToMaybe)
 import Data.List(genericLength)
 import FStringCompat
-import PreStrings(fsEmpty)
+import PreStrings(fsEmpty, fsUnderUnder)
 
 -- Complete package
 data CPackage = CPackage
@@ -940,6 +942,15 @@ getNK n k = internalError ("getNK: " ++ ppReadable (n, k))
 anyExprAt :: Position -> CExpr
 anyExprAt pos = CAny pos UDontCare
 
+-- A typed hole is written as the variable "__".  Where no variable of
+-- that name is in scope, the typechecker makes it a dont-care whose
+-- inferred type is reported (see TCheck.tiVar).
+idTypedHoleAt :: Position -> Id
+idTypedHoleAt pos = mkId pos fsUnderUnder
+
+isTypedHoleId :: Id -> Bool
+isTypedHoleId i = isUnqualId i && getIdBase i == fsUnderUnder
+
 anyExpr :: CExpr
 anyExpr = anyExprAt noPosition
 
@@ -1341,6 +1352,7 @@ instance PPrint CExpr where
         where tyc = fromJustOrErr "pPrint CStructT" (leftCon ty)
     pPrint d p (CSelectT _ i) = text "." <> ppVarId d i
     pPrint d p (CLitT _ l) = pPrint d p l
+    pPrint d p (CAnyT _ UHole _) = text "__"
     pPrint d p (CAnyT pos uk t) = text "_"
     pPrint d p (CmoduleVerilogT _ m ui c mr ses fs sch ps) = pPrint d p (CmoduleVerilog m ui c mr ses fs sch ps)
     pPrint d p (CForeignFuncCT i prim_ty) = t"ForeignFuncC" <+> pp d i

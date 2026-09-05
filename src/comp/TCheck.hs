@@ -18,6 +18,7 @@ import IntegerUtil(mask)
 import Classic(isBSV)
 import Flags(Flags, letGen)
 import PFPrint
+import Undefined(UndefKind(UHole))
 import Id
 import FStringCompat
 import PreStrings(fsEmpty)
@@ -241,7 +242,10 @@ tiExpr as td exp@(CStruct mb c ies) = do
    handleCons ti = tiExpr as td (CApply (CCon0 Nothing c) [CStruct (Just True) ti ies])
    handleStruct tyc@(TyCon c' (Just k) (TIstruct ss qfs)) = do
             -- find any defaults
-            defaults <- concatMapM (findFieldDefault td c c') qfs
+            defaults0 <- concatMapM (findFieldDefault td c c') qfs
+            defaults <- case ss of
+                          SClass -> mapM noHoleInClassDefault defaults0
+                          _ -> return defaults0
             let mkTS t KStar = return t
                 mkTS t (Kfun ka k) = do v <- newTVar "tiExpr CStruct" ka c; mkTS (TAp t v) k
                 mkTS _ _ = internalError "TCheck.tiExpr mkTS"
@@ -1756,7 +1760,21 @@ tiApply as td exp f e = do
 -- This avoids infinitely applying the read method and it allows users to
 -- write to the reg and to apply other methods on Reg-like interfaces.
 tiVar :: ImplReadTag -> [Assump] -> Type -> CExpr -> TI ([VPred], CExpr)
-tiVar readTag as td exp@(CVar i) = do
+tiVar readTag as td exp@(CVar i) | isTypedHoleId i = do
+    -- "__" is a typed hole where no variable of that name is in scope
+    -- (the two lookups of findAssump); a bound "__" stays the variable
+    symt <- getSymTab
+    let is_local = not (null [ () | (i' :>: _) <- as, i == i' ])
+    case findVar symt i of
+      Nothing | not is_local ->
+          -- a dont-care of the expected type; TypeCheck.reportTypedHoles
+          -- reports that type and demotes the hole
+          return ([], CAnyT (getPosition i) UHole td)
+      _ -> tiBoundVar readTag as td exp
+tiVar readTag as td exp = tiBoundVar readTag as td exp
+
+tiBoundVar :: ImplReadTag -> [Assump] -> Type -> CExpr -> TI ([VPred], CExpr)
+tiBoundVar readTag as td exp@(CVar i) = do
     (i' :>: sc) <- findAssump i as
 
 {-
@@ -1807,7 +1825,7 @@ tiVar readTag as td exp@(CVar i) = do
       _ -> def_res
 -}
 
-tiVar _ _ _ _ = internalError "TCheck.tiVar"
+tiBoundVar _ _ _ _ = internalError "TCheck.tiBoundVar"
 
 -- tiVar_NoImplRead = tiVar NoRead
 
@@ -3384,6 +3402,30 @@ tiForType :: [Assump] -> CExpr -> TI (Type)
 tiForType as e = fmap fst3 (tiWithType as e)
 
 -------
+
+-- A typed hole ("__") in a default of a class is reported once, where
+-- the class is typechecked (TypeCheck.tiOneDef).  Where an instance takes
+-- the default, "__" is bound to a dont-care instead, so that the hole is
+-- not reported again for each instance.
+noHoleInClassDefault :: (Id, CExpr) -> TI (Id, CExpr)
+noHoleInClassDefault (f, e) = do
+    symt <- getSymTab
+    bvs <- getBoundTVs
+    let pos = getPosition f
+        hole = idTypedHoleAt pos
+        -- the signature lets each use have its own type; its type
+        -- variable must not be one that an enclosing signature binds
+        bound_ids = map getTyVarId bvs
+        tv_id = case (filter (`notElem` bound_ids) tmpTyVarIds) of
+                  (i:_) -> i
+                  [] -> internalError "TCheck.noHoleInClassDefault"
+        hole_def = CLValueSign (CDef hole (CQType [] (cTVarKind tv_id KStar))
+                                    [CClause [] [] (anyExprAt pos)]) []
+    case findVar symt hole of
+      Nothing | S.member hole (snd (getFVE e)) ->
+          return (f, Cletseq [hole_def] e)
+      -- no "__" in the default, or it is a variable of this package
+      _ -> return (f, e)
 
 findFieldDefault :: CType -> Id -> Id -> Id -> TI [(Id, CExpr)]
 findFieldDefault td c c' qf = do

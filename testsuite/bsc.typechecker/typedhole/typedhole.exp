@@ -1,0 +1,74 @@
+
+#
+# typed holes: "__" is a dont-care whose inferred type is reported
+#
+
+# a hole whose type comes from the definition's signature (Classic)
+compile_pass_warning HoleInDef.bs T0169
+compare_file HoleInDef.bs.bsc-out
+
+# holes inside a module: a submodule argument and a rule body
+compile_pass_warning HoleInModule.bs T0169 2
+compare_file HoleInModule.bs.bsc-out
+
+# -----
+
+# a bound "__" is the variable, not a typed hole
+compile_pass_no_warning HoleBound.bs
+compile_pass_no_warning HoleBoundTop.bs
+test_c_veri_bsv HoleBoundSim
+
+# one hole in each definition, so that each place where typechecked
+# code can hold a hole is reported on its own
+compile_pass_warning HoleParts.bs T0169 21
+compare_file HoleParts.bs.bsc-out
+
+# a hole in a default of a class is reported once, with the type that
+# it has in the class; instances in another package do not report it,
+# and there the default is a dont-care value
+compile_pass_warning HoleClassDefault.bs T0169 5
+compare_file HoleClassDefault.bs.bsc-out
+compile_pass_no_warning HoleClassDefaultUse.bs
+test_c_veri_bsv HoleClassDefaultSim
+
+# a hole that is typechecked more than once is reported once
+compile_pass_warning HoleStructDefault.bs T0169
+compile_pass_warning HoleRepeated.bsv T0169 2
+
+# holes of module, action, function, struct and zero-width types
+compile_pass_warning HoleTypes.bsv T0169 6
+compare_file HoleTypes.bsv.bsc-out
+
+# a hole of undetermined type is reported with a generated name
+compile_pass_warning HoleUndetermined.bs T0169 4
+compare_file HoleUndetermined.bs.bsc-out
+
+# holes are reported together with the type errors of the package
+compile_fail_error_warnings HoleError.bs T0020 1 {T0169}
+compare_file HoleError.bs.bsc-out
+compile_fail_error_warnings HoleErrorRule.bsv T0020 1 {T0169}
+
+# the warning can be promoted to an error, and suppressed
+# (with a .bo from an earlier compile, -u would skip the compile)
+erase HoleInDef.bo
+compile_fail_error HoleInDef.bs T0169 1 {-promote-warnings T0169}
+erase HoleClassDefault.bo
+compile_fail_error HoleClassDefault.bs T0169 5 {-promote-warnings T0169}
+erase HoleInDef.bo
+compile_pass_no_warning HoleInDef.bs {-suppress-warnings T0169:S0080}
+
+# BSV: a hole where "?" needs parentheses, and in a default of a typeclass
+compile_pass_warning HoleBsvForms.bsv T0169 2
+compare_file HoleBsvForms.bsv.bsc-out
+
+# a hole is a dont-care value in both backends, and is reported once
+test_c_veri_bsv HoleValue
+if { $vtest == 1 } {
+    find_n_warning [make_bsc_vcomp_output_name HoleValue.bsv] T0169 2
+}
+
+# -----
+
+# holes in BSV
+compile_pass_warning HoleBsv.bsv T0169 2
+compare_file HoleBsv.bsv.bsc-out

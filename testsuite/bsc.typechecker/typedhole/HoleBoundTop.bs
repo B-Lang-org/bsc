@@ -1,0 +1,22 @@
+package HoleBoundTop(__, h, K(..), k) where
+
+-- A top-level definition named "__" is the variable, read with and
+-- without the package name.
+
+__ :: Bit 8
+__ = 7
+
+h :: Bit 8
+h = HoleBoundTop.__ + __
+
+-- also in a default of a class, and in an instance that takes the default
+class K a where
+    kval :: a -> Bit 8
+    kval _ = __
+    ktag :: a -> Bit 4
+
+instance K Bool where
+    ktag _ = 1
+
+k :: Bit 8
+k = kval True

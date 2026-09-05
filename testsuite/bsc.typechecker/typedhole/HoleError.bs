@@ -1,0 +1,9 @@
+package HoleError(f, g) where
+
+-- A typed hole is reported also when another definition has a type error.
+
+f :: Bit 8 -> Bool
+f x = x + 1
+
+g :: Bit 8 -> Bit 8
+g x = x + __

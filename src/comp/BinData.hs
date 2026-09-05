@@ -1420,6 +1420,9 @@ instance Bin UndefKind where
     writeBytes UNotUsed  = putI 0
     writeBytes UDontCare = putI 1
     writeBytes UNoMatch  = putI 2
+    -- the typechecker demotes every hole to UDontCare, so none is
+    -- expected here; this clause keeps the writer total
+    writeBytes UHole     = putI 1
     readBytes = do tag <- getI
                    case tag of
                      0 -> return UNotUsed
