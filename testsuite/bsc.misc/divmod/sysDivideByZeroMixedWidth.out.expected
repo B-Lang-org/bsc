@@ -1,0 +1,5 @@
+64/8    q=ffffffffffffffff r=15
+100/32  q=fffffffffffffffffffffffff r=00003039
+32/100  q=ffffffff r=00000000000000000ee6b2800
+128/100 q=ffffffffffffffffffffffffffffffff r=fffffffffffffffffffffffff
+100/128 q=fffffffffffffffffffffffff r=00000008000000000000000000003039
