@@ -301,11 +301,22 @@ mergeActionUses uss =
   let
       mergeUsesFn = (++)
 
+      -- Merge neighbours pairwise. f must be associative; the values and
+      -- surviving keys are then those of a left fold, with O(n log n) copying.
+      -- Each merged map is forced so that pending unions do not pile up.
+      mergePairwise :: (Ord k) => (v -> v -> v) -> [M.Map k v] -> M.Map k v
+      mergePairwise _ [] = M.empty
+      mergePairwise _ [m] = m
+      mergePairwise f ms = mergePairwise f (pairUp ms)
+        where pairUp (x:y:rest) = let z = M.unionWith f x y
+                                  in  z `seq` (z : pairUp rest)
+              pairUp rest = rest
+
       mergeMethodUses :: [MethodActionUses] -> MethodActionUses
-      mergeMethodUses ms = M.unionsWith (M.unionWith mergeUsesFn) ms
+      mergeMethodUses ms = mergePairwise (M.unionWith mergeUsesFn) ms
 
       mergeFFuncUses :: [FFuncActionUses] -> FFuncActionUses
-      mergeFFuncUses fs = M.unionsWith mergeUsesFn fs
+      mergeFFuncUses fs = mergePairwise mergeUsesFn fs
 
       (muss, fuss) = unzip uss
   in
