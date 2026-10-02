@@ -1,0 +1,17 @@
+package RepeatedWarning where
+
+-- A lifted function value that gives a message: each use gives it again.
+addWarn :: String -> (Bit 8 -> Bit 8)
+addWarn s = warning s (\x -> x + 1)
+
+addWarned :: Bit 8 -> Bit 8
+addWarned = addWarn "addWarned is used"
+
+{-# verilog sysRepeatedWarning #-}
+sysRepeatedWarning :: Module Empty
+sysRepeatedWarning = module
+  r1 :: Reg (Bit 8) <- mkReg 0
+  r2 :: Reg (Bit 8) <- mkReg 0
+  rules
+    "first": when True ==> r1 := addWarned r1
+    "second": when True ==> r2 := addWarned r2

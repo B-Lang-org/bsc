@@ -2904,6 +2904,7 @@ inferName expr@(ICon inst_name (ICStateVar {})) = return (Just inst_name)
 inferName _ = return Nothing
 
 unCacheableType :: IType -> Bool
+-- uses of a cached function would share its ActionValues and messages
 unCacheableType (ITForAll _ _ _) = True
 -- top-level pure values of Clock and Reset involve no work
 -- and sometimes we want to play games (e.g. disabled clocks)

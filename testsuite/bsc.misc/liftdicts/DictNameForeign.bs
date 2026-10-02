@@ -1,0 +1,7 @@
+package DictNameForeign where
+
+-- A foreign function with the name that a lifted dictionary would get.
+foreign _lifted_dict0 :: Bit 8 -> Bit 8 = "my_c_fn"
+
+useForeign :: Bit 8 -> Bit 8
+useForeign x = _lifted_dict0 (x + 1)
