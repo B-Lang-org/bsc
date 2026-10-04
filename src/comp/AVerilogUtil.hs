@@ -41,7 +41,7 @@ import Flags(Flags, readableMux, unSpecTo, v95, systemVerilogTasks, useDPI)
 import PPrint
 import IntLit
 import Id
-import PreIds( idInout_, idSVA )
+import PreIds( idInout_, idSVA, idSvaRuntimeCheck )
 import Position( Position )
 
 import VModInfo(vArgs, vName, vFields, VName(..), VeriPortProp(..),
@@ -131,8 +131,24 @@ isAForeignCallWithRetAsArg _ _ _ = Nothing
 vForeignBlock :: VConvtOpts -> ForeignFuncMap ->
                  [ADef] -> AForeignBlock -> Maybe ([VMItem], [AId])
 vForeignBlock vco ffmap ds (_, []) = Nothing
-vForeignBlock vco ffmap ds (clks, fcalls) =
+vForeignBlock vco ffmap ds (clks, all_fcalls) =
   let
+      -- the SVA twins of runtime checks become formal assertions instead
+      (sva_fcalls, fcalls) =
+          partition ((== idSvaRuntimeCheck) . afc_name) all_fcalls
+      -- The result of an ActionValue call, and every def that depends
+      -- on one, exists only in simulation (inside translate_off), so a
+      -- check whose condition reads one can't be asserted
+      sim_only_ids =
+          S.fromList (concatMap afc_writes fcalls ++ av_depend_defs)
+      isSimOnly (AForeignCall { afc_args = (c:_) }) =
+          any (`S.member` sim_only_ids) (aVars c)
+      isSimOnly _ = False
+      sva_items = if null sva_fcalls then []
+                  else [VMIfdef "FORMAL"
+                            [ vSvaRuntimeCheck vco clks (isSimOnly f) f
+                            | f <- sva_fcalls ]]
+
       -- make a def map
       def_map = M.fromList [(i, d) | d@(ADef i _ _ _) <- ds]
       findDef i = let err = internalError ("vForeignBlock findDef: " ++
@@ -204,9 +220,32 @@ vForeignBlock vco ffmap ds (clks, fcalls) =
      Just ((if null fcall_stmts then [] else
                      [VMStmt { vi_translate_off = True,
                                vi_body = always_stmt }])++
-           (if null asses then [] else ass_stmts),
+           (if null asses then [] else ass_stmts) ++
+           sva_items,
 
            inline_def_ids)
+
+-- An assertion that a runtime check never fires, commented with the message
+-- that the check reports.  The clock comes from an always block, rather than
+-- a clocking event in the assertion, because open-source Yosys only accepts
+-- the former.  There's one block for each oscillator of the clock domain:
+-- they tick together, but some of them might be gated off.
+vSvaRuntimeCheck :: VConvtOpts -> [AExpr] -> Bool -> AForeignCall -> VMItem
+vSvaRuntimeCheck vco clks sim_only (AForeignCall { afc_args = (c:es), afc_resets = resets }) =
+    if sim_only
+    then VMComment (msg ++ not_asserted) (VMGroup False [])
+    else VMComment msg (VMGroup False [map clocked clks])
+  where not_asserted =
+            ["No assertion: the condition depends on the result of a system",
+             "task or imported function, which exists only in simulation."]
+        assertion = VAssertProperty (mkVEUnOp VNot (vExpr vco c))
+        body = foldr (Vif . mkNotEqualsReset . vExpr vco) assertion resets
+        clocked clk =
+            VMStmt { vi_translate_off = False,
+                     vi_body = Valways (VAt (VEEposedge (vExpr vco clk)) body) }
+        msg = concat [ lines s | ASStr { ae_strval = s } <- es ]
+vSvaRuntimeCheck _ _ _ call =
+    internalError ("vSvaRuntimeCheck: " ++ ppReadable call)
 
 vForeignCall :: VConvtOpts -> AForeignCall -> ForeignFuncMap -> VStmt
 vForeignCall vco f@(AForeignCall aid taskid (c:es) ids resets) ffmap =
