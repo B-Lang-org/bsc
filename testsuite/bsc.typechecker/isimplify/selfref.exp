@@ -1,0 +1,16 @@
+# selectTuple resolves a field selection from a statically known struct
+# or dictionary only if the definition does not occur in the selected
+# field.  It decides that with a walk over the field (dVars), and skips
+# the walk for definitions that are on no cycle of the definition graph.
+#
+# In both packages a definition reaches itself through a reference that
+# the first simplify pass removes from one body, while the references
+# nested in other bodies keep the old body.  The walk still finds the
+# definition there, so the selections counted below must stay
+# unresolved in the output of the pass.
+
+compile_pass SelfRefStruct.bs {-disimplify=SelfRefStruct.isimp-out}
+find_n_strings SelfRefStruct.isimp-out {.SelfRefStruct.next SelfRefStruct.c2=} 1
+
+compile_pass SelfRefDict.bs {-disimplify=SelfRefDict.isimp-out}
+find_n_strings SelfRefDict.isimp-out {.SelfRefDict.m1} 2
