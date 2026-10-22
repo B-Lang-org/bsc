@@ -19,6 +19,11 @@ ExprSubstCtx ctx a = SubstContext ctx (IExpr a)` triggers
 {-# LANGUAGE FlexibleContexts #-}
 #endif
 
+-- Without this, liberate-case puts a second copy of the eSubstWith loop
+-- into each specialisation that has one empty context; the outer loop
+-- then allocates that copy at every binder that keeps the contexts.
+{-# OPTIONS_GHC -fno-liberate-case #-}
+
 module ISyntaxSubst(
         -- Public API
         tSubst,
@@ -60,6 +65,8 @@ type family BatchCtx v where
 -- Typeclass for substitution contexts (unified for IExpr and IType)
 class SubstContext ctx v | ctx -> v where
   lookupVar :: Id -> ctx -> Maybe v
+  -- Must not force its argument: eSubstWith calls it on contexts that the
+  -- alpha-conversion paths have not built yet.
   ctxIsEmpty :: ctx -> Bool
   ctxContainsVar :: Id -> ctx -> Bool
   ctxRemove :: Id -> ctx -> SomeCtx v
@@ -321,81 +328,87 @@ subPair :: (IExpr a -> Changed (IExpr a)) -> (IExpr a, IExpr a)
 subPair esubFn (a, b) = changed2 (,) a b (esubFn a) (esubFn b)
 
 -- Internal expression substitution with contexts
-{-# SPECIALIZE eSubstWith :: EmptyExpr a -> EmptyType -> S.Set Id -> IExpr a -> Changed (IExpr a) #-}
+-- Each pragma names a pair of context types that a caller in this module
+-- passes.  A pair that no caller passes would only add an unused copy.
 {-# SPECIALIZE eSubstWith :: SingleExpr a -> EmptyType -> S.Set Id -> IExpr a -> Changed (IExpr a) #-}
 {-# SPECIALIZE eSubstWith :: EmptyExpr a -> SingleType -> S.Set Id -> IExpr a -> Changed (IExpr a) #-}
-{-# SPECIALIZE eSubstWith :: SingleExpr a -> SingleType -> S.Set Id -> IExpr a -> Changed (IExpr a) #-}
 {-# SPECIALIZE eSubstWith :: EmptyExpr a -> SingleTypeNorm -> S.Set Id -> IExpr a -> Changed (IExpr a) #-}
 {-# SPECIALIZE eSubstWith :: SingleExpr a -> SingleTypeNorm -> S.Set Id -> IExpr a -> Changed (IExpr a) #-}
 {-# SPECIALIZE eSubstWith :: BatchExpr a -> EmptyType -> S.Set Id -> IExpr a -> Changed (IExpr a) #-}
-{-# SPECIALIZE eSubstWith :: EmptyExpr a -> BatchType -> S.Set Id -> IExpr a -> Changed (IExpr a) #-}
-{-# SPECIALIZE eSubstWith :: SingleExpr a -> BatchType -> S.Set Id -> IExpr a -> Changed (IExpr a) #-}
 {-# SPECIALIZE eSubstWith :: EmptyExpr a -> BatchTypeNorm -> S.Set Id -> IExpr a -> Changed (IExpr a) #-}
 {-# SPECIALIZE eSubstWith :: SingleExpr a -> BatchTypeNorm -> S.Set Id -> IExpr a -> Changed (IExpr a) #-}
-{-# SPECIALIZE eSubstWith :: BatchExpr a -> SingleType -> S.Set Id -> IExpr a -> Changed (IExpr a) #-}
-{-# SPECIALIZE eSubstWith :: BatchExpr a -> BatchType -> S.Set Id -> IExpr a -> Changed (IExpr a) #-}
 {-# SPECIALIZE eSubstWith :: BatchExpr a -> BatchTypeNorm -> S.Set Id -> IExpr a -> Changed (IExpr a) #-}
-eSubstWith :: (ExprSubstCtx ectx a, TypeSubstCtx tctx)
+{-# SPECIALIZE eSubstWith :: BatchExpr a -> SingleTypeNorm -> S.Set Id -> IExpr a -> Changed (IExpr a) #-}
+eSubstWith :: forall ectx tctx a. (ExprSubstCtx ectx a, TypeSubstCtx tctx)
            => ectx -> tctx -> S.Set Id -> IExpr a -> Changed (IExpr a)
 eSubstWith ectx tctx allIds e
     | ctxIsEmpty ectx && ctxIsEmpty tctx = Unchanged
     | otherwise = sub ectx tctx allIds e
   where
-    tSubWithNorm :: (TypeSubstCtx tctx') => tctx' -> S.Set Id -> IType -> Changed IType
+    tSubWithNorm :: tctx -> S.Set Id -> IType -> Changed IType
     tSubWithNorm tctx allIds t =
       -- Need to normalize the entire type after substitution, because even if the original type is in normal form,
       -- we may substitute into a type function application that can now be reduced.
       changed1 (changedOrId $ ctxNorm tctx) $ tSubstWith tctx allIds t
-    -- sub needs to be polymorphic because the context type can change at
-    -- ctxAdd (to batch) or ctxRemove (to single or empty) for both contexts
-    sub :: (ExprSubstCtx ectx' a, TypeSubstCtx tctx') => ectx' -> tctx' -> S.Set Id -> IExpr a -> Changed (IExpr a)
-    sub ectx tctx allIds ee@(ILam i t e) =
-      case lookupVar i ectx of
-        Just _ ->
-          -- Variable shadowed: remove from context and continue
-          -- We reprocess ee because it is possible i is in the free vars
-          -- of the context, so we will need alpha-conversion.
-          -- We call eSubstWith so that we check if the context is now empty.
-          case ctxRemove i ectx of
-            SomeCtx ectx' -> eSubstWith ectx' tctx allIds ee
-        Nothing ->
-          if ctxContainsVar i ectx
-          then -- Alpha-conversion needed: add renaming and continue
-            let !i'     = cloneId (S.toList allIds) i
-                ectx'   = ctxAdd i (IVar i') ectx
-                allIds' = S.insert i' allIds
-                !t'     = changedOr t (tSubWithNorm tctx allIds' t)
-                !e'     = changedOr e (sub ectx' tctx allIds' e)
-            in Changed $ ILam i' t' e'
-          else -- No conflict: continue with same contexts
-            changed2 (ILam i) t e (tSubWithNorm tctx allIds t) (sub ectx tctx allIds e)
-    sub ectx tctx allIds ee@(ILAM i k e) =
-      case lookupVar i tctx of
-        Just _ ->
-          -- Variable shadowed: remove from context and continue
-          -- We reprocess ee because it is possible i is in the free vars
-          -- of the context, so we will need alpha-conversion.
-          -- We call eSubstWith so that we check if both contexts are now empty.
-          case ctxRemove i tctx of
-            SomeCtx tctx' -> eSubstWith ectx tctx' allIds ee
-        Nothing ->
-          if ctxContainsVar i tctx
-          then -- Alpha-conversion needed: add renaming and continue
-            let !i'     = cloneId (S.toList allIds) i
-                tctx'   = ctxAdd i (ITVar i') tctx
-                allIds' = S.insert i' allIds
-                !e'     = changedOr e (sub ectx tctx' allIds' e)
-            in Changed $ ILAM i' k e'
-          else -- No conflict: continue with same contexts
-            changed1 (ILAM i k) (sub ectx tctx allIds e)
-    sub ectx _    _      ee@(IVar i) = maybe Unchanged Changed (lookupVar i ectx)
-    sub ectx tctx allIds ee@(IAps f ts es) =
-        changed3 IAps f ts es (sub ectx tctx allIds f) (mapChanged (tSubWithNorm tctx allIds) ts) (mapChanged (sub ectx tctx allIds) es)
-    -- Use helper for IConInfo (handles both type and expression substitution)
-    sub ectx tctx allIds ee@(ICon i ii) =
-        changed1 (ICon i) (etSubstIConInfo (tSubWithNorm tctx allIds)
-                                           (sub ectx tctx allIds) ii)
-    sub _    _    _      ee@(IRefT _ _ _ _) = Unchanged  -- no free tyvar inside IRef
+    -- sub is monomorphic in both contexts, so each specialisation above has
+    -- its own loop with known instances.  The contexts and the id set only
+    -- change at a binder, and a binder that changes a context's type
+    -- (ctxAdd to batch, ctxRemove to single or empty) re-enters through
+    -- eSubstWith, whose emptiness test does not force the contexts.
+    -- After ctxRemove the walk continues in the unspecialised eSubstWith,
+    -- because SomeCtx hides the type of the smaller context.
+    sub :: ectx -> tctx -> S.Set Id -> IExpr a -> Changed (IExpr a)
+    sub ectx tctx allIds = go
+      where
+        tsub = tSubWithNorm tctx allIds
+        -- a function value: NOINLINE keeps GHC from rebuilding the partial
+        -- application at every node the loop visits
+        {-# NOINLINE tsub #-}
+        go ee@(ILam i t e) =
+          case lookupVar i ectx of
+            Just _ ->
+              -- Variable shadowed: remove from context and continue
+              -- We reprocess ee because it is possible i is in the free vars
+              -- of the context, so we will need alpha-conversion.
+              -- We call eSubstWith so that we check if the context is now empty.
+              case ctxRemove i ectx of
+                SomeCtx ectx' -> eSubstWith ectx' tctx allIds ee
+            Nothing ->
+              if ctxContainsVar i ectx
+              then -- Alpha-conversion needed: add renaming and continue
+                let !i'     = cloneId (S.toList allIds) i
+                    ectx'   = ctxAdd i (IVar i') ectx
+                    allIds' = S.insert i' allIds
+                    !t'     = changedOr t (tSubWithNorm tctx allIds' t)
+                    !e'     = changedOr e (eSubstWith ectx' tctx allIds' e)
+                in Changed $ ILam i' t' e'
+              else -- No conflict: continue with same contexts
+                changed2 (ILam i) t e (tsub t) (go e)
+        go ee@(ILAM i k e) =
+          case lookupVar i tctx of
+            Just _ ->
+              -- Variable shadowed: remove from context and continue
+              -- We reprocess ee because it is possible i is in the free vars
+              -- of the context, so we will need alpha-conversion.
+              -- We call eSubstWith so that we check if both contexts are now empty.
+              case ctxRemove i tctx of
+                SomeCtx tctx' -> eSubstWith ectx tctx' allIds ee
+            Nothing ->
+              if ctxContainsVar i tctx
+              then -- Alpha-conversion needed: add renaming and continue
+                let !i'     = cloneId (S.toList allIds) i
+                    tctx'   = ctxAdd i (ITVar i') tctx
+                    allIds' = S.insert i' allIds
+                    !e'     = changedOr e (eSubstWith ectx tctx' allIds' e)
+                in Changed $ ILAM i' k e'
+              else -- No conflict: continue with same contexts
+                changed1 (ILAM i k) (go e)
+        go (IVar i) = maybe Unchanged Changed (lookupVar i ectx)
+        go (IAps f ts es) =
+            changed3 IAps f ts es (go f) (mapChanged tsub ts) (mapChanged go es)
+        -- Use helper for IConInfo (handles both type and expression substitution)
+        go (ICon i ii) = changed1 (ICon i) (etSubstIConInfo tsub go ii)
+        go (IRefT _ _ _ _) = Unchanged  -- no free tyvar inside IRef
 
 -- Public API: single expression substitution
 {-# INLINE eSubst #-}
