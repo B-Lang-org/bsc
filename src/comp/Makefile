@@ -501,7 +501,7 @@ show-ghc-settings:
 	@echo 'GHCJOBS=$(GHCJOBS)'
 	@echo 'GHCRTSFLAGS=$(GHCRTSFLAGS)'
 
-tags:   *hs */*hs bluewish.hs
+tags:   *hs */*hs
 	$(FIND) . $(PARSEC_HS) $(STP_HS) $(YICES_HS) $(HTCL_HS) \
 		-type f -name \*hs | xargs hasktags
 	mv tags tags.tmpfile
