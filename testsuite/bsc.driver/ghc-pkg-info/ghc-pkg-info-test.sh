@@ -8,14 +8,21 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 # The stub answers "field [--ipid] KEY FIELD --simple-output" from the files
-# of $STUB_DB: one file per package, named by its id.
+# of $STUB_DB: one file per package, named by its id. It writes the database
+# flags of each call to $STUB_LOG, if set.
 cat > "$tmp/ghc-pkg" <<'EOF'
 #! /usr/bin/env bash
 set -u
-ipid=0; words=()
+ipid=0; words=(); dbs=
 for a in "$@" ; do
-    case "$a" in --ipid) ipid=1 ;; --simple-output) ;; *) words+=("$a") ;; esac
+    case "$a" in
+	--ipid) ipid=1 ;;
+	--simple-output) ;;
+	--global | --user | --package-db=*) dbs="$dbs $a" ;;
+	*) words+=("$a") ;;
+    esac
 done
+[ -z "${STUB_LOG:-}" ] || echo "$dbs" >> "$STUB_LOG"
 key=${words[1]}; field=${words[2]}; found=0; out=
 for f in "$STUB_DB"/* ; do
     id=${f##*/}
@@ -86,5 +93,21 @@ case "$out" in
     *"Unexpected character in package id"*) ;;
     *) echo "an id with ';' failed for another reason: $out" ; exit 1 ;;
 esac
+
+# Under "cabal exec": only the databases of the environment file are asked,
+# and of two packages named app only the one that the file lists is used.
+reg $db app-0.9-inplace app   0.9 BSD-3-Clause stale-1.0-x
+reg $db stale-1.0-x     stale 1.0 BSD-3-Clause
+mkdir "$tmp/env"
+printf '%s\n' clear-package-db global-package-db 'package-db rel/db' 'package-db /abs/db' \
+    'package-id app-1.0-inplace' 'package-id dep-1.0-one' > "$tmp/env/file"
+expect "environment file" "$(GHC_ENVIRONMENT=$tmp/env/file STUB_LOG=$tmp/log names $db --deps-of app)" \
+    "Cabal dep dep leaf mtl old-time plus "
+expect "databases asked" "$(sort -u "$tmp/log")" " --global --package-db=$tmp/env/rel/db --package-db=/abs/db"
+expect "without the file" "$(names $db --deps-of app)" "Cabal dep dep leaf mtl old-time plus stale "
+printf '%s\n' clear-package-db global-package-db 'package-id other-1.0-x' > "$tmp/env/file"
+if out=$(GHC_ENVIRONMENT=$tmp/env/file names $db --deps-of app 2>&1) ; then
+    echo "a package that the environment file does not list was accepted: $out" ; exit 1
+fi
 
 echo "make-ghc-pkg-info.sh: all fixture checks passed"

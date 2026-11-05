@@ -7,12 +7,12 @@
    - Commands
 -}
 
-module Bluetcl where
+module Main_bluetcl (main) where
 
 
 import HTcl
 
-import Control.Monad(foldM, when, mzero)
+import Control.Monad(foldM, when, mzero, void)
 import Control.Monad.Trans(lift)
 import Control.Monad.Except(ExceptT, runExceptT, throwError)
 import Control.Concurrent
@@ -36,6 +36,7 @@ import qualified Data.Map as M
 import Util(quote, concatMapM, concatUnzip3, lastOrErr, fromJustOrErr, fst3,
             thd, readOrErr)
 import IOUtil(getEnvDef)
+import TopUtils(getBluespecDir)
 
 import Util(mapFst, mapSnd)
 import TclUtils
@@ -98,6 +99,17 @@ import InstNodes(InstNode(..), InstTree, isHidden, isHiddenKP, isHiddenAll, node
 -- import Debug.Trace
 
 -------------------------------------
+-- The shim takes the program's arguments from the RTS, so none are passed.
+foreign import ccall "run_bluetcl"
+  c_run_bluetcl :: IO ()
+
+main :: IO ()
+main = do
+  -- The Tcl side reads $BLUESPECDIR, so call getBluespecDir for its setenv
+  -- side effect before handing control to Tcl via bluetcl_shim.c.
+  void getBluespecDir
+  c_run_bluetcl
+
 foreign export ccall "blueshell_Init_Foreign" blueshell_Init :: TclInterp -> IO Int
 
 --  1st call to haskell world (run time system has already been setup)
