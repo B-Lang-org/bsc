@@ -1,0 +1,42 @@
+package GivenSameClassCommit where
+
+-- The given (Foo z), with "z" fixed by the signature, can never
+-- discharge (Foo (T l)).  The match of that instance must be
+-- committed: its context then fixes the types that "inner" needs.
+
+class Fwd l v | l -> v where
+  fwd :: l -> v
+
+class Rev v l | v -> l where
+  rev :: v -> l
+
+class Bar v where
+  bar :: v -> Bool
+
+class Foo a where
+  foo :: a
+
+data T l = T l
+
+unT :: T l -> l
+unT (T x) = x
+
+instance Fwd Integer Bool where
+  fwd _ = True
+
+instance Rev Bool Integer where
+  rev _ = 0
+
+instance Bar Bool where
+  bar x = x
+
+instance (Fwd l v, Rev v l, Bar v) => Foo (T l) where
+  foo = T _
+
+isTrue :: Bool -> Bool
+isTrue x = x
+
+t :: (Foo z) => z -> Bool
+t _ = let inner :: Bool
+          inner = isTrue (fwd (unT foo))
+      in  inner
