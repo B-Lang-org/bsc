@@ -1,0 +1,24 @@
+package TopLevelResidual where
+
+-- The residual of a committed instance match is left at a top-level
+-- definition, which has no enclosing binding to solve it: the struct
+-- update commits DefaultValue (Rec t) while the type of "item" is
+-- unknown, and the residual DefaultValue Bool becomes solvable only
+-- when the two Sel constraints are joined.
+
+class (Sel :: * -> * -> *) tag res | tag -> res where
+  type SelOf tag = res
+
+instance Sel Integer Bool where { }
+
+struct (Rec :: * -> *) t = {
+  count :: (UInt 4) ;
+  item :: SelOf (t)
+ }
+ deriving (DefaultValue)
+
+useRec :: t -> Rec t -> Bool
+useRec _ _ = True
+
+top :: Bool
+top = useRec 0 (defaultValue { item = False })

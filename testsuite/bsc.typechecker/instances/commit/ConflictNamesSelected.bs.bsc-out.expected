@@ -1,0 +1,11 @@
+checking package dependencies
+compiling ConflictNamesSelected.bs
+Error: "ConflictNamesSelected.bs", line 17, column 8: (T0159)
+  The context cannot be satisfied:
+    ConflictNamesSelected.TC (Prelude.Maybe Prelude.Bool) (Prelude.Maybe t)
+  Its arguments select the instance:
+    ConflictNamesSelected.TC (Prelude.Maybe Prelude.Bool) (Prelude.Maybe Prelude.Bool)
+  (instances of class `ConflictNamesSelected.TC' are selected by the arguments
+  at the input positions of the class's functional dependencies), but the
+  types the instance determines at the dependent positions differ from the
+  types the context requires.

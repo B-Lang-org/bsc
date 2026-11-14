@@ -260,9 +260,9 @@ instance PVPrint CDefn where
 
     pvPrint d p (CValueSign def) = pvPrint d p def
 
-    pvPrint d p (Cclass Nothing ps ik is fd ats ss) =
+    pvPrint d p (Cclass incoh ps ik is fd ats ss) =
        ((pBlockNT d 0 False
-        [t"typeclass" <+> pp d ik <+> pvParameterTypeVars d is,
+        [t_cls <+> pp d ik <+> pvParameterTypeVars d is,
          pvpFDs d fd,
          if ps==[]
            then empty
@@ -270,6 +270,11 @@ instance PVPrint CDefn where
        pBlockNT d 4 False (map (pvpAssocDepFun d) ats ++
                             map (\s -> ppField d (t"function") True s <> t";") ss) empty $+$
        t"endtypeclass"
+      where -- the annotation follows the keyword, as the parser expects
+            t_cls = case incoh of
+                      Just False -> t"typeclass coherent"
+                      Just True  -> t"typeclass incoherent"
+                      Nothing    -> t"typeclass"
 
     pvPrint d p (Cinstance (CQType ps ty) ds) =
       let (x, ys) = unravel ty
@@ -307,8 +312,6 @@ instance PVPrint CDefn where
         t"instance" <+> pvpId d i <> t"" <+> pvPrint d 0 qt
     pvPrint d p (CItype i as usePositions) =
         sep (t"type" <+> pp d i : map (nest 2 . pvPrint d maxPrec) as)
-
-    pvPrint d p (Cclass (Just _) ps ik is fd ss) =
 
     pvPrint d p (CIclass incoh ps ik is fds usePositions) =
         let pdoc = if ps==[]

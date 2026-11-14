@@ -1,0 +1,12 @@
+checking package dependencies
+compiling TcPrefixName.bs
+Error: "TcPrefixName.bs", line 9, column 4: (T0020)
+  Type error at:
+    _tcValue
+
+  Expected type:
+    Prelude.Integer
+
+  Inferred type:
+    Prelude.Bool
+

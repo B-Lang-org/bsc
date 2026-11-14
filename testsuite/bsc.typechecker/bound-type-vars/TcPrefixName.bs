@@ -1,0 +1,9 @@
+package TcPrefixName where
+
+-- a user's name that begins like the names of the typechecker's
+-- temporaries: the type error must still name it
+_tcValue :: Bool
+_tcValue = True
+
+f :: Integer
+f = _tcValue

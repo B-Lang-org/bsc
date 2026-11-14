@@ -1,0 +1,10 @@
+package HREscapeTemp where
+
+-- The field's type variable escapes into the type of the selected
+-- value, which only a temporary of the typechecker holds: the report
+-- names no capturer.
+struct Box t =
+  rep :: a -> a -> t
+
+bad :: Bool
+bad = (Box { rep = \ x y -> x }).rep True (0 :: Integer)

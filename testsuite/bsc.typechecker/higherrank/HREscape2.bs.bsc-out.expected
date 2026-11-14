@@ -1,0 +1,10 @@
+checking package dependencies
+compiling HREscape2.bs
+Warning: "HREscape2.bs", line 12, column 32: (P0223)
+  Definition of `fn' is not used.
+Warning: "HREscape2.bs", line 12, column 35: (P0223)
+  Definition of `x' is not used.
+Error: "HREscape2.bs", line 12, column 24: (T0161)
+  A type variable that is quantified at this definition would escape its scope
+  into the type of `v'. A value whose type mentions a locally quantified
+  variable cannot be used or bound outside the quantifier's scope.
