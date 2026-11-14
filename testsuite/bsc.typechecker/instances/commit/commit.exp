@@ -140,3 +140,47 @@ compare_file ModalCapture.bs.bsc-out
 # names the instance that the argument selects, not a later one
 compile_fail_error ConflictNamesSelected.bs T0159
 compare_file ConflictNamesSelected.bs.bsc-out
+
+# --------------------
+# Guarded given-check in the commitment gate: rigid variables of an
+# in-scope given are fixed until generalization.
+
+# An unreachable rigid same-class given must not block a coherent commit
+# whose numeric residual requires the end-of-definition SAT batch.
+erase RigidGivenCommit.bo
+compile_pass RigidGivenCommit.bs
+
+# Verify the numeric residual is discharged only by proviso SAT.
+erase RigidGivenCommit.bo
+compile_fail_error RigidGivenCommit.bs T0030 1 {-no-use-proviso-sat}
+
+# A predicate of a local binding that no instance matches yet is left
+# for the enclosing given.  (No instance is tried while the argument
+# type is unknown, so this does not exercise the given-check.)
+erase MetaGivenDefers.bo
+compile_pass MetaGivenDefers.bs
+
+# An unreachable contradictory concrete given must not block a diagonal instance.
+erase DualDirection.bo
+compile_pass DualDirection.bsv
+
+# ... also when the instance keeps a proviso that only the function's
+# own proviso proves (the proviso of DualDirection holds for every size
+# and is removed when the instance is declared)
+erase DiagonalGivenCommit.bo
+compile_pass DiagonalGivenCommit.bsv
+erase DiagonalGivenCommit.bo
+compile_fail_error DiagonalGivenCommit.bsv T0030 1 {-no-use-proviso-sat}
+
+# A given of the same class whose type variable the signature fixes can
+# never discharge the predicate: it must not block a commit that the
+# definition needs.
+erase GivenSameClassCommit.bo
+compile_pass GivenSameClassCommit.bs
+erase GivenSameClassCommit.bo
+compile_fail_error GivenSameClassCommit.bs T0033 1 {-legacy-defer-instances}
+
+# For a class declared incoherent, an earlier instance that only a type
+# variable of the signature keeps from matching does not stop a later
+# instance from matching.
+compile_pass IncoherentLaterInstance.bs
