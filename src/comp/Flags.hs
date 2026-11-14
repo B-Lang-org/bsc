@@ -157,6 +157,7 @@ data Flags = Flags {
         warnIncompletePatterns :: Bool,
         warnMethodUrgency :: Bool,
         warnOverlappingPatterns :: Bool,
+        warnRedundantProvisos :: Bool,
         warnUndetPred :: Bool
         }
 -- don't derive Show -- it causes an optimized ghc build to take a long time
