@@ -1,43 +1,42 @@
 set expandPorts [file join [get_bsdir] tcllib bluespec expandPorts.tcl]
 
-if { [file exists $expandPorts] } {
-    note "Script 'expandPorts' is available!"
-    #set tests [glob *.bsv]
-    set bsvfiles [list Test1.bsv Test10.bsv Test1a.bsv Test1b.bsv Test2.bsv Test3.bsv Test4.bsv Test5.bsv Test6.bsv Test7.bsv Test7a.bsv Test7b.bsv Test12.bsv]
-    # set bsvfiles [list Test1.bsv]
-} else {
-    note "Script 'expandPorts' is NOT available"
-    set bsvfiles [list]
+if { ![file exists $expandPorts] } {
+    fail "expandPorts.tcl is installed"
+    return
 }
 
+bluetcl_opt_pass FlatReady.tcl
+bluetcl_compare [make_bluetcl_output_name FlatReady.tcl] FlatReady.expected
+
+set bsvfiles {
+    Test1.bsv Test10.bsv Test1a.bsv Test1b.bsv Test2.bsv Test3.bsv Test4.bsv
+    Test5.bsv Test6.bsv Test7.bsv Test7a.bsv Test7b.bsv Test12.bsv
+    TestSplitPorts.bs TestPortNames.bs
+}
+set here [absolute $srcdir]
 foreach bsv $bsvfiles {
-    bsc_compile $bsv {-verilog -elab}
+    if { ![bsc_compile $bsv {-verilog -elab}] } {
+        fail "$bsv compiles for expandPorts"
+        continue
+    }
 
-    regsub {\.bsv$} $bsv {} package
+    regsub {\.(bsv|bs)$} $bsv {} package
 
-    # figure out where we are
-    global srcdir subdir
-    set here [absolute $srcdir]
     set renameFile [file join $here $subdir "$package.rename.tcl"]
     set wrapper    [file join $here $subdir "mk$package.wrapper.got.v"]
     set include    [file join $here $subdir "mk$package.includes.got.vh"]
     set wrapperExp [file join $here $subdir "$package.wrapper.exp.v"]
     set includeExp [file join $here $subdir "$package.includes.exp.vh"]
 
-    if [file exists $renameFile] {
-        # rename file renames the pins of the output verilog (yehaw!)
-        bluetcl_opt_pass $expandPorts "-quiet -rename $renameFile \
-                                       -wrapper  $wrapper \
-                                       -include  $include \
-                                       $package mk$package mk$package.v" run.out
-
-    } else {
-        bluetcl_opt_pass $expandPorts "-quiet \
-                                       -wrapper  $wrapper \
-                                       -include  $include \
-                                       $package mk$package mk$package.v" run.out
+    file delete -force $wrapper $include
+    set options [list -quiet -wrapper $wrapper -include $include]
+    if { [file exists $renameFile] } {
+        lappend options -rename $renameFile
     }
+    lappend options $package mk$package mk$package.v
+    bluetcl_opt_pass $expandPorts $options run.out
 
-    bluetcl_compare $wrapper $wrapperExp
+    # Ignore the generator's final blank line.
+    bluetcl_compare $wrapper $wrapperExp {-e {${/^$/d;}}}
     bluetcl_compare $include $includeExp
 }

@@ -29,7 +29,6 @@ namespace eval ::portUtil {
     namespace import ::utils::map
     namespace import ::utils::tail
     namespace import ::utils::isNumber
-    namespace import ::utils::zipWith
     namespace import ::utils::ldisplay
     namespace import ::utils::filter
 
@@ -113,7 +112,7 @@ namespace eval ::portUtil {
     ######################################################################
     proc getElem { index lst { errReturn "" } } {
         foreach item $lst {
-            if {[take $item] == $index} {
+            if {[take $item] eq $index} {
                 return [tail $item]
             }
         }
@@ -346,21 +345,13 @@ namespace eval ::portUtil {
     
     
     ######################################################################
-    # Fix up the port information for methods
-    # This used to:
-    #  * remove "inhigh" enable signals
-    #  * merge ready signals represented as a separate method into the
-    #    method that it is a ready signal for
-    # Enable signals are now removed by the Bluetcl command and RDY signals
-    # are generally merged, but sometimes they can persist if Bluetcl fails
-    # to find the interface type.  So this now does:
-    #  * flatten the hierarchical info into a flat list
-    #  * merge ready signals (out of paranoia)
-    #
-    # Merging assumes that RDY signals follow the method:
-    #  {method ifcA_method1 {clock default_clock} {reset no_reset} {args {{ifcA_method1_in1 {port ifcA_method1_in1} {size 32}} {ifcA_method1_in2 {port ifcA_method1_in2} {size 32}}}} {enable EN_ifcA_method1}} 
-    # {method RDY_ifcA_method1 {clock no_clock} {reset no_reset} {args {}} {result RDY_ifcA_method1}}
-    
+    # Method records start with two positional words, "method" and the name.
+    proc methodField { key item } {
+        return [getElem $key [lrange $item 2 end]]
+    }
+
+    # Flatten subinterfaces. If a ready signal is still a separate method,
+    # it follows its method and has one physical result.
     proc fixPorts { ports_hier } {
 
         proc flattenIfcs { fields } {
@@ -396,12 +387,10 @@ namespace eval ::portUtil {
             if { [expr $i + 1] < $max }  {
                 set line2 [lindex $ports [expr $i + 1]]
                 set method1 [lindex $line1 1]
-                if {[lindex $line2 1] == "RDY_$method1"} {
-                    # extract just the resulting info and merge it in?
-                    
-                    # TODO: assert args = "args"
-                    # move result from line2 into args of line1
-                    lappend line1 [list ready [getElem "result" $line2]]
+                if {[lindex $line2 1] eq "RDY_$method1"} {
+                    set results [take [methodField results $line2]]
+                    set pin [take [getElem port [take $results]]]
+                    lappend line1 [list ready $pin]
                     incr i
                 }
             }
@@ -413,10 +402,9 @@ namespace eval ::portUtil {
     }
     
     ######################################################################
-    # take these two lines and merge the type stuff info theport stuff
-    #   methods => {members {method {Test1a::TS method2 {Int#(32) Int#(32)}}}}
-    #   ports   => method method2 {clock no_clock} {reset no_reset} {args {{method2_in1 {port method2_in1} {size 32}} {method2_in2 {port method2_in2} {size 32}}}} {result method2} {ready amIready}
-    proc mergeTypesPorts { meth portInfo } {
+    # Both args and results contain lists of physical ports. Split and
+    # zero-width fields prevent positional matching against the source type.
+    proc mergeTypesPorts { meth portInfo portTypes } {
         dbg "mergeTypesPorts"
         
         dbg "arg1 => $meth"
@@ -435,57 +423,54 @@ namespace eval ::portUtil {
         dbg "method prt = $portInfo"
         
         set mInfo    [lindex  $meth 1]
-        set res      [lrange  $portInfo 0 3]  ;# TODO is there more ?
-        set args     [take    [getElem "args" $portInfo]]
+        set res      [lrange  $portInfo 0 3]
+        set args     [take    [methodField args $portInfo]]
         
         set outtype  [lindex $mInfo    0]
-        set mname    [lindex $mInfo    1]
-        set intypes  [lindex $mInfo    2]
         
         ########################################
         # update each argument to add the proper type information
         set arglist [list]
         foreach arg $args {
             if {$arg != {} } {
-                # only one type per args, there should be one type per individual arg
-                lappend arg [list type [take $intypes]]   ;# get first entry onto arglist
+                # Physical arguments may be split, or zero-width arguments omitted.
+                set pin [take [getElem "port" $arg]]
+                lappend arg [list type [dict get $portTypes $pin]]
                 lappend arglist $arg
-                set intypes [tail $intypes]               ;# shift that entry off
             }
         }
         lappend res [list args $arglist]
         
         ########################################
-        set enable  [getElem "enable" $portInfo]
+        set enable  [methodField enable $portInfo]
         if { $enable != "" } {
             lappend res [list enable $enable [list type "Bit\#(1)"]]
         }
         
         ########################################
-        set result  [getElem "result" $portInfo]
-        if { $result != "" } {
-            # arg1 => method {ActionValue#(Bit#(4)) method9 Bit#(4)}
-            # arg2 => method ifcB_method9 ........{args} {result ifcB_method9}
-            
-            # let's add a size parameter here to make this more complete at this level
-            # make sure both exist... if no type then make it void
-            # parse out ActionValues
-            if {[regexp {ActionValue\#\((.+)\)} $outtype match datatype]} {
-                set ft [typeFullAnalysis $datatype]
-                set size [getWidth $ft]
-            } elseif {$outtype == "" } {
-                set outtype "void"
-                set size 0
-            } else {
-                set ft [typeFullAnalysis $outtype]
-                set size [getWidth $ft]
+        set results [list]
+        foreach result [take [methodField results $portInfo]] {
+            set pin [take [getElem "port" $result]]
+            set size [take [getElem "size" $result]]
+            if {![string is integer -strict $size] || $size < 0} {
+                error "Invalid result width for port '$pin': '$size'"
             }
-            
-            lappend res [list result $result [list type $outtype] [list size $size]]
+            set type [dict get $portTypes $pin]
+            # Keep the ActionValue annotation in the generated method comments.
+            if {[regexp {^ActionValue\#\(} $outtype]} {
+                set type "ActionValue\#($type)"
+            }
+            lappend results [list $pin [list type $type] [list size $size]]
+        }
+        if {[llength $results] == 1} {
+            # Preserve the existing merged representation for a single result.
+            lappend res [linsert [take $results] 0 result]
+        } elseif {[llength $results] > 1} {
+            lappend res [list results $results]
         }
         
         ########################################
-        set ready  [getElem "ready" $portInfo]
+        set ready  [methodField ready $portInfo]
         if { $ready != "" } {
             lappend res [list ready $ready [list type  "Bit\#(1)"]]
         }
@@ -496,18 +481,8 @@ namespace eval ::portUtil {
     
     
     ######################################################################
-    # % map_ puts [lindex $res2 0 1]
-    # 
-    # method method2 {clock no_clock} {reset no_reset} {args {{method2_in1 {port method2_in1} {size 32}} {method2_in2 {port method2_in2} {size 32}}}} {result method2}
-    # method RDY_method2 {clock no_clock} {reset no_reset} {args {}} {result RDY_method2}
-    # method method3 {clock default_clock} {reset no_reset} {args {{method3_in1 {port method3_in1} {size 32}} {method3_in2 {port method3_in2} {size 12}}}} {enable EN_method3}
-    # method RDY_method3 {clock no_clock} {reset no_reset} {args {}} {result RDY_method3}
-    #
-    # % map_ puts [getMembers [type full $package]]
-    #
-    # method {Test1a::TS method2 {Int#(32) Int#(32)}}
-    # method {ActionValue#(void) method3 {Int#(32) Test1a::TS}}
-    
+    # Preserve method order from module ports, looking up each physical
+    # pin by its exact spelling in module porttypes.
     proc mergePortAndTypeInfo { package module } {
         variable debug
         # first expand types down to methods... but don't expand structure, etc just yet
@@ -554,7 +529,18 @@ namespace eval ::portUtil {
             showError "unexpected methods / ports array length mismatch! [llength $methods] [llength $ports]"
         }
 
-        set portInfo [zipWith portUtil::mergeTypesPorts $methods $ports]
+        set portTypes [dict create]
+        foreach entry [module porttypes $module] {
+            lassign $entry pin type
+            if {[dict exists $portTypes $pin] && [dict get $portTypes $pin] ne $type} {
+                error "Conflicting types for port '$pin'"
+            }
+            dict set portTypes $pin $type
+        }
+        set portInfo [list]
+        foreach meth $methods port $ports {
+            lappend portInfo [mergeTypesPorts $meth $port $portTypes]
+        }
         
         # add extra pins onto the end (parameters that are not part of methods, etc)
         # these are wires, treated as inputs only ?  what about interface parameters ?
@@ -563,6 +549,16 @@ namespace eval ::portUtil {
     }
     
     ######################################################################
+    # Merged methods expose physical types, with {result pin ...} for a
+    # scalar or {results {{pin ...} ...}} for multiple physical results.
+    proc methodResults { item } {
+        set result [methodField result $item]
+        if {$result != ""} {
+            return [list $result]
+        }
+        return [take [methodField results $item]]
+    }
+
     proc createExpandedPins { item } {
         proc renamePin { pin } {
             global renameList
@@ -574,10 +570,9 @@ namespace eval ::portUtil {
             }
         }
 
-        set enable [getElem "enable" $item]
-        set ready  [getElem "ready"  $item]
-        set result [getElem "result" $item]
-        set args   [take [getElem "args" $item]]
+        set enable [methodField enable $item]
+        set ready  [methodField ready $item]
+        set args   [take [methodField args $item]]
         
         set res [list]
         
@@ -597,14 +592,10 @@ namespace eval ::portUtil {
             lappend res [list "input" [list $pin 1]  [list [list $outpin 1]]]
         }
         
-        if {$result != ""} {
-            # {result ifcA_method2 {type Int#(32)} {size 32}}
-	    # join is needed because type may or may not be a list
-	    # (Maybe#(Bool) vs. {Vector#(32, Bool)}).  We want to pass
-	    # just the type string -- without braces -- to expandType.
-            set type     [join [getElem "type" $result]]
-            set size     [getElem "size" $result]
-            set pin      [take $result]
+        foreach result [methodResults $item] {
+            set fields [lassign $result pin]
+            set type [take [getElem type $fields]]
+            set size [take [getElem size $fields]]
 
             set outpin   [renamePin $pin]
             dbg "result type is $type"
@@ -620,8 +611,6 @@ namespace eval ::portUtil {
         }
         
         foreach arg $args {
-            # methods
-            # {{ifcB_method9_in1 {port ifcB_method9_in1} {size 4} {type Bit#(4)}}}
             set size     [getElem "size" $arg]
             set type     [getElem "type" $arg]
             set pin      [getElem "port" $arg]
@@ -646,9 +635,8 @@ namespace eval ::portUtil {
     # this only works on merged list:
     proc listMethodInfo { item } {
         set meth   [takeAt $item 1]
-        set enable [getElem "enable" $item]
-        set ready  [getElem "ready"  $item]
-        set result [getElem "result" $item]
+        set enable [methodField enable $item]
+        set ready  [methodField ready $item]
         
         set res [list]
         
@@ -656,27 +644,26 @@ namespace eval ::portUtil {
         lappend res "  // ===================="
         lappend res "  // Method = $meth"
         if {$ready != ""} {
-            set type [getElem "type" $ready]
+            set type [getElem "type" [tail $ready]]
             lappend res  [format "  //   ready  => %-20s %3d   %s"  [take $ready] 1 $type]
         }
         
         ########################################
         if {$enable != ""} {
-            set type [getElem "type" $enable]
+            set type [getElem "type" [tail $enable]]
             lappend res [format  "  //   enable => %-20s %3d   %s"  [take $enable] 1 $type]
         }
         
         ########################################
-        if {$result != ""} {
-            set type [getElem "type" $result]
-            # puts [type full $type]
-            set size [getElem "size" $result]
-            if {$size == ""} { set size 0 }
-            lappend res [format "  //   result => %-20s %3d   %s"  [take $result] $size $type]
+        foreach result [methodResults $item] {
+            set fields [lassign $result pin]
+            set type [getElem type $fields]
+            set size [getElem size $fields]
+            lappend res [format "  //   result => %-20s %3d   %s"  $pin $size $type]
         }
 
         ########################################
-        set args [take [getElem "args" $item]]
+        set args [take [methodField args $item]]
         if {$args != ""} {
             foreach inp $args {
                 set port [getElem "port" $inp]
@@ -819,7 +806,7 @@ namespace eval ::portUtil {
             
             switch -glob [lindex $pin 0] {
                 "clock" { 
-                    set name  [portUtil::getElem "osc" $pin]
+                    set name  [portUtil::getElem "osc" [lrange $pin 2 end]]
                     set oname [renamePin $name]
                     
                     lappend portlist $oname 
@@ -834,7 +821,7 @@ namespace eval ::portUtil {
                     }
                 }
                 "reset" { 
-                    set name  [portUtil::getElem "port" $pin]
+                    set name  [portUtil::getElem "port" [lrange $pin 2 end]]
                     set oname [renamePin $name]
                     
                     lappend portlist $oname 
@@ -850,7 +837,7 @@ namespace eval ::portUtil {
                 }
                 "port" {
                     set name [lindex $pin 1]
-                    set size [portUtil::getElem "size" $pin]
+                    set size [portUtil::getElem "size" [lrange $pin 2 end]]
                     set oname [renamePin $name]
                     if { $size >= 1 } { 
                         lappend portlist $oname 

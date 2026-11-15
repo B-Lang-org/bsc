@@ -17,18 +17,23 @@ TCLFILES = \
 	utils.tcl \
 
 # tcl packages
+UTILS = ../../util/bluetcl-scripts
 PACKAGES = \
         BluesimP.tcl \
+        $(UTILS)/types.tcl \
+        $(UTILS)/portUtil.tcl \
+        $(UTILS)/InstSynth.tcl
 
 # top level user scripts
 EXEFILES = \
 	bluesim.tcl \
 	makedepend.tcl \
+	$(UTILS)/expandPorts.tcl
 
 .PHONY: all
 all: tclIndex
 
-tclIndex: *.tcl
+tclIndex: Makefile *.tcl $(PACKAGES)
 	${TCLSH} ./tclIndex.tcl "$(TCLFILES)" "$(PACKAGES)"
 
 .PHONY: install

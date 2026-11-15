@@ -1,3 +1,9 @@
-## The file will compile but the bug is that port connects appear swapped (twice)
-
-bsc_compile_verilog TbSub.bsv 
+if { $vtest == 1 } {
+    compile_verilog_pass TbSub.bsv
+    # Two swapped connections can cancel, so check both sides independently.
+    find_n_strings tbSub.v {assign xI1$start_xxxx1 = iI1xxx} 1
+    find_n_strings tbSub.v {assign xI1$start_yyyy2 = iI2yyy} 1
+    find_n_strings tbSub.v {.start_xxxx1(xI1$start_xxxx1)} 1
+    find_n_strings tbSub.v {.start_yyyy2(xI1$start_yyyy2)} 1
+    find_n_strings msub.v {assign i1$D_IN = start_xxxx1 - start_yyyy2} 1
+}

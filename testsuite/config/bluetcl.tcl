@@ -9,7 +9,7 @@
 #
 # proc bluetcl_compare { source {expected ""} {bre ""} {ere ""} }
 #
-# proc bluetcl_opt_pass { source {options {}} {outfile {""}} }
+# proc bluetcl_opt_pass { source {options {}} {outfile ""} }
 #
 ####################
 proc bluetcl_exec_pass { cmdline outname } {
@@ -225,12 +225,12 @@ proc bluetcl_run_bh_compare_pass_bug { source {expected ""} {bre ""} {ere ""} {b
 }
 
 # RUN bluetcl with options specifying outfile (can be a module rather than tclfile
-proc bluetcl_opt_pass { source {options {}} {outfile {""}} } {
+proc bluetcl_opt_pass { source {options {}} {outfile ""} } {
 
     incr_stat "bluetcl_opt_pass"
 
     set stat [bluetcl_opt_run $source $options $outfile]
-    if [run_bluetcl $source] then {
+    if {$stat} then {
 	pass "`$source' executes"
     } else {
 	fail "`$source' should execute"
@@ -239,7 +239,7 @@ proc bluetcl_opt_pass { source {options {}} {outfile {""}} } {
 }
 
 # worker bee for above
-proc bluetcl_opt_run { source {options {}} {outfile {""}} } {
+proc bluetcl_opt_run { source {options {}} {outfile ""} } {
     global bluetcl
     global srcdir
     global subdir
