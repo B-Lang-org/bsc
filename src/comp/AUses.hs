@@ -55,7 +55,7 @@ module AUses(
 
               -- used by ASchedule and AAddSchedAssumps
               RuleUsesMap,
-              RuleUses(..),
+              RuleUses(..), RKey, rkExpr, unrankedKey,
               Rule(..), ruleName, rulePred, ruleAncestor,
               rumToObjectMap, rumToMethodUseMap,
               rumGetMethodIds, rumRuleUsesFF,
@@ -199,12 +199,12 @@ useDropCond a = a
 -- Data Types: ActionUses, ExprUses
 
 -- map from a submodule to a map from methods (on the module) to their uses
-type MethodExprUses = M.Map Id (M.Map Id (M.Map AExpr UseCond))
+type MethodExprUses = M.Map Id (M.Map Id (M.Map RKey UseCond))
 type MethodActionUses = M.Map Id (M.Map Id [AAction])
 
 toListMethodExprUses :: MethodExprUses -> [(MethodId, [UniqueUse])]
 toListMethodExprUses mus =
-    [ (MethodId objId methId, map (\ (e,c) -> UUExpr e c) (M.toList uses))
+    [ (MethodId objId methId, map toUUExpr (M.toList uses))
           | (objId, methmap) <- M.toList mus,
             (methId, uses) <- M.toList methmap ]
 
@@ -219,12 +219,12 @@ toListMethodActionUses mus =
 type FFuncId = AId
 
 -- map from a foreign function to its uses
-type FFuncExprUses = M.Map FFuncId (M.Map AExpr UseCond)
+type FFuncExprUses = M.Map FFuncId (M.Map RKey UseCond)
 type FFuncActionUses = M.Map FFuncId [AAction]
 
 toListFFExprUses :: FFuncExprUses -> [(FFuncId, [UniqueUse])]
 toListFFExprUses fus =
-    [ (fId, map (\ (e,c) -> UUExpr e c) (M.toList uses))
+    [ (fId, map toUUExpr (M.toList uses))
           | (fId, uses) <- M.toList fus ]
 
 toListFFActionUses :: FFuncActionUses -> [(FFuncId, [UniqueUse])]
@@ -237,10 +237,35 @@ toListFFActionUses fus =
 type ExprUses = (MethodExprUses, FFuncExprUses)
 type ActionUses = (MethodActionUses, FFuncActionUses)
 
+-- Rank only within a single buildUseMaps invocation. The inner maps stay
+-- shared between rules and instances. Consumers see the original occurrence
+-- (including its position), never the representative in the rank table.
+data RKey = RKey {-# UNPACK #-} !Int !AExpr
+
+rkExpr :: RKey -> AExpr
+rkExpr (RKey _ e) = e
+
+instance Eq RKey where
+    k1 == k2 = compare k1 k2 == EQ
+
+instance Ord RKey where
+    compare (RKey i e) (RKey j e')
+        | i >= 0 && j >= 0 = compare i j
+        | otherwise        = compare e e'
+
+instance NFData RKey where
+    rnf (RKey _ e) = rnf e
+
+unrankedKey :: AExpr -> RKey
+unrankedKey = RKey (-1)
+
+toUUExpr :: (RKey, UseCond) -> UniqueUse
+toUUExpr (k, c) = UUExpr (rkExpr k) c
+
 noExprUses :: ExprUses
 noExprUses = (M.empty, M.empty)
 
-singleMethodExprUse :: AId -> AMethodId -> AExpr -> UseCond -> ExprUses
+singleMethodExprUse :: AId -> AMethodId -> RKey -> UseCond -> ExprUses
 singleMethodExprUse i m e c =
     (M.singleton i (M.singleton m (M.singleton e c)),
      M.empty)
@@ -250,7 +275,7 @@ singleMethodActionUse i m a =
     (M.singleton i (M.singleton m [a]),
      M.empty)
 
-singleFFuncExprUse :: AId -> AExpr -> UseCond -> ExprUses
+singleFFuncExprUse :: AId -> RKey -> UseCond -> ExprUses
 singleFFuncExprUse i e c = (M.empty, M.singleton i (M.singleton e c))
 
 singleFFuncActionUse :: AId -> AAction -> ActionUses
@@ -282,8 +307,8 @@ lookupMethodActionUse (MethodId objId methId) objmap =
 mergeExprUses :: [ExprUses] -> ExprUses
 mergeExprUses uss =
   let
-      mergeUsesFn :: M.Map AExpr UseCond -> M.Map AExpr UseCond ->
-                     M.Map AExpr UseCond
+      mergeUsesFn :: M.Map RKey UseCond -> M.Map RKey UseCond ->
+                     M.Map RKey UseCond
       mergeUsesFn us1 us2 = M.unionWith orUseCond us1 us2
 
       mergeMethodUses :: [MethodExprUses] -> MethodExprUses
@@ -314,8 +339,8 @@ mergeActionUses uss =
 mergeExprUsesM :: [ExprUses] -> UCM (ExprUses)
 mergeExprUsesM uss = do
   let
-      mergeUsesFnM :: M.Map AExpr UseCond -> M.Map AExpr UseCond ->
-                      UCM (M.Map AExpr UseCond)
+      mergeUsesFnM :: M.Map RKey UseCond -> M.Map RKey UseCond ->
+                      UCM (M.Map RKey UseCond)
       mergeUsesFnM us1 us2 = map_unionWithM orUseCondM us1 us2
 
       mergeMethodUsesM :: [MethodExprUses] -> UCM (MethodExprUses)
@@ -461,9 +486,8 @@ rumToMethodUseMap :: RuleUsesMap ->
                      M.Map ARuleId (AExpr, M.Map Id (M.Map Id [UniqueUse]))
 rumToMethodUseMap m =
     let usesToMethMap (pred, RuleUses preds domain range) =
-            let toE (e, c) = UUExpr e c
-                toA a = UUAction a
-                convE = M.map (M.map (map toE . M.toList)) . getMethodExprUses
+            let toA a = UUAction a
+                convE = M.map (M.map (map toUUExpr . M.toList)) . getMethodExprUses
                 convA = M.map (M.map (map toA)) . getMethodActionUses
             in  (pred, M.unionsWith (M.unionWith (++)) [convE preds, convE domain, convA range])
     in  M.map usesToMethMap m
@@ -504,7 +528,8 @@ data UCState = UCState { nextNo :: !Int,
                          new_defs :: [ADef],
                          defMap :: DefMap,
                          defUseMap :: DefUseMap,
-                         cseMap :: M.Map AExpr (AId, AType)
+                         cseMap :: M.Map AExpr (AId, AType),
+                         keyRanks :: S.Set AExpr
                        }
 
 type UCM a = State (UCState) a
@@ -524,11 +549,14 @@ getDefUses i = do
       dm <- getDefMap
       let err = errNoDef i
       let e = M.findWithDefault err i dm
-      uses <- eDomain e
+      uses <- if rankCandidate e
+              then do ranks <- liftM keyRanks get
+                      let k = maybe (-1) id (S.lookupIndex e ranks)
+                      callUses (RKey k e)
+              else eDomain e
       s <- get
       let um' = M.insert i uses (defUseMap s)
       put (s { defUseMap = um' })
-      -- traceM ("getDefUses: " ++ ppReadable (i, e, uses))
       return uses
 
 initUCState :: [ADef] -> UCState
@@ -538,12 +566,26 @@ initUCState defs = UCState {
                      -- is throwing away props incorrect?
                      cseMap = M.fromList [(e, (i,t)) | ADef i t e _props <- defs ],
                      defMap = M.fromList [(i, e) | ADef i _ e _props <- defs ],
-                     defUseMap = M.empty
+                     defUseMap = M.empty,
+                     keyRanks = mkKeyRanks defs
                    }
 
 runUCState :: [ADef] -> UCM a -> (a, [ADef])
 runUCState defs m = (res, new_defs s)
    where (res, s) = runState m (initUCState defs)
+
+-- Calls at definition roots can reuse a rank across repeated merges.
+-- A register read needs no argument comparison or rank table.
+rankCandidate :: AExpr -> Bool
+rankCandidate (AMethCall _ _ _ (_:_)) = True
+rankCandidate (AFunCall _ _ _ _ (_:_)) = True
+rankCandidate _ = False
+
+-- Set indices preserve the derived Ord AExpr order. A call containing
+-- NaN never compares EQ, so leave it out of the ordered set.
+mkKeyRanks :: [ADef] -> S.Set AExpr
+mkKeyRanks defs =
+    S.fromList [e | ADef _ _ e _ <- defs, rankCandidate e, compare e e == EQ]
 
 aUsesPref :: String
 aUsesPref = "__duses"
@@ -842,16 +884,10 @@ eDomain (APrim _ _ PrimArrayDynSelect [arr_e, idx_e]) = do
 eDomain (APrim { ae_args = es }) =
     -- should primitives have resource constraints?
     mapM eDomain es >>= mergeExprUsesM
-eDomain e@(AMethCall _ i mi es) = do
-    let this_use = singleMethodExprUse i (unQualId mi) e ucTrue
-    es_uses <- mapM eDomain es
-    mergeExprUsesM (this_use : es_uses)
+eDomain e@AMethCall{} = callUses (unrankedKey e)
 eDomain (ATuple _ es) = mapM eDomain es >>= mergeExprUsesM
 eDomain (ATupleSel _ e _) = eDomain e
-eDomain e@(AFunCall { ae_objid = i, ae_args = es }) = do
-    let this_use = singleFFuncExprUse i e ucTrue
-    es_uses <- mapM eDomain es
-    mergeExprUsesM (this_use : es_uses)
+eDomain e@AFunCall{} = callUses (unrankedKey e)
 -- don't count noinline functions
 eDomain e@(ANoInlineFunCall { ae_objid = i, ae_args = es }) =
     mapM eDomain es >>= mergeExprUsesM
@@ -873,6 +909,17 @@ eDomain e@(ASReset { }) = return noExprUses
     --internalError ("AUses.eDomain unexpected reset" ++ ppReadable e)
 eDomain e@(ASInout { }) = return noExprUses
 eDomain e@(AMGate { }) = return noExprUses
+
+callUses :: RKey -> UCM ExprUses
+callUses k@(RKey _ (AMethCall _ i mi es)) = do
+    let this_use = singleMethodExprUse i (unQualId mi) k ucTrue
+    es_uses <- mapM eDomain es
+    mergeExprUsesM (this_use : es_uses)
+callUses k@(RKey _ (AFunCall { ae_objid = i, ae_args = es })) = do
+    let this_use = singleFFuncExprUse i k ucTrue
+    es_uses <- mapM eDomain es
+    mergeExprUsesM (this_use : es_uses)
+callUses _ = internalError "AUses.callUses: expected a call"
 
 eDomainArray :: AExpr -> AExpr -> UCM (ExprUses)
 {-

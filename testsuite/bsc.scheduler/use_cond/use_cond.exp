@@ -60,6 +60,10 @@ compare_verilog sysUseCondEqNEqCross1.v
 compile_verilog_pass UseCondEqNEqCross2.bsv
 compare_verilog sysUseCondEqNEqCross2.v
 
+# Three mutually exclusive rules share a wide guard and reuse one
+# method port with two argument expressions.
+test_c_veri_bs_modules SharedCallGuard {mkLookup}
+
 # -------------------------
 # Bug 1741: NoInline functions must be bound directly to names,
 # so use-cond analysis should not inline those defs

@@ -1,0 +1,40 @@
+package SharedCallGuard(sysSharedCallGuard) where
+
+import Vector
+
+interface Lookup =
+    lookup :: Bit 8 -> Bit 8
+
+{-# synthesize mkLookup #-}
+mkLookup :: Module Lookup
+mkLookup =
+  module
+    interface
+      lookup x = x + 1
+
+sysSharedCallGuard :: Module Empty
+sysSharedCallGuard =
+  module
+    unit <- mkLookup
+    ready :: Vector 32 (Reg Bool) <- replicateM (mkReg False)
+    n :: Reg (Bit 8) <- mkReg 0
+    let enabled = fold (&&) (readVReg ready)
+        first = unit.lookup (n + 3)
+        second = unit.lookup (n + 7)
+    rules
+      "start": when n == 0 ==>
+        action
+          writeVReg ready (replicate True)
+          n := 1
+      "firstRead": when enabled && n == 1 ==>
+        action
+          $display "%0d" first
+          n := 2
+      "secondRead": when enabled && n == 2 ==>
+        action
+          $display "%0d" second
+          n := 3
+      "done": when enabled && n == 3 ==>
+        action
+          $display "%0d" first
+          $finish 0

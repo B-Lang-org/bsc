@@ -23,6 +23,7 @@ import ABin
 import BinData
 import FileIOUtil(writeBinaryFileCatch)
 
+import qualified AUses
 import qualified Data.Set as S
 import qualified Data.Map as M
 import qualified Data.Text as T
@@ -410,6 +411,11 @@ instance Bin UniqueUse where
 instance Bin UseCond where
     writeBytes _ = return ()
     readBytes = return ucTrue
+
+-- Ranks are local to use analysis. Keep the on-disk key an AExpr.
+instance Bin AUses.RKey where
+    writeBytes = toBin . AUses.rkExpr
+    readBytes = AUses.unrankedKey <$> fromBin
 
 instance Bin RuleUses where
     writeBytes (RuleUses pus rus wus) =
