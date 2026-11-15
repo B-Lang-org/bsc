@@ -90,6 +90,7 @@ extlib-constbv/libconstantbv.a extlib-abc/libabc.a parser/libparser.a \
 main/libmain.a: AST/libast.a
 
 sat/libminisat.a: MAKEGOALS=core
+sat/libminisat.a: sat/mtl/template.mk
 
 c_interface/c_interface.o \
 AST/libast.a STPManager/libstpmgr.a printer/libprinter.a \
