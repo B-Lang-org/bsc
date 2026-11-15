@@ -1,13 +1,16 @@
 
 # Bluesim gives correct results, Verilog has special expected file due
 # to negedge display problem
+# (under Verilator the counter behind the new clock's reset starts
+# unreset: see verilator_no_reset_edge_bug in config/unix.exp)
 test_c_only_bsv ClockMux
-test_veri_only_bsv ClockMux "sysClockMux.v.out.expected"
+test_veri_only_bsv ClockMux "sysClockMux.v.out.expected" [verilator_no_reset_edge_bug]
 
 # Bluesim gives correct results, Verilog has special expected file due
 # to negedge display problem
+# (under Verilator the reset of the selected clock starts de-asserted)
 test_c_only_bsv ClockSelect
-test_veri_only_bsv ClockSelect "sysClockSelect.v.out.expected"
+test_veri_only_bsv ClockSelect "sysClockSelect.v.out.expected" [verilator_no_reset_edge_bug]
 
 # ----------
 

@@ -64,10 +64,17 @@ TRYDELFILES = $(wildcard \
 	obj_dir*/ \
 )
 
+# The Verilog simulators that can have an expected file of their own
+# (EXPECTED.<simulator>, see check_verilog_output in config/unix.exp):
+# the names in verinorun_known_sims there.  Such a file is kept like
+# its EXPECTED file, whose name ends in "expected".
+VSIM_GOLDEN_SIMS = iverilog verilator cvc vcs vcsi ncverilog modelsim questa
+
 DELFILES = $(filter-out \
 	%* \
         *% \
         %expected \
+        $(addprefix %expected.,$(VSIM_GOLDEN_SIMS)) \
         %.sh* \
         %.handbuilt \
         %.ses \
