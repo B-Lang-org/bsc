@@ -1,6 +1,9 @@
 # Tests for the "no_orphan" class annotation, which makes an orphan
 # instance of the class an error (T0127) instead of a warning.
 # The annotation may come before or after "coherent"/"incoherent".
+#
+# A source compiled twice is compared against a second expected file
+# (<source>.demote.bsc-out.expected) for its -demote-errors run.
 
 # ----------
 # Classic
@@ -11,16 +14,18 @@ compile_pass_no_warning NoOrphanClasses.bs
 
 # An orphan instance of each class is an error ...
 compile_fail_error NoOrphanInsts.bs T0127 5
-find_regexp_fail [make_bsc_output_name NoOrphanInsts.bs] {can be demoted}
+compare_file NoOrphanInsts.bs.bsc-out
 # ... which cannot be demoted (S0094 reports the refused demotion)
 compile_fail_error NoOrphanInsts.bs T0127 5 {-demote-errors T0127}
-find_n_warning [make_bsc_output_name NoOrphanInsts.bs] S0094 1
+compare_file NoOrphanInsts.bs.bsc-out NoOrphanInsts.bs.demote.bsc-out.expected
 
 # An instance in the package that defines its type is not an orphan
 compile_pass_no_warning NoOrphanTypeInst.bs
 
 # A class exported abstractly (without its methods) keeps the annotation
+compile_pass_no_warning NoOrphanAbstract.bs
 compile_fail_error NoOrphanAbstractInst.bs T0127
+compare_file NoOrphanAbstractInst.bs.bsc-out
 
 # The coherence annotation keeps its meaning in either order
 compile_fail_error NoOrphanCoherent.bs T0030 2 {-incoherent-instance-matches}
@@ -28,6 +33,7 @@ compile_pass NoOrphanIncoherent.bs
 
 # Each annotation may be given at most once
 compile_fail_error NoOrphanTwice.bs P0005
+compare_file NoOrphanTwice.bs.bsc-out
 
 # ----------
 # BSV
@@ -35,12 +41,13 @@ compile_fail_error NoOrphanTwice.bs P0005
 compile_pass_no_warning NoOrphanClassesBSV.bsv
 
 compile_fail_error NoOrphanInstsBSV.bsv T0127 1
-find_regexp_fail [make_bsc_output_name NoOrphanInstsBSV.bsv] {can be demoted}
+compare_file NoOrphanInstsBSV.bsv.bsc-out
 compile_fail_error NoOrphanInstsBSV.bsv T0127 1 {-demote-errors T0127}
-find_n_warning [make_bsc_output_name NoOrphanInstsBSV.bsv] S0094 1
+compare_file NoOrphanInstsBSV.bsv.bsc-out NoOrphanInstsBSV.bsv.demote.bsc-out.expected
 
 
 compile_fail_error NoOrphanTwiceBSV.bsv P0005
+compare_file NoOrphanTwiceBSV.bsv.bsc-out
 
 # ----------
 # The Prelude declares Bits no_orphan.  For now, an orphan Bits instance
@@ -50,3 +57,4 @@ compile_pass_no_warning NoBitsType.bs
 compile_fail_error BitsOrphan.bs T0127
 compare_file BitsOrphan.bs.bsc-out
 compile_pass_warning BitsOrphan.bs T0127 1 {-demote-errors T0127}
+compare_file BitsOrphan.bs.bsc-out BitsOrphan.bs.demote.bsc-out.expected
