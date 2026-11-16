@@ -400,7 +400,13 @@ class (Monad m) => MonadFix m where
 --@     function a unpack(Bit#(n) x);
 --@ endtypeclass
 --@ \end{libverbatim}
-class coherent Bits a n | a -> n where
+--@ The class is declared \te{no\_orphan}: an instance must be defined
+--@ in the package that defines its type (an orphan instance is error
+--@ T0127).  Different packages could otherwise see different instances
+--@ for one type, and so generate different port layouts for it.  For
+--@ now, this error can be demoted with \te{-demote-errors T0127}; a
+--@ future release will make it a hard error.
+class coherent no_orphan Bits a n | a -> n where
     type SizeOf a = n
     pack   :: a -> Bit n
     unpack :: Bit n -> a

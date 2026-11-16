@@ -4472,7 +4472,8 @@ Add a proviso to the surrounding construct.
 
 A new class is declared using the following syntax:
 
-\gram{typeclassDef}{ \term{typeclass} \nterm{typeclassIde}
+\gram{typeclassDef}{ \term{typeclass} \opt{\term{no\_orphan}}
+                                      \nterm{typeclassIde}
                                       \nterm{typeFormals}
                                       \opt{ \nterm{provisos}}} \\
 \grammore                  { \opt {\nterm{typedepends}} \term{;} } \\
@@ -4512,6 +4513,27 @@ two or more \nterm{type} parameters; the \nterm{typedepends} comes after the
 typeclass's provisos (if any) and before the semicolon. The
 {\nterm{overloadedDef}s} declare the overloaded variables or function
 names,  and their types.
+
+\index{no\_orphan@\te{no\_orphan} (typeclass annotation)}
+\index{orphan instance}
+An instance is an \emph{orphan} when its typeclass and all of its
+source types (the types not determined by the class's dependencies)
+are defined in packages other than the one containing the instance.
+An orphan is used only where its package is imported, so two packages
+that use the same type can silently resolve the class to different
+instances.  The compiler warns about an exported orphan instance
+(T0127).  The optional \texttt{no\_orphan} annotation, written between the \texttt{typeclass} keyword and the typeclass name, makes that warning an error for
+instances of the class: they must be defined in the package that
+defines the typeclass or one of the instance's source types.  To give
+a type a different instance, wrap it in a new type defined alongside
+the instance.  Like \texttt{dependencies} and \texttt{determines}, \texttt{no\_orphan} is
+recognized only in this position.  The Standard Prelude declares
+\te{Bits} \texttt{no\_orphan}, because its instances determine the
+port widths and bit layouts of generated hardware.  For now, and
+for \te{Bits} only, the error can be demoted to a warning with
+\texttt{-demote-errors T0127}, so that existing code can migrate.
+This will change in a future release, which will make an orphan
+\te{Bits} instance an error that cannot be demoted.
 
 Example (from the Standard Prelude package):
 \index{Standard Prelude}

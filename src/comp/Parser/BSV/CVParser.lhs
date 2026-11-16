@@ -1128,6 +1128,11 @@ TYPE CLASSES AND INSTANCES
 >        when (not (allowTypeclass flags))
 >                 (failWithErr (pos, EForbiddenTypeclass (pvpString (stmtContext flags))))
 >        assertEmptyAttributes EAttribsTypeclass atts
+>        -- optional "no_orphan" annotation: a soft keyword like
+>        -- "dependencies" (unambiguous because typeclass names are
+>        -- uppercase).
+>        no_orphan <- option False (pTheString "no_orphan" >> return True)
+>        let annots = CClassAnnots Nothing no_orphan
 >        (name, params) <- pTypedefConParams <?> "typeclass name"
 >        context <- option [] pProvisos
 >        deps <- option [] pDependencies
@@ -1138,7 +1143,7 @@ TYPE CLASSES AND INSTANCES
 >            functions  = [f | Right f <- items]
 >        pEndClause SV_KW_endtypeclass (Just $ iKName name)
 >        -- XXX dependencies
->        return [ISTypeclass pos name context deps params assocTypes functions]
+>        return [ISTypeclass pos annots name context deps params assocTypes functions]
 
 > pTypeclassModule :: SV_Parser CField
 > pTypeclassModule =
