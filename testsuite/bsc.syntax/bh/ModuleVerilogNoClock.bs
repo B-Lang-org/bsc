@@ -1,0 +1,31 @@
+package ModuleVerilogNoClock where
+
+-- A Verilog module with no clock or reset ports
+
+interface Inverter =
+    inv :: Bit 8 -> Bit 8
+
+vInverter :: Module Inverter
+vInverter =
+    module verilog "inverter8" {
+        inv = "A" "Z";
+    } [ inv <> inv ]
+
+-- with parameters and port arguments, but still no clock
+interface Result =
+    result :: Bit 8
+
+vAddConst :: Bit 8 -> Module Result
+vAddConst x =
+    module verilog "addconst" (("width", 8)) (("A", x)) {
+        result = "Z";
+    } [ result <> result ]
+
+{-# verilog mkModuleVerilogNoClock #-}
+mkModuleVerilogNoClock :: Module Inverter
+mkModuleVerilogNoClock =
+    module
+        i :: Inverter <- vInverter
+        r :: Result <- vAddConst 1
+        interface
+            inv x = i.inv (x + r.result)

@@ -28,3 +28,14 @@ compile_verilog_fail_error En2ReturnValue.bsv G0033
 compile_verilog_fail_error Ten_Inverters.bsv G0032
 compile_verilog_fail_error Ten_Inverters.bsv G0032
 
+# Modules imported in Classic syntax declare their paths in a "path" clause
+compile_verilog_fail_error ClassicArgument2ReturnValue.bs G0032
+
+compile_verilog_pass ClassicPathInfo.bs
+if {$vtest == 1} {
+find_n_strings mkClassicPathInfo.v {//   (sum_1, sum_2) -> sum} 1
+find_n_strings mkClassicOnePathInfo.v {//   sum_2 -> sum} 1
+find_n_strings mkClassicNoPathInfo.v \
+    {// No combinational paths from inputs to outputs} 1
+}
+

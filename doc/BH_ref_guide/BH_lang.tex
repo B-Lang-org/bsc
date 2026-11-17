@@ -3002,7 +3002,7 @@ modules have.  {\veri} modules have the following syntax.
 
 \gram{exp}{\term{module} \term{verilog} \nterm{vModName} \opt{\nterm{vParams}} \nterm{clkNames} \nterm{rstNames} \opt{\nterm{vArgs}}} \\
 \grammore{\term{\{} \many{\nterm{fieldId} \opt{\nterm{mult}} \term{=} \nterm{portSpec} \many{\nterm{portSpec}} \term{;} } \term{\}}} \\
-\grammore{\opt{\nterm{schInfo}}}
+\grammore{\opt{\nterm{schInfo}} \opt{\nterm{pathInfo}}}
 
 \gram{vModName}{\nterm{aexp}} \\
 \gram{clkNames}{\many{\nterm{portName} \term{,}}} \\
@@ -3017,7 +3017,9 @@ modules have.  {\veri} modules have the following syntax.
 \gram{schInfo}{\term{[} \many{ \nterm{schMeths} \nterm{schOp} \nterm{schMeths} \term{,}} \term{]}} \\
 \gram{schMeths}{\nterm{fieldId}} \\
 \gramalt{\term{[} \many{\nterm{fieldId} \term{,}} \term{]}} \\
-\gram{schOp}{\term{<>} \alt \term{<} \alt \term{<{}<}}
+\gram{schOp}{\term{<>} \alt \term{<} \alt \term{<{}<}} \\
+
+\gram{pathInfo}{\term{path} \term{[} \many{ \nterm{portName} \term{->} \nterm{portName} \term{,}} \term{]}}
 
 A {\veri} module has many parts because a lot of information needs to
 be conveyed to the {\BH} compiler.  Many of the parts are optional,
@@ -3196,6 +3198,39 @@ component is the same.
 
 In the absence of scheduling information both relations are considered to be empty,
 which is always a safe approximation.
+
+% ----------------
+
+\subsubsection{Combinational paths}
+
+\label{sec-veri-paths}
+\index{path@\te{path} (in {\veri} modules)}
+
+The compiler assumes that no output port of a {\veri} module depends
+combinationally on an input port.  Where the {\veri} code does have
+such a path, it must be declared in a \te{path} clause, which follows
+the scheduling information (if any).  Each entry names an input port
+and an output port that it reaches combinationally.
+
+Example:
+\begin{verbatim}
+ interface Adder =
+     sum :: Bit 8 -> Bit 8 -> Bit 8
+
+ vAdder :: Module Adder
+ vAdder = module verilog "adder8" {
+     sum = "A" "B" "SUM";
+ } [ sum <> sum ]
+   path [ "A" -> "SUM", "B" -> "SUM" ]
+\end{verbatim}
+The module \te{adder8} is purely combinational, so it has no clock
+port, and its output \te{SUM} depends on both of its inputs.
+
+The compiler uses the declared paths when it checks a design for
+combinational cycles and when it schedules rules.  It also reports
+them as paths of any synthesized module whose own inputs reach its
+outputs through the {\veri} module.  The paths cannot be checked against
+the {\veri} code, and a path that is not declared is taken not to exist.
 
 % ----------------
 

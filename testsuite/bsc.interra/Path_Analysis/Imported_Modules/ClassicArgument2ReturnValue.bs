@@ -1,0 +1,26 @@
+-- Classic version of Argument2ReturnValue.bsv:
+-- Signal from Argument to Return value of another method,
+-- The combinational loop is completed at the top level through a rule
+-- Should report an error with -verilog flag
+
+package ClassicArgument2ReturnValue where
+
+interface Argument2ReturnValueInter =
+    start  :: Bit 8 -> PrimAction
+    result :: Bit 8
+
+vArgument2ReturnValue :: Module Argument2ReturnValueInter
+vArgument2ReturnValue =
+    module verilog "Imported_Verilog" "CLK" {
+        start  = "Input" "En_Input";
+        result = "Result";
+    } [ result <> result, result < start, start << start ]
+      path [ "Input" -> "Result" ]
+
+{-# verilog mkClassicArgument2ReturnValue #-}
+mkClassicArgument2ReturnValue :: Module Empty
+mkClassicArgument2ReturnValue =
+    module
+        dut :: Argument2ReturnValueInter <- vArgument2ReturnValue
+        rules
+            "always_fire": when True ==> fromPrimAction (dut.start dut.result)

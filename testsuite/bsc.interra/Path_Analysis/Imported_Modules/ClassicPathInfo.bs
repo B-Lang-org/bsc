@@ -1,0 +1,54 @@
+-- A combinational Verilog module imported in Classic syntax.
+-- The paths declared on the import should be reported as paths of the
+-- synthesized module that wraps it.
+
+package ClassicPathInfo where
+
+interface Adder =
+    sum :: Bit 8 -> Bit 8 -> Bit 8
+
+vAdder :: Module Adder
+vAdder =
+    module verilog "adder8" {
+        sum = "A" "B" "SUM";
+    } [ sum <> sum ]
+      path [ "A" -> "SUM", "B" -> "SUM" ]
+
+-- Only one of the two inputs reaches the output
+vAdderOnePath :: Module Adder
+vAdderOnePath =
+    module verilog "adder8" {
+        sum = "A" "B" "SUM";
+    } [ sum <> sum ]
+      path [ "B" -> "SUM" ]
+
+-- Without a path clause, the import declares no paths
+vAdderNoPath :: Module Adder
+vAdderNoPath =
+    module verilog "adder8" {
+        sum = "A" "B" "SUM";
+    } [ sum <> sum ]
+
+{-# verilog mkClassicPathInfo #-}
+mkClassicPathInfo :: Module Adder
+mkClassicPathInfo =
+    module
+        a :: Adder <- vAdder
+        interface
+            sum x y = a.sum x y
+
+{-# verilog mkClassicOnePathInfo #-}
+mkClassicOnePathInfo :: Module Adder
+mkClassicOnePathInfo =
+    module
+        a :: Adder <- vAdderOnePath
+        interface
+            sum x y = a.sum x y
+
+{-# verilog mkClassicNoPathInfo #-}
+mkClassicNoPathInfo :: Module Adder
+mkClassicNoPathInfo =
+    module
+        a :: Adder <- vAdderNoPath
+        interface
+            sum x y = a.sum x y
