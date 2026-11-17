@@ -30,12 +30,12 @@ compile_verilog_fail_error Ten_Inverters.bsv G0032
 
 # Modules imported in Classic syntax declare their paths in a "path" clause
 compile_verilog_fail_error ClassicArgument2ReturnValue.bs G0032
-
-compile_verilog_pass ClassicPathInfo.bs
 if {$vtest == 1} {
-find_n_strings mkClassicPathInfo.v {//   (sum_1, sum_2) -> sum} 1
-find_n_strings mkClassicOnePathInfo.v {//   sum_2 -> sum} 1
-find_n_strings mkClassicNoPathInfo.v \
-    {// No combinational paths from inputs to outputs} 1
+compare_file "ClassicArgument2ReturnValue.bs.bsc-vcomp-out"
+}
+
+compile_verilog_pass ClassicPathInfo.bs "" "-dpathsPostSched"
+if {$vtest == 1} {
+compare_file "ClassicPathInfo.bs.bsc-vcomp-out"
 }
 

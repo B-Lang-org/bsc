@@ -208,12 +208,12 @@ compile_fail_error IfcArgNamesQual.bs P0005
 # Tests for Verilog modules ("module verilog")
 # with no clock or reset ports
 compile_verilog_pass ModuleVerilogNoClock.bs
+compare_verilog mkModuleVerilogNoClock.v
 # with a "path" clause
 compile_verilog_pass ModuleVerilogPath.bs "" "-dparsed"
 if { $vtest == 1 } {
-find_n_strings ModuleVerilogPath.bs.bsc-vcomp-out \
-    {path ["DIN" -> "DOUT", "EN" -> "DOUT", "EN" -> "VALID"]} 1
-find_n_strings ModuleVerilogPath.bs.bsc-vcomp-out {path ["DIN" -> "DOUT"]} 1
+compare_file [make_bsc_vcomp_output_name ModuleVerilogPath.bs]
 }
-compile_fail_error ModuleVerilogPathBad.bs P0005
+compile_fail ModuleVerilogPathBad.bs
+compare_file [make_bsc_output_name ModuleVerilogPathBad.bs]
 
