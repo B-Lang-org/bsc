@@ -1128,10 +1128,11 @@ TYPE CLASSES AND INSTANCES
 >        when (not (allowTypeclass flags))
 >                 (failWithErr (pos, EForbiddenTypeclass (pvpString (stmtContext flags))))
 >        assertEmptyAttributes EAttribsTypeclass atts
->        -- optional "no_orphan" annotation: a soft keyword like
+>        -- optional "orphan" annotation: a soft keyword like
 >        -- "dependencies" (unambiguous because typeclass names are
->        -- uppercase).
->        no_orphan <- option False (pTheString "no_orphan" >> return True)
+>        -- uppercase).  Unless the typeclass is declared "orphan", an
+>        -- orphan instance of it is an error.
+>        no_orphan <- option True (pTheString "orphan" >> return False)
 >        let annots = CClassAnnots Nothing no_orphan
 >        (name, params) <- pTypedefConParams <?> "typeclass name"
 >        context <- option [] pProvisos

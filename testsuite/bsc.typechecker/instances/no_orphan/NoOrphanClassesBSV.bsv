@@ -1,12 +1,10 @@
 package NoOrphanClassesBSV;
 
-// "no_orphan" alone, and in either order with a coherence annotation
+// Typeclasses not declared "orphan"
 
-typeclass no_orphan NoOrphanBSV#(type a);
+typeclass NoOrphanBSV#(type a);
    function Bool noOrphanBSV(a x);
 endtypeclass
-
-
 
 
 

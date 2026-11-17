@@ -1,0 +1,3 @@
+checking package dependencies
+Error: "OrphanTwiceBSV.bsv", line 4, column 18: (P0005)
+  Unexpected identifier `orphan'; expected typeclass name
