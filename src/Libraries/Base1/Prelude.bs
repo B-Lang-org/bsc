@@ -417,7 +417,7 @@ class coherent Bits a n | a -> n where
 --@ \index{==@{\te{==}} (\te{Eq} class method)}
 --@ \index{!=@{\te{!=}} (\te{Eq} class method)}
 --@ \begin{libverbatim}
---@ typeclass Eq #(type a);
+--@ typeclass orphan Eq #(type a);
 --@     function Bool (==)(a x, a y);
 --@     function Bool (!=)(a x, a y);
 --@ endtypeclass
