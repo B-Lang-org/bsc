@@ -3210,7 +3210,11 @@ The compiler assumes that no output port of a {\veri} module depends
 combinationally on an input port.  Where the {\veri} code does have
 such a path, it must be declared in a \te{path} clause, which follows
 the scheduling information.  Each entry names an input port
-and an output port that it reaches combinationally.
+and an output port that it reaches combinationally.  It is an error
+if the first is not an input port of the module or the second is not
+an output port.  A port of a method that has a port multiplicity
+(section {\ref{sec-multiple}}) is named as it is written in the method,
+without the numeric suffix.
 
 Example:
 \begin{verbatim}

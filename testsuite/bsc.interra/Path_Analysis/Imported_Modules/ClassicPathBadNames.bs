@@ -1,6 +1,6 @@
--- The port names in a "path" entry are not checked against the ports of
--- the imported module.  An entry that names no input port, names no
--- output port, or runs from an output to an input declares no path.
+-- The port names in a "path" entry are checked against the ports of the
+-- imported module.  An entry runs from one of its input ports to one of
+-- its output ports.
 
 package ClassicPathBadNames where
 
@@ -31,21 +31,10 @@ vAdderReversed =
     } [ sum <> sum ]
       path [ "SUM" -> "A" ]
 
-mkWrap :: Module Adder -> Module Adder
-mkWrap mkAdder =
-    module
-        a :: Adder <- mkAdder
-        interface
-            sum x y = a.sum x y
-
-{-# verilog mkClassicPathBadSource #-}
-mkClassicPathBadSource :: Module Adder
-mkClassicPathBadSource = mkWrap vAdderBadSource
-
-{-# verilog mkClassicPathBadDest #-}
-mkClassicPathBadDest :: Module Adder
-mkClassicPathBadDest = mkWrap vAdderBadDest
-
-{-# verilog mkClassicPathReversed #-}
-mkClassicPathReversed :: Module Adder
-mkClassicPathReversed = mkWrap vAdderReversed
+-- the ports of a method with several ports are named without a suffix
+vAdderSuffixed :: Module Adder
+vAdderSuffixed =
+    module verilog "adder8x2" "CLK" {
+        sum[2] = "A" "B" "SUM";
+    } [ sum <> sum ]
+      path [ "A_1" -> "SUM_1" ]
