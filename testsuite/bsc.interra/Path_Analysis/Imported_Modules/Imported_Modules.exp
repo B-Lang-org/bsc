@@ -38,4 +38,5 @@ compile_verilog_pass ClassicPathInfo.bs "" "-dpathsPostSched"
 if {$vtest == 1} {
 compare_file "ClassicPathInfo.bs.bsc-vcomp-out"
 }
+compare_verilog mkClassicPathInfo.v
 
