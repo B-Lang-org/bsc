@@ -3230,7 +3230,10 @@ The compiler uses the declared paths when it checks a design for
 combinational cycles and when it schedules rules.  It also reports
 them as paths of any synthesized module whose own inputs reach its
 outputs through the {\veri} module.  The paths cannot be checked against
-the {\veri} code, and a path that is not declared is taken not to exist.
+the {\veri} code.  A path that is not declared is taken not to exist,
+with one exception: the output port of each entry is also taken to
+depend on every argument port of the module
+(section {\ref{sec-param-and-args}}), whichever input port the entry names.
 
 % ----------------
 
