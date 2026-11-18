@@ -1,0 +1,9 @@
+checking package dependencies
+compiling ClassicPathMultiPortChain.bs
+code generation for mkClassicPathMultiPortChain starts
+Error: "ClassicPathMultiPortChain.bs", line 22, column 0: (G0032)
+  A cycle was detected in the design prior to scheduling. It is likely that an
+  action in this module uses circular logic. The cycle is through the
+  following:
+    [Argument 1 port 1 of method `sum' of submodule `a',
+     Return value 1 of method `sum' of submodule `a']

@@ -1,0 +1,51 @@
+-- The port names in a "path" entry are not checked against the ports of
+-- the imported module.  An entry that names no input port, names no
+-- output port, or runs from an output to an input declares no path.
+
+package ClassicPathBadNames where
+
+interface Adder =
+    sum :: Bit 8 -> Bit 8 -> Bit 8
+
+-- "AA" is not a port
+vAdderBadSource :: Module Adder
+vAdderBadSource =
+    module verilog "adder8" "CLK" {
+        sum = "A" "B" "SUM";
+    } [ sum <> sum ]
+      path [ "AA" -> "SUM" ]
+
+-- "SUMM" is not a port
+vAdderBadDest :: Module Adder
+vAdderBadDest =
+    module verilog "adder8" "CLK" {
+        sum = "A" "B" "SUM";
+    } [ sum <> sum ]
+      path [ "A" -> "SUMM" ]
+
+-- from the output to an input
+vAdderReversed :: Module Adder
+vAdderReversed =
+    module verilog "adder8" "CLK" {
+        sum = "A" "B" "SUM";
+    } [ sum <> sum ]
+      path [ "SUM" -> "A" ]
+
+mkWrap :: Module Adder -> Module Adder
+mkWrap mkAdder =
+    module
+        a :: Adder <- mkAdder
+        interface
+            sum x y = a.sum x y
+
+{-# verilog mkClassicPathBadSource #-}
+mkClassicPathBadSource :: Module Adder
+mkClassicPathBadSource = mkWrap vAdderBadSource
+
+{-# verilog mkClassicPathBadDest #-}
+mkClassicPathBadDest :: Module Adder
+mkClassicPathBadDest = mkWrap vAdderBadDest
+
+{-# verilog mkClassicPathReversed #-}
+mkClassicPathReversed :: Module Adder
+mkClassicPathReversed = mkWrap vAdderReversed

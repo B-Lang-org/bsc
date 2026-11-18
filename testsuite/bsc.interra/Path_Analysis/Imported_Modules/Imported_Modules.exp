@@ -39,4 +39,28 @@ if {$vtest == 1} {
 compare_file "ClassicPathInfo.bs.bsc-vcomp-out"
 }
 compare_verilog mkClassicPathInfo.v
+compare_verilog mkClassicOnePathInfo.v
+compare_verilog mkClassicNoPathInfo.v
+
+# The port names in a "path" entry are not checked
+compile_verilog_pass ClassicPathBadNames.bs "" "-dpathsPostSched"
+if {$vtest == 1} {
+compare_file "ClassicPathBadNames.bs.bsc-vcomp-out"
+}
+
+# A method with several ports is a single node in the path analysis
+compile_verilog_pass ClassicPathMultiPort.bs "" "-dpathsPostSched"
+if {$vtest == 1} {
+compare_file "ClassicPathMultiPort.bs.bsc-vcomp-out"
+}
+compile_verilog_fail_error ClassicPathMultiPortChain.bs G0032
+if {$vtest == 1} {
+compare_file "ClassicPathMultiPortChain.bs.bsc-vcomp-out"
+}
+
+# Paths from the port arguments of an imported module
+compile_verilog_pass ClassicPathPortArg.bs "" "-dpathsPostSched"
+if {$vtest == 1} {
+compare_file "ClassicPathPortArg.bs.bsc-vcomp-out"
+}
 
