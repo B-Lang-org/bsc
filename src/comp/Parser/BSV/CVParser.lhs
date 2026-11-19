@@ -1132,8 +1132,12 @@ TYPE CLASSES AND INSTANCES
 >        -- "dependencies" (unambiguous because typeclass names are
 >        -- uppercase).  Unless the typeclass is declared "orphan", an
 >        -- orphan instance of it is an error.
->        no_orphan <- option True (pTheString "orphan" >> return False)
->        let annots = CClassAnnots Nothing no_orphan
+>        -- optional "orphan" annotation: a soft keyword like
+>        -- "dependencies" (unambiguous because typeclass names are
+>        -- uppercase).  Unless the typeclass is declared "orphan", an
+>        -- orphan instance of it is an error.
+>        orphan <- option False (pTheString "orphan" >> return True)
+>        let annots = CClassAnnots Nothing orphan
 >        (name, params) <- pTypedefConParams <?> "typeclass name"
 >        context <- option [] pProvisos
 >        deps <- option [] pDependencies
