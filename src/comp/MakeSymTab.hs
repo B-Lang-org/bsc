@@ -3,7 +3,7 @@
 module MakeSymTab(
                   mkSymTab,
                   getPackagesUsedInTypes,
-                  cConvInst,
+                  cConvInst, mkInstId,
                   convCQType, convCQTypeWithAssumps,
                   convCType,
                   ) where
