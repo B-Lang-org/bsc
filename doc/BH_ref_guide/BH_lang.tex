@@ -3239,6 +3239,14 @@ with one exception: the output port of each entry is also taken to
 depend on every argument port of the module
 (section {\ref{sec-param-and-args}}), whichever input port the entry names.
 
+A path through a method that has a port multiplicity
+(section {\ref{sec-multiple}}) is taken to run between all of the
+method's ports: the inputs of every use of the method reach the outputs
+of every use.  A design in which the result of one use feeds another use
+of the same method is therefore reported as a combinational cycle.
+To give each port its own paths, declare one method for each port
+instead of a multiplicity.
+
 % ----------------
 
 \subsubsection{Multiple methods}
