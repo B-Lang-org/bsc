@@ -129,7 +129,7 @@ pModule :: CParser CExpr
 pModule = l L_module `into` \ pos ->
              blockOf noTrig pMStmt                                    >>- Cmodule pos
         ||! l L_verilog ..+ aexp +.+ pOParen (sepBy1 (pParen (pString +.+ cm ..+ pExpr)) cm) +.+
-                sepBy pString cm +.+ sepBy pString cm +.+
+                sepBy1 pString cm +.+ sepBy pString cm +.+
                 pOParen (sepBy1 (pParen (pString +.+ pVeriPortProps +.+ cm ..+ pExpr)) cm) +.+
                 blockOf noTrig pField +.+ pSchedInfo +.+ pPathInfo   >>>>>>>>> xClassicModuleVerilog
   where -- combinational paths from input ports to output ports:

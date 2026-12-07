@@ -1,4 +1,4 @@
--- A combinational Verilog module imported in Classic syntax.
+-- A Verilog module imported in Classic syntax.
 -- The paths declared on the import should be reported as paths of the
 -- synthesized module that wraps it.
 
@@ -9,7 +9,7 @@ interface Adder =
 
 vAdder :: Module Adder
 vAdder =
-    module verilog "adder8" {
+    module verilog "adder8" "CLK" {
         sum = "A" "B" "SUM";
     } [ sum <> sum ]
       path [ "A" -> "SUM", "B" -> "SUM" ]
@@ -17,7 +17,7 @@ vAdder =
 -- Only one of the two inputs reaches the output
 vAdderOnePath :: Module Adder
 vAdderOnePath =
-    module verilog "adder8" {
+    module verilog "adder8" "CLK" {
         sum = "A" "B" "SUM";
     } [ sum <> sum ]
       path [ "B" -> "SUM" ]
@@ -25,7 +25,7 @@ vAdderOnePath =
 -- Without a path clause, the import declares no paths
 vAdderNoPath :: Module Adder
 vAdderNoPath =
-    module verilog "adder8" {
+    module verilog "adder8" "CLK" {
         sum = "A" "B" "SUM";
     } [ sum <> sum ]
 

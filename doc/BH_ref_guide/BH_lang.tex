@@ -3218,17 +3218,20 @@ without the numeric suffix.
 
 Example:
 \begin{verbatim}
- interface Adder =
-     sum :: Bit 8 -> Bit 8 -> Bit 8
+ interface Bypass =
+     put :: Bit 8 -> PrimAction
+     get :: Bit 8
 
- vAdder :: Module Adder
- vAdder = module verilog "adder8" {
-     sum = "A" "B" "SUM";
- } [ sum <> sum ]
-   path [ "A" -> "SUM", "B" -> "SUM" ]
+ vBypass :: Module Bypass
+ vBypass = module verilog "bypass8" "CLK" {
+     put = "DIN" "EN";
+     get = "DOUT";
+ } [ get <> get, put < get, put << put ]
+   path [ "DIN" -> "DOUT", "EN" -> "DOUT" ]
 \end{verbatim}
-The module \te{adder8} is purely combinational, so it has no clock
-port, and its output \te{SUM} depends on both of its inputs.
+The module \te{bypass8} is a register whose output \te{DOUT} shows a
+value in the same cycle in which it is written, so \te{DOUT} depends
+on both \te{DIN} and \te{EN}.
 
 The compiler uses the declared paths when it checks a design for
 combinational cycles and when it schedules rules.  It also reports

@@ -205,11 +205,7 @@ compile_pass IfcArgNamesLower.bs
 compile_pass IfcArgNamesUpper.bs
 compile_fail_error IfcArgNamesQual.bs P0005
 
-# Tests for Verilog modules ("module verilog")
-# with no clock or reset ports
-compile_verilog_pass ModuleVerilogNoClock.bs
-compare_verilog mkModuleVerilogNoClock.v
-# with a "path" clause
+# Tests for the "path" clause of a Verilog module ("module verilog")
 compile_verilog_pass ModuleVerilogPath.bs "" "-dparsed"
 if { $vtest == 1 } {
 compare_file [make_bsc_vcomp_output_name ModuleVerilogPath.bs]

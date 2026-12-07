@@ -7,7 +7,7 @@ interface Inverter =
 
 vInverter :: Module Inverter
 vInverter =
-    module verilog "inverter8" {
+    module verilog "inverter8" "CLK" {
         inv = "A" "Z";
     } [ inv <> inv ]
       path [ "A" ]

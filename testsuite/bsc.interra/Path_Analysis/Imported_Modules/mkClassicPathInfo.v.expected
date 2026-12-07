@@ -6,7 +6,7 @@
 // Name                         I/O  size props
 // sum                            O     8
 // RDY_sum                        O     1 const
-// CLK                            I     1 unused
+// CLK                            I     1 clock
 // RST_N                          I     1 unused
 // sum_1                          I     8
 // sum_2                          I     8
@@ -57,7 +57,7 @@ module mkClassicPathInfo(CLK,
   assign RDY_sum = 1'd1 ;
 
   // submodule a
-  adder8 a(.A(a$A), .B(a$B), .SUM(a$SUM));
+  adder8 a(.CLK(CLK), .A(a$A), .B(a$B), .SUM(a$SUM));
 
   // submodule a
   assign a$A = sum_1 ;
