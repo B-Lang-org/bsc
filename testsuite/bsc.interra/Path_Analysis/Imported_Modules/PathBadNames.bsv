@@ -35,3 +35,21 @@ module vAdderClock (Adder);
    schedule sum CF sum;
    path (CLK, SUM);
 endmodule
+
+interface Strobe;
+   method Bit#(8) out;
+   method Action poke;
+endinterface
+
+// an enable marked "inhigh" is a placeholder and not a port
+import "BVI" strobe8 =
+module vStrobeInhigh (Strobe);
+   default_clock clk(CLK);
+   default_reset no_reset;
+   method OUT out;
+   method poke() enable((*inhigh*) EN);
+   schedule out CF out;
+   schedule poke C poke;
+   schedule out SB poke;
+   path (EN, OUT);
+endmodule

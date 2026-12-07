@@ -44,6 +44,7 @@ import CType(noTyVarNo, getTyVarId, getArrows, isTConArrow, leftTyCon,
              isTypeActionValue, isTypeActionValue_, getActionValueArg,
              splitTAp, tyConArgs, cTVarKind)
 import VModInfo(VSchedInfo, VFieldInfo(..), VArgInfo(..), VPort,
+                VeriPortProp(..),
                 VPathInfo(..), VClockInfo(..), VResetInfo(..),
                 getVNameString, vfMethodArgPorts,
                 getInputClockPorts, getInputResetPorts)
@@ -632,7 +633,7 @@ tiExpr as td exp@(CmoduleVerilog name ui clks rsts args fields sch ps) = do
 
     -- some common definitions for error messages
     let getString (CLit (CLiteral _ (LString x))) = x
-        getString x = internalError ("Cmoduleverilog not lit: " ++ show x)
+        getString x = pfpString x
     let name_str = getString name
         name_pos_str = ppReadable (getPosition name)
 
@@ -3259,7 +3260,8 @@ chkSchedInfo field_ids si@(SchedInfo mci rms rbm ccm) = do
 
 -- Check that each path declared for an imported module runs from one of
 -- its input ports to one of its output ports.  Every port of the module
--- counts, including those of its clocks, resets and inouts.
+-- counts, including those of its clocks, resets and inouts.  An enable
+-- marked "inhigh" is a placeholder and not a port.
 -- The fields must be in BSV format (see chkVeriIfc).
 chkPathInfo :: Position -> String -> VClockInfo -> VResetInfo ->
                [VArgInfo] -> [VFieldInfo] -> VPathInfo -> TI ()
@@ -3273,7 +3275,8 @@ chkPathInfo pos mod_name clks rsts args fields (VPathInfo paths) =
         [ n | (Inout { vf_inout = n }) <- fields ]
     input_ports = S.fromList $
         [ n | f@(Method {}) <- fields, (n, _) <- vfMethodArgPorts f ] ++
-        [ n | (Method { vf_enable = Just (n, _) }) <- fields ] ++
+        [ n | (Method { vf_enable = Just (n, props) }) <- fields,
+              VPinhigh `notElem` props ] ++
         [ n | (Port (n, _) _ _) <- args ] ++
         getInputClockPorts clks ++
         getInputResetPorts rsts ++

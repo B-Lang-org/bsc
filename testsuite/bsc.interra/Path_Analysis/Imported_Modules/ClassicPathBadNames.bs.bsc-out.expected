@@ -18,3 +18,9 @@ Error: "ClassicPathBadNames.bs", line 37, column 19: (T0164)
 Error: "ClassicPathBadNames.bs", line 37, column 19: (T0165)
   The foreign module `adder8x2' declares a path from `A_1' to `SUM_1', but
   `SUM_1' is not one of its output ports.
+Error: "ClassicPathBadNames.bs", line 49, column 19: (T0164)
+  The foreign module `strobe8' declares a path from `EN' to `OUT', but `EN' is
+  not one of its input ports.
+Error: "ClassicPathBadNames.bs", line 58, column 19: (T0164)
+  The foreign module `name' declares a path from `AA' to `SUM', but `AA' is
+  not one of its input ports.
