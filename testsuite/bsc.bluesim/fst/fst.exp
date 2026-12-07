@@ -62,7 +62,8 @@ proc fst_to_vcd { fst2vcd fname outname } {
 
     set here [pwd]
     cd [file join [absolute $srcdir] $subdir]
-    set status [exec_with_log "fst2vcd" "$fst2vcd $fname -o $outname"]
+    # options first: on macOS fst2vcd ignores options after the file name
+    set status [exec_with_log "fst2vcd" "$fst2vcd -o $outname $fname"]
     cd $here
     if { $status == 0 } {
         pass "`$fname' converts to VCD"
