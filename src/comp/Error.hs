@@ -813,10 +813,7 @@ data ErrMsg =
         | EClassFundepsExtra String [String]
         | EClassFundepsEmpty String
         | WIncoherentMatch String String
-        -- the instance, and, if the class is not declared orphan (which
-        -- makes the message an error), the class, whether the error can
-        -- be demoted, and whether the class has several dependencies
-        | WOrphanInst String (Maybe (String, Bool, Bool))
+        | WOrphanInst String (Maybe (String, Bool, Bool)) -- instance; if an error: class, demotable, several deps
         | WTransitiveIncoherentMatch String String String
         | EModInstWrongArgs [Position]
         | EAmbiguous [(String, Position, [(String, [Position])])]
@@ -2838,9 +2835,8 @@ getErrorText (WOrphanInst inst m_no_orphan_cls) =
          s2par ("The typeclass " ++ cls ++ " is not declared orphan, " ++
                 "so its instances must be defined in the package that defines " ++
                 (if several_deps
-                 then "the typeclass, or in one that defines, for each of the " ++
-                      "typeclass's dependencies, a type in the instance's " ++
-                      "parameters that the dependency does not determine."
+                 then "the typeclass or, for each of the typeclass's " ++
+                      "dependencies, one of that dependency's source types."
                  else "the typeclass or one of the instance's source types.")) $$
          (if demotable
           then s2par ("For now, this error can be demoted to a warning " ++

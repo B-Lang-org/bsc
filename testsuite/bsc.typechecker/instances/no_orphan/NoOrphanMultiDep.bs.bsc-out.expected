@@ -8,6 +8,5 @@ Error: "NoOrphanMultiDep.bs", line 9, column 9: (T0127)
   and inconsistent instance resolution if the orphan instance is not imported
   everywhere it could be used.
   The typeclass NoOrphanClasses.NoOrphanMutual is not declared orphan, so its
-  instances must be defined in the package that defines the typeclass, or in
-  one that defines, for each of the typeclass's dependencies, a type in the
-  instance's parameters that the dependency does not determine.
+  instances must be defined in the package that defines the typeclass or, for
+  each of the typeclass's dependencies, one of that dependency's source types.
