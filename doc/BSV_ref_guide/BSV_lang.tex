@@ -4530,10 +4530,12 @@ instances must be defined in the package that defines the typeclass or
 one of the instance's source types (for each dependency, if there are
 several).  To give a type a different
 instance, wrap it in a new type defined alongside the instance.  The
-optional \texttt{orphan} annotation, written before or after any
-coherence annotation, allows orphan instances of the class, and makes
-T0127 a warning for them.  Like the coherence words, \texttt{orphan}
-is recognized only in this position.  For now, and for \te{Bits}
+optional \texttt{orphan} annotation, written between the
+\texttt{typeclass} keyword and the typeclass name, allows orphan
+instances of the class, and makes T0127 a warning for them.  A
+typeclass can have both an \texttt{orphan} and a coherence annotation,
+in either order.  Like the coherence words, \texttt{orphan} is
+recognized only in this position.  For now, and for \te{Bits}
 only, the error can be demoted to a warning with
 \texttt{-demote-errors T0127}, so that existing code can migrate.
 This will change in a future release, which will make an orphan

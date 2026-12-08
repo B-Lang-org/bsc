@@ -1288,8 +1288,10 @@ instances must be defined in the package that defines the class or one
 of the instance's source types (for each dependency, if there are
 several).  To give a type a different instance, wrap it in a new type
 defined alongside the instance.  The optional {\te{orphan}}
-annotation, written before or after any coherence annotation, allows
-orphan instances of the class, and makes T0127 a warning for them.
+annotation, written between the {\te{class}} keyword and the context
+or class name, allows orphan instances of the class, and makes T0127
+a warning for them.  A class can have both an {\te{orphan}} and a
+coherence annotation, in either order.
 For now, and for {\te{Bits}} only, the error can be demoted to a
 warning with {\te{-demote-errors T0127}}, so that existing code can
 migrate.  This will change in a future release, which will make an
