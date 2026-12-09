@@ -35,7 +35,7 @@ This is a  sink module which pulls data from the \te{Get}
 interface and displays the data.
 
 \begin{verbatim}
-instance TieOff #(Get #(t) )
+instance orphan TieOff #(Get #(t) )
   provisos (Bits#(t,st),
             FShow#(t) );
   module mkTieOff ( Get#(t) ifc, Empty inf);

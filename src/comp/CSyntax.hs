@@ -197,8 +197,8 @@ data CClassAnnots = CClassAnnots
     { -- Just True = incoherent, Just False = coherent,
       -- Nothing = follow the -incoherent-instance-matches flag
       cca_incoherent :: Maybe Bool
-      -- the class is declared "orphan": an orphan instance of it is a
-      -- warning (T0127), not an error
+      -- the class is declared "orphan": an orphan instance of it that
+      -- is also declared "orphan" is allowed, not an error (T0127)
     , cca_orphan     :: Bool
     } deriving (Eq, Ord, Show)
 
@@ -231,7 +231,8 @@ data CDefn
                   -- last [CTypeclass] are derived classes
         -- annotations superclasses name_with_kind variables fundeps assoc_dep_funs default_methods
         | Cclass CClassAnnots [CPred] IdK [Id] CFunDeps [CAssocDepFun] CFields
-        | Cinstance CQType [CDefl]
+        -- Bool indicates the instance is declared "orphan"
+        | Cinstance Bool CQType [CDefl]
         | CValue Id [CClause]
         | CValueSign CDef
         | Cforeign { cforg_name :: Id,
@@ -255,7 +256,7 @@ instance NFData CDefn where
     rnf (Cdata vis name tvs osums isums derivs) = rnf6 vis name tvs osums isums derivs
     rnf (Cstruct vis ss i as fs ds) = rnf6 vis ss i as fs ds
     rnf (Cclass incoh ps ik is fd ats fs) = rnf7 incoh ps ik is fd ats fs
-    rnf (Cinstance qt defls) = rnf2 qt defls
+    rnf (Cinstance orphan qt defls) = rnf3 orphan qt defls
     rnf (CValue i cs) = rnf2 i cs
     rnf (CValueSign def) = rnf def
     rnf (Cforeign name ty fname ports ni) = rnf5 name ty fname ports ni
@@ -929,7 +930,7 @@ getName (Ctype i _ _) = Right $ iKName i
 getName (Cdata { cd_name = name }) = Right $ iKName name
 getName (Cstruct _ _ i _ _ _) = Right $ iKName i
 getName (Cclass _ _ i _ _ _ _) = Right $ iKName i
-getName (Cinstance qt _) = Left $ getPosition qt
+getName (Cinstance _ qt _) = Left $ getPosition qt
 getName (CItype i _ _) = Right $ iKName i
 getName (CIclass _ _ i _ _ _ _) = Right $ iKName i
 getName (CIinstance _ qt) = Left $ getPosition qt
@@ -1178,8 +1179,9 @@ instance PPrint CDefn where
     pPrint d p (Cclass annots ps ik is fd ats ss) =
         (ppClassKw annots <+> ppPreds d ps (sep (ppConIdK d ik : map (ppVarId d) is)) <> ppFDs d fd <+> t "where {") $+$
         pBlock d 4 False (map (pPrint d 0) ats ++ map (ppField d) ss)
-    pPrint d p (Cinstance qt ds) =
-        (t"instance" <+> pPrint d 0 qt <+> t "where {") $+$
+    pPrint d p (Cinstance orphan qt ds) =
+        (t (if orphan then "instance orphan" else "instance") <+>
+         pPrint d 0 qt <+> t "where {") $+$
         pBlock d 4 False (map (pPrint d 0) ds)
     pPrint d p (CValueSign def) = pPrint d p def
     pPrint d p (CValue i cs) =

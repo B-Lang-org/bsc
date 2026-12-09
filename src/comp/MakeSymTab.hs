@@ -104,7 +104,7 @@ mkSymTab errh (CPackage mi _ imps impsigs _ ds _) =
         -- instances from this package and from the imports
         -- unsorted because we handle this at the class level
         insts :: QInsts
-        insts = [ QInst mi (qconv qt) | Cinstance qt _ <- ds ] ++
+        insts = [ QInst mi (qconv qt) | Cinstance _ qt _ <- ds ] ++
                 [ QInst mi (qconv qt) | (mi, qt) <- iinstqs ]
 
         -- a symbol table containing all pre-defined items and all items
@@ -170,7 +170,7 @@ mkSymTab errh (CPackage mi _ imps impsigs _ ds _) =
         -- expands type functions in instance heads.
         instHeadCheck = foldr seq ()
             [ checkNoTypeFunInHead errh symT mi c (tyConArgs t)
-            | Cinstance (CQType _ t) _ <- ds
+            | Cinstance _ (CQType _ t) _ <- ds
             , let c = fromJustOrErr "mkSymTab: leftCon" (leftCon t) ]
 
         allClsErrs = instHeadCheck `seq` (impClsErrs ++ clsErrs)
@@ -474,7 +474,7 @@ checkNoTypeFunInHead errh r mi clsId args =
                 | (pos, tfId) <- found ]
 
 convInst :: ErrorHandle -> Id -> SymTab -> CDefn -> CDefn
-convInst errh mi r di@(Cinstance qt@(CQType _ t) ds) =
+convInst errh mi r di@(Cinstance _ qt@(CQType _ t) ds) =
     let c = fromJustOrErr "convInst: leftCon" (leftCon t)
         cls = mustFindClass r (CTypeclass c)
         instanceArgs = tyConArgs t

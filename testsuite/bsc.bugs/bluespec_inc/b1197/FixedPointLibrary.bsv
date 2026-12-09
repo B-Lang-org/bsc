@@ -1,7 +1,7 @@
 import FixedPoint::*;
 import TypeClasses::*;
 
-instance Extend#(FixedPoint#(ni,nf), FixedPoint#(mi,mf))
+instance orphan Extend#(FixedPoint#(ni,nf), FixedPoint#(mi,mf))
     provisos(Add#(xxa,ni,mi),
 	     Add#(xxb,nf,mf),
 	     Add#(xxc,TAdd#(ni,nf),TAdd#(mi,mf)),

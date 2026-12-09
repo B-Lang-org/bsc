@@ -1,0 +1,15 @@
+package OrphanNotNeeded where
+
+import OrphanClasses
+import NoOrphanClasses
+
+-- An instance that is not an orphan may be declared orphan, whether or
+-- not its class is
+
+data Local = Local
+
+instance orphan Orphan Local where
+  orphan _ = True
+
+instance orphan NoOrphan Local where
+  noOrphan _ = True

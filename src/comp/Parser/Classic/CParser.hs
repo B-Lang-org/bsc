@@ -397,7 +397,10 @@ pDefnsAndEOF =  block noTrig pDefns +.. osm +.. eof
 
 pDefn' :: CParser CDefn
 pDefn'   =  pVarDefn
-        ||! l L_instance ..+ pQType +.+ l L_where ..+ blockOf noTrig pDefl  >>>   Cinstance
+        -- "orphan" after "instance" confirms an orphan instance of a
+        -- class declared "orphan" (a soft keyword, like the class's)
+        ||! l L_instance ..+ option pOrphan +.+ pQType +.+ l L_where ..+ blockOf noTrig pDefl
+                >>- (\ (orphan, (qt, ds)) -> Cinstance (isJust orphan) qt ds)
         ||! pTyDefn True
         ||! pPragma                                                         >>-   CPragma
 

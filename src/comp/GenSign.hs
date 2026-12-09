@@ -40,20 +40,19 @@ genUserSign :: ErrorHandle -> Bool -> SymTab -> CPackage
             -> IO (CSignature, S.Set Id, [CQType])
 genUserSign errh continueAfterErrors symtab cpkg@(CPackage pkgName _ _ _ _ cdefs _) =
     -- XXX should we internal error on any errors or warnings?
-    let (res, msgs) = genSign errh False symtab cpkg
-        ws = [ m | (SignWarning, m) <- msgs ]
-        ds = [ m | (SignDemotableError, m) <- msgs ]
+    -- the errors for orphan instances can be demoted (-demote-errors T0127)
+    let (res, orphan_errs) = genSign errh False symtab cpkg
     in case res of
         -- report the orphan instances along with the errors
-        Left errs -> do bsWarningsAndErrors errh ws ds errs
+        Left errs -> do bsWarningsAndErrors errh [] orphan_errs errs
                         internalError "genUserSign"
         Right (sign, reexportedPkgs) -> do
-            errs <- if null msgs then return []
+            errs <- if null orphan_errs then return []
                     else if continueAfterErrors
-                    then bsWarningsAndErrorsNoExit errh ws ds []
-                    else bsWarningsAndErrors errh ws ds [] >> return []
+                    then bsWarningsAndErrorsNoExit errh [] orphan_errs []
+                    else bsWarningsAndErrors errh [] orphan_errs [] >> return []
             -- each message is at the position of its instance
-            let err_insts = [ qt | d@(Cinstance qt _) <- cdefs,
+            let err_insts = [ qt | d@(Cinstance _ qt _) <- cdefs,
                                    getPosition d `elem` map fst errs ]
             -- Track packages used in two ways:
             -- 1. Items from imported packages that end up in exports (export foo, where foo is from Pkg)
@@ -79,9 +78,9 @@ genEverythingSign errh symtab cpkg =
 --      Right sign -> writeFileCatch fn (gshow sign)
 
 -- Returns: Either errors (signature, packages used by non-empty re-exports),
--- and the messages for orphan instances
+-- and the errors for orphan instances
 genSign :: ErrorHandle -> Bool -> SymTab -> CPackage ->
-           (Either [EMsg] (CSignature, S.Set Id), [(SignMsgLevel, EMsg)])
+           (Either [EMsg] (CSignature, S.Set Id), [EMsg])
 genSign errh exportAll symt
         pkg@(CPackage currentPkg exportList imps impsigs fixs ds0 includes) =
     let
@@ -150,7 +149,7 @@ genSign errh exportAll symt
                 [ dw | CImpSign _ _ (CSignature ii _ _ ds) <- impsigs,
                        d <- ds, dw <- genDefSign symt look ii d ]
 
-        -- messages for this package's orphan instances, exported or not
+        -- errors for this package's orphan instances, exported or not
         msgs = concatMap (orphanInstMsgs symt currentPkg) ds
 
         -- def: the names of the defs in ss (that have names),
@@ -350,17 +349,6 @@ fromPrelude _ = True
 
 -- ---------------
 
--- How a message from generating a signature is reported
-data SignMsgLevel = SignWarning | SignDemotableError
-
--- How an orphan instance of a class is reported: an error, unless the
--- class is declared orphan.  The error can be demoted
--- (-demote-errors T0127).
-orphanInstLevel :: Class -> SignMsgLevel
-orphanInstLevel cls
-    | allowOrphan cls = SignWarning
-    | otherwise       = SignDemotableError
-
 -- Whether a type constructor is defined outside the given package.
 -- TyNum/TyStr count as imported, so instances mentioning them are
 -- exported, and they do not keep an instance from being an orphan.
@@ -369,11 +357,12 @@ importedTyCon currentPkg (TyCon i _ _) = getIdQual i /= getIdFString currentPkg
 importedTyCon _ (TyNum _ _) = True
 importedTyCon _ (TyStr _ _) = True
 
--- The message for an orphan instance in this package, whether or not
--- the package exports it
-orphanInstMsgs :: SymTab -> Id -> CDefn -> [(SignMsgLevel, EMsg)]
-orphanInstMsgs s currentPkg d@(Cinstance qt@(CQType _ t) _) =
-    [ (orphan_level, orphan_msg) | orphan_inst ]
+-- The error for an orphan instance in this package, whether or not the
+-- package exports it.  An orphan instance is allowed only if both its
+-- class and the instance itself are declared orphan.
+orphanInstMsgs :: SymTab -> Id -> CDefn -> [EMsg]
+orphanInstMsgs s currentPkg d@(Cinstance inst_orphan qt@(CQType _ t) _) =
+    [ orphan_msg | orphan_inst, not (cls_orphan && inst_orphan) ]
   where imported = importedTyCon currentPkg
         fj1 = fromJustOrErr ("bad instance con: " ++ ppReadable qt)
         cls_tcon = fj1 $ leftTyCon t
@@ -388,14 +377,13 @@ orphanInstMsgs s currentPkg d@(Cinstance qt@(CQType _ t) _) =
         -- whether or not the package exports them
         orphan_head = all imported . concatMap allTyCons
         orphan_inst = imported (cls_tcon) && any orphan_head inst_heads
-        orphan_level = orphanInstLevel cls
-        -- for an error: the class's name, and whether the class has
-        -- several dependencies
+        -- whether the class is declared orphan (so only the instance is
+        -- not), and whether the class has several dependencies
+        cls_orphan = allowOrphan cls
         several_deps = length (funDeps cls) > 1
-        no_orphan_cls = case orphan_level of
-                          SignWarning        -> Nothing
-                          SignDemotableError -> Just (pfpString cls_id, several_deps)
-        orphan_msg = (getPosition d, WOrphanInst (pfpString (expandSyn t)) no_orphan_cls)
+        orphan_msg = (getPosition d,
+                      EOrphanInst (pfpString (expandSyn t)) (pfpString cls_id)
+                                  cls_orphan several_deps)
 orphanInstMsgs _ _ _ = []
 
 -- XXX export from symbol table
@@ -462,7 +450,7 @@ genDefSign s look currentPkg (Cclass incoh ps ik vs fds ats fs) =
     Nothing -> []
     Just True -> [Cclass incoh (map (qualPred s) ps) (qualIdK currentPkg s ik) vs fds qats (qualFields currentPkg s fs)]
     Just False -> [CIclass incoh (map (qualPred s) ps) (qualIdK currentPkg s ik) vs fds indepExportedATFs [getPosition ik]]
-genDefSign s look currentPkg d@(Cinstance qt@(CQType ps t) _) =
+genDefSign s look currentPkg d@(Cinstance _ qt@(CQType ps t) _) =
     -- trace (ppReadable (leftCon t, map leftCon (tyConArgs t))) $
     let tcs = leftTyCons (t : tyConArgs t) in
     if all (\c -> exported c || imported c) tcs then

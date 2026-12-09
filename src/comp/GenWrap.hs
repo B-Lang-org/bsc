@@ -1241,7 +1241,7 @@ mkGeneric (IfcTRec { rec_id = flat_id, rec_type = orig_ty, rec_rootid = orig_id 
                 tMkTuple pos [],
                 cTNum 1 pos],
                TAp (cTCon idConc) orig_ty]]
-      defn = Cinstance cqt
+      defn = Cinstance False cqt
         [CLValue (unQualId idFrom)
           [CClause [CPVar id_x] [] $
             CCon idMeta [CCon idConc [cVApply (from_Id flat_id) [CVar id_x]]]] [],

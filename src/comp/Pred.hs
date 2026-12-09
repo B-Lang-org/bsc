@@ -147,7 +147,7 @@ data Class
             allowIncoherent :: Maybe Bool, -- Just False = always coherent
                                            -- Just True  = always incoherent
                                            -- Nothing = flag-controlled
-            allowOrphan :: Bool, -- an orphan instance is a warning (T0127), not an error
+            allowOrphan :: Bool, -- an orphan instance declared orphan is allowed, not an error (T0127)
             isComm :: Bool, -- if the class is commutative (used for Add and Mul)
             pkg_src :: Maybe Id, -- package from which this class came
             assocTypes :: [(TyCon, [Int], Int)]

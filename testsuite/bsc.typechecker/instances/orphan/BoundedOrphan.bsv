@@ -1,6 +1,4 @@
-import classes::*;
-
 instance Bounded#(a) provisos(Bits#(a,sa));
-  function minBound = unpack(Prelude::minBound);
-  function maxBound = unpack(Prelude::maxBound);
+  function minBound = unpack(minBound);
+  function maxBound = unpack(maxBound);
 endinstance

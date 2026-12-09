@@ -813,7 +813,7 @@ data ErrMsg =
         | EClassFundepsExtra String [String]
         | EClassFundepsEmpty String
         | WIncoherentMatch String String
-        | WOrphanInst String (Maybe (String, Bool)) -- instance; if an error: class, several deps
+        | EOrphanInst String String Bool Bool -- instance, class, class is orphan, several deps
         | WTransitiveIncoherentMatch String String String
         | EModInstWrongArgs [Position]
         | EAmbiguous [(String, Position, [(String, [Position])])]
@@ -2821,7 +2821,7 @@ getErrorText (WIncoherentMatch pred inst) =
     (Type 126, empty,
      s2par ("Proviso " ++ pred ++ " satisfied by incoherently matching the instance " ++ inst))
 
-getErrorText (WOrphanInst inst m_no_orphan_cls) =
+getErrorText (EOrphanInst inst cls cls_orphan several_deps) =
     (Type 127, empty,
      s2par ("Orphan typeclass instance " ++ inst ++ ". " ++
             "The instance's typeclass and all of the instance's source types " ++
@@ -2829,17 +2829,19 @@ getErrorText (WOrphanInst inst m_no_orphan_cls) =
             "dependencies, the source types of one of them). This can lead to " ++
             "confusing and inconsistent instance resolution if the orphan " ++
             "instance is not imported everywhere it could be used.") $$
-     case m_no_orphan_cls of
-       Nothing -> empty
-       Just (cls, several_deps) ->
-         s2par ("The typeclass " ++ cls ++ " is not declared orphan, " ++
-                "so its instances must be defined in the package that defines " ++
-                (if several_deps
-                 then "the typeclass or, for each of the typeclass's " ++
-                      "dependencies, one of that dependency's source types."
-                 else "the typeclass or one of the instance's source types.")) $$
-         s2par ("This error can be demoted to a warning with " ++
-                "-demote-errors T0127."))
+     (if cls_orphan
+      then s2par ("The typeclass " ++ cls ++ " is declared orphan, so " ++
+                  "orphan instances of it are allowed, but each must " ++
+                  "also be declared orphan, with \"orphan\" after " ++
+                  "\"instance\".")
+      else s2par ("The typeclass " ++ cls ++ " is not declared orphan, " ++
+                  "so its instances must be defined in the package that defines " ++
+                  (if several_deps
+                   then "the typeclass or, for each of the typeclass's " ++
+                        "dependencies, one of that dependency's source types."
+                   else "the typeclass or one of the instance's source types."))) $$
+     s2par ("This error can be demoted to a warning with " ++
+            "-demote-errors T0127."))
 
 getErrorText (EBadInstanceOverlap inst1 inst2 position2) =
     (Type 128, empty,

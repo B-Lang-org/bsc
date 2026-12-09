@@ -2281,8 +2281,8 @@ to uniquify them.
 >     do let defn = Cclass annots provisos name parameters dependencies assocTypes functions
 >        restDefns <- convImperativeStmtsToCDefns rest
 >        return (defn : restDefns)
-> convImperativeStmtsToCDefns (ISTypeclassInstance pos classType functions : rest) =
->     do let defn = Cinstance classType functions
+> convImperativeStmtsToCDefns (ISTypeclassInstance pos orphan classType functions : rest) =
+>     do let defn = Cinstance orphan classType functions
 >        restDefns <- convImperativeStmtsToCDefns rest
 >        return (defn : restDefns)
 > convImperativeStmtsToCDefns (ISInterface pos name ifcPragmas params methods : rest) =
@@ -2836,7 +2836,7 @@ XXX   Detecting function argument collisions TBD
 >        return [stmt]
 > checkImperativeStmt mi stmt@(ISTypeclass pos _ name provisos dependencies params _ functions) =
 >     do return [stmt]
-> checkImperativeStmt mi stmt@(ISTypeclassInstance pos classType functions) =
+> checkImperativeStmt mi stmt@(ISTypeclassInstance pos _ classType functions) =
 >     do mapM_ detectUnassignedUsesDefl functions
 >        mapM_ warnShadowDefl functions
 >        return [stmt]

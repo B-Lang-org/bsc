@@ -1289,15 +1289,19 @@ of the instance's source types (for each dependency, if there are
 several).  To give a type a different instance, wrap it in a new type
 defined alongside the instance.  The optional {\te{orphan}}
 annotation, written between the {\te{class}} keyword and the context
-or class name, allows orphan instances of the class, and makes T0127
-a warning for them.  A class can have both an {\te{orphan}} and a
-coherence annotation, in either order.
+or class name, allows orphan instances of the class.  A class can
+have both an {\te{orphan}} and a coherence annotation, in either
+order.  An orphan instance of such a class must itself be declared
+{\te{orphan}}, by writing the word after the {\te{instance}} keyword
+(section {\ref{sec-instances}}); it is then accepted, with no error
+or warning.  The second annotation is required because orphan
+instances are discouraged even when the class allows them: each one
+has to be confirmed where it is written, so that it is deliberate and
+a reader of the instance can see that it is an orphan.
 The error can be demoted to a warning with
 {\te{-demote-errors T0127}}.  This is meant for temporarily getting
 the compiler's output while debugging, not for keeping orphan
-instances in a design.  Because the warning for a class declared
-{\te{orphan}} has the same tag, demoting T0127 also keeps
-{\te{-promote-warnings}} from turning those warnings into errors.
+instances in a design.
 
 Example (from the Prelude):
 \begin{verbatim}
@@ -1318,7 +1322,7 @@ shortcut that can sometimes be used is the {\te{deriving}} mechanism.
 
 The general {\te{instance}} declaration grammar is the following:
 
-\gram{topDefn}{\term{instance} \nterm{context} \term{=>} \nterm{classId} \many{\nterm{type}}
+\gram{topDefn}{\term{instance} \opt{\term{orphan}} \nterm{context} \term{=>} \nterm{classId} \many{\nterm{type}}
         \term{where}} \\
 \grammore{\term{\{} \many{\nterm{localDefn} \term{;}} \term{\}} }
 
@@ -1326,6 +1330,22 @@ This can be read as saying that the type {\nterm{type}} is an instance
 of class {\nterm{classId}}, provided the constraints of
 {\nterm{context}} hold, and where the {\nterm{localDefn}}'s specify
 the implementation of the methods of the class.
+
+\index{orphan@\te{orphan} (keyword)}
+The optional {\te{orphan}} annotation confirms that the instance is
+an orphan (section {\ref{sec-classes}}).  It is required on an orphan
+instance of a class declared {\te{orphan}}; without it, the instance
+is an error (T0127).  It does not allow an orphan instance of a class
+that is not declared {\te{orphan}}.  Orphan instances are discouraged
+even for the classes that allow them, which is why the class's own
+annotation is not enough.
+
+Example, where {\te{Color}} is defined in another package and
+{\te{DefaultValue}} is declared {\te{orphan}}:
+\begin{verbatim}
+ instance orphan DefaultValue Color where
+     defaultValue = Red
+\end{verbatim}
 
 Sometimes, when a new type is defined using a {\te{data}} declaration,
 it can simultaneously be made a member of certain useful, predefined

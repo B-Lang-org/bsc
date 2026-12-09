@@ -6,12 +6,10 @@ compile_pass Helper2.bsv
 compile_pass Helper3.bsv
 compile_pass HelperAlias.bsv
 # OrphanInstance defines an orphan instance used by OrphanInstanceUse.
-# We confirm the orphan warning fires, both to verify the test setup
-# and because the import is justified despite no direct symbol use.
-compile_pass_warning OrphanInstance.bsv T0127 1
-compare_file OrphanInstance.bsv.bsc-out
-compile_pass_warning OrphanInstanceBS.bs T0127 1
-compare_file OrphanInstanceBS.bs.bsc-out
+# The instance and its typeclass are both declared orphan, so it is
+# allowed; the import is justified despite no direct symbol use.
+compile_pass_no_warning OrphanInstance.bsv
+compile_pass_no_warning OrphanInstanceBS.bs
 
 # Test 1: Basic unused import - should warn about Helper
 compile_pass_warning UnusedImport.bsv T0157 1
@@ -51,10 +49,8 @@ compile_pass_no_warning OrphanInstanceUseBS.bs
 # BoolDescribable can only be justified by the orphan instance resolution in
 # byInst, not by any class or symbol lookup - this is the precise scenario
 # where a bug in recordPackageUse would produce a spurious T0157 warning.
-compile_pass_warning BoolDescribable.bsv T0127 1
-compare_file BoolDescribable.bsv.bsc-out
-compile_pass_warning BoolDescribableBS.bs T0127 1
-compare_file BoolDescribableBS.bs.bsc-out
+compile_pass_no_warning BoolDescribable.bsv
+compile_pass_no_warning BoolDescribableBS.bs
 compile_pass_no_warning UseOrphanSeparately.bsv
 compile_pass_no_warning UseOrphanSeparatelyBS.bs
 
@@ -69,8 +65,8 @@ compile_pass_no_warning ProvisoDrop.bs
 # Tests 6e-6f: Incoherent instance match.
 # Helper packages: GeneralDescribable defines a general Describable#(a) instance;
 # BoolDescribable (already compiled above) is the specific Describable#(Bool).
-compile_pass_warning GeneralDescribable.bsv T0127 1
-compile_pass_warning GeneralDescribableBS.bs T0127 1
+compile_pass_no_warning GeneralDescribable.bsv
+compile_pass_no_warning GeneralDescribableBS.bs
 
 # Test 6e: Incoherent match backed out (allowIncoherent=off).
 # byInst matches GeneralDescribable with incoherent=True (BoolDescribable's

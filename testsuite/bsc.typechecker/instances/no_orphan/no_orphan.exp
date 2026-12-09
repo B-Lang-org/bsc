@@ -1,6 +1,7 @@
 # Tests for orphan instances.  An orphan instance of a class is an error
-# (T0127) unless the class is declared "orphan", which makes it a warning.
-# The "orphan" annotation may come before or after "coherent"/"incoherent".
+# (T0127) unless the class is declared "orphan" and the instance is too
+# ("instance orphan"), in which case it is allowed.  The class's "orphan"
+# annotation may come before or after "coherent"/"incoherent".
 #
 # A source compiled more than once has the output of each later run moved
 # to <source>.<run>.bsc-out (such as <source>.demote.bsc-out for its
@@ -23,19 +24,25 @@ move NoOrphanInsts.bs.bsc-out NoOrphanInsts.bs.demote.bsc-out
 compare_file NoOrphanInsts.bs.demote.bsc-out
 
 # "orphan" alone and in either order with a coherence annotation: an
-# orphan instance of each class is a warning
+# orphan instance of each class, itself declared orphan, is allowed
 compile_pass_no_warning OrphanClasses.bs
-compile_pass_warning OrphanInsts.bs T0127 5
-compare_file OrphanInsts.bs.bsc-out
-# -promote-warnings makes the warnings errors ...
-# (erasing the .bo, which would leave the package up to date)
-erase OrphanInsts.bo
-compile_fail_error OrphanInsts.bs T0127 5 {-promote-warnings T0127}
-move OrphanInsts.bs.bsc-out OrphanInsts.bs.promote.bsc-out
-# ... unless T0127 is also demoted
-erase OrphanInsts.bo
-compile_pass_warning OrphanInsts.bs T0127 5 {-promote-warnings T0127 -demote-errors T0127}
-move OrphanInsts.bs.bsc-out OrphanInsts.bs.promote-demote.bsc-out
+compile_pass_no_warning OrphanInsts.bs
+
+# An orphan instance of a class declared orphan that is not itself
+# declared orphan is an error ...
+compile_fail_error OrphanInstsUnconfirmed.bs T0127
+compare_file OrphanInstsUnconfirmed.bs.bsc-out
+# ... which can be demoted to a warning
+compile_pass_warning OrphanInstsUnconfirmed.bs T0127 1 {-demote-errors T0127}
+move OrphanInstsUnconfirmed.bs.bsc-out OrphanInstsUnconfirmed.bs.demote.bsc-out
+
+# Declaring an orphan instance orphan does not allow it when its class is
+# not declared orphan
+compile_fail_error NoOrphanConfirmed.bs T0127
+compare_file NoOrphanConfirmed.bs.bsc-out
+
+# An instance that is not an orphan may be declared orphan
+compile_pass_no_warning OrphanNotNeeded.bs
 
 # An instance in the package that defines its type is not an orphan
 compile_pass_no_warning NoOrphanTypeInst.bs
@@ -85,10 +92,10 @@ compare_file NoOrphanContinueUse.bs.bsc-out
 # error
 compile_fail_error NoOrphanContinueOk.bs G0088
 
-# But warnings, including demoted errors, do not poison the package, so
+# But a demoted error is a warning, and does not poison the package, so
 # importing it without -continue-after-errors is not an error
 erase OrphanContinue.bo
-compile_pass_warning OrphanContinue.bs T0127 2 {-continue-after-errors -demote-errors T0127}
+compile_pass_warning OrphanContinue.bs T0127 1 {-continue-after-errors -demote-errors T0127}
 compile_pass_no_warning OrphanContinueOk.bs
 
 # With -continue-after-errors, code generation comes first, so its errors
@@ -116,8 +123,15 @@ move NoOrphanInstsBSV.bsv.bsc-out NoOrphanInstsBSV.bsv.demote.bsc-out
 compare_file NoOrphanInstsBSV.bsv.demote.bsc-out
 
 compile_pass_no_warning OrphanClassesBSV.bsv
-compile_pass_warning OrphanInstsBSV.bsv T0127 5
-compare_file OrphanInstsBSV.bsv.bsc-out
+compile_pass_no_warning OrphanInstsBSV.bsv
+
+compile_fail_error OrphanInstsUnconfirmedBSV.bsv T0127
+compare_file OrphanInstsUnconfirmedBSV.bsv.bsc-out
+
+compile_fail_error NoOrphanConfirmedBSV.bsv T0127
+compare_file NoOrphanConfirmedBSV.bsv.bsc-out
+
+compile_pass_no_warning OrphanNotNeededBSV.bsv
 
 
 compile_fail_error OrphanTwiceBSV.bsv P0005

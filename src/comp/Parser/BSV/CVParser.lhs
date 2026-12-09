@@ -1262,6 +1262,10 @@ TYPE CLASSES AND INSTANCES
 >        when (not (allowInstanceDecl flags))
 >                 (failWithErr (pos, EForbiddenInstanceDecl (pvpString (stmtContext flags))))
 >        assertEmptyAttributes EAttribsInstance atts
+>        -- optional "orphan", which confirms an orphan instance of a
+>        -- typeclass declared "orphan" (a soft keyword, like the
+>        -- typeclass's)
+>        orphan <- option False (pTheString "orphan" >> return True)
 >        (name, classType) <- pClassNameType
 >        context <- option [] pProvisos
 >        pSemi
@@ -1270,7 +1274,7 @@ TYPE CLASSES AND INSTANCES
 >                                        <|> pInstanceVar))
 >        pEndClause SV_KW_endinstance (Just name)
 >        let classQType = CQType context classType
->        return [ISTypeclassInstance pos classQType functions]
+>        return [ISTypeclassInstance pos orphan classQType functions]
 
 > isClassicDef :: Attribute -> Bool
 > isClassicDef (Attribute name (AVString pos classicText)) =

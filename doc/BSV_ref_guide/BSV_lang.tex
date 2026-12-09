@@ -4532,15 +4532,20 @@ several).  To give a type a different
 instance, wrap it in a new type defined alongside the instance.  The
 optional \texttt{orphan} annotation, written between the
 \texttt{typeclass} keyword and the typeclass name, allows orphan
-instances of the class, and makes T0127 a warning for them.  A
+instances of the class.  A
 typeclass can have both an \texttt{orphan} and a coherence annotation,
-in either order.  Like the coherence words, \texttt{orphan} is
-recognized only in this position.  The error can be demoted to a
+in either order.  An orphan instance of such a typeclass must itself
+be declared \texttt{orphan}, by writing the word after the
+\texttt{instance} keyword (Section \ref{sec-instance-def}); it is
+then accepted, with no error or warning.  The second annotation is
+required because orphan instances are discouraged even when the
+typeclass allows them: each one has to be confirmed where it is
+written, so that it is deliberate and a reader of the instance can see
+that it is an orphan.  Like the coherence words, \texttt{orphan} is
+recognized only in these positions.  The error can be demoted to a
 warning with \texttt{-demote-errors T0127}.  This is meant for
 temporarily getting the compiler's output while debugging, not for
-keeping orphan instances in a design.  Because the warning for a class
-declared \texttt{orphan} has the same tag, demoting T0127 also keeps
-\texttt{-promote-warnings} from turning those warnings into errors.
+keeping orphan instances in a design.
 
 Example (from the Standard Prelude package):
 \index{Standard Prelude}
@@ -4675,7 +4680,7 @@ A type can be declared to be an instance of a class in two ways, with
 a general mechanism or with a convenient shorthand.  The general
 mechanism of \texttt{instance} declarations is the following:
 
-\gram{typeclassInstanceDef}{ \term{instance} \nterm{typeclassIde}
+\gram{typeclassInstanceDef}{ \term{instance} \opt{\term{orphan}} \nterm{typeclassIde}
                                  \term{\#} \term{(}
                                              \nterm{type} \many{ \term{,} \nterm{type} }
                                            \term{)}
@@ -4711,6 +4716,23 @@ instance Eq#(Color);
   function Bool \== (Color x, Color y); //must use \== with a trailing 
     return True;                        //space to define custom instances    
   endfunction                           //of the Eq typeclass
+endinstance
+\end{verbatim}
+
+\index{orphan@\te{orphan} (instance annotation)}
+The optional \texttt{orphan} annotation confirms that the instance is
+an orphan (Section \ref{sec-typeclass-def}).  It is required on an
+orphan instance of a typeclass declared \texttt{orphan}; without it,
+the instance is an error (T0127).  It does not allow an orphan
+instance of a typeclass that is not declared \texttt{orphan}.  Orphan
+instances are discouraged even for the typeclasses that allow them,
+which is why the typeclass's own annotation is not enough.
+
+Example, where \texttt{Color} is defined in another package and
+\texttt{DefaultValue} is declared \texttt{orphan}:
+\begin{verbatim}
+instance orphan DefaultValue#(Color);
+  defaultValue = Red;
 endinstance
 \end{verbatim}
 

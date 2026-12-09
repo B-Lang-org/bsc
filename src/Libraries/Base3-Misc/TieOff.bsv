@@ -11,7 +11,7 @@ import Vector::*;
 // This is "sink" function which pulls the data from the get interface
 // and displays the data.
 //
-// instance TieOff #(Get #(t) )
+// instance orphan TieOff #(Get #(t) )
 //    provisos( Bits#(t,st) );
 //    module mkTieOff ( Get#(t) ifc, Empty inf);
 //       rule getSink (True);

@@ -2,20 +2,24 @@ package OrphanInsts where
 
 import OrphanClasses
 
--- Each of these is an orphan instance of a class declared orphan, which
--- is allowed with a warning (T0127)
+-- Each of these is an orphan instance, declared orphan, of a class
+-- declared orphan, which is allowed
 
-instance Orphan (UInt n) where
+instance orphan Orphan (UInt n) where
   orphan x = x == 0
 
-instance CoherentOrphan (UInt n) where
+instance orphan CoherentOrphan (UInt n) where
   coherentOrphan x = x == 0
 
-instance OrphanCoherent (UInt n) where
+instance orphan OrphanCoherent (UInt n) where
   orphanCoherent x = x == 0
 
-instance IncoherentOrphan (UInt n) where
+instance orphan IncoherentOrphan (UInt n) where
   incoherentOrphan x = x == 0
 
-instance OrphanIncoherent (UInt n) where
+instance orphan OrphanIncoherent (UInt n) where
   orphanIncoherent x = x == 0
+
+-- "orphan" comes before the instance's context
+instance orphan (Eq a) => Orphan (Maybe a) where
+  orphan _ = True

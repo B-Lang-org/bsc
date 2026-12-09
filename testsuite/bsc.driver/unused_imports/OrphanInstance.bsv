@@ -6,7 +6,7 @@ package OrphanInstance;
 import Helper::*;
 
 // Orphan instance: Describable is from Helper, Bool is from Prelude
-instance Describable#(Bool);
+instance orphan Describable#(Bool);
     function String describe(Bool b);
         return b ? "true" : "false";
     endfunction

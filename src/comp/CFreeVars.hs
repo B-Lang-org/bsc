@@ -571,7 +571,7 @@ getFTCDn (Cclass _ ps _ _ _ ats fields) =
   where f field = getFQTyCons (cf_type field) `S.union`
                   S.unions (map getFTCC (cf_default field))
                   -- XXX nothing with cf_orig_type?
-getFTCDn (Cinstance qt ds) =
+getFTCDn (Cinstance _ qt ds) =
     S.union (getFQTyCons qt) (S.unions (map getFTCDl ds))
 getFTCDn (CIinstance _ qt) = getFQTyCons qt
 getFTCDn (CIValueSign _ t) = getFQTyCons t
@@ -591,7 +591,7 @@ getVDefIds (Ctype i _ _) = [iKName i]
 getVDefIds (Cdata { cd_name = name }) = [iKName name]
 getVDefIds (Cstruct _ _ i _ _ _) = [iKName i]
 getVDefIds (Cclass _ _ i _ _ ats _) = iKName i : map ca_name ats
-getVDefIds (Cinstance _ _) = []
+getVDefIds (Cinstance _ _ _) = []
 getVDefIds (CIinstance _ _) = []
 getVDefIds (CItype i _ useposs) = [iKName i]
 getVDefIds (CIclass _ _ i _ _ _ useposs) = [iKName i]
