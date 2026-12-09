@@ -275,8 +275,7 @@ instance PVPrint CDefn where
       let (x, ys) = unravel ty
       in
        ((pBlockNT d 0 False
-        [t (if orphan then "instance orphan" else "instance") <+>
-         pvPrint d 9 x <> pvParameterTypes d ys,
+        [ppInstanceKw orphan <+> pvPrint d 9 x <> pvParameterTypes d ys,
          if ps==[]
            then empty
            else t "  provisos (" <> sepList (map (pvPrint d 0) ps) (t",") <> t")"] empty)<> (t";")) $+$

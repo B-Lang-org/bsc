@@ -29,6 +29,7 @@ module CSyntax(
         CClassAnnots(..),
         noCClassAnnots,
         cClassAnnotWords,
+        ppInstanceKw,
         CFunDeps,
         CPred(..),
         CTypeclass(..),
@@ -1180,8 +1181,7 @@ instance PPrint CDefn where
         (ppClassKw annots <+> ppPreds d ps (sep (ppConIdK d ik : map (ppVarId d) is)) <> ppFDs d fd <+> t "where {") $+$
         pBlock d 4 False (map (pPrint d 0) ats ++ map (ppField d) ss)
     pPrint d p (Cinstance orphan qt ds) =
-        (t (if orphan then "instance orphan" else "instance") <+>
-         pPrint d 0 qt <+> t "where {") $+$
+        (ppInstanceKw orphan <+> pPrint d 0 qt <+> t "where {") $+$
         pBlock d 4 False (map (pPrint d 0) ds)
     pPrint d p (CValueSign def) = pPrint d p def
     pPrint d p (CValue i cs) =
@@ -1213,6 +1213,11 @@ instance PPrint CDefn where
 -- "class" followed by any annotations
 ppClassKw :: CClassAnnots -> Doc
 ppClassKw annots = t (unwords ("class" : cClassAnnotWords annots))
+
+-- "instance", followed by "orphan" if the instance is declared orphan
+-- (the same in Classic and BSV syntax)
+ppInstanceKw :: Bool -> Doc
+ppInstanceKw orphan = t (if orphan then "instance orphan" else "instance")
 
 instance PPrint CField where
     pPrint d p f = ppField d f
