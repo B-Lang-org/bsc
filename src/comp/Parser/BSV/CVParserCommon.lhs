@@ -128,8 +128,7 @@ combined declaration/assignment
 > --        return [Cstruct True SInterface name params methods []]
 >   | ISTypeclass Position CClassAnnots IdK [CPred] [([Id],[Id])] [Id] [CAssocDepFun] CFields
 > --        return [Cclass False context name params dependencies assocTypes functions]
->   | ISTypeclassInstance Position Bool CQType [CDefl]
->     -- the Bool is whether the instance is declared "orphan"
+>   | ISTypeclassInstance Position Bool CQType [CDefl] -- the Bool is whether the instance is declared "orphan"
 >   | ISImport Position [Id] -- imported packages
 >   | ISExport Position [CExport] -- exported identifiers
 >   | ISBVI Position BVIStmt -- statement specific to import "BVI" modules
