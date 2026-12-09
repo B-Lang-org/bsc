@@ -4535,14 +4535,12 @@ optional \texttt{orphan} annotation, written between the
 instances of the class, and makes T0127 a warning for them.  A
 typeclass can have both an \texttt{orphan} and a coherence annotation,
 in either order.  Like the coherence words, \texttt{orphan} is
-recognized only in this position.  For now, and for \te{Bits}
-only, the error can be demoted to a warning with
-\texttt{-demote-errors T0127}, so that existing code can migrate.
-This will change in a future release, which will make an orphan
-\te{Bits} instance an error that cannot be demoted.  Because the
-warning for a class declared \texttt{orphan} has the same tag,
-demoting T0127 also keeps \texttt{-promote-warnings} from turning
-those warnings into errors.
+recognized only in this position.  The error can be demoted to a
+warning with \texttt{-demote-errors T0127}.  This is meant for
+temporarily getting the compiler's output while debugging, not for
+keeping orphan instances in a design.  Because the warning for a class
+declared \texttt{orphan} has the same tag, demoting T0127 also keeps
+\texttt{-promote-warnings} from turning those warnings into errors.
 
 Example (from the Standard Prelude package):
 \index{Standard Prelude}

@@ -1292,13 +1292,12 @@ annotation, written between the {\te{class}} keyword and the context
 or class name, allows orphan instances of the class, and makes T0127
 a warning for them.  A class can have both an {\te{orphan}} and a
 coherence annotation, in either order.
-For now, and for {\te{Bits}} only, the error can be demoted to a
-warning with {\te{-demote-errors T0127}}, so that existing code can
-migrate.  This will change in a future release, which will make an
-orphan {\te{Bits}} instance an error that cannot be demoted.  Because
-the warning for a class declared {\te{orphan}} has the same tag,
-demoting T0127 also keeps {\te{-promote-warnings}} from turning those
-warnings into errors.
+The error can be demoted to a warning with
+{\te{-demote-errors T0127}}.  This is meant for temporarily getting
+the compiler's output while debugging, not for keeping orphan
+instances in a design.  Because the warning for a class declared
+{\te{orphan}} has the same tag, demoting T0127 also keeps
+{\te{-promote-warnings}} from turning those warnings into errors.
 
 Example (from the Prelude):
 \begin{verbatim}

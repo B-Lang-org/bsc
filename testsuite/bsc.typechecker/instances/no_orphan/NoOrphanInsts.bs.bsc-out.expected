@@ -10,6 +10,7 @@ Error: "NoOrphanInsts.bs", line 7, column 9: (T0127)
   The typeclass NoOrphanClasses.NoOrphan is not declared orphan, so its
   instances must be defined in the package that defines the typeclass or one
   of the instance's source types.
+  This error can be demoted to a warning with -demote-errors T0127.
 Error: "NoOrphanInsts.bs", line 10, column 9: (T0127)
   Orphan typeclass instance NoOrphanClasses.CoherentNoOrphan (Prelude.UInt n).
   The instance's typeclass and all of the instance's source types are defined
@@ -20,6 +21,7 @@ Error: "NoOrphanInsts.bs", line 10, column 9: (T0127)
   The typeclass NoOrphanClasses.CoherentNoOrphan is not declared orphan, so
   its instances must be defined in the package that defines the typeclass or
   one of the instance's source types.
+  This error can be demoted to a warning with -demote-errors T0127.
 Error: "NoOrphanInsts.bs", line 13, column 9: (T0127)
   Orphan typeclass instance NoOrphanClasses.IncoherentNoOrphan (Prelude.UInt
   n). The instance's typeclass and all of the instance's source types are
@@ -30,3 +32,4 @@ Error: "NoOrphanInsts.bs", line 13, column 9: (T0127)
   The typeclass NoOrphanClasses.IncoherentNoOrphan is not declared orphan, so
   its instances must be defined in the package that defines the typeclass or
   one of the instance's source types.
+  This error can be demoted to a warning with -demote-errors T0127.

@@ -91,9 +91,7 @@ elements to {\tt Bit\#()} and to convert {\tt Bit\#()} elements to another datat
 
 \te{Bits} is not declared \te{orphan}, so an orphan instance of it (one
 in a package that defines neither \te{Bits} nor the instance's type) is
-an error (T0127).  For now, the error can be demoted to a warning with
-\te{-demote-errors T0127}, so that existing code can migrate; a future
-release will make it an error that cannot be demoted.
+an error (T0127).
 
 \begin{center}
 \begin{tabular}{|p{1 in}|p{4in}|}

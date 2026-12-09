@@ -813,7 +813,7 @@ data ErrMsg =
         | EClassFundepsExtra String [String]
         | EClassFundepsEmpty String
         | WIncoherentMatch String String
-        | WOrphanInst String (Maybe (String, Bool, Bool)) -- instance; if an error: class, demotable, several deps
+        | WOrphanInst String (Maybe (String, Bool)) -- instance; if an error: class, several deps
         | WTransitiveIncoherentMatch String String String
         | EModInstWrongArgs [Position]
         | EAmbiguous [(String, Position, [(String, [Position])])]
@@ -2831,17 +2831,15 @@ getErrorText (WOrphanInst inst m_no_orphan_cls) =
             "instance is not imported everywhere it could be used.") $$
      case m_no_orphan_cls of
        Nothing -> empty
-       Just (cls, demotable, several_deps) ->
+       Just (cls, several_deps) ->
          s2par ("The typeclass " ++ cls ++ " is not declared orphan, " ++
                 "so its instances must be defined in the package that defines " ++
                 (if several_deps
                  then "the typeclass or, for each of the typeclass's " ++
                       "dependencies, one of that dependency's source types."
                  else "the typeclass or one of the instance's source types.")) $$
-         (if demotable
-          then s2par ("For now, this error can be demoted to a warning " ++
-                      "with -demote-errors T0127.")
-          else empty))
+         s2par ("This error can be demoted to a warning with " ++
+                "-demote-errors T0127."))
 
 getErrorText (EBadInstanceOverlap inst1 inst2 position2) =
     (Type 128, empty,

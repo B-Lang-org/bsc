@@ -10,3 +10,4 @@ Error: "NoOrphanInstsBSV.bsv", line 8, column 10: (T0127)
   The typeclass NoOrphanClassesBSV::NoOrphanBSV is not declared orphan, so its
   instances must be defined in the package that defines the typeclass or one
   of the instance's source types.
+  This error can be demoted to a warning with -demote-errors T0127.

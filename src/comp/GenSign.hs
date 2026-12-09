@@ -14,12 +14,12 @@ import Error(internalError, EMsg, ErrMsg(..),
 import Id
 import FStringCompat(FString, getFString)
 import PreStrings(fsEmpty)
-import PreIds(tmpTyVarIds, idPrelude, idPreludeBSV, mk_no, idBits)
+import PreIds(tmpTyVarIds, idPrelude, idPreludeBSV, mk_no)
 import Position(noPosition)
 import Pragma
 import CSyntax
 import CFreeVars
-import CType(leftTyCon, tyConArgs, isTConArrow, allTyCons, typeclassId)
+import CType(leftTyCon, tyConArgs, isTConArrow, allTyCons)
 import Pred(Class(..), predToCPred, expandSyn)
 import SymTab
 import Assump(Assump(..))
@@ -43,16 +43,15 @@ genUserSign errh continueAfterErrors symtab cpkg@(CPackage pkgName _ _ _ _ cdefs
     let (res, msgs) = genSign errh False symtab cpkg
         ws = [ m | (SignWarning, m) <- msgs ]
         ds = [ m | (SignDemotableError, m) <- msgs ]
-        es = [ m | (SignError, m) <- msgs ]
     in case res of
         -- report the orphan instances along with the errors
-        Left errs -> do bsWarningsAndErrors errh ws ds (errs ++ es)
+        Left errs -> do bsWarningsAndErrors errh ws ds errs
                         internalError "genUserSign"
         Right (sign, reexportedPkgs) -> do
             errs <- if null msgs then return []
                     else if continueAfterErrors
-                    then bsWarningsAndErrorsNoExit errh ws ds es
-                    else bsWarningsAndErrors errh ws ds es >> return []
+                    then bsWarningsAndErrorsNoExit errh ws ds []
+                    else bsWarningsAndErrors errh ws ds [] >> return []
             -- each message is at the position of its instance
             let err_insts = [ qt | d@(Cinstance qt _) <- cdefs,
                                    getPosition d `elem` map fst errs ]
@@ -352,17 +351,15 @@ fromPrelude _ = True
 -- ---------------
 
 -- How a message from generating a signature is reported
-data SignMsgLevel = SignWarning | SignDemotableError | SignError
+data SignMsgLevel = SignWarning | SignDemotableError
 
--- How an orphan instance of a class is reported.
--- An orphan instance of a class not declared orphan is an error.
--- Orphan Bits instances exist in the wild, so for now that error
--- can be demoted (-demote-errors T0127) while code migrates.
+-- How an orphan instance of a class is reported: an error, unless the
+-- class is declared orphan.  The error can be demoted
+-- (-demote-errors T0127).
 orphanInstLevel :: Class -> SignMsgLevel
 orphanInstLevel cls
-    | allowOrphan cls                        = SignWarning
-    | qualEq (typeclassId (name cls)) idBits = SignDemotableError
-    | otherwise                              = SignError
+    | allowOrphan cls = SignWarning
+    | otherwise       = SignDemotableError
 
 -- Whether a type constructor is defined outside the given package.
 -- TyNum/TyStr count as imported, so instances mentioning them are
@@ -392,13 +389,12 @@ orphanInstMsgs s currentPkg d@(Cinstance qt@(CQType _ t) _) =
         orphan_head = all imported . concatMap allTyCons
         orphan_inst = imported (cls_tcon) && any orphan_head inst_heads
         orphan_level = orphanInstLevel cls
-        -- for an error: the class's name, whether the error is demotable,
-        -- and whether the class has several dependencies
+        -- for an error: the class's name, and whether the class has
+        -- several dependencies
         several_deps = length (funDeps cls) > 1
         no_orphan_cls = case orphan_level of
                           SignWarning        -> Nothing
-                          SignDemotableError -> Just (pfpString cls_id, True, several_deps)
-                          SignError          -> Just (pfpString cls_id, False, several_deps)
+                          SignDemotableError -> Just (pfpString cls_id, several_deps)
         orphan_msg = (getPosition d, WOrphanInst (pfpString (expandSyn t)) no_orphan_cls)
 orphanInstMsgs _ _ _ = []
 

@@ -1,9 +1,6 @@
 checking package dependencies
 compiling NoOrphanInstsBSV.bsv
-Warning: Command line: (S0094)
-  Cannot demote the following errors:
-    T0127, T0127, T0127
-Error: "NoOrphanInstsBSV.bsv", line 8, column 10: (T0127)
+Warning: "NoOrphanInstsBSV.bsv", line 8, column 10: (T0127)
   Orphan typeclass instance NoOrphanClassesBSV::NoOrphanBSV#(UInt#(n)). The
   instance's typeclass and all of the instance's source types are defined in
   other packages (if the typeclass has several dependencies, the source types
@@ -13,3 +10,5 @@ Error: "NoOrphanInstsBSV.bsv", line 8, column 10: (T0127)
   The typeclass NoOrphanClassesBSV::NoOrphanBSV is not declared orphan, so its
   instances must be defined in the package that defines the typeclass or one
   of the instance's source types.
+  This error can be demoted to a warning with -demote-errors T0127.
+All packages are up to date.

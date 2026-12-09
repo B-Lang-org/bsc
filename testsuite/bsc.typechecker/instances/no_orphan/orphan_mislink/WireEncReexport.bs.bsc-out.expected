@@ -10,4 +10,4 @@ Error: "WireEncReexport.bs", line 9, column 9: (T0127)
   The typeclass Prelude.Bits is not declared orphan, so its instances must be
   defined in the package that defines the typeclass or one of the instance's
   source types.
-  For now, this error can be demoted to a warning with -demote-errors T0127.
+  This error can be demoted to a warning with -demote-errors T0127.

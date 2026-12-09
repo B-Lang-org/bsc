@@ -404,9 +404,7 @@ class (Monad m) => MonadFix m where
 --@ defined in the package that defines its type (an orphan instance is
 --@ error T0127).  Different packages could otherwise see different
 --@ instances for one type, and so generate different port layouts for
---@ it.  Unlike for other classes, this error can for now be demoted
---@ with \te{-demote-errors T0127}; a future release will make it a hard
---@ error.
+--@ it.
 class coherent Bits a n | a -> n where
     type SizeOf a = n
     pack   :: a -> Bit n

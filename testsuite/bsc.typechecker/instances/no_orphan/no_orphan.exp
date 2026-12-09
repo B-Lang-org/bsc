@@ -17,8 +17,8 @@ compile_pass_no_warning NoOrphanClasses.bs
 # An orphan instance of each class is an error ...
 compile_fail_error NoOrphanInsts.bs T0127 3
 compare_file NoOrphanInsts.bs.bsc-out
-# ... which cannot be demoted (S0094 reports the refused demotion)
-compile_fail_error NoOrphanInsts.bs T0127 3 {-demote-errors T0127}
+# ... which can be demoted to a warning
+compile_pass_warning NoOrphanInsts.bs T0127 3 {-demote-errors T0127}
 move NoOrphanInsts.bs.bsc-out NoOrphanInsts.bs.demote.bsc-out
 compare_file NoOrphanInsts.bs.demote.bsc-out
 
@@ -111,7 +111,7 @@ compile_pass_no_warning NoOrphanClassesBSV.bsv
 
 compile_fail_error NoOrphanInstsBSV.bsv T0127 1
 compare_file NoOrphanInstsBSV.bsv.bsc-out
-compile_fail_error NoOrphanInstsBSV.bsv T0127 1 {-demote-errors T0127}
+compile_pass_warning NoOrphanInstsBSV.bsv T0127 1 {-demote-errors T0127}
 move NoOrphanInstsBSV.bsv.bsc-out NoOrphanInstsBSV.bsv.demote.bsc-out
 compare_file NoOrphanInstsBSV.bsv.demote.bsc-out
 
@@ -124,8 +124,8 @@ compile_fail_error OrphanTwiceBSV.bsv P0005
 compare_file OrphanTwiceBSV.bsv.bsc-out
 
 # ----------
-# Bits is not declared orphan.  For now, an orphan Bits instance is an
-# error that can be demoted (unlike for other classes).
+# Neither Bits nor SplitPorts is declared orphan: an orphan instance of
+# either is an error, which can be demoted
 
 compile_pass_no_warning NoBitsType.bs
 compile_fail_error BitsOrphan.bs T0127
@@ -134,9 +134,8 @@ compile_pass_warning BitsOrphan.bs T0127 1 {-demote-errors T0127}
 move BitsOrphan.bs.bsc-out BitsOrphan.bs.demote.bsc-out
 compare_file BitsOrphan.bs.demote.bsc-out
 
-# Nor is SplitPorts, and this error cannot be demoted
 compile_fail_error SplitPortsOrphan.bs T0127
 compare_file SplitPortsOrphan.bs.bsc-out
-compile_fail_error SplitPortsOrphan.bs T0127 1 {-demote-errors T0127}
+compile_pass_warning SplitPortsOrphan.bs T0127 1 {-demote-errors T0127}
 move SplitPortsOrphan.bs.bsc-out SplitPortsOrphan.bs.demote.bsc-out
 compare_file SplitPortsOrphan.bs.demote.bsc-out

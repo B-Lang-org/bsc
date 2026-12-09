@@ -10,3 +10,4 @@ Error: "SplitPortsOrphan.bs", line 6, column 9: (T0127)
   The typeclass Prelude.SplitPorts is not declared orphan, so its instances
   must be defined in the package that defines the typeclass or one of the
   instance's source types.
+  This error can be demoted to a warning with -demote-errors T0127.

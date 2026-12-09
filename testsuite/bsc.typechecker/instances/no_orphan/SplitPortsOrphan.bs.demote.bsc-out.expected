@@ -1,9 +1,6 @@
 checking package dependencies
 compiling SplitPortsOrphan.bs
-Warning: Command line: (S0094)
-  Cannot demote the following error:
-    T0127
-Error: "SplitPortsOrphan.bs", line 6, column 9: (T0127)
+Warning: "SplitPortsOrphan.bs", line 6, column 9: (T0127)
   Orphan typeclass instance Prelude.SplitPorts NoBitsType.NoBitsType
   (Prelude.Port (Prelude.UInt 8)). The instance's typeclass and all of the
   instance's source types are defined in other packages (if the typeclass has
@@ -13,3 +10,5 @@ Error: "SplitPortsOrphan.bs", line 6, column 9: (T0127)
   The typeclass Prelude.SplitPorts is not declared orphan, so its instances
   must be defined in the package that defines the typeclass or one of the
   instance's source types.
+  This error can be demoted to a warning with -demote-errors T0127.
+All packages are up to date.
