@@ -1,0 +1,12 @@
+checking package dependencies
+compiling OrphanNotNeededBSV.bsv
+Warning: "OrphanNotNeededBSV.bsv", line 11, column 17: (T0164)
+  Typeclass instance OrphanClassesBSV::OrphanBSV#(OrphanNotNeededBSV::Local)
+  is declared orphan, but it is not an orphan instance. Please remove "orphan"
+  from the instance declaration.
+Warning: "OrphanNotNeededBSV.bsv", line 15, column 17: (T0164)
+  Typeclass instance
+  NoOrphanClassesBSV::NoOrphanBSV#(OrphanNotNeededBSV::Local) is declared
+  orphan, but it is not an orphan instance. Please remove "orphan" from the
+  instance declaration.
+All packages are up to date.

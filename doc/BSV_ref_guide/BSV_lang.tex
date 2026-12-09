@@ -4726,7 +4726,9 @@ orphan instance of a typeclass declared \texttt{orphan}; without it,
 the instance is an error (T0127).  It does not allow an orphan
 instance of a typeclass that is not declared \texttt{orphan}.  Orphan
 instances are discouraged even for the typeclasses that allow them,
-which is why the typeclass's own annotation is not enough.
+which is why the typeclass's own annotation is not enough.  On an
+instance that is not an orphan, the annotation is misleading, and the
+compiler warns (T0164) that it should be removed.
 
 Example, where \texttt{Color} is defined in another package and
 \texttt{DefaultValue} is declared \texttt{orphan}:

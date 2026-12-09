@@ -3,8 +3,8 @@ package OrphanNotNeeded where
 import OrphanClasses
 import NoOrphanClasses
 
--- An instance that is not an orphan may be declared orphan, whether or
--- not its class is
+-- An instance that is not an orphan should not be declared orphan,
+-- whether or not its class is: each of these gets a warning (T0164)
 
 data Local = Local
 

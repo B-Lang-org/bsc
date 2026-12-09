@@ -41,8 +41,10 @@ move OrphanInstsUnconfirmed.bs.bsc-out OrphanInstsUnconfirmed.bs.demote.bsc-out
 compile_fail_error NoOrphanConfirmed.bs T0127
 compare_file NoOrphanConfirmed.bs.bsc-out
 
-# An instance that is not an orphan may be declared orphan
-compile_pass_no_warning OrphanNotNeeded.bs
+# Declaring an instance orphan when it is not an orphan is a warning
+# (T0164), whether or not its class is declared orphan
+compile_pass_warning OrphanNotNeeded.bs T0164 2
+compare_file OrphanNotNeeded.bs.bsc-out
 
 # An instance in the package that defines its type is not an orphan
 compile_pass_no_warning NoOrphanTypeInst.bs
@@ -131,7 +133,8 @@ compare_file OrphanInstsUnconfirmedBSV.bsv.bsc-out
 compile_fail_error NoOrphanConfirmedBSV.bsv T0127
 compare_file NoOrphanConfirmedBSV.bsv.bsc-out
 
-compile_pass_no_warning OrphanNotNeededBSV.bsv
+compile_pass_warning OrphanNotNeededBSV.bsv T0164 2
+compare_file OrphanNotNeededBSV.bsv.bsc-out
 
 
 compile_fail_error OrphanTwiceBSV.bsv P0005

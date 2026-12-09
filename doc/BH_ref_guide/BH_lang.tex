@@ -1338,7 +1338,9 @@ instance of a class declared {\te{orphan}}; without it, the instance
 is an error (T0127).  It does not allow an orphan instance of a class
 that is not declared {\te{orphan}}.  Orphan instances are discouraged
 even for the classes that allow them, which is why the class's own
-annotation is not enough.
+annotation is not enough.  On an instance that is not an orphan, the
+annotation is misleading, and the compiler warns (T0164) that it
+should be removed.
 
 Example, where {\te{Color}} is defined in another package and
 {\te{DefaultValue}} is declared {\te{orphan}}:

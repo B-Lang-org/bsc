@@ -814,6 +814,7 @@ data ErrMsg =
         | EClassFundepsEmpty String
         | WIncoherentMatch String String
         | EOrphanInst String String Bool Bool -- instance, class, class is orphan, several deps
+        | WInstUnusedOrphanQualifier String -- instance declared orphan that is not an orphan
         | WTransitiveIncoherentMatch String String String
         | EModInstWrongArgs [Position]
         | EAmbiguous [(String, Position, [(String, [Position])])]
@@ -2842,6 +2843,12 @@ getErrorText (EOrphanInst inst cls cls_orphan several_deps) =
                    else "the typeclass or one of the instance's source types."))) $$
      s2par ("This error can be demoted to a warning with " ++
             "-demote-errors T0127."))
+
+getErrorText (WInstUnusedOrphanQualifier inst) =
+    (Type 164, empty,
+     s2par ("Typeclass instance " ++ inst ++ " is declared orphan, but it " ++
+            "is not an orphan instance. Please remove \"orphan\" from the " ++
+            "instance declaration."))
 
 getErrorText (EBadInstanceOverlap inst1 inst2 position2) =
     (Type 128, empty,
