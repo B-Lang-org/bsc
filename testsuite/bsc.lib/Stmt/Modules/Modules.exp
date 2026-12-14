@@ -3,6 +3,9 @@
 # -------------------------
 # mkFSM
 
+# Abort in the cycle right after start
+test_c_veri_bsv FSM_AbortAfterStart
+
 # ...
 
 # -------------------------

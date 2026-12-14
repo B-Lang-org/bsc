@@ -1,0 +1,22 @@
+0: done = 1
+1: done = 1
+1: start
+2: abort
+2: done = 0
+3: done = 1
+4: done = 1
+5: done = 1
+6: done = 1
+10: start
+11: s1
+12: abort
+19: done = 1
+20: abort
+20: done = 1
+20: start
+21: done = 0
+21: s1
+22: done = 0
+22: s2
+23: s3
+24: s4

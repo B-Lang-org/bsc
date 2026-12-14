@@ -1151,16 +1151,22 @@ mkFSMWithPred (S st) pred =
         let cond = _rfsm.ready && (not start_reg)
 --        let cond = _rfsm.ready
 
-        rules {"fsm_start": when start_reg
+        -- an abort also cancels a start that is still waiting in start_reg
+        abort_pw :: PulseWire
+        abort_pw <- mkPulseWire
+
+        rules {"fsm_start": when start_reg && (not abort_pw)
                           ==> action { _rfsm.start;
                                        start_reg := False }}
+        rules {"fsm_start_abort": when start_reg && abort_pw
+                          ==> action { start_reg := False }}
         return $
             interface FSM
                 start = action { start_reg := True } when cond
 --                start =  _rfsm.start
                 done = cond
                 waitTillDone = noAction when cond
-                abort = _rfsm.abort
+                abort = action { abort_pw.send; _rfsm.abort }
 
 
 mkAlwaysFSMWithPred :: (IsModule m c) => Stmt -> Bool -> m Empty
