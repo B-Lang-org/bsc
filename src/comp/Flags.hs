@@ -26,6 +26,10 @@ data Flags = Flags {
         backend :: Maybe Backend,
         bdir :: Maybe String,
         biasMethodScheduling :: Bool,
+        -- internal: set by the driver when in -c mode (generate a module's
+        -- code from its .ba, as a reusable block rather than a runnable top);
+        -- never settable from the command line -- see codegenNames
+        blockCodegen :: Bool,
         bluespecDir :: String,
         cIncPath :: [String],
         cLibPath :: [String],
@@ -36,6 +40,7 @@ data Flags = Flags {
         cppFlags :: [String],
         linkFlags :: [String],
         cdir :: Maybe String,
+        codegenNames :: [String],
         cpp :: Bool,
         defines :: [String],
         demoteErrors :: MsgListFlag,
