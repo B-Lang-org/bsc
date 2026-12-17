@@ -246,19 +246,24 @@ getSubstRange (S eo _ ) = concat (map tv (Map.elems eo))
 
 -------
 
+-- Restrict every back set to the keys of new_map and drop the sets that
+-- become empty.  Returns old_back itself when no set changes.
+fixupBack :: S_map -> Set_vars -> Set_vars
+fixupBack new_map old_back
+    -- no entry would change: keep the old map
+    | all unchanged old_back = old_back
+    | otherwise = Map.mapMaybe handle_entry old_back
+  where retained v = Map.member v new_map
+        unchanged vs = not (Set.null vs) && all retained vs
+        handle_entry vs
+            | Set.null vs'    = Nothing
+            | otherwise       = Just vs'
+          where vs' = Set.filter retained vs
+
 -- This is a general substitution trimming function to unify
 -- the shared code from trimSubst and trimSubstByVars
 -- it also uses map and set operations to compute the new
 -- substitution efficiently
-
-fixupBack :: S_map -> Set_vars -> Set_vars
-fixupBack new_map old_back = Map.mapMaybe handle_entry old_back
-  where retained_vars = Map.keysSet new_map
-        handle_entry vs
-            | Set.null vs'  = Nothing
-            | otherwise     = Just vs'
-          where vs' = Set.intersection vs retained_vars
-
 -- It takes a function that determines what elements of the
 -- substitution to keep and fixes the subst and the back set
 trimSubstBy :: (TyVar -> Type -> Bool) -> Subst -> Subst
@@ -275,7 +280,23 @@ trimSubstBy filterFunc (S old_map old_back) = S new_map new_back
 trimSubst :: TyVar -> Subst -> Subst
 trimSubst v (S old_map old_back) = S new_map new_back
   where (new_map, _) = Map.split v old_map
-        new_back     = fixupBack new_map old_back
+        new_back     = fixupBackBelow v old_back
+
+-- fixupBack for the map that trimSubst keeps (the keys below v).  Every
+-- member of a back set is a key of the substitution, so the members that
+-- stay are those below v: each set is cut there, with no lookup per member.
+fixupBackBelow :: TyVar -> Set_vars -> Set_vars
+fixupBackBelow v old_back
+    -- no entry would change: keep the old map
+    | all below old_back = old_back
+    | otherwise = Map.mapMaybe handle_entry old_back
+  where below vs = case Set.lookupMax vs of
+                     Just m -> m < v
+                     Nothing -> False
+        handle_entry vs
+            | Set.null vs'    = Nothing
+            | otherwise       = Just vs'
+          where vs' = if below vs then vs else fst (Set.split v vs)
 
 -- This removes substitution entries whose LHS or RHS contains the variables.
 -- (That is, entried for a type variable and whose associated type contains
