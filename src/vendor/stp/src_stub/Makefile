@@ -11,7 +11,8 @@ INC_DIR=../include
 
 ifeq ($(OSTYPE), Darwin)
 SNAME = libstp.dylib
-LDFLAGS = -dynamiclib -Wl,-install_name,$(SNAME)
+# Recorded @rpath-relative, as the real library is (see ../src/Makefile).
+LDFLAGS = -dynamiclib -Wl,-install_name,@rpath/$(SNAME)
 LINKCMD = :
 else
 SNAME = libstp.so.1
