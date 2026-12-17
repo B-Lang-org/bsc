@@ -1451,7 +1451,7 @@ simLink errh flags toplevel afilenames cfilenames = do
           compileParallelCFiles errh flags False
               toplevel gen_cfiles user_cfiles
         else do
-          ofiles0 <- mapM (compileBluesimCFile errh flags) gen_cfiles
+          ofiles0 <- mapM (compileBluesimCFile errh flags toplevel) gen_cfiles
           t <- timestampStr flags "compile generated C++ files" t
 
           ofiles1 <- mapM (compileUserCFile errh flags False) user_cfiles
@@ -1491,11 +1491,17 @@ reuseBluesimCFile flags oName = do
     unless (quiet flags) $ putStrLnF msg
     return oName
 
+-- Test whether a file is the model/schedule file of a Bluesim design,
+-- model_<top>.<suffix>, given the name of the top module and the suffix
+isScheduleFile :: String -> String -> String -> Bool
+isScheduleFile toplevel suf name =
+    baseName name == ("model_" ++ toplevel ++ "." ++ suf)
+
 -- compile a Bluesim generated CXX file
 -- returns the name of the object file created
-compileBluesimCFile :: ErrorHandle -> Flags -> String -> IO String
-compileBluesimCFile errh flags cName = do
-    (cmd, oName, msg) <- cmdCompileBluesimCFile flags cName
+compileBluesimCFile :: ErrorHandle -> Flags -> String -> String -> IO String
+compileBluesimCFile errh flags toplevel cName = do
+    (cmd, oName, msg) <- cmdCompileBluesimCFile flags toplevel cName
     execCmd errh flags cmd
     unless (quiet flags) $ putStrLnF msg
     return oName
@@ -1504,8 +1510,9 @@ compileBluesimCFile errh flags cName = do
 -- and return the name of the object file
 -- and the message to display to the user
 -- (this is shared by the serial and parallel compilation paths)
-cmdCompileBluesimCFile :: Flags -> String -> IO (String, String, String)
-cmdCompileBluesimCFile flags cName = do
+cmdCompileBluesimCFile :: Flags -> String -> String ->
+                          IO (String, String, String)
+cmdCompileBluesimCFile flags toplevel cName = do
     systemc <- getEnvDef "SYSTEMC" ""
     let engine = if (genSysC flags) && ("_systemc" `isSuffixOf` (dropSuf cName))
                  then "SystemC"
@@ -1528,7 +1535,13 @@ cmdCompileBluesimCFile flags cName = do
         -- show is used for quoting
         opts = map show (cxxFlags flags)
         files = [show (mangleFileName cName)]
-    cmd <- cmdCXXCompile flags (opts ++ switches) files
+        -- the model/schedule file can be slow to compile at high
+        -- optimization levels, so the flags for that one file can be
+        -- overridden with TOP_CXXFLAGS
+        cflags_var = if (isScheduleFile toplevel cxxSuffix cName)
+                     then "TOP_CXXFLAGS"
+                     else "CXXFLAGS"
+    cmd <- cmdCXXCompileWithEnv cflags_var flags (opts ++ switches) files
     let cNameRel = getRelativeFilePath cName
     -- we lie here and mention both header and object (un-mangled name)
     let msg = engine ++ " object created: " ++ (dropSuf cNameRel) ++
@@ -1609,7 +1622,7 @@ compileParallelCFiles :: ErrorHandle -> Flags -> Bool ->
 compileParallelCFiles errh flags forVerilog toplevel [] [] = return ([], [])
 compileParallelCFiles errh flags forVerilog toplevel gen_cNames user_cNames = do
     let mkBluesimRule cName = do
-          (cmd, oName, msg) <- cmdCompileBluesimCFile flags cName
+          (cmd, oName, msg) <- cmdCompileBluesimCFile flags toplevel cName
           let esc_oName = escMakeTarget oName
               esc_cmd = escMakeRecipe cmd
               esc_msg = escMakeRecipe msg
@@ -1743,9 +1756,15 @@ cxxCompile errh flags sws fs = do
 --   sws = switches (like -c, -o)
 --   fs  = filenames
 cmdCXXCompile :: Flags -> [String] -> [String] -> IO String
-cmdCXXCompile flags sws fs = do
+cmdCXXCompile = cmdCXXCompileWithEnv "CXXFLAGS"
+
+-- Same, but taking the name of the environment variable that supplies the
+-- compiler flags (falling back to CXXFLAGS if that variable is not set)
+cmdCXXCompileWithEnv :: String -> Flags -> [String] -> [String] -> IO String
+cmdCXXCompileWithEnv cflags_var flags sws fs = do
     comp <- getEnvDef "CXX" dfltCxxCompile
-    cflags <- getEnvDef "CXXFLAGS" dfltCXXFLAGS
+    base_cflags <- getEnvDef "CXXFLAGS" dfltCXXFLAGS
+    cflags <- getEnvDef cflags_var base_cflags
     let debug_flags = if (cDebug flags) then "-g" else ""
     bsc_cflags <- getEnvDef "BSC_CXXFLAGS" dfltBSC_CXXFLAGS
     let cmd = unwords $ [ comp, cflags, debug_flags, bsc_cflags ] ++ sws ++ fs
@@ -1772,7 +1791,7 @@ cxxLink errh flags toplevel names creation_time = do
     -- The schedule.o object should come after libkernel.a
     -- in the link order.  We remove it from names and let
     -- cFiles put it in the correct place.
-    let isSchedule n = (baseName n == ("model_" ++ toplevel ++ ".o"))
+    let isSchedule = isScheduleFile toplevel objSuffix
         (schedule_name, other_names) = partition isSchedule names
         compile_names =
             other_names ++
