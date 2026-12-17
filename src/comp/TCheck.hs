@@ -582,6 +582,19 @@ tiExpr as td exp@(Cinterface pos (Just ti) ds) = do
         mkFieldPair d = let i = getLName d
                         in  (i, Cletseq [d] (CVar i))
         ifc = CStruct (Just True) ti (map mkFieldPair ds)
+    -- Check that ti names an interface (not a struct).  The name is looked
+    -- up as it will be for the CStruct, so a type alias is followed, and a
+    -- name that is not a type is left for that case to report.
+    -- An interface with no definitions is not checked: one is added as the
+    -- result of a module that defines no interface (by the BSV parser and
+    -- by the Cmodule case below), where the user wrote no interface syntax.
+    unless (null ds) $ do
+      mtc <- (findTyCon ti >>= \ tyc -> return (Just tyc))
+               `handle` \ _ -> return Nothing
+      case mtc of
+        Just (TyCon _ _ (TIstruct SStruct _)) ->
+          twarn (getPosition ti, WInterfaceSyntaxUsedForStruct (pfpString ti))
+        _ -> return ()
     -- check that the user's argument names match those in the type
     -- declaration, and warn if not (if the warning is turned on)
     checkMethodArgNames ti ds

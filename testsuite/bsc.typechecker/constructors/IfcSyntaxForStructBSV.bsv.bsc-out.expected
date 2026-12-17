@@ -1,0 +1,15 @@
+checking package dependencies
+compiling IfcSyntaxForStructBSV.bsv
+Warning: "IfcSyntaxForStructBSV.bsv", line 20, column 22: (T0168)
+  Interface syntax used to construct `Foo', but that type is a struct, not an
+  interface.
+Warning: "IfcSyntaxForStructBSV.bsv", line 26, column 15: (T0168)
+  Interface syntax used to construct `Foo', but that type is a struct, not an
+  interface.
+Warning: "IfcSyntaxForStructBSV.bsv", line 32, column 22: (T0168)
+  Interface syntax used to construct `FooAlias', but that type is a struct,
+  not an interface.
+Warning: "IfcSyntaxForStructBSV.bsv", line 38, column 16: (T0168)
+  Interface syntax used to construct `BoolPair', but that type is a struct,
+  not an interface.
+All packages are up to date.

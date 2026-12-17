@@ -1,0 +1,18 @@
+checking package dependencies
+compiling IfcSyntaxForStruct.bs
+Warning: "IfcSyntaxForStruct.bs", line 19, column 12: (T0168)
+  Interface syntax used to construct `Foo', but that type is a struct, not an
+  interface.
+Warning: "IfcSyntaxForStruct.bs", line 25, column 2: (T0168)
+  Interface syntax used to construct `IfcSyntaxForStruct.Foo', but that type
+  is a struct, not an interface.
+Warning: "IfcSyntaxForStruct.bs", line 30, column 17: (T0168)
+  Interface syntax used to construct `Foo', but that type is a struct, not an
+  interface.
+Warning: "IfcSyntaxForStruct.bs", line 35, column 17: (T0168)
+  Interface syntax used to construct `FooAlias', but that type is a struct,
+  not an interface.
+Warning: "IfcSyntaxForStruct.bs", line 40, column 18: (T0168)
+  Interface syntax used to construct `BoolPair', but that type is a struct,
+  not an interface.
+All packages are up to date.
