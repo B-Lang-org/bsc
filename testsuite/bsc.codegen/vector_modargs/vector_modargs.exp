@@ -37,6 +37,9 @@ if { $vtest == 1 } {
 
 compile_verilog_fail NameCollision.bsv P0183
 compile_verilog_fail NameCollision_Rename.bsv P0183
+# Test for collision with the gate port of an element of a Vector of clocks
+compile_verilog_fail_error NameCollision_Gate.bsv P0183
+compile_verilog_fail_error NameCollision_GateRename.bsv P0183
 # XXX Test that the name of the arg in the message is the original arg
 # XXX name as the user wrote it (not with the vector suffixes)
 

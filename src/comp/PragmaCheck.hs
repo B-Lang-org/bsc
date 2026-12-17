@@ -464,7 +464,6 @@ checkModulePortNames flgs pos pps vtis ftps =
         (rs,others')  = partition isRst others
         (params,ports) = partition (\(i,_,_) -> isParamModArg pps i) others'
         clks  = default_clk_arg ++ cs
-        gates = filter (\(i,_,_) -> isGatedInputClk pps i) clks
         rsts  = default_rst_arg ++ rs
 
         clk_arg_oscs =
@@ -484,27 +483,26 @@ checkModulePortNames flgs pos pps vtis ftps =
                   | (i_orig,_,Vector _ _ _ ais) <- clks,
                     (i,t) <- concatMap extractVTPairs ais ]
 
+        -- Match elaboration after expanding vector attributes. An explicit
+        -- gate name still creates a port with gate_inhigh or gate_unused.
         clk_arg_gates =
             let mkGatePort (i,t,mv) =
                     let ps = filter (modifies i) pps
-                        n0 = catMaybes $
-                               [ lookup i xs | PPclock_gate xs <- ps ]
-                        n1 = [ "" | PPgate_inhigh is <- ps, i `elem` is ]
-                        n2 = [ "" | PPgate_unused is <- ps, i `elem` is ]
-                        name = listToMaybe (n2 ++ n1 ++ n0)
+                        name = listToMaybe $ catMaybes $
+                                 [ lookup i xs | PPclock_gate xs <- ps ]
                         -- default clock base name is ""
                         i' = if (i == idDefaultClock)
                              then setIdBaseString i ""
                              else i
-                        port = if (null n1 && null n2)
-                               then Just (mkPortName idCLK_GATE gate_prefix name i')
-                               else Nothing
+                        port = Just (mkPortName idCLK_GATE gate_prefix name i')
                     in  (API i t mv gate_prefix name port)
             in  [ mkGatePort (i,t,Nothing)
-                  | (i,t,Simple {}) <- gates ] ++
+                  | (i,t,Simple {}) <- clks,
+                    isGatedInputClk pps i ] ++
                 [ mkGatePort (i,t,Just i_orig)
-                  | (i_orig,_,Vector _ _ _ ais) <- gates,
-                    (i,t) <- concatMap extractVTPairs ais ]
+                  | (i_orig,_,Vector _ _ _ ais) <- clks,
+                    (i,t) <- concatMap extractVTPairs ais,
+                    isGatedInputClk pps i ]
 
         rst_arg_ports =
             let mkRstPort (i,t,mv) =
