@@ -929,6 +929,9 @@ clsDiv = Class {
 
 genDivInsts :: [TyVar] -> Maybe [TyVar] -> Pred -> [Inst]
 
+-- (T, 0, ?) : no instance
+genDivInsts _ _ (IsIn _ [_, TCon (TyNum 0 _), _]) = []
+
 -- (C1, C2, ?) : (C1, C2, C1/C2)
 genDivInsts _ _ (IsIn c [t1@(TCon (TyNum i1 pos)), t2@(TCon (TyNum i2 _)), _])
         = [ mkInst r ([] :=> p) (Just idPrelude) ]
@@ -955,7 +958,6 @@ genDivInsts _ _ (IsIn c [t1, t2, t3])
 -- (T1, T2, V) : (T1, T2, TDiv#(T1,T2))
 --   when V is not bound or dependent and T1 and T2 contain only variables
 --        which are bound or dependent
--- XXX need t2 /= 0 as well
 genDivInsts bvs (Just dvs) (IsIn c [t1,t2,tv@(TVar v)])
     | v `notElem` dvs,
       checkDVS dvs (t1, t2),

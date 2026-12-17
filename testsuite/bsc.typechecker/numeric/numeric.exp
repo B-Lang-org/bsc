@@ -397,6 +397,13 @@ compile_pass UserDefinedTypeFunction.bsv
 compile_fail_error LogZero.bsv T0031
 
 # ---------------
+# Test that Div#(?,0,?) doesn't match an instance
+# (when both sizes were known, the compiler divided by zero)
+
+compile_fail_error DivZero.bsv T0031 3
+compare_file DivZero.bsv.bsc-out
+
+# ---------------
 # Test that built-in typeclasses have the proper dependencies
 # (Div had the wrong dependencies, so amiguity errors were not being caught)
 
