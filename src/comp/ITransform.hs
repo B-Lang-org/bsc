@@ -227,6 +227,23 @@ expandHRef e = return e        -- XXX
 --expandHRef e = internalError ("expandHRef " ++ ppReadable e)
 
 iTrExpr' :: Ctx a -> [(IExpr a, Integer)] -> IExpr a -> [IType] -> [IExpr a] -> T (IExpr a) a
+-- Joining an action with noAction gives the other action (the same rewrite
+-- as in iTrAp).  PrimJoinActions only arrives here from the generic
+-- application clause (IAps f ts es), which has already transformed both
+-- arguments in this context, so the surviving action is returned as it is.
+-- Sending it through iTrAp instead would traverse it again, and actions are
+-- not CSEd, so a nest of joins would be walked once per level.
+-- The result is valid without that traversal, but not always as simple: a
+-- traversal passes facts between the operands of && and || for one round,
+-- so another one can still decide a condition that this one left.
+-- The arguments were transformed with no indices, hence the [] pattern: with
+-- pending indices the survivor would need the traversal to apply them.
+iTrExpr' _ [] (ICon _ (ICPrim _ PrimJoinActions)) _
+    [ICon _ (ICPrim _ PrimNoActions), e] = return e
+iTrExpr' _ [] (ICon _ (ICPrim _ PrimJoinActions)) _
+    [e, ICon _ (ICPrim _ PrimNoActions)] = return e
+-- All other applications: rewrite with iTrAp, and transform the result again
+-- if it changed.
 iTrExpr' ctx idxs f ts es = do
         errh <- gets errHandle
         let (et, trans) = let ?errh = errh
@@ -293,6 +310,9 @@ iTrAp :: (?errh :: ErrorHandle) =>
          Ctx a -> IExpr a -> [IType] -> [IExpr a] -> (IExpr a, Bool)
 
 -- eliminate null actions
+-- (iTrExpr' does this rewrite itself, without a second traversal of the
+-- result; these rules remain for the single-step users of iTrAp, such as
+-- iTransExpr)
 iTrAp ctx (ICon _ (ICPrim _ PrimJoinActions)) _ [ICon _ (ICPrim _ PrimNoActions), e] = (e, True)
 iTrAp ctx (ICon _ (ICPrim _ PrimJoinActions)) _ [e, ICon _ (ICPrim _ PrimNoActions)] = (e, True)
 
