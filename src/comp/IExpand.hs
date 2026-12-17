@@ -541,16 +541,20 @@ unpack_method_call' _ e =
 -- unchanged, rather than reallocated.
 removeInlinedPositions :: Flags -> IModule HeapData -> IModule HeapData
 removeInlinedPositions flags imod0 | (not (methodConditions flags)) = imod0
-removeInlinedPositions flags imod0 =
-    imod0 { imod_clock_domains =
-                [ (d, map rmClock cs) | (d, cs) <- imod_clock_domains imod0 ],
-            imod_resets = map rmReset (imod_resets imod0),
-            imod_state_insts =
-                [ (i, rmStateVar sv) | (i, sv) <- imod_state_insts imod0 ],
-            imod_local_defs = map rmDef (imod_local_defs imod0),
-            imod_rules = rmRules (imod_rules imod0),
-            imod_interface = map rmIFace (imod_interface imod0)
-          }
+-- The module is matched by position, not updated by field name, so that
+-- a field added to IModule does not compile until it is handled here.
+removeInlinedPositions flags
+    (IModule mi fmod be wi ps iks its clks rsts itvs pts ds rs ifc
+             ffcallNo cmap) =
+    IModule mi fmod be wi ps iks its
+            [ (d, map rmClock cs) | (d, cs) <- clks ]
+            (map rmReset rsts)
+            [ (i, rmStateVar sv) | (i, sv) <- itvs ]
+            pts
+            (map rmDef ds)
+            (rmRules rs)
+            (map rmIFace ifc)
+            ffcallNo cmap
   where
     rmExpr :: HExpr -> HExpr
     rmExpr (ILam i t e) = ILam i t (rmExpr e)
