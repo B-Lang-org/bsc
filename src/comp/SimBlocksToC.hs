@@ -168,7 +168,9 @@ modName :: SimCCBlock -> String
 modName sb = fst (sb_naming_fn sb [])
 
 schedCallsForeignFn :: SimCCSched -> Bool
-schedCallsForeignFn sched = fnCallsForeignFn (sched_fn sched)
+schedCallsForeignFn sched =
+    fnCallsForeignFn (sched_fn sched) ||
+    maybe False fnCallsForeignFn (sched_after_fn sched)
 
 -- Convert the block for a module into .cxx and .h files
 convertModuleBlock :: Flags -> SBMap -> ForeignFuncMap ->
