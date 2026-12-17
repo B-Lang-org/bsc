@@ -2670,14 +2670,12 @@ module mkFloatingPointFusedMultiplyAccumulate(Server#(Tuple4#(Maybe#(FloatingPoi
    provisos(
       Add#(e,2,ebits),
       Add#(m,1,mbits),
-      Add#(m,5,m5bits),
+      Add#(mmbits,4,m5bits),
       Add#(mbits,mbits,mmbits),
       // per request of bsc
-      Add#(1, a__, mmbits),
-      Add#(m, b__, mmbits),
-      Add#(c__, TLog#(TAdd#(1, mmbits)), TAdd#(e, 1)),
-      Add#(d__, TLog#(TAdd#(1, m5bits)), TAdd#(e, 1)),
-      Add#(1, TAdd#(1, TAdd#(m, 3)), m5bits)
+      Add#(m, b__, m5bits),
+      Add#(c__, TLog#(TAdd#(1, m5bits)), ebits),
+      Add#(d__, TLog#(TAdd#(1, m5bits)), TAdd#(e, 1))
       );
 
    FIFO#(Tuple4#(Maybe#(FloatingPoint#(e,m)),
@@ -2810,70 +2808,46 @@ module mkFloatingPointFusedMultiplyAccumulate(Server#(Tuple4#(Maybe#(FloatingPoi
 			   expBC));
    endrule
 
-   FIFO#(Tuple5#(CommonState#(e,m),
+   FIFO#(Tuple6#(CommonState#(e,m),
 		 Bool,
 		 FloatingPoint#(e,m),
-		 FloatingPoint#(e,m),
-		 Bit#(2))) fState_S4 <- mkLFIFO;
+		 Bool,
+		 Int#(ebits),
+		 Bit#(mmbits))) fState_S4 <- mkLFIFO;
 
-   // normalize multiplication result
+   // align the exact multiplication result, without rounding it
    rule s4_stage;
       match { .s, .acc, .opA, .sgnBC, .expBC } <- toGet(fState_S3).get;
       let sfdBC <- toGet(fProd_S3).get;
 
-      FloatingPoint#(e,m) bc = defaultValue;
-      Bit#(2) guardBC = ?;
+      // the msb of sfdBC has weight 2^(expBC+1)
+      Int#(ebits) expP = expBC + 1;
+      let shift = fromInteger(minexp(opA)) - expP;
 
-      if (s.res matches tagged Invalid) begin
-	 if (expBC > fromInteger(maxexp(bc))) begin
-	    bc.sign = sgnBC;
-	    bc.exp = maxBound - 1;
-	    bc.sfd = maxBound;
-	    guardBC = '1;
+      if (sfdBC == 0) begin
+	 expP = fromInteger(minexp(opA));
+      end
+      else if (shift > 0) begin
+	 // subnormal
+	 if (shift < fromInteger(valueOf(mmbits))) begin
+	    Bit#(1) sfdlsb = |(sfdBC << (fromInteger(valueOf(mmbits)) - shift));
 
-	    s.exc.overflow = True;
-	    s.exc.inexact = True;
-	 end
-	 else if (expBC < (fromInteger(minexp_subnormal(bc))-2)) begin
-	    bc.sign = sgnBC;
-	    bc.exp = 0;
-	    bc.sfd = 0;
-	    guardBC = 0;
-
-	    if (|sfdBC == 1) begin
-	       guardBC = 1;
-	       s.exc.underflow = True;
-	       s.exc.inexact = True;
-	    end
+	    sfdBC = sfdBC >> shift;
+	    sfdBC[0] = sfdBC[0] | sfdlsb;
 	 end
 	 else begin
-	    let shift = fromInteger(minexp(bc)) - expBC;
-	    if (shift > 0) begin
-	       // subnormal
-	       Bit#(1) sfdlsb = |(sfdBC << (fromInteger(valueOf(mmbits)) - shift));
-
-	       sfdBC = sfdBC >> shift;
-	       sfdBC[0] = sfdBC[0] | sfdlsb;
-
-	       bc.exp = 0;
-	    end
-	    else begin
-	       bc.exp = cExtend(expBC + fromInteger(bias(bc)));
-	    end
-
-	    bc.sign = sgnBC;
-	    let y = normalize(bc, sfdBC);
-	    bc = tpl_1(y);
-	    guardBC = tpl_2(y);
-	    s.exc = s.exc | tpl_3(y);
+	    sfdBC = 1;
 	 end
+
+	 expP = fromInteger(minexp(opA));
       end
 
-      fState_S4.enq(tuple5(s,
+      fState_S4.enq(tuple6(s,
 			   acc,
 			   opA,
-			   bc,
-			   guardBC));
+			   sgnBC,
+			   expP,
+			   sfdBC));
    endrule
 
    FIFO#(Tuple8#(CommonState#(e,m),
@@ -2887,15 +2861,14 @@ module mkFloatingPointFusedMultiplyAccumulate(Server#(Tuple4#(Maybe#(FloatingPoi
 
    // calculate shift and sign for add
    rule s5_stage;
-      match { .s, .acc, .opA, .opBC, .guardBC } <- toGet(fState_S4).get;
+      match { .s, .acc, .opA, .sgnBC, .expBC, .prodBC } <- toGet(fState_S4).get;
 
       Int#(ebits) expA = isSubNormal(opA) ? fromInteger(minexp(opA)) : signExtend(unpack(unbias(opA)));
-      Int#(ebits) expBC = isSubNormal(opBC) ? fromInteger(minexp(opBC)) : signExtend(unpack(unbias(opBC)));
 
-      Bit#(m5bits) sfdA = {1'b0, getHiddenBit(opA), opA.sfd, 3'b0};
-      Bit#(m5bits) sfdBC = {1'b0, getHiddenBit(opBC), opBC.sfd, guardBC, 1'b0};
+      Bit#(m5bits) sfdA = cExtendLSB({1'b0, getHiddenBit(opA), opA.sfd});
+      Bit#(m5bits) sfdBC = {1'b0, prodBC, 3'b0};
 
-      Bool sub = opA.sign != opBC.sign;
+      Bool sub = opA.sign != sgnBC;
 
       Int#(ebits) exp = ?;
       Int#(ebits) shift = ?;
@@ -2908,7 +2881,7 @@ module mkFloatingPointFusedMultiplyAccumulate(Server#(Tuple4#(Maybe#(FloatingPoi
 	 shift = expBC - expA;
 	 x = sfdBC;
 	 y = sfdA;
-	 sgn = opBC.sign;
+	 sgn = sgnBC;
       end
       else begin
 	 exp = expA;
@@ -2974,13 +2947,17 @@ module mkFloatingPointFusedMultiplyAccumulate(Server#(Tuple4#(Maybe#(FloatingPoi
    rule s7_stage;
       match { .s, .acc, .sub, .sgn, .exp, .x, .y } <- toGet(fState_S6).get;
 
+      // the operand with the larger exponent can be the smaller one
+      // when the product has leading zeros
+      Bool swap = sub && (x < y);
+
       let sum = x + y;
-      let diff = x - y;
+      let diff = swap ? y - x : x - y;
 
       fState_S7.enq(tuple7(s,
 			   acc,
 			   sub,
-			   sgn,
+			   swap ? !sgn : sgn,
 			   exp,
 			   sum,
 			   diff));
@@ -3004,8 +2981,18 @@ module mkFloatingPointFusedMultiplyAccumulate(Server#(Tuple4#(Maybe#(FloatingPoi
 
 	 sfd = sub ? diff : sum;
 
+	 // the exact product can exceed the exponent range
+	 Int#(ebits) expS = exp;
+	 if (expS > fromInteger(maxexp(out))) begin
+	    Int#(ebits) shift = expS - fromInteger(maxexp(out));
+	    Int#(ebits) zeros = unpack(zeroExtend(pack(countZerosMSB(sfd))));
+	    // overflow saturates in normalize
+	    sfd = (zeros > shift) ? sfd << shift : '1;
+	    expS = fromInteger(maxexp(out));
+	 end
+
 	 out.sign = sgn;
-	 out.exp = cExtend(exp + fromInteger(bias(out)));
+	 out.exp = cExtend(expS + fromInteger(bias(out)));
 
 	 let y = normalize(out, sfd);
 	 out = tpl_1(y);
