@@ -98,3 +98,11 @@ copy incr64.c.keep incr64.c
 test_c_veri_bsv_multi BDPIArg64 mkBDPIArg64 {func64.ba incr64.c}
 
 # ---------------
+
+# A module declaration can hide a DPI import. VPI uses a different name.
+if { $vtest == 1 } {
+    compile_verilog_pass DPINameInModule.bsv "" "-no-use-dpi"
+    erase DPINameInModule.bo
+    compile_verilog_fail_error DPINameInModule.bsv S0015 1 "" "-use-dpi"
+    find_n_strings DPINameInModule.bsv.bsc-vcomp-out {`next_value'} 1
+}
