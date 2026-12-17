@@ -41,6 +41,12 @@ compile_pass ReExportPkgBSV_Top.bsv
 
 compile_pass ReExport_Top.bs
 
+# Re-export a class imported without its methods, by name and by package.
+compile_pass_no_warning ReExportClass_Top.bs
+compile_pass_no_warning ReExportClass_TopPkg.bs
+# Re-exporting just the class does not export its associated type.
+compile_fail_error ReExportClass_Hidden.bs T0007
+
 # ---------------
 
 compile_pass ReExportItems_TopOK.bsv

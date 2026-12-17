@@ -1,0 +1,6 @@
+package ReExportClass_Top where
+
+import ReExportClass_Q
+
+test :: (Container f e) => f -> f
+test x = x

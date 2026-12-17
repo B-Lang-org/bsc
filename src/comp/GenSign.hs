@@ -393,7 +393,7 @@ genDefSign s look currentPkg (Cclass incoh ps ik vs fds ats fs) =
       -- ATFs that are independently exported by name (for the no-(..) case).
       -- Matches GHC: exporting a class without (..) does not export its ATFs,
       -- but ATFs can be exported independently by naming them in the export list.
-      indepExportedATFs = filter (\at -> look (ca_name at) /= Nothing) qats
+      indepExportedATFs = filterExportedATFs look qats
   in
     case look qi of
     Nothing -> []
@@ -468,6 +468,13 @@ genDefSign s look currentPkg (CItype ik vs poss) =
     case look qi of
     Nothing -> []
     Just _ -> [(CItype ik vs poss, [])]
+genDefSign s look currentPkg d@(CIclass incoh ps ik vs fds ats poss) =
+  let qi = qualId currentPkg (iKName ik)
+  in
+    case look qi of
+    Nothing -> []
+    Just True -> [(d, [])]
+    Just False -> [(CIclass incoh ps ik vs fds (filterExportedATFs look ats) poss, [])]
 genDefSign s look currentPkg (CPragma (Pproperties i props)) =
   let qi = qualId currentPkg i
   in
@@ -481,6 +488,10 @@ genDefSign s look currentPkg (CPragma (Pproperties i props)) =
             then []
             else [(CPragma (Pproperties i props'), [])]
 genDefSign s look currentPkg d = []
+
+-- Exporting a class without (..) only includes ATFs named separately.
+filterExportedATFs :: (Id -> Maybe Bool) -> [CAssocDepFun] -> [CAssocDepFun]
+filterExportedATFs look = filter (\at -> look (ca_name at) /= Nothing)
 
 -- ---------------
 
