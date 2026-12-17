@@ -1,0 +1,41 @@
+package ResourceTwoPortCycle(sysResourceTwoPortCycle) where
+
+-- Five uses of a two-port method.  Each rule can fire together with the
+-- next one (and the last with the first); the other pairs are disjoint.
+-- So the uses conflict around a cycle of five, which needs three ports.
+-- Expect a resource allocation error (it used to end in an internal
+-- error in pickColor).
+
+interface TwoRead =
+    sub :: Bit 4 -> Bit 8
+
+vMkTwoRead :: Module TwoRead
+vMkTwoRead =
+    module verilog "TwoRead" "CLK" {
+        sub[2] = "ADDR" "D_OUT";
+    } [ sub <> sub ]
+
+sysResourceTwoPortCycle :: Module Empty
+sysResourceTwoPortCycle =
+      module
+        m :: TwoRead
+        m <- vMkTwoRead
+        ph :: Reg (Bit 3)
+        ph <- mkReg 0
+        x0 :: Reg (Bit 8)
+        x0 <- mkRegU
+        x1 :: Reg (Bit 8)
+        x1 <- mkRegU
+        x2 :: Reg (Bit 8)
+        x2 <- mkRegU
+        x3 :: Reg (Bit 8)
+        x3 <- mkRegU
+        x4 :: Reg (Bit 8)
+        x4 <- mkRegU
+        rules
+            "Step": when True ==> ph := if ph == 4 then 0 else ph + 1
+            "R0": when ph == 0 || ph == 1 ==> x0 := m.sub 0
+            "R1": when ph == 1 || ph == 2 ==> x1 := m.sub 1
+            "R2": when ph == 2 || ph == 3 ==> x2 := m.sub 2
+            "R3": when ph == 3 || ph == 4 ==> x3 := m.sub 3
+            "R4": when ph == 4 || ph == 0 ==> x4 := m.sub 4
