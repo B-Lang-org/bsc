@@ -5,7 +5,7 @@ module SymTab(
               FieldInfo(..), VarKind(..),
               getAllTypes,
               emptySymtab,
-              addVars, addTypes, addCons, addFields, addClasses,
+              addVars, addTypes, addTypesHiding, addCons, addFields, addClasses,
               addVarsUQ, addTypesUQ, addClassesUQ, mkDefaultQuals,
               addTypesQ, addFieldsQ,
               findVar, findCon, findConVis, findType,
@@ -217,20 +217,40 @@ addVars mkQuals (S v c t f cl) ivs =
 -- mkQuals applied to identifier returns a list of forms of that identifier
 -- which should be added to the symbol table (qual, unqual, re-qual)
 addTypes :: (Id -> [Id]) -> SymTab -> [(Id, TypeInfo)] -> SymTab
-addTypes mkQuals (S v c t f cl) its =
-    S v c (foldr (uncurry (M.insertWith pickBetter)) t (addQuals mkQuals its)) f cl
+addTypes = addTypesHiding M.empty
+
+-- As addTypes, but "hidden" names the classes being added that come
+-- without their methods (CIclass), each with its number of superclasses.
+addTypesHiding :: M.Map Id Int ->
+                  (Id -> [Id]) -> SymTab -> [(Id, TypeInfo)] -> SymTab
+addTypesHiding hidden mkQuals (S v c t f cl) its =
+    S v c (foldr (uncurry (M.insertWithKey pickBetter)) t (addQuals mkQuals its)) f cl
   where
     -- replace an abstract export with a full export
-    pickBetter it1 it2 =
+    pickBetter key it1 it2 =
         case (ti_sort it1, ti_sort it2) of
           -- are these needed?
           (TIabstract, TIabstract) -> it1
           (TIabstract, _)          -> it2
           -- abstract typeclasses have hidden methods, but might still
-          -- have superclasses (so the list is not necessarily null)
+          -- have superclasses (so the count is not necessarily zero)
           (TIstruct SClass fs1, TIstruct SClass fs2)
-            | length fs2 > length fs1 -> it2
+            | exposedOld key it2 fs2 > exposedNew it1 fs1 -> it2
           _ -> it1
+    -- A class has the same sort with or without its methods, so compare
+    -- the members that each entry exposes.  The fields of the entry
+    -- being added are not in the table yet, so the caller says if its
+    -- methods are hidden.
+    exposedNew (TypeInfo { ti_qual_id = Just i }) fs =
+        M.findWithDefault (length fs) i hidden
+    exposedNew _ fs = length fs
+    -- An entry already in the table exposes the members that have field
+    -- info for it under the same form of name as the entry's own key.
+    exposedOld key it fs =
+        let fkey m = if isUnqualId key then unQualId m else m
+            isExposed m = any ((ti_qual_id it ==) . Just . fi_id)
+                              (M.findWithDefault [] (fkey m) f)
+        in  length (filter isExposed fs)
 
 -- mkQuals applied to identifier returns a list of forms of that identifier
 -- which should be added to the symbol table (qual, unqual, re-qual)

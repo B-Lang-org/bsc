@@ -240,6 +240,12 @@ tiExpr as td exp@(CStruct mb c ies) = do
  where
    handleCons ti = tiExpr as td (CApply (CCon0 Nothing c) [CStruct (Just True) ti ies])
    handleStruct tyc@(TyCon c' (Just k) (TIstruct ss qfs)) = do
+            -- a class imported without its methods still lists them in
+            -- its sort, but there is no field info for them
+            sy <- getSymTab
+            let hidden = [ qf | qf <- qfs, Nothing <- [findFieldInfo sy c' qf] ]
+            when (ss == SClass && not (null hidden)) $
+                err (getPosition c, EFieldsNotVis (pfpString c'))
             -- find any defaults
             defaults <- concatMapM (findFieldDefault td c c') qfs
             let mkTS t KStar = return t

@@ -17,5 +17,33 @@ compile_pass TypeclassDup.bsv
 # a superclass
 compile_pass TypeclassDupSuperAbstract.bsv
 
+# Test that the full export is the one that is picked, by checking which
+# import is reported as unused when only the name of the typeclass is
+# used (with the imports in either order)
+compile_pass_warning TypeclassDupAbstractUnused.bsv T0157 1
+compare_file TypeclassDupAbstractUnused.bsv.bsc-out
+compile_pass_warning TypeclassDupAbstractUnused2.bsv T0157 1
+compare_file TypeclassDupAbstractUnused2.bsv.bsc-out
+
+# Test that an abstract export which is only loaded as a dependency of
+# another import does not take the place of the full export
+compile_pass_no_warning TypeclassDupAbstractQual.bsv
+
+# Test that when only the abstract re-export is imported, its entry is
+# only used for the unqualified name (the name that is qualified with
+# the defining package is from the full export, which is loaded as a
+# dependency), and that the entry lists the method and not only the
+# superclass
+compile_pass TypeclassDupAbstractOnly.bsv \
+    {-dsympostctxreduce=TypeclassDupAbstractOnly.symtab-out}
+find_n_strings TypeclassDupAbstractOnly.symtab-out \
+    {Prelude.Eq]) Just (TypeclassDupSuperAbstract_Wrapper)} 1
+find_n_strings TypeclassDupAbstractOnly.symtab-out \
+    {SClass [Prelude.Eq]) Just (TypeclassDupSuperAbstract_Wrapper)} 0
+
+# Test that a typeclass defined in the package is not replaced by an
+# imported typeclass of the same name whose methods are hidden
+compile_pass TypeclassHiddenLocal.bsv
+
 # -----
 

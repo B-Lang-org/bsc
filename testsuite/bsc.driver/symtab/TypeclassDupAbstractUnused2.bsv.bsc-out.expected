@@ -1,0 +1,5 @@
+checking package dependencies
+compiling TypeclassDupAbstractUnused2.bsv
+Warning: "TypeclassDupAbstractUnused2.bsv", line 2, column 8: (T0157)
+  Package `TypeclassDupSuperAbstract_Wrapper' is imported but not used
+All packages are up to date.
