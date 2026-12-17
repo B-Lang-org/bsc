@@ -2,7 +2,7 @@ import Vector::*;
 
 typedef enum { A, B, C } MyEnum deriving(Eq,Bits);
 
-typedef 21 Ports;
+typedef 32 Ports;
 
 Integer ports = valueof(Ports);
 
