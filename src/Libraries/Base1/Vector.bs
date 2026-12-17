@@ -1257,7 +1257,8 @@ toChunks :: (Bits ch ch_sz, Bits t in_sz, Div in_sz ch_sz n) => t -> Vector n ch
 toChunks x = let padding = (0 :: Bit ch_sz)
                  v_sz = (valueOf ch_sz) * (valueOf n)
                  tmp = padding ++ (pack x)
-             -- Unpacking an empty vector never demands the bits.
+             -- An empty vector has no slice to unpack. Preserve the
+             -- input condition even when no chunk demands its bits.
              in if v_sz == 0 then primSeqCond (pack x) (unpack 0)
                 else unpack (tmp[v_sz-1:0])
 
