@@ -1,0 +1,17 @@
+package DiscardedMatch where
+
+data Box a = Box a
+
+class Choose a where
+  choose :: a -> Bool
+
+instance (Eq a) => Choose (Box a) where
+  choose (Box x) = x == x
+
+instance Choose (Box Bool) where
+  choose (Box x) = x
+
+-- The generic choice for helper is discarded before its argument is known.
+test :: Bool
+test = let helper y = choose (Box y)
+       in helper True

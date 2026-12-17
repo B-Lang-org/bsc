@@ -1,0 +1,23 @@
+package ResidualIncoherence where
+
+data Box a = Box a
+
+class incoherent Choose a where
+  choose :: a -> Bool
+
+instance (Eq a) => Choose (Box a) where
+  choose (Box x) = x == x
+
+instance Choose (Box Bool) where
+  choose (Box x) = x
+
+class Wrap a where
+  wrap :: a -> Bool
+
+instance (Choose a) => Wrap a where
+  wrap = choose
+
+-- Inferring helper leaves Eq a unsolved after selecting the generic instance.
+test :: (Eq a) => a -> Bool
+test x = let helper y = wrap (Box y)
+         in helper x

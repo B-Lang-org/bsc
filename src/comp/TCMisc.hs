@@ -219,6 +219,14 @@ mkATFClassPred tag posType clsId pIdxs tIdx atfArgs targetType = do
                     | idx <- [0..nParams-1] ]
     return (cls, classArgs)
 
+recordIncoherentMatch :: DirectIncoherence -> TI ()
+recordIncoherentMatch di = do
+    recordPackageUse (diPkg di)
+    let IsIn c _ = diInst di
+        (p, h) = niceTypes (diPred di, diInst di)
+    when (allowIncoherent c /= Just True) $
+        twarn (diPos di, WIncoherentMatch (pfpString p) (pfpString h))
+
 -- Compute the transitive incoherence closure on a fully-merged SolvedBinds,
 -- emitting a warning or error for each binding that becomes transitively incoherent.
 -- Behaviour depends on the class annotation (allowIncoherent) of the depending bind:
@@ -229,6 +237,13 @@ mkATFClassPred tag posType clsId pIdxs tIdx atfArgs targetType = do
 -- Uses the stored DirectIncoherence info for accurate position and root-cause message.
 warnTransitiveIncoherent :: SolvedBinds -> TI SolvedBinds
 warnTransitiveIncoherent sbs = do
+    -- Only retained partial matches count as uses. After propagation
+    -- multiple dictionaries can refer to the same cause.
+    let sources = directIncoherences sbs
+    when (not (M.null sources)) $
+        mapM_ recordIncoherentMatch
+            [di | ((i, _, _), _) <- recursiveBinds sbs ++ nonRecursiveBinds sbs,
+                  Just di <- [M.lookup i sources], diPartial di]
     let sbs' = computeTransitiveIncoherent sbs
         newlyIncoherent = getIncoherentIds sbs' `S.difference` getIncoherentIds sbs
     mapM_ (diagnoseOne (bindTypes sbs') (directIncoherences sbs') (bindClasses sbs'))
@@ -398,24 +413,16 @@ sat dvs ps p =
                   other -> return other
             Just (qs, sb, us, Just (h@(IsIn c _)), mpkg) | fromMaybe ai (allowIncoherent c) ->
               satTrace ("sat calls satMany (incoherent) ") $ do
-              result <- satMany (dvsSub us dvs) (apSub us ps) [] (fromSB sb) us qs
-              case result of
-                (ps@(_:_), sbs, s_final) -> return $ (ps, sbs, s_final)
-                ([], sbs, s_final) -> do
-                  recordPackageUse mpkg
-                  -- No recordATFs here: an incoherent match is an
-                  -- information-dependent choice (context-, flag- and
-                  -- import-order-dependent), so its ATF projection must
-                  -- not be recorded where the .bo cache would deliver it
-                  -- to importing compiles as if it were canonical.
-                  let (vp_pred, inst_pred) = niceTypes (apSub s_final (toPred p, h))
-                  let pos = getPosition $ getVPredPositions p
-                  let VPred dictId _ = p
-                      di = DirectIncoherence (apSub s_final (toPred p)) (apSub s_final h) pos
-                      sbs' = addDirectIncoherence dictId di sbs
-                  when (allowIncoherent c /= Just True) $
-                    twarn (pos, WIncoherentMatch (pfpString vp_pred) (pfpString inst_pred))
-                  return $ ([], sbs', s_final)
+              (needed, sbs, s_final) <-
+                  satMany (dvsSub us dvs) (apSub us ps) [] (fromSB sb) us qs
+              -- Incoherent ATF projections depend on the resolution context
+              -- and cannot be cached as canonical results in the .bo file.
+              let (pred', inst') = apSub s_final (toPred p, h)
+                  pos = getPosition $ getVPredPositions p
+                  VPred dictId _ = p
+                  di = DirectIncoherence pred' inst' pos mpkg (not (null needed))
+              when (null needed) $ recordIncoherentMatch di
+              return (needed, addDirectIncoherence dictId di sbs, s_final)
             bad_match -> fail ("sat incoherent disallowed: " ++ ppReadable bad_match)
        decrementSatStack
        return return_val
