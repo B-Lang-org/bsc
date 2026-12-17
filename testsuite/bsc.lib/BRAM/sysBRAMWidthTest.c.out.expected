@@ -1,0 +1,6 @@
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa00aa
+Both ports read back byte 64 and preserved the low bytes
+Warning: BRAM 'top.ram' -- Write address on port A is out of bounds: 0xa
+Warning: BRAM 'top.ram' -- Read address on port A is out of bounds: 0xa
+Warning: BRAM 'top.ram' -- Write address on port B is out of bounds: 0xb
+Warning: BRAM 'top.ram' -- Read address on port B is out of bounds: 0xb
