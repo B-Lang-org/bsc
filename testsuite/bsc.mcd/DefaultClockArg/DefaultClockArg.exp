@@ -1,0 +1,207 @@
+# Tests for the "default_clock" and "default_reset" attributes, which
+# designate module arguments as the module's default clock and reset
+# (Github issue #985)
+
+if { $vtest == 1 } {
+
+# check the generated ports: no implicit default clock/reset ports,
+# and the state is clocked/reset by the argument ports
+# (G0020 is the usual warning for $display in a method; there should be
+# no G0130 warning, because the method has a clock to default to)
+compile_verilog_pass_warning DefaultClockArg.bsv G0020
+string_does_not_occur DefaultClockArg.bsv.bsc-vcomp-out {(G0129)}
+string_does_not_occur DefaultClockArg.bsv.bsc-vcomp-out {(G0130)}
+string_does_not_occur mkDefaultClockArg.v {input  CLK;}
+string_does_not_occur mkDefaultClockArg.v {input  RST_N;}
+string_occurs mkDefaultClockArg.v {input  CLK_clk_in;}
+string_occurs mkDefaultClockArg.v {input  RST_N_rst_in;}
+string_occurs mkDefaultClockArg.v {posedge CLK_clk_in}
+
+# designating only the clock: the implicit default reset remains
+# (associated with the designated clock)
+compile_verilog_pass DefaultClockArgOnly.bsv
+string_does_not_occur sysDefaultClockArgOnly.v {input  CLK;}
+string_occurs sysDefaultClockArgOnly.v {input  CLK_clk_in;}
+string_occurs sysDefaultClockArgOnly.v {input  RST_N;}
+string_occurs sysDefaultClockArgOnly.v {posedge CLK_clk_in}
+
+# designating only the reset: the implicit default clock remains
+compile_verilog_pass DefaultResetArgOnly.bsv
+string_occurs sysDefaultResetArgOnly.v {input  CLK;}
+string_does_not_occur sysDefaultResetArgOnly.v {input  RST_N;}
+string_occurs sysDefaultResetArgOnly.v {input  RST_N_rst_in;}
+
+# the "default_reset_port" attribute provides a port name for the
+# implicit default reset (formerly the meaning of "default_reset")
+compile_verilog_pass DefaultResetRename.bsv
+string_occurs sysDefaultResetRename.v {input  RSTX;}
+string_does_not_occur sysDefaultResetRename.v {input  RST_N;}
+
+# the attributes which name the default clock and reset ports apply to
+# designated arguments: the argument name is used inside the module and
+# the given names are used for the boundary ports
+compile_verilog_pass DefaultClockArgPortNames.bsv
+string_occurs sysDefaultClockArgPortNames.v {input  XCLK;}
+string_occurs sysDefaultClockArgPortNames.v {input  XRST;}
+string_does_not_occur sysDefaultClockArgPortNames.v {input  CLK_clk_in;}
+string_does_not_occur sysDefaultClockArgPortNames.v {input  RST_N_rst_in;}
+string_occurs sysDefaultClockArgPortNames.v {posedge XCLK}
+
+# other arguments can name a designated default as "default_clock" or
+# "default_reset" in their clocked_by/reset_by attributes (also when the
+# designated argument is an element of a Vector), and the argument is
+# then in the domain of the designated clock
+compile_verilog_pass DefaultClockArgAlias.bsv
+compile_verilog_fail_error DefaultClockArgAlias_WrongDomain.bsv G0082
+compile_verilog_pass DefaultClockArgAliasVector.bsv
+
+# default_clock_gate applies to a designated argument (it gets a gate
+# port, with the given name)
+compile_verilog_pass DefaultClockArgGate.bsv
+string_occurs sysDefaultClockArgGate.v {input  CLK_clk_in;}
+string_occurs sysDefaultClockArgGate.v {input  XGATE;}
+
+# the clock/reset prefixes apply to the derived port names of designated
+# arguments; with an empty prefix, the port is the bare argument name
+compile_verilog_pass DefaultClockArgEmptyPrefix.bsv
+string_occurs sysDefaultClockArgEmptyPrefix.v {input  clk_in;}
+
+# when only the default reset is designated, the implicit default clock
+# still exists and reset arguments can be clocked by it
+compile_verilog_pass DefaultResetArgClockedBy.bsv
+string_occurs sysDefaultResetArgClockedBy.v {input  CLK;}
+string_occurs sysDefaultResetArgClockedBy.v {input  RST_N_rst_in;}
+string_does_not_occur sysDefaultResetArgClockedBy.v {input  RST_N;}
+
+# an element of a Vector argument can be designated
+compile_verilog_pass DefaultClockArgVector.bsv
+string_does_not_occur sysDefaultClockArgVector.v {input  CLK;}
+string_does_not_occur sysDefaultClockArgVector.v {input  RST_N;}
+string_occurs sysDefaultClockArgVector.v {posedge CLK_clks_1}
+string_occurs sysDefaultClockArgVector.v {if (RST_N_rsts_0 == }
+
+# a "default_reset" value which names a Reset argument designates it;
+# no port with the value as its name is generated
+compile_verilog_pass DefaultResetNameIsArg.bsv
+string_occurs sysDefaultResetNameIsArg.v {input  RST_N_rst;}
+string_does_not_occur sysDefaultResetNameIsArg.v {input  rst;}
+
+# a module with designated defaults can be instantiated from another
+# package (the attributes are read back from the compiled package)
+compile_verilog_pass DefaultClockArgPkg.bsv
+compile_verilog_pass DefaultClockArgUser.bsv
+
+# clock_family and clock_ancestors can name the default clock when an
+# argument is designated
+compile_verilog_pass DefaultClockArgFamily.bsv
+compile_verilog_pass DefaultClockArgAncestors.bsv
+
+# arguments without clocked_by/reset_by are in the domain of the designated
+# default clock and reset
+compile_verilog_pass DefaultClockArgPorts.bsv
+
+# the designation attributes are only applied when a module is synthesized:
+# a module which is not synthesized uses the default clock and reset of
+# the place where it is instantiated
+compile_verilog_pass DefaultClockArgNoSynth.bsv
+string_occurs sysDefaultClockArgNoSynth.v {posedge CLK)}
+string_occurs sysDefaultClockArgNoSynth.v {if (RST_N == }
+string_does_not_occur sysDefaultClockArgNoSynth.v {posedge CLK_c2}
+
+}
+
+# a module with designated defaults can be given a clock and a reset which
+# are not the defaults of its parent: its rules follow the clock which is
+# passed (the test prints the time between the firings of a rule)
+test_c_veri_bsv DefaultClockArgCross
+
+# full flow: the designated defaults clock the module's state, rules and
+# stub methods (which would otherwise degenerate to noClock and lose
+# their bodies)
+test_c_veri_bsv DefaultClockArg
+
+# Bluesim with designated arguments on the top-level module: the simulator
+# drives the designated clock (with a renamed port, when the clock's family
+# has another clock argument, and when the designated clock also has a
+# gate port) and applies the designated reset; when only the reset is
+# designated, the implicit default clock is driven under the name which
+# it gets from clock_prefix
+test_c_only_bsv DefaultClockArgTop
+test_c_only_bsv DefaultClockArgTopFamily
+test_c_only_bsv DefaultClockArgTopGate
+test_c_only_bsv DefaultResetArgTopPrefix
+
+# error tests
+compile_fail_error DefaultClockArg_NoSuchArg.bsv P0182
+compile_fail_error DefaultClockArg_WrongType.bsv P0181
+compile_fail_error DefaultResetArg_WrongType.bsv P0181
+
+# a whole Vector argument cannot be designated
+compile_fail_error DefaultClockArg_WholeVector.bsv P0181
+find_n_strings DefaultClockArg_WholeVector.bsv.bsc-out {a Vector} 1
+
+# the gating and ancestry given for a designated default clock are checked
+# where the module is instantiated
+compile_verilog_fail_error DefaultClockArgGateInhigh.bsv G0063
+compile_verilog_fail_error DefaultClockArgAncestors_Unrelated.bsv G0086
+
+# arguments without clocked_by/reset_by are in the domain of the designated
+# default clock: a reset (G0042), a value (G0082) and an inout (G0102) from
+# another clock domain cannot be connected to them
+compile_verilog_fail_error DefaultClockArgPorts_WrongDomain.bsv G0082
+if { $vtest == 1 } {
+find_n_strings DefaultClockArgPorts_WrongDomain.bsv.bsc-vcomp-out {(G0042)} 1
+find_n_strings DefaultClockArgPorts_WrongDomain.bsv.bsc-vcomp-out {(G0102)} 1
+}
+
+# a "default_reset" value which does not name an argument is an error
+# whose message points at "default_reset_port" (the attribute with the
+# former port-renaming meaning of "default_reset")
+compile_fail_error DefaultResetLegacy.bsv P0225
+find_n_strings DefaultResetLegacy.bsv.bsc-out default_reset_port 1
+
+# port-name clash checking covers the ports of designated arguments:
+# a port name given for a designated default clock/reset clashing with
+# the derived name of another argument (or with the remaining implicit
+# default clock port), and the derived name of a designated argument
+# clashing with a name given for another argument
+compile_verilog_fail_error DefaultClockArg_ClashOverride.bsv P0183
+compile_verilog_fail_error DefaultResetArg_ClashImplicit.bsv P0183
+compile_verilog_fail_error DefaultClockArg_ClashDerived.bsv P0183
+
+# the prefixes need not be capitalized, so prefix-derived names of
+# designated arguments (and of a remaining implicit default port) can
+# collide with the names or renames of ordinary arguments
+compile_verilog_fail_error DefaultClockArg_ClashPrefix.bsv P0183
+compile_verilog_fail_error DefaultClockArg_ClashEmptyPrefix.bsv P0183
+compile_verilog_fail_error DefaultResetArg_ClashBarePrefix.bsv P0183
+
+# a method port clashing with the port of a designated argument is
+# also detected (G0107, checked at elaboration)
+compile_verilog_fail_error DefaultClockArg_ClashIfc.bsv G0107
+
+# a port of a designated argument cannot be named twice (with the
+# attribute for the default and with the attribute on the argument)
+compile_fail_error DefaultClockArg_OscTwice.bsv P0181
+find_n_strings DefaultClockArg_OscTwice.bsv.bsc-out default_clock_osc 1
+compile_fail_error DefaultClockArg_GateTwice.bsv P0181
+find_n_strings DefaultClockArg_GateTwice.bsv.bsc-out default_clock_gate 1
+compile_fail_error DefaultResetArg_PortTwice.bsv P0181
+find_n_strings DefaultResetArg_PortTwice.bsv.bsc-out default_reset_port 1
+
+# errors in a designation are reported for the designating attribute,
+# whatever the order of the attributes
+compile_fail_error DefaultClockArg_WrongTypeNamed.bsv P0181
+find_n_strings DefaultClockArg_WrongTypeNamed.bsv.bsc-out \
+    {The default_clock attribute} 1
+compile_fail_error DefaultClockArg_NoSuchArgNamed.bsv P0182
+find_n_strings DefaultClockArg_NoSuchArgNamed.bsv.bsc-out \
+    {named in the default_clock attribute} 1
+
+# A default cannot be removed and designated or named at the same time.
+compile_fail_error DefaultClockArgNoDefault.bsv P0229
+find_n_strings DefaultClockArgNoDefault.bsv.bsc-out no_default_clock 1
+compile_fail_error NoClockOsc.bs P0229
+compile_fail_error NoClockGate.bs P0229
+compile_fail_error NoResetArg.bs P0229
+compile_fail_error NoResetPort.bs P0229

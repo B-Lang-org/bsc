@@ -1,0 +1,7 @@
+package NoClockGate where
+
+{-# synthesize mkNoClockGate { default_clock_gate = "GATE", no_default_clock } #-}
+mkNoClockGate :: (IsModule m mType) => m Empty
+mkNoClockGate = module
+  rules
+    "done": when True ==> $finish 0

@@ -512,6 +512,10 @@ icAddSchedPragmas = ICon idPrimAddSchedPragmas (ICPrim (itSchedPragma `itFun` it
 icJoinActions = ICon idPrimJoinActions (ICPrim (itAction `itFun` itAction `itFun` itAction) PrimJoinActions)
 icNoActions = ICon idPrimNoActions (ICPrim itAction PrimNoActions)
 
+isNoActions :: IExpr a -> Bool
+isNoActions (ICon _ (ICPrim { primOp = PrimNoActions })) = True
+isNoActions _ = False
+
 icIf :: IExpr a
 icIf = ICon idPrimIf (ICPrim (ITForAll i IKStar (itBit1 `itFun` ty `itFun` ty `itFun` ty)) PrimIf)
   where i = take1tmpVarIds

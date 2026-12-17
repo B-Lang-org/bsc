@@ -1,0 +1,21 @@
+package DefaultResetPort where
+
+-- The default_reset_port property names the port of the default reset:
+-- the implicit default reset or, when an argument is designated with
+-- default_reset, that argument
+
+{-# synthesize mkDefaultResetPortImplicit { default_reset_port = "XRST" } #-}
+mkDefaultResetPortImplicit :: (IsModule m mType) => m Empty
+mkDefaultResetPortImplicit = module
+  r :: Reg (UInt 8) <- mkReg 0
+  rules
+    "r_tick": when True ==> r := r + 1
+
+{-# synthesize mkDefaultResetPortArg {
+     default_reset = rst,
+     default_reset_port = "YRST" } #-}
+mkDefaultResetPortArg :: (IsModule m mType) => Reset -> m Empty
+mkDefaultResetPortArg rst = module
+  r :: Reg (UInt 8) <- mkReg 0
+  rules
+    "r_tick": when True ==> r := r + 1

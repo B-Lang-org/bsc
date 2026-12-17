@@ -1,0 +1,14 @@
+package DoubleDefaultClockGate where
+
+-- Error: the gate port of the default clock is given two names
+-- (also when an argument is designated as the default clock)
+
+{-# synthesize mkDoubleDefaultClockGate {
+     default_clock = clk,
+     default_clock_gate = "XGATE",
+     default_clock_gate = "YGATE" } #-}
+mkDoubleDefaultClockGate :: (IsModule m mType) => Clock -> m Empty
+mkDoubleDefaultClockGate clk = module
+  r :: Reg Bool <- mkReg False
+  rules
+    "flip": when True ==> r := not r

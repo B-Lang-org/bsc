@@ -1,0 +1,24 @@
+package DefaultClockPorts where
+
+-- The default_clock_osc and default_clock_gate properties name the ports
+-- of the default clock: the implicit default clock or, when an argument
+-- is designated with default_clock, that argument
+
+{-# synthesize mkDefaultClockPortsImplicit {
+     default_clock_osc = "XCLK",
+     default_clock_gate = "XGATE" } #-}
+mkDefaultClockPortsImplicit :: (IsModule m mType) => m Empty
+mkDefaultClockPortsImplicit = module
+  r :: Reg (UInt 8) <- mkReg 0
+  rules
+    "r_tick": when True ==> r := r + 1
+
+{-# synthesize mkDefaultClockPortsArg {
+     default_clock = clk,
+     default_clock_osc = "YCLK",
+     default_clock_gate = "YGATE" } #-}
+mkDefaultClockPortsArg :: (IsModule m mType) => Clock -> m Empty
+mkDefaultClockPortsArg clk = module
+  r :: Reg (UInt 8) <- mkReg 0
+  rules
+    "r_tick": when True ==> r := r + 1

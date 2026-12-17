@@ -14,6 +14,7 @@ import CSyntaxUtil
 import Error
 import Id
 import Position
+import Pragma(Pragma(..), PProp(..))
 import Util(concatMapM, fromJustOrErr)
 
 -- ReaderT (bound variables) $ Writer (used variables)
@@ -21,8 +22,18 @@ type ClassicWarnM = ReaderT (Set Id) (Writer (Set Id))
 
 classicWarnings :: CPackage -> [WMsg]
 classicWarnings (CPackage _ _ _ _ _ ds _) = concatMap getWarnings ds
-  where getWarnings = fst . runWriter . (flip runReaderT $ topBound) . classicWarnDefn
+  where getWarnings = fst . runWriter . (flip runReaderT $ topBound) .
+                      classicWarnDefn designated
         topBound = S.fromList $ concatMap getBound ds
+        -- An argument which a module's properties designate as its default
+        -- clock or reset is used by the module, even when the body does
+        -- not mention it.
+        designated = M.fromListWith S.union
+                         [ (i, S.fromList (concatMap getDesignated pps))
+                         | CPragma (Pproperties i pps) <- ds ]
+        getDesignated (PPdefault_clock_arg a) = [a]
+        getDesignated (PPdefault_reset_arg a) = [a]
+        getDesignated _ = []
         getBound (Ctype {}) = []
         getBound (Cdata {}) = []
         getBound (Cstruct {}) = []
@@ -42,25 +53,29 @@ classicWarnings (CPackage _ _ _ _ _ ds _) = concatMap getWarnings ds
         getBound (CIclass {}) = []
         getBound (CIValueSign {}) = []
 
-classicWarnDefn :: CDefn -> ClassicWarnM [WMsg]
-classicWarnDefn (Ctype {}) = return []
-classicWarnDefn (Cdata {}) = return []
-classicWarnDefn (Cstruct {}) = return []
+-- The map gives, for a top-level definition, the arguments which are
+-- used implicitly (see "designated" above).
+classicWarnDefn :: M.Map Id (Set Id) -> CDefn -> ClassicWarnM [WMsg]
+classicWarnDefn _ (Ctype {}) = return []
+classicWarnDefn _ (Cdata {}) = return []
+classicWarnDefn _ (Cstruct {}) = return []
 -- Could look at default method definitions, but this seems like overkill.
-classicWarnDefn (Cclass {}) = return []
+classicWarnDefn _ (Cclass {}) = return []
 -- Instances could also be overkill, but they can get complicated.
-classicWarnDefn (Cinstance _ ds) = concatMapM classicWarnDefl ds
-classicWarnDefn (CValue _ cs) = concatMapM classicWarnClause cs
-classicWarnDefn (CValueSign d) = classicWarnDef d
-classicWarnDefn (Cforeign {}) = return []
-classicWarnDefn (Cprimitive {}) = return []
-classicWarnDefn (CprimType {}) = return []
-classicWarnDefn (CPragma {}) = return []
+classicWarnDefn _ (Cinstance _ ds) = concatMapM classicWarnDefl ds
+classicWarnDefn m (CValue i cs) =
+  concatMapM (classicWarnClause (M.findWithDefault S.empty i m)) cs
+classicWarnDefn m (CValueSign d) =
+  classicWarnDef (M.findWithDefault S.empty (getDName d) m) d
+classicWarnDefn _ (Cforeign {}) = return []
+classicWarnDefn _ (Cprimitive {}) = return []
+classicWarnDefn _ (CprimType {}) = return []
+classicWarnDefn _ (CPragma {}) = return []
 -- Don't warn about imported definitions
-classicWarnDefn (CIinstance {}) = return []
-classicWarnDefn (CItype {}) = return []
-classicWarnDefn (CIclass {}) = return []
-classicWarnDefn (CIValueSign {}) = return []
+classicWarnDefn _ (CIinstance {}) = return []
+classicWarnDefn _ (CItype {}) = return []
+classicWarnDefn _ (CIclass {}) = return []
+classicWarnDefn _ (CIValueSign {}) = return []
 
 useId :: Id -> ClassicWarnM ()
 useId i = tell $ S.singleton i
@@ -96,23 +111,28 @@ withQuals (CQGen _ p e : qs) m = do
 -- Recursion is handled outside of classicWarnDefl, based on context.
 classicWarnDefl :: CDefl -> ClassicWarnM [WMsg]
 classicWarnDefl (CLValueSign d qs) =
-  withQuals qs $ classicWarnDef d
+  withQuals qs $ classicWarnDef S.empty d
 classicWarnDefl (CLValue i cs qs) =
-  withQuals qs $ concatMapM classicWarnClause cs
+  withQuals qs $ concatMapM (classicWarnClause S.empty) cs
 classicWarnDefl (CLMatch p e) =
   -- CLMatch binds variables based on the value of e, so they aren't
   -- in scope when checking the expression.
   classicWarnExpr e
 
 -- Recursion is handled outside of classicWarnDef, based on context.
-classicWarnDef :: CDef -> ClassicWarnM [WMsg]
-classicWarnDef (CDef i _ cs) = concatMapM classicWarnClause cs
-classicWarnDef (CDefT i _ _ cs) = concatMapM classicWarnClause cs
+-- The set is the arguments of the definition which are used implicitly.
+classicWarnDef :: Set Id -> CDef -> ClassicWarnM [WMsg]
+classicWarnDef implicit (CDef i _ cs) =
+  concatMapM (classicWarnClause implicit) cs
+classicWarnDef implicit (CDefT i _ _ cs) =
+  concatMapM (classicWarnClause implicit) cs
 
-classicWarnClause :: CClause -> ClassicWarnM [WMsg]
-classicWarnClause (CClause ps qs e) =
-  withBindings (S.unions $ map getPV ps) $
-    withQuals qs $ classicWarnExpr e
+classicWarnClause :: Set Id -> CClause -> ClassicWarnM [WMsg]
+classicWarnClause implicit (CClause ps qs e) =
+  let bindings = S.unions $ map getPV ps
+  in  withBindings bindings $ do
+        tell (implicit `S.intersection` bindings)
+        withQuals qs $ classicWarnExpr e
 
 classicWarnArm :: CCaseArm -> ClassicWarnM [WMsg]
 classicWarnArm arm =

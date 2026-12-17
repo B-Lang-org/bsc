@@ -1,0 +1,7 @@
+package NoResetPort where
+
+{-# synthesize mkNoResetPort { default_reset_port = "RST", no_default_reset } #-}
+mkNoResetPort :: (IsModule m mType) => m Empty
+mkNoResetPort = module
+  rules
+    "done": when True ==> $finish 0

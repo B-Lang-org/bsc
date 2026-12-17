@@ -1,0 +1,7 @@
+package NoClockOsc where
+
+{-# synthesize mkNoClockOsc { no_default_clock, default_clock_osc = "CLK" } #-}
+mkNoClockOsc :: (IsModule m mType) => m Empty
+mkNoClockOsc = module
+  rules
+    "done": when True ==> $finish 0
