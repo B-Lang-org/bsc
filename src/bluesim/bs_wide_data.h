@@ -170,21 +170,21 @@ inline WideData& WideData::set_whole_word(unsigned int value, unsigned int word_
 
 inline WideData& WideData::set_bits_in_word(unsigned char value, unsigned int word_idx, unsigned int offset, unsigned int nbits)
 {
-  unsigned int mask = ((1 << nbits) - 1) << offset;
+  unsigned int mask = ((1u << nbits) - 1u) << offset;
   data[word_idx] = (data[word_idx] & ~mask) | (((unsigned int)value << offset) & mask);
   return (*this);
 }
 
 inline WideData& WideData::set_bits_in_word(int value, unsigned int word_idx, unsigned int offset, unsigned int nbits)
 {
-  unsigned int mask = ((1 << nbits) - 1) << offset;
-  data[word_idx] = (data[word_idx] & ~mask) | ((value << offset) & mask);
+  unsigned int mask = ((1u << nbits) - 1u) << offset;
+  data[word_idx] = (data[word_idx] & ~mask) | (((unsigned int)value << offset) & mask);
   return (*this);
 }
 
 inline WideData& WideData::set_bits_in_word(unsigned int value, unsigned int word_idx, unsigned int offset, unsigned int nbits)
 {
-  unsigned int mask = ((1 << nbits) - 1) << offset;
+  unsigned int mask = ((1u << nbits) - 1u) << offset;
   data[word_idx] = (data[word_idx] & ~mask) | ((value << offset) & mask);
   return (*this);
 }
@@ -196,13 +196,13 @@ inline unsigned int WideData::get_whole_word(unsigned int word_idx) const
 
 inline unsigned char WideData::get_bits_in_word8(unsigned int word_idx, unsigned int offset, unsigned int nbits) const
 {
-  unsigned int mask = (1 << nbits) - 1;
+  unsigned int mask = (1u << nbits) - 1u;
   return (unsigned char)((data[word_idx] >> offset) & mask);
 }
 
 inline unsigned int WideData::get_bits_in_word32(unsigned int word_idx, unsigned int offset, unsigned int nbits) const
 {
-  unsigned int mask = (1 << nbits) - 1;
+  unsigned int mask = (1u << nbits) - 1u;
   return ((data[word_idx] >> offset) & mask);
 }
 

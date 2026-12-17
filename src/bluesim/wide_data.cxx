@@ -36,13 +36,13 @@ static inline char* byte_ptr(unsigned int* buf, unsigned int bit)
 // Produce an n-bit (out of 8) mask
 static inline unsigned char mask8(unsigned int bits)
 {
-  return (bits == 8) ? ~0 : ((1 << bits) - 1);
+  return (bits == 8) ? (unsigned char)~0u : (unsigned char)((1u << bits) - 1u);
 }
 
 // Produce an n-bit (out of 32) mask
 static inline unsigned int mask(unsigned int bits)
 {
-  return (bits == 32) ? ~0 : ((1 << bits) - 1);
+  return (bits == 32) ? ~0u : ((1u << bits) - 1u);
 }
 
 // Produce an n-bit (out of 64) mask
@@ -239,13 +239,13 @@ static inline void copy_bits_to_0(unsigned int* dst,
   unsigned int* dptr = word_ptr(dst,0);
   unsigned int* sptr = word_ptr(src,srcBit);
   unsigned int lo_sz = soff;
-  unsigned int lo_mask = (1 << lo_sz) - 1;
+  unsigned int lo_mask = (1u << lo_sz) - 1u;
   unsigned int hi_sz = word_bits - lo_sz;
-  unsigned int hi_mask = (hi_sz == word_bits) ? (~0) : ((1 << hi_sz) - 1);
+  unsigned int hi_mask = (hi_sz == word_bits) ? (~0u) : ((1u << hi_sz) - 1u);
   unsigned int mask;
 
   while (1) {
-    mask = (remaining < hi_sz) ? ((1 << remaining) - 1) : hi_mask;
+    mask = (remaining < hi_sz) ? ((1u << remaining) - 1u) : hi_mask;
     *dptr = (*dptr & ~mask) | ((*sptr >> lo_sz) & mask);
     if (remaining > hi_sz)
       remaining -= hi_sz;
@@ -253,7 +253,7 @@ static inline void copy_bits_to_0(unsigned int* dst,
       return;
     ++sptr;
     if (lo_sz != 0) {
-      mask = (remaining < lo_sz) ? ((1 << remaining) - 1) : lo_mask;
+      mask = (remaining < lo_sz) ? ((1u << remaining) - 1u) : lo_mask;
       *dptr = (*dptr & ~(mask << hi_sz)) | ((*sptr & mask) << hi_sz);
       if (remaining > lo_sz)
         remaining -= lo_sz;
@@ -278,13 +278,13 @@ static inline void copy_bits_from_0(unsigned int* dst, unsigned int dstBit,
   unsigned int* dptr = word_ptr(dst,dstBit);
   unsigned int* sptr = word_ptr(src,0);
   unsigned int lo_sz = doff;
-  unsigned int lo_mask = (1 << lo_sz) - 1;
+  unsigned int lo_mask = (1u << lo_sz) - 1u;
   unsigned int hi_sz = word_bits - lo_sz;
-  unsigned int hi_mask = (hi_sz == word_bits) ? (~0) : ((1 << hi_sz) - 1);
+  unsigned int hi_mask = (hi_sz == word_bits) ? (~0u) : ((1u << hi_sz) - 1u);
   unsigned int mask;
 
   while (1) {
-    mask = (remaining < hi_sz) ? ((1 << remaining) - 1) : hi_mask;
+    mask = (remaining < hi_sz) ? ((1u << remaining) - 1u) : hi_mask;
     *dptr = (*dptr & ~(mask << lo_sz)) | ((*sptr & mask) << lo_sz);
     if (remaining > hi_sz)
       remaining -= hi_sz;
@@ -292,7 +292,7 @@ static inline void copy_bits_from_0(unsigned int* dst, unsigned int dstBit,
       return;
     ++dptr;
     if (lo_sz != 0) {
-      mask = (remaining < lo_sz) ? ((1 << remaining) - 1) : lo_mask;
+      mask = (remaining < lo_sz) ? ((1u << remaining) - 1u) : lo_mask;
       *dptr = (*dptr & ~mask) | ((*sptr >> hi_sz) & mask);
       if (remaining > lo_sz)
         remaining -= lo_sz;
@@ -520,7 +520,7 @@ void WideData::setByte(unsigned int byte_num, unsigned char val)
 {
   unsigned int idx = byte_num / BYTES_PER_WORD;
   unsigned int offset = 8 * (byte_num % BYTES_PER_WORD);
-  data[idx] = (data[idx] & (~(0xFF << offset))) | (val << offset);
+  data[idx] = (data[idx] & (~(0xFFu << offset))) | (((unsigned int)val) << offset);
 }
 
 /* operations on wide data */
@@ -887,7 +887,7 @@ unsigned int WideData::max_decimal_digits(unsigned int bits, bool is_signed)
   // setup quotient as n 1's (for unsigned) or 2^(n-1) (for signed)
   if (is_signed)
   {
-    quotient[nWords-1] = 1 << word_offset(bits-1);
+    quotient[nWords-1] = 1u << word_offset(bits-1);
     if (nWords > 1)
     {
       for (signed int i = nWords - 2; i >=0; --i)
@@ -946,7 +946,7 @@ void WideData::print_decimal(Target* dest,
     unsigned int x,y;
     for (unsigned int i = 0; i < nWords; ++i)
     {
-      x = (i == word_idx(nBits)) ? (1 << word_offset(nBits)) : 0;
+      x = (i == word_idx(nBits)) ? (1u << word_offset(nBits)) : 0u;
       y = data[i];
       quotient[i] = x - y - borrow;
       // borrow if y is greater than x
@@ -1249,7 +1249,7 @@ void wide_quot_rem(const WideData& v1, const WideData& v2,
       continue;
     }
 
-    quot[word_idx(shift)] |= 1 << word_offset(shift);
+    quot[word_idx(shift)] |= 1u << word_offset(shift);
     dividend = dividend - tmp;
     while (first_dividend_bit >= 0)
     {
@@ -1567,6 +1567,10 @@ void xfer_chunk(const WideData* pDest, const WideData& src, unsigned int n, unsi
 WideData bs_wide_tmp(unsigned int width)
 {
   WideData tmp(width,false);
+  // A concatenation writes every bit below width, but keeps the unused bits
+  // of the top word, which copies and whole-word comparisons read.
+  if (tmp.numWords() > 0)
+    tmp.data[tmp.numWords() - 1] = 0;
   return tmp;
 }
 
