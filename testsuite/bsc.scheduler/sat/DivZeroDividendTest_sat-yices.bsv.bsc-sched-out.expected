@@ -1,0 +1,41 @@
+checking package dependencies
+compiling DivZeroDividendTest_sat-yices.bsv
+code generation for sysDivZeroDividendTest starts
+=== schedule (DivZeroDividendTest_sat-yices sysDivZeroDividendTest):
+parallel: [esposito: [RL_aa -> [], RL_bb -> []]]
+order: [RL_aa, RL_bb]
+
+-----
+
+=== resources (DivZeroDividendTest_sat-yices sysDivZeroDividendTest):
+[(ua.read, [(ua.read, 1)]),
+ (ub.read, [(ub.read, 1)]),
+ (uc.read, [(uc.read, 1)]),
+ (ud.read, [(ud.read, 1)]),
+ (ud.write, [(ud.write ud_PLUS_1___d4, 1), (ud.write ud_PLUS_2___d14, 1)])]
+
+-----
+
+=== vschedinfo (DivZeroDividendTest_sat-yices sysDivZeroDividendTest):
+SchedInfo [] [] [] []
+
+-----
+
+Schedule dump file created: sysDivZeroDividendTest.sched
+=== Generated schedule for sysDivZeroDividendTest ===
+
+Rule schedule
+-------------
+Rule: aa
+Predicate: ub == 8'd0
+Blocking rules: (none)
+
+Rule: bb
+Predicate: (! (uc == 8'd0)) && (((ua - (ua | ub)) / uc) == 8'd1)
+Blocking rules: (none)
+
+Logical execution order: aa, bb
+
+======================================================
+Verilog file created: sysDivZeroDividendTest.v
+All packages are up to date.
