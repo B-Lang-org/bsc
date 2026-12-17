@@ -1,41 +1,43 @@
 -- Package of utility functions used by iConvLet in IConv
 module IConvLet(
-                docycles, reorderDs, unpoly
+                docycles, reorderDs, unpoly, clauseBindings
             ) where
 
 import qualified Data.List as List
+import qualified Data.Set as S
 
 import Util(mapSnd)
-import FStringCompat(concatFString)
-import PPrint(ppReadable)
---import PPring(ppString)
+import PFPrint(pfpString)
+import CFreeVars(getFVDl, getPVs, getVQuals)
 import Error(internalError, ErrMsg(..), ErrorHandle, bsErrorUnsafe)
 import Position
 import CSyntax
 import CSyntaxUtil(mkPairType)
 import Id
-import PreStrings(fsDollar)
 import PreIds(idPrimFst, idPrimSnd, idPrimPair)
--- import Debug.Trace
 
+clauseBindings :: [CClause] -> S.Set Id
+clauseBindings cs = S.unions [getPVs ps `S.union` getVQuals qs |
+                              CClause ps qs _ <- cs]
 
-docycles :: ErrorHandle -> [CDefl] -> [[Id]] -> [CDefl]
-docycles errh ds cycles =
-    -- trace("docycles = " ++ (ppReadable cycles)) $
-    concatMap (do_one_cyclegroup errh ds) cycles
+-- A tuple binding is in scope over the entire let, including its body.
+-- Joining member names with '$' can produce a legal operator in that scope.
+docycles :: ErrorHandle -> (Id -> Bool) -> [CDefl] -> [[Id]] -> [CDefl]
+docycles errh inScope ds cycles =
+    concat (snd (List.mapAccumL doGroup fresh cycles))
+  where
+    used = S.unions (map names ds)
+    names d@(CLValueSign (CDefT i _ _ cs) qs) =
+        S.insert i (S.unions [snd (getFVDl d), getVQuals qs, clauseBindings cs])
+    names _ = internalError "docycles: untyped definition"
+    fresh = [setInternal i | n <- [1..], let i = enumId "letrec" noPosition n,
+                             not (inScope i), S.notMember i used]
 
-do_one_cyclegroup :: ErrorHandle -> [CDefl] -> [Id] -> [CDefl]
-do_one_cyclegroup errh original_ds is =
-            let
-                ds' = reorderDs original_ds is
-                      -- we use reorderDs just as a lookup function;
-                      -- we actually do not care too much what order
-                      -- they come out
-
-            in case ds' of
-                 [] -> internalError ("iConvLet: empty cycle")
-                 [_] -> internalError ("iConvLet: cycle of one element")
-                 _ -> many_cycle errh ds'
+    -- Reserve a tuple name and one possible wrapper per member.
+    doGroup (tuple:ids) is@(_:_:_) =
+        let (wrappers, rest) = splitAt (length is) ids
+        in (rest, many_cycle errh tuple wrappers (reorderDs ds is))
+    doGroup _ _ = internalError "docycles: invalid cycle"
 
 type Pick_func = CExpr -> CExpr
 
@@ -85,76 +87,26 @@ typed_pair_expr ((e,ty):rest) =
                                 [(idPrimFst, e), (idPrimSnd, rest_e)]
          _ -> internalError "typed_pair_expr . rest_e"
 
-many_cycle :: ErrorHandle -> [CDefl] -> [CDefl]
-{-
- Given a list of mutual recursive definitions: E.g.,
- let a = definition of "a" which calls ... b ...
-     b = definition of "b" which calls ... c ...
-     c = definition of "c" which calls ... a ...
-
-return a definition such that it is a singly recursive tuple,
-and everything else "indexes" into the tuple.
-
- let a$b$c = ...
-     a     = first a$b$c
-     b     = second a$b$c
-     c     = third a$b$c
-
-The "first", "second", "third", etc., are the pick_func_list.
-
-Then, deal_with_cycles above feeds these singly recursive things
-back into iConvLet which applies primFix to them.
-
-a$b$c is defined
-
-let a$b$c = let a     = first a$b$c
-                b     = second a$b$c
-                c     = third a$b$c
-            in ( definition of "a" ... b ...
-               , definition of "b" ... c ...
-               , definition of "c" ... a ...
-               )
-
-where the "a", "b", and "c" mask the "outer" definitions of them and
-allow the original expressions that defined "a" "b" and "c" to be used
-unchanged.  Somewhat miraculously, this construction (variables, e.g.,
-"a", bound inside a "let" referring to the function within which it
-defined, e.g., "a$b$c") does not count as mutual recursion.
-
--}
-
-many_cycle errh ds@(d1:_) =
-{-    trace ("many_cycle:\n" ++ (ppReadable ds)
-           ++ "\n"
-           ++ (ppReadable answer)
-           ++ "----------- /many_cycle") $ -}
-    answer:pick_defs
-    where answer :: CDefl
+-- Tie one recursive tuple with primFix. Its inner projections give the
+-- original expressions their recursive bindings, and the outer projections
+-- bind the same names in the body of the let.
+many_cycle :: ErrorHandle -> Id -> [Id] -> [CDefl] -> [CDefl]
+many_cycle errh tuple wrappers ds@(d1:_)
+    -- The projections use the tuple without type applications. Check every
+    -- member, including point-free ones. Dictionaries are ordinary arguments.
+    | i:_ <- [i | CLValueSign (CDefT i (_:_) _ _) _ <- ds] =
+        bsErrorUnsafe errh
+            [(getPosition i, EMutualRecursionComplicatedClause (pfpString i))]
+    | otherwise = answer : pick_defs
+    where def_id = setIdPosition (getPosition d1) tuple
+          answer :: CDefl
           answer = CLValueSign def quals
           def :: CDef
-          def = CDefT def_id def_tvars def_qtype def_clauses
+          def = CDefT def_id [] def_qtype [CClause [] [] def_expr]
               where
-                def_tvars :: [TyVar]
-                -- Might need to do renaming of type variables? XXX
-                -- For now, if anything goes horribly wrong, we are going to
-                -- rely on ISyntaxCheck to error out.
-                def_tvars = -- trace_answer (\x -> "tvars " ++ (ppReadable x)) $
-                            concatMap get_tvars ds -- ??
-                def_qtype :: CQType
-                -- Dropping the type contexts (they should be dealt with now).
-                -- Might break for local mutual recursion that's polymorphic
-                -- (because takes as arguments dictionaries that fails the
-                -- later check: EMutualRecursionComplicatedClause)
-                -- See testcase "Letrect.bs"
                 def_qtype = CQType [] (fst picks)
-                def_clauses :: [CClause]
-                def_clauses = [CClause [] [] def_expr]
-                def_expr :: CExpr
-                -- these "inner" pick_defs shadow the "outer" ones and are used
-                -- by the tuple itself.  In this way we avoid mutual recursion.
                 def_expr = Cletrec pick_defs inner_expr
-                inner_expr :: CExpr
-                inner_expr = typed_pair_expr (zip (map get_expression ds)
+                inner_expr = typed_pair_expr (zip (zipWith get_expression wrappers ds)
                                                   types)
           quals :: [CQual]
           quals = concatMap get_quals ds
@@ -162,32 +114,15 @@ many_cycle errh ds@(d1:_) =
           get_type :: CDefl -> CType
           get_type (CLValueSign (CDefT _ _ (CQType _ t) _ ) _ ) = t
           get_type _ = internalError ("many_cycle . get_type")
-          get_id :: CDefl -> Id
-          get_id (CLValueSign (CDefT i _ _ _ ) _ ) = i
-          get_id _ = internalError ("many_cycle . id")
-          get_tvars :: CDefl -> [TyVar]
-          get_tvars (CLValueSign (CDefT _ vs _ _) _) = vs
-          get_tvars _ = internalError "many_cycle . get_tvars"
-          get_expression :: CDefl -> CExpr
-          get_expression d@(CLValueSign (CDefT _ _ _ clauses) _) =
-              case clauses of
-                [(CClause [] [] e)] -> e
-                _ -> bsErrorUnsafe errh
-                     [(getPosition d,
-                       EMutualRecursionComplicatedClause (ppReadable (get_id d)))]
-                     -- Desugaring makes this error case happen less frequently
-                     -- than expected.  For example:
-    {-
-five :: Integer
-five = let evens :: Integer -> List Integer
-           evens x = cons x (map ((+) 1) odds)
-           odds  :: List Integer = map ((+) 1) (evens 101)
-       in odds !! 3
--}
-  -- will compile just fine, because (evens x) gets desugared into
-  -- evens = let _tctemp x = ... in _tctemp
-
-          get_expression _ = internalError "many_cycle . get_expression"
+          get_expression :: Id -> CDefl -> CExpr
+          get_expression _ (CLValueSign (CDefT _ _ _ [CClause [] [] e]) _) = e
+          get_expression name (CLValueSign (CDefT i _ qt clauses) _) =
+              -- A sequential let keeps recursive calls in the scope of the
+              -- projections while preserving patterns and guards intact.
+              let tmp = setIdPosition (getPosition i) name
+                  tmp_def = CLValueSign (CDefT tmp [] qt clauses) []
+              in Cletseq [tmp_def] (CVar tmp)
+          get_expression _ _ = internalError "many_cycle . get_expression"
           get_quals :: CDefl -> [CQual]
           get_quals (CLValueSign _ me) = me
           get_quals _ = internalError "many_cycle . get_quals"
@@ -197,34 +132,15 @@ five = let evens :: Integer -> List Integer
           picks :: (CType,[Pick_func])
           picks = pick_func_list types
 
-          -- these defs are used twice, once inside the tuple ("inner" referred to
-          -- above, and the outer ones that live in the same scope as the original
-          -- definitions.  They have the same names as the original definitions.
           pick_defs :: [CDefl]
           pick_defs = zipWith create_def ds (snd picks)
 
           create_def :: CDefl -> Pick_func -> CDefl
-          create_def (CLValueSign (CDefT i vs qt _) quals) pick =
-              -- trace ("create_def quals " ++ (ppReadable quals)) $
-              CLValueSign (CDefT i vs qt [CClause [] -- arguments (including patterns)
-                                          [] -- qualifiers ??
-                  -- empty values for "arguments" and "qualifiers" are OK because of
-                  -- the filter in get_expression
-                                          (pick (CVar def_id))])
-                              quals -- qualifiers??
-          create_def _ _ = internalError("many_cycle . create_def")
+          create_def (CLValueSign (CDefT i _ qt _) qs) pick =
+              CLValueSign (CDefT i [] qt [CClause [] [] (pick (CVar def_id))]) qs
+          create_def _ _ = internalError "many_cycle . create_def"
 
-          def_id :: Id
-          -- this has a chance of causing name collisions.
-          def_id = mkId pos1 $ concatFString
-                   (List.intersperse fsDollar (map (getIdBase . get_id) ds))
-
-          pos1 :: Position
-          pos1 = getPosition d1 -- arbitrarily picking a reasonable position
-
-many_cycle _ _ = internalError "many_cycle on empty list"
-
-
+many_cycle _ _ _ [] = internalError "many_cycle on empty list"
 
 -- Prevent polymorphic recursion in self-recursive bindings.
 -- Not clear why.

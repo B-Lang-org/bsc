@@ -1,10 +1,18 @@
-# locally mutually recursive let bindings
-compile_pass_bug Letrect.bs
+# Local mutual recursion cannot generalize a type variable, even when
+# the polymorphic member has no arguments.
+compile_fail_error Letrect.bs S0066
+compile_fail_error LetrecPoly.bs S0066
+compile_fail_error LetrecMixed.bs S0066
+compile_fail_error LetrecPointFree.bs S0066
+
 test_c_veri Letrec3
 test_c_veri Letrecbit
 test_c_veri Letrecmod
 test_c_veri Letrecmodx
-compile_fail_error Letrecmodbool.bs S0066
+test_c_veri Letrecmodbool
+test_c_veri LetrecCapture
+test_c_veri LetrecClauses
+test_c_veri LetrecOuter
 
 # recursive types trigger a recursive let binding
 test_c_veri_bsv List1

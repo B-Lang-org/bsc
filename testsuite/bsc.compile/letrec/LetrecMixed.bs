@@ -1,0 +1,8 @@
+package LetrecMixed where
+
+result :: Bool
+result = let f :: a -> Bool
+             f = const (g False)
+             g :: Bool -> Bool
+             g x = if x then f () else True
+         in g True

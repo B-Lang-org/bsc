@@ -1,0 +1,31 @@
+package LetrecCapture(sysLetrecCapture) where
+
+-- Joining the two operator names with '$' spells the enclosing parameter.
+probe :: (Bool -> Bool, Bool -> Bool) -> Bool
+probe (%%$%%$%%) =
+    let (%%) :: Bool -> Bool
+        (%%) x = if x then (%%$%%) False else True
+        (%%$%%) :: Bool -> Bool
+        (%%$%%) x = if x then (%%) False else True
+    in (%%) True && tpl_1 (%%$%%$%%) False
+
+-- Collide with both a generated pattern argument and the first candidate
+-- tuple name. The latter is used only in the body of the let.
+scrutinee :: Bool -> Bool -> Bool
+scrutinee _a1003 _letrec1 =
+    let f :: Bool -> Bool
+        f True = g False
+        f False = _a1003
+        g :: Bool -> Bool
+        g b = if b then f True else False
+    in f False && _letrec1
+
+sysLetrecCapture :: Module Empty
+sysLetrecCapture =
+  module
+    rules
+      when True ==>
+        action
+          $display (probe (const False, const False))
+          $display (scrutinee True True)
+          $finish 0
