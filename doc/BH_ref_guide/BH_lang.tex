@@ -6,7 +6,21 @@
 
 \documentclass[twoside,letterpaper]{article}
 % \usepackage{a4}
-\usepackage[latin1]{inputenc}
+\usepackage[utf8]{inputenc}
+\DeclareUnicodeCharacter{00A8}{\"{}}
+\DeclareUnicodeCharacter{00AC}{\ensuremath{\lnot}}
+\DeclareUnicodeCharacter{00AF}{\a={}}
+\DeclareUnicodeCharacter{00B1}{\ensuremath{\pm}}
+\DeclareUnicodeCharacter{00B2}{\ensuremath{^2}}
+\DeclareUnicodeCharacter{00B3}{\ensuremath{^3}}
+\DeclareUnicodeCharacter{00B4}{\a'{}}
+\DeclareUnicodeCharacter{00B5}{\ensuremath{\mu}}
+\DeclareUnicodeCharacter{00B9}{\ensuremath{^1}}
+\DeclareUnicodeCharacter{00D7}{\ensuremath{\times}}
+\DeclareUnicodeCharacter{00F7}{\ensuremath{\div}}
+\DeclareUnicodeCharacter{226A}{\ensuremath{\ll}}
+\DeclareUnicodeCharacter{226B}{\ensuremath{\gg}}
+\DeclareUnicodeCharacter{2A20}{\ensuremath{\gg}}
 \usepackage[T1]{fontenc}
 \usepackage{latexsym}
 \usepackage{makeidx}
@@ -238,13 +252,13 @@
   {\center
    \small
    \boxedverbatim}
-  {\endboxedverbatim 
+  {\endboxedverbatim
   {\endcenter} }
 
 \newenvironment{centerboxverbatim}
   {\center
    \boxedverbatim}
-  {\endboxedverbatim 
+  {\endboxedverbatim
   {\endcenter }}
 
 
@@ -1338,9 +1352,9 @@ data Bool = False | True
 \EBS
 uses one bit.  \te{False} is represented by 0 and \te{True} by 1.
 \BBS
-struct Två = \{ första :: Bit 8; andra :: Bit 16 \}
+struct TvÃ¥ = \{ fÃ¶rsta :: Bit 8; andra :: Bit 16 \}
 \EBS
-uses 24 bits with \te{första} in the upper 8 bits and \te{andra} in the lower 16.
+uses 24 bits with \te{fÃ¶rsta} in the upper 8 bits and \te{andra} in the lower 16.
 \BBS
 data Maybe a = Nothing | Just a
 \EBS
@@ -1600,43 +1614,76 @@ can be used for convenience.
 	}\\
 \grammore{
 % ISO 8859-1 symbols
-	             \term{¡}
-%T1	      {\alt} \term{¢}
-	      {\alt} \term{£}
-%T1	      {\alt} \term{¤}
-%T1	      {\alt} \term{¥}
-%T1	      {\alt} \term{¦}
-	      {\alt} \term{§}
-	      {\alt} \term{¨}
-	      {\alt} \term{©}
-	      {\alt} \term{ª}
-	      {\alt} \term{«}
-	      {\alt} $\term{¬}$
-%T1	      {\alt} \term{­}
-	      {\alt} \term{®}
-	      {\alt} \term{¯}
-	      {\alt} \term{°}
-	      {\alt} $\term{±}$
+	             \term{Â¡}
+%T1	      {\alt} \term{Â¢}
+	      {\alt} \term{Â£}
+%T1	      {\alt} \term{Â¤}
+%T1	      {\alt} \term{Â¥}
+%T1	      {\alt} \term{Â¦}
+	      {\alt} \term{Â§}
+	      {\alt} \term{Â¨}
+	      {\alt} \term{Â©}
+	      {\alt} $\term{Â¬}$
+	      {\alt} \term{Â®}
+	      {\alt} \term{Â¯}
+	      {\alt} \term{Â°}
+	      {\alt} $\term{Â±}$
 	      {\alt}
 	} \\
 \grammore{
-	             $\term{²}$
-	      {\alt} $\term{³}$
-	      {\alt} \term{´}
-	      {\alt} $\term{µ}$
-	      {\alt} \term{¶}
-	      {\alt} \term{·}
-	      {\alt} \term{¸}
-	      {\alt} $\term{¹}$
-	      {\alt} \term{º}
-	      {\alt} \term{»}
-	      {\alt} \term{¼}
-	      {\alt} \term{½}
-	      {\alt} \term{¾}
-	      {\alt} \term{¿}
-	      {\alt} $\term{×}$
-	      {\alt} $\term{÷}$
+	             \term{Â´}
+	      {\alt} \term{Â¶}
+	      {\alt} \term{Â·}
+	      {\alt} \term{Â¸}
+	      {\alt} \term{Â¿}
+	      {\alt} $\term{Ã—}$
+	      {\alt} $\term{Ã·}$
         }
+
+Any other Unicode symbol character (general categories Sm, Sc, Sk and
+So), such as â‰ª (U+226A), â‰« (U+226B) and â¨  (U+2A20), is also a
+\nterm{symbol}.
+
+Some characters that older versions of {\BH} accepted in operators are
+no longer valid there, as part of unifying {\BH}'s lexical syntax with
+Haskell's: an operator containing a character that GHC's lexer does not
+accept is rejected with error P0227.  These are the ISO 8859-1
+characters Âª, Â«, Â², Â³, Âµ, Â¹, Âº, Â», Â¼, Â½ and Â¾, the soft hyphen (U+00AD),
+and a comma (U+002C) that directly follows another operator character.
+The following table suggests replacements for the removed characters:
+\begin{center}
+  \begin{tabular}[t]{|l|p{3.2in}|}
+    \hline
+    removed & suggested replacement \\
+    \hline
+    Â« (U+00AB) & â‰ª (U+226A, MUCH LESS-THAN) \\
+    Â» (U+00BB) & â‰« (U+226B, MUCH GREATER-THAN) \\
+    Â» (U+00BB) & â¨  (U+2A20, Z NOTATION SCHEMA PIPING), as adopted by
+        the \te{Pull}, \te{Push} and \te{RPush} libraries \\
+    Âª, Âµ, Âº (U+00AA, U+00B5, U+00BA) & none needed as operators; these
+        are letters in Unicode, and remain valid in identifiers after
+        the first character.  At the start of a token they are still
+        read as operator characters, and so are rejected there \\
+    Â¹, Â², Â³ (U+00B9, U+00B2, U+00B3) & ordinary digits; these
+        characters remain valid in identifiers after the first
+        character, as in Haskell \\
+    Â¼, Â½, Â¾ (U+00BC to U+00BE) & no close equivalent (Ã· remains a valid
+        operator character); they remain valid in identifiers after
+        the first character, as in Haskell \\
+    comma (U+002C) & none; write the operator without it \\
+    soft hyphen (U+00AD) & none; write the operator without it \\
+    \hline
+  \end{tabular}
+\end{center}
+Code that used the \te{Â»} (U+00BB) operator of the \te{Pull}, \te{Push}
+and \te{RPush} libraries has to use \te{â¨ } (U+2A20) or the function
+\te{pipe}.
+The flag \te{-demote-errors P0227} turns the error into a warning for
+operators that a design defines itself; it does not bring back the
+library operator.
+
+(Due to font limitations, the U+2A20 character is rendered above with
+an approximate glyph; the code point is authoritative.)
 
 \index{infix operators!predefined}
 \index{infix operators!precedence}
@@ -1669,7 +1716,7 @@ precedence and associativity (see the Standard Prelude in section
     \verb"-"     & 10  & Left  \\
     \verb"*"     & 11  & Left  \\
     \verb"/"     & 11  & Left  \\
-    \verb"·"     & 13  & Right \\
+    \verb"Â·"     & 13  & Right \\
     user-defined & 15  & Left \\
     \hline
   \end{tabular}

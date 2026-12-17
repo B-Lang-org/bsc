@@ -1,0 +1,32 @@
+package NonHaskellOperatorChars where
+
+-- More characters that the lexer reads as operator characters and that
+-- GHC does not accept in operators:
+--  * U+00BB in an operator that begins with a colon
+--  * U+00BB and U+00AB in one operator: each character is listed once,
+--    in the order of first appearance
+--  * a comma that is not the first character of the token
+--  * U+00AD (SOFT HYPHEN), which most editors do not show: it follows
+--    the + in the fourth operator below
+--  * a letter such as U+00B5 (MICRO SIGN) at the start of a token
+--  * a number character such as U+00BD (VULGAR FRACTION ONE HALF)
+
+infixr 5 :»
+
+(:») :: Bit 8 -> Bit 8 -> Bit 8
+(:») x y = x + y
+
+(»«») :: Bit 8 -> Bit 8 -> Bit 8
+(»«») x y = x + y
+
+(<,>) :: Bit 8 -> Bit 8 -> Bit 8
+(<,>) x y = x + y
+
+(+­) :: Bit 8 -> Bit 8 -> Bit 8
+(+­) x y = x + y
+
+(µ) :: Bit 8 -> Bit 8 -> Bit 8
+(µ) x y = x + y
+
+(½) :: Bit 8 -> Bit 8 -> Bit 8
+(½) x y = x + y

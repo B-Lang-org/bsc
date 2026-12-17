@@ -1,15 +1,16 @@
 module Lex(Token(..), LexItem(..), LFlags(..), prLexItem,
            lexStart, lexStartWithPos,
-           isIdChar, isSym, convLexErrorToErrMsg) where
+           isIdChar, isSym, convLexErrorToErrMsg,
+           nonHaskellOperatorErrors) where
 -- Bluespec lexical analysis.  Written for speed, not beauty!
 import Numeric(readFloat)
 import Data.Char
 -- import Data.Ratio
 import qualified Data.Set as S
 
-import Util(itos)
+import Util(itos, stableOrdNub)
 import Position
-import Error(internalError, ErrMsg(..))
+import Error(internalError, ErrMsg(..), EMsg)
 import FStringCompat
 import PreStrings(fsEmpty)
 import SystemVerilogKeywords
@@ -66,8 +67,6 @@ data LexItem =
         | L_lcurl_o | L_rcurl_o | L_semi_o
         -- pragma
         | L_lpragma | L_rpragma
-        -- unbased unsized bit literals ('0 all-zeros, '1 all-ones)
-        | L_unbasedUnsized Bool
         -- pseudo items
         | L_eof
         | L_error LexError
@@ -144,8 +143,6 @@ prLexItem L_rcurl_o = "} from layout"
 prLexItem L_semi_o = "; from layout"
 prLexItem L_lpragma = "{-#"
 prLexItem L_rpragma = "#-}"
-prLexItem (L_unbasedUnsized False) = "'0"
-prLexItem (L_unbasedUnsized True)  = "'1"
 prLexItem L_eof = "<EOF>"
 prLexItem (L_error s) = "Lexical error: " ++ show (convLexErrorToErrMsg s)
 
@@ -228,9 +225,7 @@ lx lf f l c ('.':cs)                = Token (mkPositionFull f l c (lf_is_stdlib 
 lx lf f l c ('\'':cs)                =
     case lexLitChar' cs of
         Just (cc, n, '\'':cs) -> Token (mkPositionFull f l c (lf_is_stdlib lf)) (L_char cc) : lx lf f l (c+2+n) cs
-        Just ('0', n, cs)     -> Token (mkPositionFull f l c (lf_is_stdlib lf)) (L_unbasedUnsized False) : lx lf f l (c+1+n) cs
-        Just ('1', n, cs)     -> Token (mkPositionFull f l c (lf_is_stdlib lf)) (L_unbasedUnsized True)  : lx lf f l (c+1+n) cs
-        _                     -> lexerr f l c LexBadCharLit
+        _ -> lexerr f l c LexBadCharLit
 lx lf f l c ('"':cs)                =
         case lexString cs l (c+1) "" of
             Just (str, l', c', cs') -> Token (mkPositionFull f l c (lf_is_stdlib lf)) (L_string str) : lx lf f l' c' cs'
@@ -485,3 +480,40 @@ svKeywordSet =
 svSymbolSet :: S.Set String
 svSymbolSet =
     S.fromList [str | (tok, str, svVer) <- svSymbolTable]
+
+-- Despite what the Haskell 2010 Report says, the test for a symbol character
+-- is _not_ 'isPunctuation ch || isSymbol ch'; GHC has its own split based on
+-- general category.
+isHsSymbol :: Char -> Bool
+isHsSymbol ch
+  | ch `elem` ("(),;[]`{}_\"'" :: [Char]) = False
+  | otherwise = generalCategory ch `elem` hsSymbolCategories
+  where
+    hsSymbolCategories :: [GeneralCategory]
+    hsSymbolCategories =
+      [ ConnectorPunctuation,
+        DashPunctuation,
+        OtherPunctuation,
+        MathSymbol,
+        CurrencySymbol,
+        ModifierSymbol,
+        OtherSymbol
+      ]
+
+-- Errors for operator tokens containing characters that GHC's lexer
+-- would not accept (see isHsSymbol and GitHub issue #970).
+-- The token list may end with an infinite tail of L_eof (after a lexical
+-- error), so stop at the first L_eof or L_error.
+nonHaskellOperatorErrors :: [Token] -> [EMsg]
+nonHaskellOperatorErrors ts = concatMap err (takeWhile (not . isEnd) ts)
+  where
+    isEnd (Token _ L_eof) = True
+    isEnd (Token _ (L_error _)) = True
+    isEnd _ = False
+    err (Token pos (L_varsym fs)) = opErr pos (getFString fs)
+    err (Token pos (L_consym fs)) = opErr pos (getFString fs)
+    err _ = []
+    opErr pos op =
+        case stableOrdNub (filter (not . isHsSymbol) op) of
+          [] -> []
+          cs -> [(pos, ENonHaskellOperator op cs)]

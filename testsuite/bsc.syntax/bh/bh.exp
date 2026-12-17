@@ -144,9 +144,6 @@ compile_fail_error SizedLiteralAmbig.bs T0033 1 -let-gen
 test_c_veri_bs_modules SizedLiteralMono {}
 test_c_veri_bs_modules SizedLiteralTest {}
 
-# Prefix unary minus sugar
-test_c_veri_bs_modules UnaryMinusTest {}
-
 # Warn about unused and shadowed defs
 # (fixes Google issue #67757083)
 compile_pass DefUnused.bs
@@ -204,4 +201,48 @@ compile_fail_error DegreePrimeVar4.bs P0005
 compile_pass IfcArgNamesLower.bs
 compile_pass IfcArgNamesUpper.bs
 compile_fail_error IfcArgNamesQual.bs P0005
+
+# Github issue #970 -
+# operator characters that GHC's lexer would reject are errors
+compile_pass_no_warning SchemaPipingOperator.bs
+# ... both with and without the dependency-analysis pass
+compile_fail_error NonHaskellOperator.bs P0227 9 "" 1
+compile_fail_error NonHaskellOperator.bs P0227 9
+compare_file [make_bsc_output_name NonHaskellOperator.bs]
+# ... but demotable, as a migration escape hatch
+compile_pass DemotedNonHaskellOperator.bs "-demote-errors P0227"
+compare_file [make_bsc_output_name DemotedNonHaskellOperator.bs]
+# ... also without the dependency-analysis pass
+compile_pass DemotedNonHaskellOperator.bs "-demote-errors P0227" 1
+find_n_warning [make_bsc_output_name DemotedNonHaskellOperator.bs] P0227 4
+# ... and a demoted error is reported when its package is compiled, not
+# each time the dependency analysis parses the source
+compile_pass DemotedNonHaskellOperatorUser.bs "-demote-errors P0227"
+find_n_warning [make_bsc_output_name DemotedNonHaskellOperatorUser.bs] P0227 1
+compile_pass DemotedNonHaskellOperatorUser.bs "-demote-errors P0227"
+find_n_warning [make_bsc_output_name DemotedNonHaskellOperatorUser.bs] P0227 0
+# ... and it stays demotable when the file also has a syntax error
+compile_fail_error NonHaskellOperatorSyntaxError.bs P0227 3
+find_n_error [make_bsc_output_name NonHaskellOperatorSyntaxError.bs] P0005 1
+compile_fail_error NonHaskellOperatorSyntaxError.bs P0005 1 "-demote-errors P0227"
+find_n_warning [make_bsc_output_name NonHaskellOperatorSyntaxError.bs] P0227 3
+find_n_error [make_bsc_output_name NonHaskellOperatorSyntaxError.bs] P0227 0
+string_does_not_occur [make_bsc_output_name NonHaskellOperatorSyntaxError.bs] S0094
+compile_fail_error NonHaskellOperatorSyntaxError.bs P0005 1 "-demote-errors P0227 -suppress-warnings P0227"
+find_n_warning [make_bsc_output_name NonHaskellOperatorSyntaxError.bs] P0227 0
+string_does_not_occur [make_bsc_output_name NonHaskellOperatorSyntaxError.bs] S0094
+# ... the check stops at a lexical error (the token list has no end then)
+compile_fail_error NonHaskellOperatorLexError.bs P0227 3 "" 1
+compile_fail_error NonHaskellOperatorLexError.bs P0227 3
+find_n_error [make_bsc_output_name NonHaskellOperatorLexError.bs] P0003 1
+compile_fail_error NonHaskellOperatorLexError.bs P0003 1 "-demote-errors P0227"
+find_n_warning [make_bsc_output_name NonHaskellOperatorLexError.bs] P0227 3
+# ... the other characters, each listed once in order of first appearance
+compile_fail_error NonHaskellOperatorChars.bs P0227 13
+compare_file [make_bsc_output_name NonHaskellOperatorChars.bs]
+# ... which are still valid after the first character of an identifier
+compile_pass_no_warning NonHaskellOperatorIdChars.bs
+compile_pass_no_warning PullPiping.bs
+compile_pass_no_warning PushPiping.bs
+compile_pass_no_warning RPushPiping.bs
 

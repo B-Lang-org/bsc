@@ -1,0 +1,47 @@
+checking package dependencies
+Error: "NonHaskellOperatorChars.bs", line 14, column 9: (P0227)
+  The operator `:»' contains the character `»' (U+00BB), which is not accepted
+  in operators by Haskell (GHC). Please use `⨠' (U+2A20) or `≫' (U+226B)
+  instead of `»' (U+00BB).
+Error: "NonHaskellOperatorChars.bs", line 16, column 1: (P0227)
+  The operator `:»' contains the character `»' (U+00BB), which is not accepted
+  in operators by Haskell (GHC). Please use `⨠' (U+2A20) or `≫' (U+226B)
+  instead of `»' (U+00BB).
+Error: "NonHaskellOperatorChars.bs", line 17, column 1: (P0227)
+  The operator `:»' contains the character `»' (U+00BB), which is not accepted
+  in operators by Haskell (GHC). Please use `⨠' (U+2A20) or `≫' (U+226B)
+  instead of `»' (U+00BB).
+Error: "NonHaskellOperatorChars.bs", line 19, column 1: (P0227)
+  The operator `»«»' contains the characters `»' (U+00BB) and `«' (U+00AB),
+  which are not accepted in operators by Haskell (GHC). Please use `⨠'
+  (U+2A20) or `≫' (U+226B) instead of `»' (U+00BB). Please use `≪' (U+226A)
+  instead of `«' (U+00AB).
+Error: "NonHaskellOperatorChars.bs", line 20, column 1: (P0227)
+  The operator `»«»' contains the characters `»' (U+00BB) and `«' (U+00AB),
+  which are not accepted in operators by Haskell (GHC). Please use `⨠'
+  (U+2A20) or `≫' (U+226B) instead of `»' (U+00BB). Please use `≪' (U+226A)
+  instead of `«' (U+00AB).
+Error: "NonHaskellOperatorChars.bs", line 22, column 1: (P0227)
+  The operator `<,>' contains the character `,' (U+002C), which is not
+  accepted in operators by Haskell (GHC).
+Error: "NonHaskellOperatorChars.bs", line 23, column 1: (P0227)
+  The operator `<,>' contains the character `,' (U+002C), which is not
+  accepted in operators by Haskell (GHC).
+Error: "NonHaskellOperatorChars.bs", line 25, column 1: (P0227)
+  The operator `+­' contains the character `­' (U+00AD), which is not accepted
+  in operators by Haskell (GHC).
+Error: "NonHaskellOperatorChars.bs", line 26, column 1: (P0227)
+  The operator `+­' contains the character `­' (U+00AD), which is not accepted
+  in operators by Haskell (GHC).
+Error: "NonHaskellOperatorChars.bs", line 28, column 1: (P0227)
+  The operator `µ' contains the character `µ' (U+00B5), which is not accepted
+  in operators by Haskell (GHC).
+Error: "NonHaskellOperatorChars.bs", line 29, column 1: (P0227)
+  The operator `µ' contains the character `µ' (U+00B5), which is not accepted
+  in operators by Haskell (GHC).
+Error: "NonHaskellOperatorChars.bs", line 31, column 1: (P0227)
+  The operator `½' contains the character `½' (U+00BD), which is not accepted
+  in operators by Haskell (GHC).
+Error: "NonHaskellOperatorChars.bs", line 32, column 1: (P0227)
+  The operator `½' contains the character `½' (U+00BD), which is not accepted
+  in operators by Haskell (GHC).
