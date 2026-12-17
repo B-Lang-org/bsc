@@ -1,0 +1,4 @@
+# The first harness call of this script is the Verilog link, so the link
+# helper has to initialize bsc itself
+
+link_verilog_pass LinkFirst.v LinkFirst
