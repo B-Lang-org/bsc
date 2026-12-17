@@ -1,0 +1,22 @@
+package ClassExportNoDotsSuperLib (Sized, measure, Marked, Pt(..)) where
+
+-- Library that exports classes with a superclass WITHOUT (..)
+
+data Pt = Pt (Bit 4) (Bit 4)
+
+instance Eq Pt where
+  (==) (Pt a b) (Pt c d) = a == c && b == d
+  (/=) (Pt a b) (Pt c d) = a /= c || b /= d
+
+class (Eq a) => Sized a where
+  size :: a -> Bit 8
+
+instance Sized Pt where
+  size (Pt a b) = zeroExtend a + zeroExtend b
+
+measure :: (Sized a) => a -> Bit 8
+measure x = size x
+
+-- A class with a superclass and no methods
+
+class (Eq a) => Marked a where {}

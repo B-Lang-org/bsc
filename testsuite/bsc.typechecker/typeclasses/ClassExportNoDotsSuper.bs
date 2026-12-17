@@ -1,0 +1,29 @@
+package ClassExportNoDotsSuper where
+
+import ClassExportNoDotsSuperLib
+
+-- Test that the superclass of a class imported without (..) can be used
+
+same :: (Sized a) => a -> a -> Bool
+same x y = x == y
+
+-- and that an instance can be declared when the class has no methods
+
+data Flag = Up | Down
+  deriving (Eq)
+
+instance Marked Flag where {}
+
+alike :: (Marked a) => a -> a -> Bool
+alike x y = x == y
+
+sysClassExportNoDotsSuper :: Module Empty
+sysClassExportNoDotsSuper =
+  module
+    rules
+      "test": when True ==>
+        action
+          $display "same: %b %b" (same (Pt 1 2) (Pt 1 2)) (same (Pt 1 2) (Pt 2 1))
+          $display "measure: %d" (measure (Pt 1 2))
+          $display "alike: %b %b" (alike Up Up) (alike Up Down)
+          $finish 0

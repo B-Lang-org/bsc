@@ -646,6 +646,11 @@ getFields mi s (Cclass _ ps ik vs _ _ ifs) =
             sifs = zipWith zfunc (super cls) ps
         in  getFields mi s (Cstruct True SClass ik vs (ifs ++ sifs) [])
 
+-- A class imported without its methods still has its superclasses,
+-- so add the fields that hold the superclass dictionaries
+getFields mi s (CIclass incoh ps ik vs fds ats _ _) =
+        getFields mi s (Cclass incoh ps ik vs fds ats [])
+
 getFields _ _ _ = []
 
 
