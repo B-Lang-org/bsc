@@ -72,3 +72,8 @@ compile_verilog_pass RegFileFiveInstUses.bsv
 compile_verilog_fail_error RegFileSixInstUses.bsv G0002
 
 }
+
+# A call of a multi-ported method under a condition that is constant False
+# still gets a port.  (bsc -verilog used to stop with an internal error here;
+# Bluesim was not affected.)
+test_c_veri_bsv DeadMultiPortRead
