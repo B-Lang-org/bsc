@@ -267,6 +267,16 @@ SHOWRULESEXES = showrules
 
 EXES = $(BSCEXES) $(TCLEXES) $(UTILEXES) $(SHOWRULESEXES)
 
+# Every executable compiles into the same -odir, so two of them running at
+# once race on the objects of the modules they share: one renames its
+# temporary over the path the other is still writing, which surfaces as
+# `renameFile: ... VCD.o.tmp to ... VCD.o: does not exist`. So this Makefile
+# runs one target at a time, however the caller invoked make. Little is lost,
+# because the objects are shared: after the first target the rest compile
+# only their own main and link, and GHCJOBS still parallelises within each
+# compile.
+.NOTPARALLEL:
+
 .PHONY: all
 all: $(EXES)
 
