@@ -61,6 +61,28 @@ compile_verilog_pass UseCondEqNEqCross2.bsv
 compare_verilog sysUseCondEqNEqCross2.v
 
 # -------------------------
+# In each case the reader must conflict with the writer, even when
+# both operands can decide the result or the same call has two guards.
+foreach name {UseCondNestedIf UseCondIfDiffCond UseCondAnd UseCondOr} {
+    test_c_veri_bsv $name
+    if { $vtest == 1 } {
+        find_n_warning [make_bsc_vcomp_output_name $name.bsv] G0010 1
+    } elseif { $ctest == 1 } {
+        find_n_warning [make_bsc_ccomp_output_name $name.bsv] G0010 1
+    }
+}
+
+test_c_veri UseCondAndShared
+if { $vtest == 1 } {
+    find_n_warning [make_bsc_vcomp_output_name UseCondAndShared.bs] G0010 1
+} elseif { $ctest == 1 } {
+    find_n_warning [make_bsc_ccomp_output_name UseCondAndShared.bs] G0010 1
+}
+
+# Both calls have contradictory guards.  No method use should remain.
+compile_pass_no_warning UseCondIfNoUse.bsv "-verilog"
+
+# -------------------------
 # Bug 1741: NoInline functions must be bound directly to names,
 # so use-cond analysis should not inline those defs
 
