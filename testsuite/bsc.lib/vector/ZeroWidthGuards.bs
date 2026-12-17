@@ -1,0 +1,51 @@
+package ZeroWidthGuards where
+
+import FIFO
+import Vector
+import ListN
+import Array
+
+-- #1106: observe the guards separately so a dequeue or another guarded
+-- expression cannot hide a missing condition.
+{-# verilog sysZeroWidthGuards #-}
+sysZeroWidthGuards :: Module Empty
+sysZeroWidthGuards = module
+  f :: FIFO (Bit 0) <- mkFIFO
+  ready :: Reg Bool <- mkReg False
+  i :: Reg (UInt 2) <- mkReg 1
+
+  let v :: Vector 4 (Bit 0)
+      v = unpack f.first
+      l :: ListN 4 (Bit 0)
+      l = unpack f.first
+      av :: ActionValue (Bit 0)
+      av = _when_ ready (return 0)
+      xs :: Vector 4 (Bit 0)
+      xs = Vector.update (Vector.replicate 0) i (__value av)
+      ys :: ListN 4 (Bit 0)
+      ys = ListN.update (ListN.replicate 0) i (__value av)
+      chunks :: Vector 0 (Bit 8)
+      chunks = toChunks f.first
+      empty :: Vector 0 (Bit 8)
+      empty = _when_ ready Vector.nil
+      restored :: Bit 0
+      restored = fromChunks empty
+      roundTrip :: UInt 0
+      roundTrip = fromChunks chunks
+      dontCare :: Array (Bit 0)
+      dontCare = _
+      packedArray :: Bit 0
+      packedArray = Array.packArray dontCare
+
+  rules
+    when True ==> do
+      $display "first %0d" (impCondOf f.first)
+      $display "array %0d %0d" (impCondOf (Vector.select v i)) (impCondOf (pack xs))
+      $display "list %0d %0d" (impCondOf (ListN.select l i)) (impCondOf (pack ys))
+      $display "chunks %0d %0d %0d" (impCondOf chunks) (impCondOf restored) (impCondOf roundTrip)
+      $display "dont-care %0d" packedArray
+      if ready then $finish 0
+      else do
+        f.enq 0
+        i := 2
+        ready := True
