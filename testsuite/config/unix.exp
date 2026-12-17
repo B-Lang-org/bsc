@@ -369,30 +369,105 @@ proc get_test_options {} {
 
 proc get_systemc_options {} {
     global env
+    global systemctest
     global systemc_inc
     global systemc_lib
     global systemc_cxxflags
+    global systemc_unavailable
 
+    # suitemake.mk always puts SYSTEMC_INC and SYSTEMC_LIB into runtest's
+    # environment, possibly as empty strings, and fills them from pkg-config
+    # when the user gave no location, so neither their presence nor a
+    # non-empty value says that the user asked for SystemC.  suitemake.mk
+    # says that in SYSTEMC_REQUESTED, and the names the user sets there are
+    # TEST_SYSTEMC_INC and TEST_SYSTEMC_LIB.  Without SYSTEMC_REQUESTED,
+    # runtest was started by hand and a non-empty value is the user's own.
+    # SYSTEMCTEST is not forwarded that way, so its presence does mean the
+    # user set it deliberately.
+    set inc ""
     if [info exists env(SYSTEMC_INC)] then {
-        set systemc_inc [absolute_filename $env(SYSTEMC_INC)]
+        set inc $env(SYSTEMC_INC)
     }
-    if {$systemc_inc == 0} then {
-        perror "can't find systemc_inc -- set SYSTEMC_INC to path"
-        exit 1
-    }
-
+    set lib ""
     if [info exists env(SYSTEMC_LIB)] then {
-        set systemc_lib [absolute_filename $env(SYSTEMC_LIB)]
+        set lib $env(SYSTEMC_LIB)
     }
-    if {$systemc_lib == 0} then {
-        perror "can't find systemc_lib -- set SYSTEMC_LIB to path"
+    if [info exists env(SYSTEMC_REQUESTED)] then {
+        set requested [expr {[string compare $env(SYSTEMC_REQUESTED) "1"] == 0}]
+        set incvar "TEST_SYSTEMC_INC"
+        set libvar "TEST_SYSTEMC_LIB"
+    } else {
+        set requested [expr {[string compare $inc ""] != 0 ||
+                             [string compare $lib ""] != 0}]
+        set incvar "SYSTEMC_INC"
+        set libvar "SYSTEMC_LIB"
+    }
+    if { [info exists env(SYSTEMCTEST)] && $env(SYSTEMCTEST) == 1 } then {
+        set requested 1
+    }
+
+    # Check for empty values before absolute_filename sees them: it turns
+    # "" into the current directory, which would be accepted here and only
+    # surface much later as a confusing "systemc.h not found" from the C++
+    # compiler.  Checking for a real directory catches stale settings the
+    # same way.
+    set problems {}
+    if {[string compare $inc ""] == 0} then {
+        lappend problems "$incvar is not set"
+    } else {
+        set systemc_inc [absolute_filename $inc]
+        if { ![file isdirectory $systemc_inc] } then {
+            lappend problems "$incvar `$systemc_inc' is not a directory"
+        }
+    }
+    if {[string compare $lib ""] == 0} then {
+        lappend problems "$libvar is not set"
+    } else {
+        set systemc_lib [absolute_filename $lib]
+        if { ![file isdirectory $systemc_lib] } then {
+            lappend problems "$libvar `$systemc_lib' is not a directory"
+        }
+    }
+
+    if { [llength $problems] == 0 } then {
+        if [info exists env(SYSTEMC_CXXFLAGS)] then {
+            set systemc_cxxflags $env(SYSTEMC_CXXFLAGS)
+        } else {
+            set systemc_cxxflags {}
+        }
+        return
+    }
+
+    if { $requested } then {
+        perror "[join $problems {; }] -- set $incvar and $libvar to paths (or SYSTEMCTEST=0 to skip SystemC tests)"
         exit 1
     }
 
-    if [info exists env(SYSTEMC_CXXFLAGS)] then {
-        set systemc_cxxflags $env(SYSTEMC_CXXFLAGS)
-    } else {
-        set systemc_cxxflags {}
+    # SystemC wasn't asked for and can't be found, so skip its tests rather
+    # than abort: exiting here would kill this runtest process before any
+    # test in its .exp file runs.  No test is running yet, so no result can
+    # be recorded from here.  Keep the reason for systemc_tests_not_run,
+    # which the SystemC .exp files call so that the lost coverage is counted
+    # as unsupported tests and not left without a trace in the results.
+    set systemc_unavailable "SystemC not found ([join $problems {; }])"
+    verbose -log "$systemc_unavailable -- skipping SystemC tests" 1
+    set systemctest 0
+    # the caller logs these settings even after the downgrade
+    set systemc_inc ""
+    set systemc_lib ""
+    set systemc_cxxflags ""
+    # supersede the "is 1" logged before this proc could downgrade it
+    verbose -log "Do SystemC tests is $systemctest" 1
+}
+
+# For a SystemC .exp file to call when its tests are turned off.  Records an
+# unsupported result if that is because SystemC could not be found; says
+# nothing if the user turned the tests off.
+proc systemc_tests_not_run {} {
+    global systemc_unavailable
+
+    if [info exists systemc_unavailable] then {
+        unsupported "skipping SystemC tests: $systemc_unavailable"
     }
 }
 

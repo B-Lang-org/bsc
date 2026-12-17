@@ -10,4 +10,8 @@ build_systemc_executable_pass top top.sc {mkTbGCD mkGCD}
 
 run_systemc_executable top
 
+} else {
+
+systemc_tests_not_run
+
 }

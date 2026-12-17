@@ -17,4 +17,8 @@ create_systemc_objects_fail_error sysRuleBeforeMethod.ba sysRuleBeforeMethod S00
 
 compile_object_pass RenamedClockClash.bsv
 create_systemc_objects_pass sysRenamedClockClash.ba sysRenamedClockClash
+} else {
+
+systemc_tests_not_run
+
 }
