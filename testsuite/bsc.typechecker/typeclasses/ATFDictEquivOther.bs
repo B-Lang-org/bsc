@@ -1,0 +1,7 @@
+package ATFDictEquivOther where
+
+-- A second class with a type function named Elem, for ATFDictEquivClash.
+
+class Holder g h | g -> h where
+  type Elem g = h
+  held :: g -> h

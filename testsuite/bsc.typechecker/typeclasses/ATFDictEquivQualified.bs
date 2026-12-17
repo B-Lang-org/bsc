@@ -1,0 +1,9 @@
+package ATFDictEquivQualified where
+
+-- As ATFDictEquiv, but the class comes from a package that is imported
+-- qualified, so Elem is known under its qualified name only.
+
+import qualified ATFDictEquiv
+
+get3 :: (ATFDictEquiv.Container f e) => f -> ATFDictEquiv.Elem f
+get3 x = ATFDictEquiv.extract x

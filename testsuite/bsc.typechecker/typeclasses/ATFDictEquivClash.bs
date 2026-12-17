@@ -1,0 +1,22 @@
+package ATFDictEquivClash where
+
+-- Three type functions named Elem are in scope here: one from each
+-- imported package and one that is declared here.  Adding the dictionary
+-- of each class must report only the equivalence for that class's own
+-- type function.
+
+import ATFDictEquiv
+import ATFDictEquivOther
+
+class Keeper k v | k -> v where
+  type Elem k = v
+  kept :: k -> v
+
+getA :: (Container f e) => f -> ATFDictEquiv.Elem f
+getA x = extract x
+
+getB :: (Holder g h) => g -> ATFDictEquivOther.Elem g
+getB x = held x
+
+getC :: (Keeper k v) => k -> ATFDictEquivClash.Elem k
+getC x = kept x
