@@ -220,4 +220,8 @@ compare_file ClassExportNoDotsField.bs.bsc-out
 compile_fail_error ClassExportNoDotsFieldName.bs T0139
 compare_file ClassExportNoDotsFieldName.bs.bsc-out
 
+# The superclasses of the class can be used, and an instance can be
+# declared when the class has no methods
+test_c_veri ClassExportNoDotsSuper
+
 # --------------------------------------------------
