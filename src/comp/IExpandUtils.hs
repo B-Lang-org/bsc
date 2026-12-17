@@ -2580,9 +2580,11 @@ fullTypeNormalizer flags symt cache (ITForAll i k t) = changed1 (ITForAll i k) t
 fullTypeNormalizer flags symt cache t@(ITAp _ _)
     | (f@(ITCon atfId _ (TIatf { atf_param_idxs = pIdxs })), as) <- splitITAp t
     , length as == length pIdxs  -- Only attempt to reduce type functions that are fully applied.
-    , as' <- map (changedOrId $ fullTypeNormalizer flags symt cache) as
-    , all canNorm as'
-    = Changed $ case M.lookup (atfId, as') cache of
+    , let cas = map (fullTypeNormalizer flags symt cache) as
+          as' = zipWith changedOr as cas
+    = if not (all canNorm as')
+      then rebuild t (reverse cas)
+      else Changed $ case M.lookup (atfId, as') cache of
         Just result ->
           tracep doTraceATFCache
             ("fullTypeNormalizer - ATF cache hit: " ++ ppReadable (atfId, as') ++
@@ -2602,6 +2604,11 @@ fullTypeNormalizer flags symt cache t@(ITAp _ _)
                ((ITCon _ _ (TIatf {})), _) -> internalError $
                     "fullTypeNormalizer - unsimplified: " ++ ppReadable (t,t')
                _ -> t'
+        -- An application that cannot be reduced yet.  This gives the result
+        -- of the clause below from the arguments normalized above, last
+        -- argument first.  Falling through would normalize them again.
+        rebuild (ITAp g a) (ca:cas) = changed2 normITAp g a (rebuild g cas) ca
+        rebuild _ _ = Unchanged
 fullTypeNormalizer flags symt cache (ITAp f a) = changed2 normITAp f a f' a'
   where f' = fullTypeNormalizer flags symt cache f
         a' = fullTypeNormalizer flags symt cache a
