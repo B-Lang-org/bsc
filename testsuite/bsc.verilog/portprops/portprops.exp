@@ -43,6 +43,11 @@ compare_file InputArg_ConcatReg.bsv.bsc-vcomp-out
 compile_verilog_pass InputArg_ExtractRegAndUnused.bsv {} {-dIOproperties}
 compare_file InputArg_ExtractRegAndUnused.bsv.bsc-vcomp-out
 
+# connected to argument ports of imported modules which have different
+# props (the order of the instantiations must not matter)
+compile_verilog_pass InputArg_InstPorts.bsv {} {-dIOproperties}
+compare_file InputArg_InstPorts.bsv.bsc-vcomp-out
+
 # ----------
 
 # Test input port props on a method argument
@@ -53,6 +58,12 @@ compare_file InputArg_ExtractRegAndUnused.bsv.bsc-vcomp-out
 # registered in one use
 compile_verilog_pass MethodArg_OneReg.bsv {} {-dIOproperties}
 compare_file MethodArg_OneReg.bsv.bsc-vcomp-out
+
+# connected, through a wire, to argument ports of imported modules which
+# have different props (a parent module uses the props of the method's
+# port, so the props of its module argument are tested, too)
+compile_verilog_pass MethodArg_InstPorts.bsv {} {-dIOproperties}
+compare_file MethodArg_InstPorts.bsv.bsc-vcomp-out
 
 # XXX fill in more cases, like for module argument
 
