@@ -1,6 +1,6 @@
 module ABinUtil (
                  HierMap, InstModMap, ABinMap,
-                 getABIHierarchy, assertNoSchedErr,
+                 getABIHierarchy, getABIHierarchyWith, assertNoSchedErr,
                  readAndCheckABin,
                  readAndCheckABinPath,
                  readAndCheckABinPathCatch,
@@ -130,7 +130,16 @@ getABIHierarchy ::
     ExceptT EMsgs IO
         (Id, HierMap, InstModMap, ForeignFuncMap, ABinMap, [String],
          [(String, (ABinEitherModInfo, String))])
-getABIHierarchy errh be_verbose ifc_path backend prim_names topname fabis = do
+getABIHierarchy = getABIHierarchyWith True
+
+-- warn_unused = whether to warn about given .ba files that are not used
+getABIHierarchyWith ::
+    Bool -> ErrorHandle -> Bool -> [String] -> (Maybe Backend) ->
+    [String] -> String -> [(String, ABin)] ->
+    ExceptT EMsgs IO
+        (Id, HierMap, InstModMap, ForeignFuncMap, ABinMap, [String],
+         [(String, (ABinEitherModInfo, String))])
+getABIHierarchyWith warn_unused errh be_verbose ifc_path backend prim_names topname fabis = do
     -- pair the abis with their module name
     let
         pair_with_name (f,abi) = (getIdString (getABIName abi), (f,abi))
@@ -183,7 +192,7 @@ getABIHierarchy errh be_verbose ifc_path backend prim_names topname fabis = do
     -- report warnings for any unused abi files
     let remaining_mods = m_abis_unused end_state
         remaining_fnames = map (fst . snd) remaining_mods
-    when (not (null remaining_mods)) $
+    when (warn_unused && not (null remaining_mods)) $
         lift $ bsWarning errh [(cmdPosition, WExtraABinFiles remaining_fnames)]
 
     -- this is a mapping from a hierarchical instance name
