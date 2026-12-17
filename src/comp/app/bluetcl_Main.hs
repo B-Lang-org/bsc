@@ -8,6 +8,8 @@
 module Main (main) where
 
 import Bluetcl () -- force the blueshell_Init_Foreign export to be linked in
+import TopUtils (getBluespecDir)
+import Data.Functor (void)
 
 -- The shim takes the program's arguments from the RTS, so none are passed.
 foreign import ccall "run_bluetcl"
@@ -15,4 +17,7 @@ foreign import ccall "run_bluetcl"
 
 main :: IO ()
 main = do
+  -- The Tcl side reads $BLUESPECDIR, so call getBluespecDir for its setenv side
+  -- effect.
+  void getBluespecDir
   c_run_bluetcl

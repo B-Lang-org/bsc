@@ -1,3 +1,4 @@
+
 # Compile a file to query (generating .bi, .bo, and .ba)
 bsc_compile Test.bsv {-verilog -elab}
 bsc_compile Test2.bsv {-verilog -elab}
@@ -94,3 +95,6 @@ bluetcl_run_compare_pass syntax.tcl
 
 # Tcl is given the executable's path and the arguments unchanged
 bluetcl_run_bsv_compare_pass argv.tcl
+
+# The Bluespec directory is found from the executable's location
+bluetcl_run_bsv_compare_pass bluespecdir.tcl
