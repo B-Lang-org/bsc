@@ -3,6 +3,7 @@ module PredTrie(
     QueryElem(..),
     PredTrie,
     buildPredTrie,
+    sortTrieLeaves,
     lookupPredTrie,
     allItems,
     predQuery,
