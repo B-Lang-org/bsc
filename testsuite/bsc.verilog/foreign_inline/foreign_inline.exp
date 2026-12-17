@@ -1,0 +1,40 @@
+#
+# Test the Verilog generation of defs that are inlined into a foreign
+# (system-task) always block.  When an ActionValue system task's result
+# flows through a body of defs into a later system task, those defs are
+# emitted inside the negedge block, declared "reg" and assigned there
+# rather than by continuous assignment.
+#
+# The def selection (vForeignBlock) and the reg-marking (AVerilog's vDef)
+# used per-def list-membership tests that were quadratic in the number
+# of such defs; this checks the result is correct (all inline defs are
+# present, declared once, and the module simulates), independent of that
+# performance fix.
+#
+
+# Compile to Verilog
+compile_verilog_pass ForeignInline.bsv mkForeignInline
+
+# The remaining checks read or simulate the generated Verilog
+if { $vtest == 1 } {
+
+    # The vector leaves, their two folds, and the intermediate defs of
+    # each are all inlined into the system-task block and declared "reg"
+    # there, along with the ActionValue result; plus the "acc" and "seen"
+    # state registers.  Check the expected number of 32-bit reg
+    # declarations -- too few means defs were dropped from the inline
+    # set, too many means duplication or a def inlined that should not be.
+    find_n_strings mkForeignInline.v {reg [31 : 0]} 25
+
+    # The inlined defs must not also be emitted as continuous assignments
+    # (they are assigned procedurally in the always block instead), and
+    # the two defs that meet only one of the two conditions for inlining
+    # must stay continuous assignments.  So there are exactly five: the
+    # D_IN and EN of each register, and "c".
+    find_n_strings mkForeignInline.v {assign } 5
+
+    # The generated Verilog simulates to the expected values
+    link_verilog_pass {mkForeignInline.v} mkForeignInline
+    sim_verilog mkForeignInline
+    compare_file mkForeignInline.out mkForeignInline.out.expected
+}
