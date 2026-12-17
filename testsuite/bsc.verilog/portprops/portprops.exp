@@ -184,5 +184,259 @@ find_regexp_fail mkExample.v {\.B_1\(someModule\$A_2\)}
 
 # ----------
 
+# Test the APackage-based deduction (getIOPropsA) against the
+# ASPackage-based deduction (getIOProps), by dumping both
+
+# looking through inlined RWire instances
+compile_verilog_pass APkgProps_Wires.bsv {} {-dAPackageIOproperties -dIOproperties}
+compare_file APkgProps_Wires.bsv.bsc-vcomp-out
+
+# looking through inlined CReg instances
+# (note that port 0's read is structurally a register output, which
+# the APackage-based deduction labels "reg"; getIOProps does not,
+# because the CReg primitive's import does not declare the property
+# on its Q_OUT_0 port)
+compile_verilog_pass APkgProps_CReg.bsv {} {-dAPackageIOproperties -dIOproperties}
+compare_file APkgProps_CReg.bsv.bsc-vcomp-out
+
+# realizing the schedule's consequences (rules which never fire,
+# rules which always fire)
+compile_verilog_pass APkgProps_Sched.bsv {} {-dAPackageIOproperties -dIOproperties}
+compare_file APkgProps_Sched.bsv.bsc-vcomp-out
+
+# recognizing the tautology in a split method's ready
+compile_verilog_pass APkgProps_Split.bsv {} {-dAPackageIOproperties -dIOproperties}
+compare_file APkgProps_Split.bsv.bsc-vcomp-out
+
+# foreign calls exist only in simulation, so signals feeding only
+# them are unused
+compile_verilog_pass APkgProps_Foreign.bsv {} {-dAPackageIOproperties -dIOproperties}
+compare_file APkgProps_Foreign.bsv.bsc-vcomp-out
+
+# modeling the argument muxes with the schedule's port allocation
+# and priority order (constant-WILL_FIRE arbitration folds)
+compile_verilog_pass APkgProps_Arb.bsv {} {-dAPackageIOproperties -dIOproperties}
+compare_file APkgProps_Arb.bsv.bsc-vcomp-out
+
+# output clock, gate, and reset ports wired from a submodule's
+# special outputs
+compile_verilog_pass APkgProps_SubClock.bsv {} {-dAPackageIOproperties -dIOproperties}
+compare_file APkgProps_SubClock.bsv.bsc-vcomp-out
+
+# the same, for a special output the design never references (no
+# "<inst>$<port>" wire id exists in the package for it)
+compile_verilog_pass APkgProps_UnusedSubClock.bsv {} {-dAPackageIOproperties -dIOproperties}
+compare_file APkgProps_UnusedSubClock.bsv.bsc-vcomp-out
+
+# "unused" propagates backwards through dead logic (a documented
+# difference: getIOProps only traces direct connections)
+compile_verilog_pass APkgProps_DeadLogic.bsv {} {-dAPackageIOproperties -dIOproperties}
+compare_file APkgProps_DeadLogic.bsv.bsc-vcomp-out
+
+# properties do not flow through surviving muxes (both setters live)
+compile_verilog_pass APkgProps_Mux.bsv {} {-dAPackageIOproperties -dIOproperties}
+compare_file APkgProps_Mux.bsv.bsc-vcomp-out
+
+# parameters are not ports; module argument ports deduce like inputs
+compile_verilog_pass APkgProps_Args.bsv {} {-dAPackageIOproperties -dIOproperties}
+compare_file APkgProps_Args.bsv.bsc-vcomp-out
+
+# The three cases below are the other direction: getIOProps concludes
+# a property that getIOPropsA does not.  That is the direction in
+# which the APackage deduction loses information.
+
+# the netlist collapses a mux whose arms carry the same value, so its
+# selector is dead; getIOPropsA keeps the selector as an opaque use
+compile_verilog_pass APkgProps_MuxCollapse.bsv {} {-dAPackageIOproperties -dIOproperties}
+compare_file APkgProps_MuxCollapse.bsv.bsc-vcomp-out
+
+# a ready condition that minimizes to a register output; getIOPropsA
+# reaches the tautology but not the minimization
+compile_verilog_pass APkgProps_BoolMin.bsv {} {-dAPackageIOproperties -dIOproperties}
+compare_file APkgProps_BoolMin.bsv.bsc-vcomp-out
+
+# two argument mux arms that become equal after inlining and are
+# merged into a direct connection; getIOPropsA models both as
+# surviving mux inputs
+compile_verilog_pass APkgProps_EqualArms.bsv {} {-dAPackageIOproperties -dIOproperties}
+compare_file APkgProps_EqualArms.bsv.bsc-vcomp-out
+
+# expressions propagate through wires: a tautology carried through a
+# wire is recognized, and several setters of the same expression
+# collapse to an alias of that expression
+compile_verilog_pass APkgProps_WireExpr.bsv {} {-dAPackageIOproperties -dIOproperties}
+compare_file APkgProps_WireExpr.bsv.bsc-vcomp-out
+
+# the argument muxes of value methods, modeled with the schedule's
+# port allocation: a single call is a direct connection (no selector
+# references the caller's control signal, so an enable driving only
+# an unread wire is unused), the arm of a rule which never fires is
+# dropped (its argument is unused), and a surviving mux uses both
+# arms' arguments and selects on the callers' WILL_FIREs
+compile_verilog_pass APkgProps_VMux.bsv {} {-dAPackageIOproperties -dIOproperties}
+compare_file APkgProps_VMux.bsv.bsc-vcomp-out
+
+# the WILL_FIRE references created by AState fold away: a port's
+# enable which is a tautology of complementary WILL_FIREs (a rule
+# and a more urgent conflicting method sharing the write arm) leaves
+# the enable unused.  The selector of a mux arm does not fold away:
+# the mux optimization can absorb the last arm's selector into the
+# don't-care default, which only getIOProps reports
+compile_verilog_pass APkgProps_EnFold.bsv {} {-dAPackageIOproperties -dIOproperties}
+compare_file APkgProps_EnFold.bsv.bsc-vcomp-out
+
+# the selectors of a data mux are uses, the last arm's included:
+# none of the three enables has a property
+compile_verilog_pass APkgProps_MuxSel.bsv {} {-dAPackageIOproperties}
+find_n_regexp APkgProps_MuxSel.bsv.bsc-vcomp-out {^EN_set[123] +I +1 *$} 3
+
+# the same for the argument mux of a value method (in two modules,
+# with three and with two condition inputs)
+compile_verilog_pass APkgProps_VMuxSel.bsv {} {-dAPackageIOproperties}
+find_n_regexp APkgProps_VMuxSel.bsv.bsc-vcomp-out {^c[123] +I +1 *$} 5
+
+# a wire set only by a rule which never fires still carries the
+# setter's argument; also through a hierarchy, where the parent's
+# default "Ports:" comment follows the properties of the child
+compile_verilog_pass APkgProps_DeadSet.bsv {} {-dAPackageIOproperties}
+find_n_regexp APkgProps_DeadSet.bsv.bsc-vcomp-out {^out +O +8 *$} 3
+find_n_regexp APkgProps_DeadSet.bsv.bsc-vcomp-out {^(din|put_x) +I +8 *$} 3
+find_regexp_fail mkDeadSetParent.v {put_x +I +8 unused}
+find_regexp_fail mkDeadSetParent.v {out +O +8 const}
+
+# a selection at a dynamic position is logic: no property passes
+# through it
+compile_verilog_pass APkgProps_DynSel.bsv {} {-dAPackageIOproperties}
+find_regexp APkgProps_DynSel.bsv.bsc-vcomp-out {^fixedSlice +O +4 reg$}
+find_n_regexp APkgProps_DynSel.bsv.bsc-vcomp-out {^from(Param|Reg) +O +1 *$} 2
+find_n_regexp APkgProps_DynSel.bsv.bsc-vcomp-out {^put_[xi] +I +[38] *$} 2
+
+# two don't-care values are not known to be equal, so a condition
+# which holds only if they are equal does not make a rule dead
+compile_verilog_pass APkgProps_Undet.bsv {} {-opt-undetermined-vals -dAPackageIOproperties}
+find_regexp APkgProps_Undet.bsv.bsc-vcomp-out {^din +I +8 reg$}
+find_regexp_fail APkgProps_Undet.bsv.bsc-vcomp-out {^c +I +1 unused}
+
+# an enable shared by two callers is not "inhigh" in either
+compile_verilog_pass APkgProps_EnShared.bsv {} {-dAPackageIOproperties}
+find_regexp_fail APkgProps_EnShared.bsv.bsc-vcomp-out {EN_[ab] +I +1 inhigh}
+find_regexp sysAPkgProps_EnShared.v {\.EN_a\(}
+find_regexp sysAPkgProps_EnShared.v {\.EN_b\(}
+
+# a loop through clock-crossing wires is reported (and not followed
+# forever by the deduction, which runs first)
+compile_verilog_fail_error APkgProps_CrossLoop.bsv G0026
+
+# long chains of wires with two setters each are followed once per wire
+compile_verilog_pass APkgProps_WireChain.bsv {} {-dAPackageIOproperties}
+find_n_regexp APkgProps_WireChain.bsv.bsc-vcomp-out {^out +O +8 reg$} 2
+find_n_regexp APkgProps_WireChain.bsv.bsc-vcomp-out {^c +I +1 unused$} 1
+
+# the properties reach a parent in another package through the .bo
+# file, and from there the parent's default "Ports:" comment
+compile_verilog_pass APkgProps_BoChild.bsv
+compile_verilog_pass APkgProps_BoParent.bsv {} {-dAPackageIOproperties}
+find_regexp APkgProps_BoParent.bsv.bsc-vcomp-out {^get +O +8 reg$}
+find_regexp APkgProps_BoParent.bsv.bsc-vcomp-out {^put_x +I +8 reg$}
+find_regexp mkAPkgProps_BoParent.v {^// get +O +8 reg$}
+find_regexp mkAPkgProps_BoParent.v {^// put_x +I +8 reg$}
+
+# the selected result ports of a split method take the selected port's
+# declared property (ATupleSel indices are 1-based; a regression test
+# against an off-by-one selecting the neighboring port's properties)
+compile_verilog_pass APkgProps_SplitSel.bsv {} {-dAPackageIOproperties -dIOproperties}
+compare_file APkgProps_SplitSel.bsv.bsc-vcomp-out
+
+# ----------
+# The "Ports:" comment source is flag-gated: netlist-derived by default,
+# and APackage-derived
+# under the hidden -semantic-ports-comment flag.  The RST_N label
+# distinguishes the two on this design: only the semantic analysis knows
+# RST_N is a reset (the netlist measurement reports it merely unused).
+# Both directions are pinned so the default cannot silently drift.
+# (APkgProps_PortsComment is APkgProps_WireExpr under another name, so
+# each direction gets a fresh compile -- -u would otherwise skip codegen
+# and leave the other direction's .v in place.)
+
+find_regexp sysAPkgProps_WireExpr.v {RST_N +I +1 unused}
+find_regexp_fail sysAPkgProps_WireExpr.v {RST_N +I +1 reset unused}
+
+compile_verilog_pass APkgProps_PortsComment.bsv {} {-semantic-ports-comment}
+find_regexp sysAPkgProps_PortsComment.v {RST_N +I +1 reset unused}
+
+# ----------
+
 }
 
+# ----------
+# The deduced properties are recorded on every backend, and "inhigh"
+# decides whether the instantiating module connects an enable.  So
+# these hierarchies are simulated on both backends.
+
+# an enable which selects an arm of a three-arm data mux
+test_c_veri_bsv_modules APkgProps_EnMux \
+    {mkAPkgProps_EnMux_Sub mkAPkgProps_EnMux_Mid mkAPkgProps_EnMux_Top}
+
+# an enable which selects the only surviving arm of a data mux,
+# without the mux optimization
+test_c_veri_bsv_modules_options APkgProps_EnLone \
+    {mkAPkgProps_EnLone_Sub mkAPkgProps_EnLone_Mid mkAPkgProps_EnLone_Top} \
+    {-no-opt-mux}
+
+# an enable which is also read by logic that folds to a constant,
+# without the folding (-keep-fires preserves the WILL_FIRE signals)
+test_c_veri_bsv_modules_options APkgProps_EnKeep \
+    {mkAPkgProps_EnKeep_Sub mkAPkgProps_EnKeep_Mid mkAPkgProps_EnKeep_Top} \
+    {-keep-fires}
+
+if {$vtest == 1} {
+find_regexp mkAPkgProps_EnMux_Top.v {\.EN_go\(}
+find_regexp mkAPkgProps_EnLone_Top.v {\.EN_go\(}
+find_regexp mkAPkgProps_EnKeep_Top.v {\.EN_go\(}
+}
+
+# ----------
+# Bluesim compiles record the same properties
+
+# an enable shared by two callers, of which the parent calls one
+erase APkgProps_EnShared.bo
+compile_object_pass APkgProps_EnShared.bsv
+
+# an enable deduced "inhigh" must always be called, on both backends:
+# a parent which calls it in some cycles gets a warning (G0015, like
+# the forwarding module itself), one which never calls it an error
+compile_object_fail_error APkgProps_EnNever.bsv G0066
+if {$ctest == 1} {
+find_n_regexp APkgProps_EnNever.bsv.bsc-ccomp-out {\(G0015\)} 2
+}
+erase APkgProps_EnNever.bo
+compile_verilog_fail_error APkgProps_EnNever.bsv G0066
+if {$vtest == 1} {
+find_n_regexp APkgProps_EnNever.bsv.bsc-vcomp-out {\(G0015\)} 2
+}
+
+# port names which are also the names of generated signals: nothing is
+# deduced for such a module
+if {$ctest == 1} {
+compile_object_pass APkgProps_EnRename.bsv {} {-dAPackageIOproperties}
+find_regexp APkgProps_EnRename.bsv.bsc-ccomp-out {^WILL_FIRE_go +I +1 *$}
+find_regexp APkgProps_EnRename.bsv.bsc-ccomp-out {^out +O +8 *$}
+find_regexp APkgProps_EnRename.bsv.bsc-ccomp-out {^CAN_FIRE_go +I +8 *$}
+}
+
+# a loop through clock-crossing wires
+erase APkgProps_CrossLoop.bo
+compile_object_pass APkgProps_CrossLoop.bsv
+
+# the properties reach a parent in another package through the .bo
+# file of a Bluesim compile
+if {$ctest == 1} {
+erase APkgProps_BoChild.bo
+erase APkgProps_BoParent.bo
+compile_object_pass APkgProps_BoChild.bsv
+compile_object_pass APkgProps_BoParent.bsv {} {-dAPackageIOproperties}
+find_regexp APkgProps_BoParent.bsv.bsc-ccomp-out {^get +O +8 reg$}
+find_regexp APkgProps_BoParent.bsv.bsc-ccomp-out {^put_x +I +8 reg$}
+}
+
+# ----------
