@@ -748,8 +748,8 @@ mkVDeclsAndDefs vDef ds =
 -- name throughout the module and emit a plain port.  Ports sharing a
 -- net (shorted inouts) keep the expression form; Verilog has no
 -- plain-port rendering for those.  (A port whose name is already in
--- use elsewhere in the module is left in expression form; that should
--- not happen, but this pass must not capture.)
+-- use in the module's own name space, for example as an instance
+-- name, is left in expression form: this pass must not capture.)
 renameInoutPorts :: VModule -> VModule
 renameInoutPorts vm =
     let args = concatMap fst (vm_ports vm)
@@ -765,6 +765,27 @@ renameInoutPorts vm =
                        [ (v, 1) | v <- Generic.listify isVId vm ]
           where isVId :: VId -> Bool
                 isVId _ = True
+        -- how often each identifier is the formal port or parameter name
+        -- of an instance.  Those are names in the instantiated module,
+        -- not in this one, so a net can adopt such a name: a module that
+        -- passes an inout port up from a submodule under the same name
+        -- (header ".io(s$io)" over the instance "sub s(.io(s$io))")
+        -- gets a plain port.  (An instance that this walk misses can only
+        -- keep a port in expression form.)
+        formal_count :: M.Map VId Int
+        formal_count = M.fromListWith (+)
+                           [ (v, 1) | v <- concatMap formals (vm_body vm) ]
+          where formals :: VMItem -> [VId]
+                formals (VMInst { vi_inst_params = ps, vi_inst_ports = qs }) =
+                    either (const []) (map fst) ps ++ map fst qs
+                formals (VMComment _ i) = formals i
+                formals (VMRegGroup _ _ _ i) = formals i
+                formals (VMGroup _ iss) = concatMap (concatMap formals) iss
+                formals _ = []
+        -- occurrences in the module's own name space
+        own_count :: VId -> Int
+        own_count v = M.findWithDefault 0 v id_count -
+                      M.findWithDefault 0 v formal_count
 
         renames :: M.Map VId VId
         renames = M.fromList
@@ -774,7 +795,7 @@ renameInoutPorts vm =
                       , i /= i'
                         -- the port name occurs only in its own header
                         -- expression, so adopting it cannot capture
-                      , M.lookup i id_count == Just 1 ]
+                      , own_count i == 1 ]
 
         subst :: VId -> VId
         subst v = M.findWithDefault v v renames
