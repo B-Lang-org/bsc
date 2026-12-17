@@ -1,0 +1,5 @@
+Bluesim object reused: sd2/mkReuseLeaf.{h,o}
+Bluesim object created: sd2/mkReuseTopA.{h,o}
+Bluesim object created: sd2/model_mkReuseTopA.{h,o}
+Simulation shared library created: mkReuseTopA.cexe.so
+Simulation executable created: mkReuseTopA.cexe
