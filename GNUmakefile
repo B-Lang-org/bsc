@@ -17,6 +17,9 @@ help:
 	@echo
 	@echo '    make  install-src  Build and install just the tools'
 	@echo '    make  install-doc  Build and install just the documentation'
+	@echo '    make  install-extra'
+	@echo '                       install-src plus the extra tools that parts of'
+	@echo '                       the testsuite need (showrules, vcdcheck, ...)'
 	@echo
 	@echo '    make  check-smoke  Run a quick smoke test'
 	@echo '    make  check-suite  Run the test suite (this will take time!)'
@@ -45,6 +48,18 @@ rem_build:
 .PHONY: install-src
 install-src:
 	$(MAKE)  -C src  PREFIX=$(PREFIX)  install
+
+# showrules and the developer tools (vcdcheck, dumpba, ...), which
+# install-src leaves out and parts of the testsuite need: without
+# showrules the bsc.showrules tests are skipped, so a passing run covers
+# less (testsuite/README.md, "Extra tools").
+# Depends on install-src, as the tools come from the compiler's own build
+# and should be reinstalled whenever it is: one left from an earlier
+# build can reject newer .bo and .ba files.  src/Makefile has no
+# install-extra, so invoke comp's directly, with -j1 as src/Makefile does.
+.PHONY: install-extra
+install-extra: install-src
+	$(MAKE)  -C src/comp  -j1  PREFIX=$(PREFIX)  install-extra
 
 .PHONY: install-doc
 install-doc:
