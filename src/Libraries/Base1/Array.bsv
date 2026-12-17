@@ -170,10 +170,14 @@ function Bit#(vsz) packArray(Array#(any_T) v)
        return (flatN(n+1, b) << (valueOf(k))) | b[n][(valueOf(k) - 1):0];
    endfunction
 
-   // need to handle 0-bit elements and 0-element arrays
    if(valueOf(vsz) == 0) begin
-     if(valueOf(sz) == 0)
-       return(0);
+     if(valueOf(sz) == 0) begin
+       // Even a 0-bit element can be the result of a guarded method.
+       Bit#(vsz) res = 0;
+       for (Integer i = primArrayLengthOr(0, v) - 1; i >= 0; i = i - 1)
+         res = primSeqCond(pack(v[i]), res);
+       return res;
+     end
      else if (arrayLength(v) == 0)
        return(0);
      else
@@ -205,7 +209,8 @@ function Array#(any_T) unpackArray(Bit#(n) bts, Integer ln)
  Array#(any_T) res = primArrayNewU(ln);
 
  for (Integer i = (ln - 1); i >= 0; i = i - 1) begin
-   Bit#(sz) v = bts[((i*k)+k-1):(i*k)];
+   // An empty slice still depends on the input's implicit condition.
+   Bit#(sz) v = (k == 0) ? primSeqCond(bts, 0) : bts[((i*k)+k-1):(i*k)];
    res[i] = unpack(v);
  end
 
