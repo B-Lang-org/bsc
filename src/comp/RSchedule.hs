@@ -130,7 +130,15 @@ rSchedule' moduleId rFlag rMaxs areSimult mu@(mId, uses0) =
         -- different expression uses with the same arguments
         -- but different conditions, so we drop them here and in AState.hs
         uses = mapFst useDropCond uses0
-        rMax = lookupRes mId rMaxs
+        -- No port limit (0) puts every use on one port and leaves it to
+        -- the schedule to keep the callers apart.  That works for actions,
+        -- whose mux arms carry their conditions and follow the schedule
+        -- order.  The arm of an expression use is selected by its users
+        -- alone, and a predicate or instantiation use is not muxed at
+        -- all, so expression uses share as on a one-port method.
+        rMax = case (lookupRes mId rMaxs, uses) of
+                   (0, (u, _) : _) | not (hasSideEffects u) -> 1
+                   (n, _) -> n
 
         g :: UUGraph
         g = uuGraph areSimult uses rMax

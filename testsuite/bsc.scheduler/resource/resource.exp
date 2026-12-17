@@ -1,4 +1,11 @@
 # test resource allocation
+
+# Two rules that are never enabled together can share the port of a
+# method that conflicts with itself.  Two rules that can fire together
+# cannot (the Verilog cases are below); that is an error for Bluesim too.
+test_c_veri_bsv ResourceSelfConflictOK
+compile_object_fail_error ResourceSelfConflictFail.bsv G0002 1 sysResourceSelfConflictTwoRules
+
 if {$vtest == 1} {
 
 compile_verilog_schedule_fail ResourceOneRuleFail.bs sysResourceOneRuleFail
@@ -63,6 +70,22 @@ find_n_error ResourceOneRuleTwoMethodsSC.bs.bsc-sched-out G0004 1
 ##compare_file_filter_ids ResourceOneRuleTwoMethodsSC.bs.bsc-sched-out
 
 compile_verilog_schedule_pass ResourceOneRuleTwoMethodsNotSC.bs sysResourceOneRuleTwoMethodsNotSC
+
+# A value method that conflicts with itself (ProbeWire.id), or that an
+# import declares SBR with itself, has one port and no port limit.  Uses
+# with different arguments can share the port when the schedule keeps
+# their users apart, and otherwise are a resource error, as on a one-port
+# method: the port mux does not look at the condition of a use, and a
+# predicate or instantiation use is not muxed.
+compile_verilog_fail_error ResourceSelfConflictFail.bsv G0002 1 sysResourceSelfConflictTwoRules
+compile_verilog_fail_error ResourceSelfConflictFail.bsv G0002 1 sysResourceSelfConflictOneRule
+compile_verilog_fail_error ResourceSelfConflictFail.bsv G0002 1 sysResourceSelfConflictPredicate
+compile_verilog_fail_error ResourceSelfConflictFail.bsv G0002 1 sysResourceSelfConflictInstance
+compile_verilog_fail_error ResourceSelfConflictFail.bsv G0002 1 sysResourceSelfConflictMethod
+compile_verilog_fail_error ResourceSelfConflictFail.bsv G0002 1 sysResourceSelfConflictSBRTwoRules
+compile_verilog_fail_error ResourceSelfConflictFail.bsv G0002 1 sysResourceSelfConflictSBRMethod
+# with -resource-simple the two rules are arbitrated
+compile_verilog_pass_warning ResourceSelfConflictFail.bsv G0003 1 sysResourceSelfConflictTwoRules "-resource-simple"
 
 # Test that resource analysis includes method calls made in submodule
 # instantiations.  These files make 5 and 6 instantiation uses of a
