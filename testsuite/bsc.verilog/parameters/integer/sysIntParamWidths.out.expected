@@ -1,0 +1,25 @@
+v32=00000005 v16=0005 v8=05 v1=1 v0=0
+  concat=ab05 zext=0005 sext=0005 inv=fa sub=ff
+  u8=5 i8=5 neg=0 eq=0 init=05
+  sel8=05 sel16=0005
+  sext64=0000000000000005 sum128=00000000000000010000000000000004
+v32=000000fc v16=00fc v8=fc v1=0 v0=0
+  concat=abfc zext=00fc sext=fffc inv=03 sub=f6
+  u8=252 i8=-4 neg=1 eq=1 init=fc
+  sel8=fc sel16=00fc
+  sext64=00000000000000fc sum128=000000000000000100000000000000fb
+v32=00000105 v16=0105 v8=05 v1=1 v0=0
+  concat=ab05 zext=0005 sext=0005 inv=fa sub=ff
+  u8=5 i8=5 neg=0 eq=0 init=05
+  sel8=05 sel16=0105
+  sext64=0000000000000105 sum128=00000000000000010000000000000104
+v32=fffffffd v16=fffd v8=fd v1=1 v0=0
+  concat=abfd zext=00fd sext=fffd inv=02 sub=f7
+  u8=253 i8=-3 neg=1 eq=0 init=fd
+  sel8=fd sel16=fffd
+  sext64=fffffffffffffffd sum128=000000000000000100000000fffffffc
+v32=12345678 v16=5678 v8=78 v1=0 v0=0
+  concat=ab78 zext=0078 sext=0078 inv=87 sub=72
+  u8=120 i8=120 neg=0 eq=0 init=78
+  sel8=78 sel16=5678
+  sext64=0000000012345678 sum128=00000000000000010000000012345677

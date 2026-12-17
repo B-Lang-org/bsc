@@ -828,7 +828,10 @@ iExpandModulePortArgs i clkRst ((Right (li,t)):as) e = do
         varginfo = if isParam
                    then Param vname
                    else Port (vname,[]) mclk_name mrst_name
-        abs_input = IAI_Port (arg_id, t)
+        -- the value of an Integer argument is supplied as Bit 32
+        -- (see PrimParam in the Prelude), so that is the input's type
+        abs_t = if t == itInteger then itBitN 32 else t
+        abs_input = IAI_Port (arg_id, abs_t)
     let a' = Left (abs_input, varginfo)
 
     (as', e'') <- iExpandModulePortArgs i clkRst as e'
@@ -837,6 +840,31 @@ iExpandModulePortArgs i clkRst (a:as) e = do
   (as', e') <- iExpandModulePortArgs i clkRst as e
   return (a:as', e')
 iExpandModulePortArgs i clkRst [] e = return ([], e)
+
+-- The conversion to bits of a module argument of type Integer, which has
+-- no literal value at elaboration time.  Its value is supplied as Bit 32
+-- (see PrimParam in the Prelude), so every reference has that type, and a
+-- narrower result selects its low bits.  A wider result is left
+-- unevaluated, because the 32 bits do not say whether the value is
+-- negative.  (No range check is possible on a symbolic value.)
+integerModArgToBits :: Id -> IConInfo HeapData -> Integer -> Maybe (G PExpr)
+integerModArgToBits i ic k =
+    case ic of
+      ICModParam t | t == itInteger -> conv (ICModParam (itBitN 32))
+      -- an Integer argument without the parameter pragma has been
+      -- reported (EParamOnlyType); convert it too, so that no other
+      -- error follows
+      ICModPort t | t == itInteger -> conv (ICModPort (itBitN 32))
+      _ -> Nothing
+  where pos = getIdPosition i
+        conv ic32
+            | k == 0          = Just $ return $ pExpr $ iMkLitAt pos itBit0 0
+            | k == 32         = Just $ return $ pExpr arg32
+            | k > 0 && k < 32 = Just $ evalAp "integerModArgToBits" (icSelect pos)
+                                           [T (mkNumConT k), T (mkNumConT 0),
+                                            T (mkNumConT 32), E arg32]
+            | otherwise       = Nothing
+          where arg32 = ICon i ic32
 
 {- -- obsoleted support for interface arguments
 iExpandModuleIfcArgs :: (?pps :: [PProp])
@@ -3503,6 +3531,7 @@ conAp' tfs (ICPrim _ PrimIntegerToBit) fe [T ty@(ITNum k), E e] = evalStaticOp e
             | otherwise        = result
           where err = errG (getIdPosition i, EInvalidLiteral "Bit" k (pfpString il))
                 result = return $ pExpr $ iMkLitWBAt (getIdPosition i) (itBitN k) w b (mask k l)
+        handleInt (ICon i ic) | Just res <- integerModArgToBits i ic k = res
         handleInt e' = nfError "primIntegerToBit" $ mkAp fe [T ty, E e']
 
 -- Special case of doPrimOp that checks bounds and keeps the base.
@@ -3513,6 +3542,7 @@ conAp' tfs (ICPrim _ PrimIntegerToUIntBits) fe [T ty@(ITNum k), E e] = evalStati
             errG (getIdPosition i, EInvalidLiteral "UInt" k (pfpString il))
           else
             return $ pExpr $ iMkLitWBAt (getIdPosition i) (itBitN k) w b (mask k l)
+        handleInt (ICon i ic) | Just res <- integerModArgToBits i ic k = res
         handleInt e' = nfError "primIntegerToUIntBits" $ mkAp fe [T ty, E e']
 
 -- Special case of doPrimOp that checks bounds and keeps the base.
@@ -3528,6 +3558,7 @@ conAp' tfs (ICPrim _ PrimIntegerToIntBits) fe [T ty@(ITNum k), E e] = evalStatic
             | otherwise        = result
           where err = errG (getIdPosition i, EInvalidLiteral "Int" k (pfpString il))
                 result = return $ pExpr $ iMkLitWBAt (getIdPosition i) (itBitN k) w b (mask k l)
+        handleInt (ICon i ic) | Just res <- integerModArgToBits i ic k = res
         handleInt e' = nfError "primIntegerToIntBits" $ mkAp fe [T ty, E e']
 
 -- XXX This could go in doPrimOp

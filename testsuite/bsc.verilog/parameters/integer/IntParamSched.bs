@@ -1,0 +1,55 @@
+package IntParamSched where
+
+-- Test that conversions of one Integer parameter at different widths are
+-- different values to the scheduler and the optimizer.  The value used
+-- here is 261, which is 5 in 8 bits.
+
+{-# verilog mkIntParamSchedSub { parameter val } #-}
+mkIntParamSchedSub :: Integer -> Module Empty
+mkIntParamSchedSub val =
+  module
+    let v8 :: Bit 8
+        v8 = fromInteger val
+        v16 :: Bit 16
+        v16 = fromInteger val
+    x8  :: Reg (Bit 8)  <- mkReg 11
+    x16 :: Reg (Bit 16) <- mkReg 261
+    r   :: Reg (Bit 8)  <- mkReg 0
+    q   :: Reg (Bit 8)  <- mkReg 0
+    cnt :: Reg (Bit 4)  <- mkReg 0
+    rules
+      "tick": when True ==> cnt := cnt + 1
+
+      -- The conditions of "a" and "b" are mutually exclusive in 8-bit
+      -- arithmetic, so the two rules do not conflict.
+      "a": when (cnt == 0 && (x8 + 250) == v8) ==>
+        action
+          r := 0xA1
+          $display "rule a fires"
+      "b": when (cnt == 0 && (x8 - 6) /= v8) ==>
+        action
+          r := 0xB2
+          $display "rule b fires"
+
+      -- One condition that uses both widths.
+      "both": when (cnt == 1 && v8 == 5 && v16 == 261) ==>
+          $display "rule both fires"
+
+      -- Conflicting rules whose conditions use different widths.
+      "c": when (cnt == 2 && x8 == v8) ==>
+        action
+          q := 1
+          $display "rule c fires"
+      "d": when (cnt == 2 && x16 == v16) ==>
+        action
+          q := 2
+          $display "rule d fires"
+
+      "show": when (cnt == 3) ==>
+        action
+          $display "r=%h q=%h" r q
+          $finish 0
+
+{-# verilog sysIntParamSched #-}
+sysIntParamSched :: Module Empty
+sysIntParamSched = mkIntParamSchedSub 261
