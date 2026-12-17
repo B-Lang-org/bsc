@@ -247,7 +247,7 @@ getIOProps flags ppp@(ASPackage _ _ _ os is ios vs _ ds io_ds fs _ _ _) =
                          -- args carry (source-arg #, port-within-arg #)
                          (methpart, (vname, pprops))
                              <- [ (MethodArg argN portM, port)
-                                | (argN, ports) <- zip [1..] (vf_inputs vfi)
+                                | (argN, ports) <- numberArgPorts (vf_inputs vfi)
                                 , (portM, port) <- zip (splitPortNums ports) ports
                                 ] ++
                                 case (vf_enable vfi) of

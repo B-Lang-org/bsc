@@ -529,7 +529,7 @@ aPathsPreSched errh flags apkg = do
                       -- preserving source-argument grouping from vf_inputs
                       let numbered_args =
                             [ (vname, argN, portM)
-                            | (argN, argPorts) <- zip [1..] (vf_inputs vfieldinfo)
+                            | (argN, argPorts) <- numberArgPorts (vf_inputs vfieldinfo)
                             , (portM, (vname, _)) <- zip [1..] argPorts ],
                       let maybe_EN = (vf_enable vfieldinfo) >>= return . fst,
                       let res = (vf_outputs vfieldinfo) >>= return . fst,

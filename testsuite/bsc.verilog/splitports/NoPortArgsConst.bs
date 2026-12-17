@@ -1,0 +1,59 @@
+package NoPortArgsConst where
+
+-- A method argument that has no bits has no port.  Test that a constant
+-- argument, and the argument next to it, reach their own ports.  With these
+-- calls the compiler used to give no error and Verilog that connected a
+-- different value (the next argument's value, or zero).
+
+interface Sub =
+  -- the first argument has no port
+  put  :: Bit 0 -> Bit 8 -> Bit 8 -> Action
+  -- the middle argument has no port
+  putm :: Bit 8 -> Bit 0 -> Bit 8 -> Action
+  calc :: Bit 0 -> Bit 8 -> Bit 8
+  -- an argument of the unit type has no port either
+  swap :: () -> Bit 8 -> ActionValue (Bit 8)
+  get  :: Bit 32
+
+{-# synthesize mkNoPortArgsConstSub #-}
+mkNoPortArgsConstSub :: Module Sub
+mkNoPortArgsConstSub =
+  module
+    ra :: Reg (Bit 8) <- mkReg 0
+    rb :: Reg (Bit 8) <- mkReg 0
+    rc :: Reg (Bit 8) <- mkReg 0
+    rd :: Reg (Bit 8) <- mkReg 0
+    re :: Reg (Bit 8) <- mkReg 5
+    interface
+      put _ a b = do
+        ra := a
+        rb := b
+      putm a _ b = do
+        rc := a
+        rd := b
+      calc _ d = d + re
+      swap _ d = do
+        re := d
+        return re
+      get = ra ++ rb ++ rc ++ rd
+
+{-# synthesize sysNoPortArgsConst #-}
+sysNoPortArgsConst :: Module Empty
+sysNoPortArgsConst =
+  module
+    s :: Sub <- mkNoPortArgsConstSub
+    cnt :: Reg (Bit 8) <- mkReg 0
+    rules
+      "run": when cnt < 3 ==> do
+        -- a constant, then a value that changes
+        s.put 0 0x11 (cnt + 0x20)
+        -- a value that changes, then a constant
+        s.putm (cnt + 0x40) 0 0x33
+        -- only constants
+        v <- s.swap () 9
+        $display "%0d %h %0d %0d" cnt s.get (s.calc 0 100) v
+        cnt := cnt + 1
+
+      "done": when cnt == 3 ==> do
+        $display "%0d %h" cnt s.get
+        $finish

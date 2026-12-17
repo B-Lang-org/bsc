@@ -680,7 +680,7 @@ genModVars vs omMultMap = allmvars
                     -- argument triples — one per (argN, portM) input port,
                     -- preserving the source-language grouping of argTypes
                     [ (MethodArg argN portM, argType, True)
-                          | (argN, typeGroup) <- zip [1..] argTypes
+                          | (argN, typeGroup) <- numberArgPorts argTypes
                           , (portM, argType) <- zip (splitPortNums typeGroup) typeGroup ] ++
                     -- enable triple
                     (case (en_type) of

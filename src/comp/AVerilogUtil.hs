@@ -992,8 +992,9 @@ vState  flags rewire_map avinst =
                     -- (argN, portM) coordinates in the source argument list
                     (s, argType, argN, portM) <-
                         [ (s, t, argN, portM)
-                        | (argN, portGroup, typeGroup) <-
-                              zip3 [1..] ps argTypeGroups
+                        | ((argN, portGroup), (_, typeGroup)) <-
+                              zip (numberArgPorts ps)
+                                  (numberArgPorts argTypeGroups)
                         , (portM, (VName s, _), t) <-
                               zip3 (splitPortNums portGroup) portGroup typeGroup
                         ],
