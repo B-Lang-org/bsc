@@ -93,14 +93,7 @@ simExpand errh flags topname fabis = do
     let pkg_map = M.fromList (map (\p -> (sp_name p,p)) simpkgs)
 
     -- record default clock and reset for top module
-    let def_clk = msum $ [ lookup idDefaultClock xs
-                         | (PPclock_osc xs) <- (abmi_pps topModInfo)
-                         ] ++
-                         [Just "CLK"]
-        top_clk = do x <- def_clk
-                     guard (not (null x))
-                     return x
-        def_rst = msum $ [ lookup idDefaultReset xs
+    let def_rst = msum $ [ lookup idDefaultReset xs
                          | (PPreset_port xs) <- (abmi_pps topModInfo)
                          ] ++
                          [Just "RSTN"]
@@ -109,6 +102,24 @@ simExpand errh flags topname fabis = do
                      return x
 
     simscheds <- simExpandSched modinfos_used_by_name hiermap instmap topname
+
+    -- Use the elaborated port name, including any prefix or rename.
+    -- Bluesim drives the representative clock of a shared domain.
+    let top_wires = apkg_external_wires (abmi_apkg topModInfo)
+        def_clk_osc =
+            case (lookup idDefaultClock (input_clocks (wClk top_wires))) of
+              Just (Just (VName osc, _)) -> Just osc
+              _ -> Nothing
+        domain_clks = [ getIdString canon
+                      | osc <- maybeToList def_clk_osc
+                      , ss <- simscheds
+                      , (ASPort _ canon) <- [aclock_osc (ss_clock ss)]
+                      , di <- M.elems (ss_domain_info_map ss)
+                      , (AClock { aclock_osc = ASPort _ i }) <- di_clocks di
+                      , getIdString i == osc ]
+        top_clk = case domain_clks of
+                    (c:_) -> Just c
+                    []    -> def_clk_osc
 
     return $ SimSystem { ssys_packages    = pkg_map
                        , ssys_schedules   = simscheds
