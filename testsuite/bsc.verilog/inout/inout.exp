@@ -175,6 +175,20 @@ if { $vtest == 1 } {
 }
 
 # ==========
+# Test that -remove-unused-modules does not remove the instances which
+# are connected to an inout of the module
+
+compile_verilog_pass InoutRemoveUnused.bsv {} {-remove-unused-modules}
+if { $vtest == 1 } {
+    string_occurs sysInoutRemoveUnused_ArgToInst.v {InoutSink snk(}
+    string_occurs sysInoutRemoveUnused_ArgToInstToInst.v {InoutThru thru(}
+    string_occurs sysInoutRemoveUnused_ArgToInstToInst.v {InoutSink snk(}
+    # instances which are not connected to the module's ports are removed
+    string_does_not_occur sysInoutRemoveUnused_NotConnected.v {InoutS}
+    string_occurs sysInoutRemoveUnused_IfcFromInst.v {InoutSrc src(}
+}
+
+# ==========
 
 # Test that polymorphic Inout is supported in import-BVI
 compile_pass PolymorphicImportBVI.bsv

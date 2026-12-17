@@ -7,6 +7,7 @@ import Position(noPosition)
 import Flags(Flags, keepFires, removeUnusedMods, finalcleanup, keepInlined)
 import Id
 import FStringCompat(mkFString)
+import VModInfo(vArgs, VArgInfo(..), VName(..), VeriPortProp(..))
 import ASyntax
 import ASyntaxUtil
 import BackendNamingConventions(createVerilogNameMapForAVInst)
@@ -32,6 +33,9 @@ data ConnState = ConnState {
                      visited_insts :: S.Set AId,
                      defs          :: M.Map AId ADef,
                      instances     :: M.Map AId AVInst,  -- instances from the package
+                     -- for a signal, the instance ports that it is
+                     -- connected to as an inout argument
+                     inout_conns   :: M.Map AId [AId],
                      flags         :: Flags
                  }
 
@@ -89,11 +93,14 @@ removeUnusedInsts flags package =
               -- XXX This uses a hack (getRootName) to get the instance name
               (getRootName i) `S.member` (S.map (getIdString) cinsts)
 
-          -- started with the outputs, any kept firing signals, any kept
-          -- instances, and the wires used in foreign function calls
+          -- started with the outputs, the inouts (and the signals that
+          -- the interface inouts are connected to), any kept firing
+          -- signals, any kept instances, and the wires used in foreign
+          -- function calls
           avdefs = concat [afc_writes fc | (_,fcs) <- fs, fc <- fcs]
           markedConn :: [AId]
           markedConn = (map fst os) ++ (map fst ios) ++
+                       aVars (aspkg_inout_values package) ++
                        fires ++ instconn ++
                        aVars fs ++ avdefs ++
                        inlinedports ++ keepEvenUnused
@@ -114,18 +121,24 @@ connectedNode flags outputs ainsts din = (visited_wires cstate, visited_insts cs
     where
     defMap  = M.fromList (map (\d@(ADef i _ _ _) -> (i,d))  din)
     instMap = M.fromList (map (\inst -> (avi_vname inst,inst)) ainsts)
-    initState = (ConnState S.empty S.empty defMap instMap flags)
+    inoutMap = M.fromListWith (++)
+                   [ (i, [p]) | inst <- ainsts,
+                                (i, p) <- getInoutArgConns inst ]
+    initState = (ConnState S.empty S.empty defMap instMap inoutMap flags)
     cstate = connected initState outputs
 
 -- traverse the design.
 connected :: ConnState -> [AId] -> ConnState
 connected cstate [] = cstate
 connected cstate (h:rest) |  S.member h (visited_wires cstate) = connected cstate rest
-connected cstate (h:rest) = connected cstate'  (newvars ++ rest )
+connected cstate (h:rest) = connected cstate'  (newvars ++ inoutconns ++ rest )
     where
         (cstate', newvars) = case (M.lookup h (defs cstate)) of
                                Nothing    -> handleInst cstate h
                                Just def   -> handleExpr cstate h (adef_expr def)
+        -- an inout is bidirectional, so the instances which have this
+        -- signal as an inout argument are connected, too
+        inoutconns = M.findWithDefault [] h (inout_conns cstate)
 
 -- pull out var from def
 handleExpr :: ConnState -> Id -> AExpr -> (ConnState,[Id])
@@ -141,7 +154,9 @@ handleInst cstate instId = handleInst2 rootId
       rootId   = mkId noPosition (mkFString rootName)
       --
       handleInst2 :: Id -> (ConnState,[Id])
-      handleInst2 rid | rid `S.member` (visited_insts cstate) = (cstate,[])
+      handleInst2 rid | rid `S.member` (visited_insts cstate) =
+          -- mark the signal as visited, so that it is only handled once
+          (cstate { visited_wires = S.insert instId (visited_wires cstate) }, [])
       handleInst2 rid = (cstate',newvars)
           where
             cstate' = cstate { visited_insts = S.insert rid (visited_insts cstate),
@@ -153,11 +168,25 @@ handleInst cstate instId = handleInst2 rootId
 -- Get AIds from an instance, ports plus clock and reset
 getPortIdsFromInst :: Flags -> AVInst -> [AId]
 getPortIdsFromInst flags inst =
-        cr ++ portids
+        cr ++ portids ++ inoutids
     where
         cr = aVars inst
         (_,ports) = unzip $ createVerilogNameMapForAVInst flags inst
         portids = map (\s -> mkId noPosition s) (nub (ports))
+        -- the inouts in the interface of the instance
+        inoutids = [ i | (_, (i, _, _)) <- getIfcInoutPorts inst ]
+
+-- For each inout argument of an instance, returns the signal which is
+-- connected to it, paired with an Id for the port of the instance
+getInoutArgConns :: AVInst -> [(AId, AId)]
+getInoutArgConns inst =
+    [ (i, port_id) |
+          (Port (VName port_str, pps) _ _, e)
+              <- zip (vArgs (avi_vmi inst)) (avi_iargs inst),
+          VPinout `elem` pps,
+          let port_str' = getIdString (avi_vname inst) ++ "$" ++ port_str,
+          let port_id = mkId noPosition (mkFString port_str'),
+          i <- aVars e ]
 
 -- XXX This is hack to get the instance name; need a better data model
 getRootName :: Id -> String
