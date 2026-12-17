@@ -1,0 +1,26 @@
+package BoolVarOrder where
+
+import Vector
+
+-- Five pairs exceed the eight-variable cutoff. With 15 pairs, grouping
+-- all xs before ys can overflow the BDD's 16-bit child indices.
+type Pairs = 5
+
+sysBoolVarOrder :: Module Empty
+sysBoolVarOrder =
+    module
+        s :: Reg Bool <- mkReg True
+        v :: Reg Bool <- mkReg True
+        rs :: Vector (TMul 2 Pairs) (Reg Bool) <- replicateM (mkReg True)
+        let xs :: Vector Pairs Bool
+            xs = genWith (\i -> (select rs (2 * i))._read)
+            ys :: Vector Pairs Bool
+            ys = genWith (\i -> (select rs (2 * i + 1))._read)
+            implies x y = not x || y
+            f = fold (||) xs && fold (&&) (zipWith implies xs ys)
+            g = (not s && not v) || (s && v && f)
+        rules
+            when True ==>
+                action
+                    if g && v then $display "enabled" else $display "disabled"
+                    $finish 0

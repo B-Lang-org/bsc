@@ -1,4 +1,6 @@
+{-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE CPP #-}
+{-# LANGUAGE DeriveFunctor #-}
 module BoolExp(BoolExp(..), sSimplify, aSimplify, nSimplify, {- getBEVars, substBE -}) where
 
 #if defined(__GLASGOW_HASKELL__) && (__GLASGOW_HASKELL__ >= 804)
@@ -10,6 +12,7 @@ import Util(toMaybe)
 import PPrint
 import BDD
 import qualified Data.Set as S
+import qualified Data.Map.Strict as M
 
 --import Util(traces)
 
@@ -22,7 +25,7 @@ data BoolExp a
         | Var a
         | TT
         | FF
-        deriving (Eq, Ord)
+        deriving (Eq, Ord, Functor)
 
 --iF :: BoolExp a -> BoolExp a -> BoolExp a -> BoolExp a
 --iF c t e = (c `And` t) `Or` (Not c `And` e)
@@ -176,35 +179,90 @@ rrNot :: BoolExp a -> BoolExp a
 rrNot (Not e) = e
 rrNot e = Not e
 
+-- Set membership can compare small keys, but reduce must still use the
+-- original Eq (APrim equality ignores object names that Ord compares).
+-- Keep each occurrence for its position and properties, even on a map hit.
+data Interned a = Interned !Int a
+
+instance Eq a => Eq (Interned a) where
+    Interned _ x == Interned _ y = x == y
+
+instance Eq a => Ord (Interned a) where
+    compare (Interned i _) (Interned j _) = compare i j
+
+withInternedVars :: Ord a => (BoolExp (Interned a) -> BoolExp (Interned a))
+                 -> BoolExp a -> BoolExp a
+withInternedVars _ TT = TT
+withInternedVars _ FF = FF
+withInternedVars _ e@(Var _) = e
+withInternedVars _ e@(Not (Var _)) = e
+withInternedVars f e0 = fmap original (f (fst (intern e0 M.empty)))
+  where
+    original (Interned _ v) = v
+
+    -- Force each state before descending into the next subtree. Otherwise
+    -- even a balanced tree can use stack proportional to its leaf count.
+    intern :: Ord a => BoolExp a -> M.Map a Int -> (BoolExp (Interned a), M.Map a Int)
+    intern (And FF _) m = (FF, m)
+    intern (Or TT _) m = (TT, m)
+    intern (If TT t _) m = intern t m
+    intern (If FF _ e) m = intern e m
+    intern (And x y) m =
+        let !(!x', !m1) = intern x m
+            !(!y', !m2) = intern y m1
+        in (And x' y', m2)
+    intern (Or x y) m =
+        let !(!x', !m1) = intern x m
+            !(!y', !m2) = intern y m1
+        in (Or x' y', m2)
+    intern (Not x) m =
+        let !(!x', !m1) = intern x m
+        in (Not x', m1)
+    intern (If c t e) m =
+        let !(!c', !m1) = intern c m
+            !(!t', !m2) = intern t m1
+            !(!e', !m3) = intern e m2
+        in (If c' t' e', m3)
+    intern (Var v) m =
+        let !n = M.size m
+            !(!old, !m') = M.insertLookupWithKey (\_ _ i -> i) v n m
+            !key = Interned (maybe n id old) v
+        in (Var key, m')
+    intern TT m = (TT, m)
+    intern FF m = (FF, m)
+
 -- simple simplify
 sSimplify :: (Ord a) => BoolExp a -> BoolExp a
-sSimplify (And e1 e2) =
-        let e' = And (sSimplify e1) (sSimplify e2) in
+sSimplify = withInternedVars sSimp
+
+sSimp :: (Ord a) => BoolExp a -> BoolExp a
+sSimp (And e1 e2) =
+        let e' = And (sSimp e1) (sSimp e2) in
         case reduce e' of
-        Just e -> sSimplify e
+        Just e -> sSimp e
         Nothing -> e'
-sSimplify (Or e1 e2) =
-        let e' = Or (sSimplify e1) (sSimplify e2) in
+sSimp (Or e1 e2) =
+        let e' = Or (sSimp e1) (sSimp e2) in
         case reduce e' of
-        Just e -> sSimplify e
+        Just e -> sSimp e
         Nothing -> e'
-sSimplify (If e1 e2 e3) =
-        let e' = If (sSimplify e1) (sSimplify e2) (sSimplify e3) in
+sSimp (If e1 e2 e3) =
+        let e' = If (sSimp e1) (sSimp e2) (sSimp e3) in
         case reduce e' of
-        Just e -> sSimplify e
+        Just e -> sSimp e
         Nothing -> e'
-sSimplify (Not e) =
-        let e' = Not (sSimplify e) in
+sSimp (Not e) =
+        let e' = Not (sSimp e) in
         case reduce e' of
-        Just e -> sSimplify e
+        Just e -> sSimp e
         Nothing -> e'
-sSimplify e@(Var _) = e
-sSimplify TT = TT
-sSimplify FF = FF
+sSimp e@(Var _) = e
+sSimp TT = TT
+sSimp FF = FF
 
 -- Do some further simplification with Not
 nSimplify :: (Ord a) => BoolExp a -> BoolExp a
-nSimplify = sSimplify . nSimp . sSimplify
+nSimplify = withInternedVars (sSimp . nSimp . sSimp)
   where nSimp (And e1 e2) =
             -- (x || y || z) && !y  -->  (x || z) && !y
             simpAO collAnd collOr rrAnds rrOrs e1 e2
@@ -226,7 +284,8 @@ nSimplify = sSimplify . nSimp . sSimplify
 
 -- "Advanced" simplify
 aSimplify :: (Ord a) => BoolExp a -> BoolExp a
-aSimplify = sSimplify . simp bddTrue . sSimplify
+-- Encounter order can make a small BDD exponential. Keep the leaf order.
+aSimplify = sSimp . simp bddTrue . sSimp
 
 red :: (Ord a) => BoolExp a -> BoolExp a
 red e =

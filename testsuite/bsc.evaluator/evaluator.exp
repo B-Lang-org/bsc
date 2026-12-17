@@ -135,3 +135,12 @@ test_c_veri FullMult
 test_c_veri_bsv StaticInteger
 
 test_c_veri_bsv StaticIndex
+
+# AOpt must factor equal XORs even when their object names differ.
+if {$vtest == 1} {
+    compile_verilog_pass BoolFactor.bs sysBoolFactor
+    find_n_strings sysBoolFactor.v {assign factor = c ^ y && (p || q)} 1
+}
+
+# Exercise the BDD path on an order-sensitive predicate with all inputs true.
+test_c_veri_bs_modules_options BoolVarOrder {} "-opt-bool"
