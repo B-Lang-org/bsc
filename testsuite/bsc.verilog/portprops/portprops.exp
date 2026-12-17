@@ -100,6 +100,13 @@ compare_file MethodValue_Logic.bsv.bsc-vcomp-out
 compile_verilog_pass MethodValue_ExtractReg.bsv {} {-dIOproperties}
 compare_file MethodValue_ExtractReg.bsv.bsc-vcomp-out
 
+# a selection at a dynamic position is logic: no property passes
+# through it, for an output or for an input
+compile_verilog_pass DynSelect.bsv {} {-dIOproperties}
+find_regexp DynSelect.bsv.bsc-vcomp-out {^fixedSlice +O +4 reg$}
+find_n_regexp DynSelect.bsv.bsc-vcomp-out {^from(Param|Reg) +O +1 *$} 2
+find_n_regexp DynSelect.bsv.bsc-vcomp-out {^put_[xi] +I +[38] *$} 2
+
 # from concat of multiple regs
 compile_verilog_pass MethodValue_ConcatTwoReg.bsv {} {-dIOproperties}
 compare_file MethodValue_ConcatTwoReg.bsv.bsc-vcomp-out

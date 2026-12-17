@@ -122,8 +122,10 @@ getIOProps flags ppp@(ASPackage _ _ _ os is ios vs _ ds io_ds fs _ _ _) =
         getOEP :: AExpr -> [VeriPortProp]
         -- for concats, find the common properties of the pieces
         getOEP (APrim _ _ PrimConcat es)         = joinOutProps (map getOEP es)
-        -- an extraction doesn't change the properties
-        getOEP (APrim _ _ PrimExtract [e, _, _]) = getOEP e
+        -- an extraction at fixed positions doesn't change the properties
+        -- (a selection at a dynamic position is logic)
+        getOEP (APrim _ _ PrimExtract [e, h, l])
+            | isFixedPos h && isFixedPos l       = getOEP e
         -- either an output port of a submodule or an input to the ASPackage
         -- (so get its properties)
         getOEP (ASPort _ i)                      = getOVProp i
@@ -381,7 +383,8 @@ getDefUses defs = foldl addDef M.empty defs
 
 okUse :: AId -> AExpr -> Bool
 okUse i (APrim _ _ PrimConcat es)         = and (map (okUse i) es)
-okUse i (APrim _ _ PrimExtract [e, _, _]) = okUse i e
+okUse i (APrim _ _ PrimExtract [e, h, l])
+    | isFixedPos h && isFixedPos l        = okUse i e
 okUse i (APrim _ _ _ es)                  = and (map (noUse i) es)
 okUse i (ANoInlineFunCall _ _ _ es)       = and (map (noUse i) es)
 okUse i (AFunCall _ _ _ _ es)             = and (map (noUse i) es)
@@ -392,6 +395,12 @@ okUse i (ASParam _ _)                     = True
 okUse i (ASDef _ _)                       = True
 okUse i (ASAny _ _)                       = True
 okUse i e                                 = internalError ("getIOProps.okUse " ++ show (i,e))
+
+
+-- whether a position of an extraction is a literal
+isFixedPos :: AExpr -> Bool
+isFixedPos (ASInt _ _ _) = True
+isFixedPos _             = False
 
 
 noUse :: AId -> AExpr -> Bool
