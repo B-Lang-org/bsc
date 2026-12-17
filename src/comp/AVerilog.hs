@@ -24,8 +24,9 @@ import ListMap(lookupWithDefault)
 import Util
 import FileNameUtil(hasSuf)
 import PFPrint
-import Error(internalError, ErrorHandle, bsWarning,
-             ErrMsg(WSVReservedIdent, WSVStdIdentRenamed, WSVStdIdentExternal))
+import Error(internalError, ErrorHandle, bsWarning, bsError,
+             ErrMsg(WSVReservedIdent, WSVStdIdentRenamed, WSVStdIdentExternal,
+                    EGeneric))
 import Position(getPosition, Position)
 import Flags(Flags, systemVerilogOutput,
              removeReg, removeCross, removeInoutConnect, removeUnusedMods,
@@ -39,7 +40,7 @@ import VPrims(vPriEnc,vMux,vPriMux,verilogInstancePrefix)
 import AVerilogUtil
 import InlineReg
 import BackendNamingConventions(isRegInst, isClockCrossingRegInst, isInoutConnect)
-import ForeignFunctions(ForeignFuncMap, mkDPIDeclarations, getForeignFunctions)
+import ForeignFunctions(ForeignFuncMap, mkDPIDeclarations, getDPIInstantiations)
 import qualified GraphWrapper as G
 
 --import Debug.Trace
@@ -63,7 +64,13 @@ import qualified GraphWrapper as G
 aVerilog :: ErrorHandle -> Flags -> [PProp] -> ASPackage -> ForeignFuncMap ->
             IO VProgram
 aVerilog errh flags pps aspack ffmap =
-    do let vprog0 = VProgram (map renameInoutPorts mods) dpi_decls comments
+    do -- The import of a polymorphic function is named after the function
+       -- and the widths of the use, which can be the name of another foreign
+       -- function.  A module cannot declare two imports with one name.
+       if (null dpi_name_clashes)
+         then return ()
+         else bsError errh dpi_name_clashes
+       let vprog0 = VProgram (map renameInoutPorts mods) dpi_decls comments
        -- Gate the identifier legalization below on a cheap scan of the
        -- positions where a colliding name can originate.  The scan is
        -- sound by the invariant documented at vModuleDeclVIds: every VId
@@ -87,8 +94,8 @@ aVerilog errh flags pps aspack ffmap =
        -- G0131 despite never being printed.)
        let suspect_str s = isVReservedWord s || isSVStdPackageIdent s
            suspect_vid (VId s _ _) = suspect_str s
-           dpi_name_vids = [ n | VDPI n _ _ <- dpi_decls ] ++
-                           [ a | VDPI _ _ args <- dpi_decls,
+           dpi_name_vids = [ n | VDPI n _ _ _ _ <- dpi_decls ] ++
+                           [ a | VDPI _ _ _ _ args <- dpi_decls,
                                  (a, _, _) <- args ]
            has_suspects = any suspect_vid dpi_name_vids ||
                           any (suspect_str . fst) foreign_func_names ||
@@ -138,7 +145,13 @@ aVerilog errh flags pps aspack ffmap =
                     [ (pos, WSVReservedIdent name) | (name, pos) <- sv_clashes ]
          return vprog
   where
-        vco = flagsToVco flags
+        -- vco carries the foreign-function map and def widths so that DPI call
+        -- sites can be monomorphized (name-mangled by concrete width)
+        vco = (flagsToVco flags)
+                { vco_ffmap = ffmap
+                , vco_def_widths =
+                    M.fromList [ (i, aSize t) | ADef i t _ _ <- aspkg_values aspack ]
+                }
         -- look for pass-through comments, taking care of \n
         -- XXX should these attach to the main module instead of the
         -- XXX entire file (attached to file in case of multiple modules)
@@ -274,16 +287,21 @@ aVerilog errh flags pps aspack ffmap =
 
         -- The main module
         -- XXX note, no special port grouping/commenting for bit blasted mod
+        -- DPI imports are emitted at module scope (as body items), so that
+        -- multiple modules using the same foreign function don't collide at
+        -- Verilator's shared $unit scope; they go in the module that contains
+        -- the foreign-function calls (the main module).
+        dpi_items = map VMDPI dpi_decls
         mainMod =
             if doBitBlast
             then VModule { vm_name = modnameBB,
                            vm_comments = [],
                            vm_ports = [(bargs,[])],
-                           vm_body = bbItems }
+                           vm_body = dpi_items ++ bbItems }
             else VModule { vm_name = modnameUB,
                            vm_comments = [],
                            vm_ports = (groupPorts signal_info args),
-                           vm_body = ubItems }
+                           vm_body = dpi_items ++ ubItems }
 
         -- The un-blasted wrapper, when bit-blasting
         -- It has the unblasted name, the unblasted ports,
@@ -318,8 +336,18 @@ aVerilog errh flags pps aspack ffmap =
     -- ----------
     -- create import-DPI statements, if using DPI
 
+        dpi_name_clashes =
+            [ (getPosition i,
+               EGeneric ("Two foreign functions need the DPI import name `" ++
+                         s ++ "' (a polymorphic function is imported " ++
+                         "under its name followed by the widths of the " ++
+                         "use).  Rename one of the functions."))
+            | (s, (i:_:_)) <- M.toList $ M.fromListWith (flip (++))
+                                  [ (s', [i'])
+                                  | VDPI (VId s' i' _) _ _ _ _ <- dpi_decls ] ]
+
         dpi_decls = if (useDPI flags)
-                    then mkDPIDeclarations $ getForeignFunctions ffmap aspack
+                    then mkDPIDeclarations $ getDPIInstantiations ffmap aspack
                     else []
 
     -- ----------
@@ -336,11 +364,11 @@ aVerilog errh flags pps aspack ffmap =
     --  * action and ActionValue calls have been collected into
     --    aspkg_foreign_calls, where afc_fun already holds the name as it
     --    will be emitted (see cvtName in AState): system tasks and
-    --    non-DPI imported-C wrappers are '$'-prefixed, DPI functions
-    --    appear under their raw C name (already external via the DPI
-    --    declarations above), and foreign Verilog tasks keep their
-    --    user-chosen name -- so taking every name that is not
-    --    '$'-prefixed is a safe over-approximation.
+    --    non-DPI imported-C wrappers are '$'-prefixed, and foreign
+    --    Verilog tasks keep their user-chosen name.  DPI functions are
+    --    left out: they are emitted under the names of the DPI
+    --    declarations above (already external), which for a polymorphic
+    --    function are not its C name.
 
         foreign_func_names :: [(String, Position)]
         foreign_func_names =
@@ -348,7 +376,8 @@ aVerilog errh flags pps aspack ffmap =
             [ (afc_fun fc, getPosition (afc_name fc))
             | (_, fcs) <- aspkg_foreign_calls aspack,
               fc <- fcs,
-              not (isTaskName (afc_fun fc)) ]
+              not (isTaskName (afc_fun fc)),
+              not (useDPI flags && afc_fun fc `M.member` ffmap) ]
           where
             -- exprFold visits every subexpression, so a call nested in a
             -- tuple or in any other compound expression is found
@@ -2047,15 +2076,15 @@ instance VUse VExpr where
 renameSVStdIdents :: [(String, Position)] -> VProgram
                   -> (VProgram, [(String, String, Position)], [(String, Position)])
 renameSVStdIdents foreign_funcs (VProgram vmods dpis comments) =
-    let dpi_names = S.fromList ([ s | VDPI (VId s _ _) _ _ <- dpis ] ++
-                                [ s | VDPI _ _ args <- dpis,
+    let dpi_names = S.fromList ([ s | VDPI (VId s _ _) _ _ _ _ <- dpis ] ++
+                                [ s | VDPI _ _ _ _ args <- dpis,
                                       (VId s _ _, _, _) <- args ])
         -- foreign Verilog function/task calls name a definition in the
         -- user's own Verilog code, so, like DPI names, they must never
         -- be renamed (the call would no longer match its definition)
         extern_names = dpi_names `S.union` S.fromList (map fst foreign_funcs)
         dpi_clashes = [ (s, getPosition i)
-                      | VDPI (VId s i _) _ _ <- dpis,
+                      | VDPI (VId s i _) _ _ _ _ <- dpis,
                         isSVStdPackageIdent s ]
         foreign_clashes = [ (s, pos) | (s, pos) <- foreign_funcs,
                                        isSVStdPackageIdent s ]
@@ -2222,6 +2251,7 @@ vModuleDeclVIds vmod =
     go (VMRegGroup i _ _ it) = i : go it
     go (VMGroup _ itss)      = concatMap (concatMap go) itss
     go (VMFunction (VFunction n _ decls _)) = n : concatMap declVIds decls
+    go (VMDPI (VDPI n _ _ _ args)) = n : [ a | (a, _, _) <- args ]
     declVIds :: VVDecl -> [VId]
     declVIds (VVDecl _ _ vs) = map vvName vs
     declVIds (VVDWire _ v _) = [vvName v]
@@ -2245,6 +2275,8 @@ mapRenameableVIds f items = map go items
     go (VMComment c it)      = VMComment c (go it)
     go (VMRegGroup a b c it) = VMRegGroup (f a) b c (go it)
     go (VMGroup t bss)       = VMGroup t (map (map go) bss)
+    -- the names of an import are externally determined
+    go item@(VMDPI _)        = item
     go item                  = gen item
     gen :: Generic.Data a => a -> a
     gen = Generic.everywhere (Generic.mkT f)
@@ -2264,6 +2296,7 @@ collectRenameableVIds items = concatMap go items
     go (VMComment _ it)      = go it
     go (VMRegGroup a _ _ it) = a : go it
     go (VMGroup _ bss)       = concatMap (concatMap go) bss
+    go (VMDPI _)             = []
     go item                  = vids item
     vids :: Generic.Data a => a -> [VId]
     vids = Generic.listify vidAny
