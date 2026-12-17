@@ -1,0 +1,10 @@
+checking package dependencies
+compiling BadSplitInst_NoinlineResult.bs
+code generation for sysBadSplitInst_NoinlineResult starts
+Error: "BadSplitInst_NoinlineResult.bs", line 16, column 0: (S0015)
+  Bluespec evaluation-time error: SplitPorts: mkFoo of type
+  `BadSplitInst_NoinlineResult.Foo' has 2 ports, but 3 port names were given
+  During elaboration of the body of rule `make' at
+  "BadSplitInst_NoinlineResult.bs", line 25, column 6.
+  During elaboration of `sysBadSplitInst_NoinlineResult' at
+  "BadSplitInst_NoinlineResult.bs", line 20, column 0.
