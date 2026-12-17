@@ -1,0 +1,35 @@
+#
+# Tests for two designs that are linked in the same directory
+#
+
+if {$ctest == 1} {
+
+compile_object_pass SharedDir.bsv
+
+# -------------------------
+# The code generated for a module can depend on the design around it:
+# here, on whether all of its instances are on one clock.  Test that
+# each link builds what its own design needs, and that the object from
+# one design is not used for the other.
+
+link_objects_pass {} sysSharedOneClock
+sim_output sysSharedOneClock
+compare_file sysSharedOneClock.out
+
+link_objects_pass {} sysSharedTwoClocks
+sim_output sysSharedTwoClocks
+compare_file sysSharedTwoClocks.out
+
+# linking the same design again reuses all of its objects
+link_objects_pass {} sysSharedTwoClocks
+find_regexp [make_bsc_ccomp_output_name sysSharedTwoClocks] \
+    {Bluesim object reused: mkSharedLeaf}
+find_regexp [make_bsc_ccomp_output_name sysSharedTwoClocks] \
+    {Bluesim object reused: sysSharedTwoClocks}
+
+# and the first design still builds and runs
+link_objects_pass {} sysSharedOneClock
+sim_output sysSharedOneClock
+compare_file sysSharedOneClock.out
+
+}

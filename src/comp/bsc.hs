@@ -45,7 +45,7 @@ import FileNameUtil(baseName, hasDotSuf, dropSuf, dirName, mangleFileName,
                     genFileName, createEncodedFullFilePath,
                     getFullFilePath, getRelativeFilePath)
 import FileIOUtil(writeFileCatch, readFileMaybe, removeFileCatch,
-                  readFilePath)
+                  readFilePath, sameFileContents)
 import TopUtils
 import SystemCheck(doSystemCheck)
 import BuildSystem
@@ -1296,8 +1296,8 @@ genModuleC errh flags dumpnames time0 toplevel abis =
        -- extract file dependency structure and determine if any
        -- existing bluesim packages can reuse existing object files
        start flags DFsimDepend
-       reused <- analyzeBluesimDependencies flags sim_system prefix
-       time <- dump errh flags time DFsimDepend dumpnames reused
+       reusable <- analyzeBluesimDependencies flags sim_system prefix
+       time <- dump errh flags time DFsimDepend dumpnames reusable
 
        -- optimize the SimPackages and SimSchedules
        start flags DFsimPackageOpt
@@ -1336,6 +1336,14 @@ genModuleC errh flags dumpnames time0 toplevel abis =
              writeFileCatch errh full_name ((commentC blurb) ++ file)
              _<- dumpStr errh flags t_start DFwriteC dumpnames name
              return rel_name
+           -- whether a file of this name is on disk with these contents
+           -- (the heading can have the time of generation in it, so its
+           -- lines are not compared)
+           sameAsFileC :: String -> String -> IO Bool
+           sameAsFileC name file = do
+             encoded_name <- mkEncodedName name
+             sameFileContents (getFullFilePath encoded_name)
+                              (length (lines (commentC blurb))) file
 
        -- convert SimCCBlocks and SimCCScheds to CCSyntax
        start flags DFsimBlocksToC
@@ -1343,18 +1351,20 @@ genModuleC errh flags dumpnames time0 toplevel abis =
                                      (simblocks_opt ++ primBlocks)
            creation_time = time
 
-       block_names <- simBlocksToC flags
+       (reused, block_names) <-
+                      simBlocksToC flags
                                    creation_time
                                    top_id
                                    (ssys_default_clk sim_system_opt)
                                    (ssys_default_rst sim_system_opt)
                                    sb_map
                                    ff_map
-                                   reused
+                                   reusable
                                    simblocks_opt
                                    simCCscheds_opt
                                    clk_groups_opt
                                    gate_info_opt
+                                   sameAsFileC
                                    writeFileC
 
        -- generate a header with imported function declarations
