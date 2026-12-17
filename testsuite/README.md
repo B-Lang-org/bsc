@@ -82,8 +82,12 @@ parent `bsc` repo, the Makefile will report an error.
 
 By default, the Makefile in `bsc/src/comp/` will not build and install
 the tool `showrules` or the developer tools.  These tools can all be
-installed with the `install-extra` target in `bsc/src/comp/` (or
-separately with `install-showrules` and `install-utils`).
+installed with `make install-extra` in the top `bsc` directory, which
+runs `install-src` first, or, after `install-src`, with the
+`install-extra` target in `bsc/src/comp/` (or separately with
+`install-showrules` and `install-utils`).  Install them again whenever
+`bsc` is rebuilt: a tool left from an earlier build can reject the new
+compiler's `.bo` and `.ba` files.
 
 #### showrules
 
