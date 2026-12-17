@@ -75,3 +75,9 @@ compile_pass FunDepUnify.bs
 # double-check that when the fundeps don't line up
 # that the compilation still fails
 compile_fail_error FunDepUnify2.bs T0060
+
+# --------------------------------------------------
+
+# A proviso provides its superclasses, also to the check that reports
+# an unsatisfiable context early
+compile_pass SuperclassGiven.bs
