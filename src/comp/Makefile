@@ -125,6 +125,18 @@ endif
 endif
 endif
 
+# Generate deterministic object code when the compiler supports it
+# (GHC 9.12+).  Beyond making rebuilds bit-for-bit reproducible, this
+# removes a source of performance variance in the built compiler:
+# nondeterministic uniques can perturb optimization decisions (such as
+# inlining and strictness), so two builds of identical source could
+# otherwise differ measurably in the performance of the bsc they
+# produce.
+# The flag is passed in GHCFLAGS, not appended to GHC: make ignores an
+# append to a variable that is set on its command line, as in
+# `make GHC=ghc-9.14.1`.
+GHCOBJDET := $(shell $(GHC) --show-options 2>/dev/null | grep -x -m 1 -e -fobject-determinism)
+
 GHCPROFAUTO = -fprof-auto
 
 PACKAGES = \
@@ -200,6 +212,7 @@ FVIA ?= -fasm
 GHCFLAGS = \
 	-hide-all-packages \
 	$(FVIA) \
+	$(GHCOBJDET) \
 	-Wall \
 	-fno-warn-orphans \
 	-fno-warn-name-shadowing \
