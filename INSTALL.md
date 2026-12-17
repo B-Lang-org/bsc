@@ -395,11 +395,17 @@ make BSC_BUILD=PROF
 
 You can provide the `-j` flag to `make` to specify the number of targets
 to execute in parallel, however this does not control the parallelism of
-the core haskell build.  To specify the number of modules that GHC may
-compile in parallel, define `GHCJOBS` in the environment to that number:
+the core haskell build.  The number of modules that GHC may compile in
+parallel is `GHCJOBS`.  By default it is the number of logical CPUs, at
+most 16, and fewer on a machine with little memory, because each job
+adds 1 GB to the heap limit of the GHC that compiles the tools.  With a
+GHC that has no `-fobject-determinism` flag the default is 1, because a
+parallel build with such a compiler is not reproducible.  To choose the
+number, define `GHCJOBS` in the environment; for example, for a serial
+build, which needs the least memory:
 
 ```bash
-make GHCJOBS=4
+make GHCJOBS=1
 ```
 
 ### Optionally avoiding the compile of STP or Yices
