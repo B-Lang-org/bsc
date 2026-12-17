@@ -1,0 +1,33 @@
+package BRAMWideBEVCD where
+
+import BRAMCore
+import Clocks
+
+{-# properties sysBRAMWideBEVCD = { synthesize } #-}
+sysBRAMWideBEVCD :: Module Empty
+sysBRAMWideBEVCD =
+  module
+    fastClock <- exposeCurrentClock
+    fastReset <- exposeCurrentReset
+    slowClock <- mkAbsoluteClock 3 40
+    slowReset <- mkAsyncResetFromCR 2 slowClock
+    ram :: BRAM_DUAL_PORT_BE (Bit 1) (Bit 520) 65
+        <- mkSyncBRAMCore2BE 2 False fastClock fastReset slowClock slowReset
+
+    writtenA :: Reg Bool <- mkReg False
+    writtenB :: Reg Bool
+             <- changeSpecialWires (Just slowClock) (Just slowReset) Nothing
+                  (mkReg False)
+    cycle :: Reg (UInt 6) <- mkReg 0
+
+    rules
+      "writeA": when not writtenA ==>
+        action
+          ram.a.put (1 << 64) 0 0
+          writtenA := True
+      "writeB": when not writtenB ==>
+        action
+          ram.b.put (1 << 64) 1 0
+          writtenB := True
+      "count": when True ==> cycle := cycle + 1
+      "finish": when cycle == 40 ==> $finish 0
