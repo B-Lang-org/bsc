@@ -73,3 +73,7 @@ if { $vtest == 1 } {
 #
 compile_verilog_pass ImproveIf_ConUndet_OneCon.bsv {} \
     {-steps-max-intervals 10 -steps-warn-interval 100000 +RTS -K10m -RTS}
+
+# Test -opt-bool on a condition whose BDDs number nodes past 65535
+# (the BDD unique table once packed two node numbers into one Int)
+test_c_veri_bsv_modules_options OptBoolBigBDD {} {-opt-bool}

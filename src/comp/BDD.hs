@@ -13,11 +13,12 @@ import qualified Data.IntMap as I
 
 
 type Unique = Int
---type UniquePair = (Int, Int)
-type UniquePair = Int
+-- Node numbers have no upper bound, so both must be kept in full
+-- rather than packed into one Int.
+data UniquePair = UniquePair !Unique !Unique
+        deriving (Eq, Ord)
 mkPair :: Unique -> Unique -> UniquePair
---mkPair x y = (x, y)
-mkPair x y = x * 65536 + y
+mkPair = UniquePair
 
 data BDD a = N !Unique a (BDD a) (BDD a) | L !Bool
         deriving (Show)
