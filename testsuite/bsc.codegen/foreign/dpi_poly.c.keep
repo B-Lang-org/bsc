@@ -1,0 +1,27 @@
+/* polymorphic values are passed as pointers to 32-bit words */
+
+void poly_sel(unsigned int* res, unsigned int* x, unsigned char up)
+{
+  res[0] = up ? (x[0] + 3) : (x[0] + 1);
+}
+
+void a1(unsigned int* res, unsigned int* x, unsigned char y)
+{
+  res[0] = x[0] + y;
+}
+
+unsigned int poly_zero_in(unsigned int* x, unsigned int n)
+{
+  return (n == 0) ? 7u : (x[0] + n);
+}
+
+unsigned int poly_zero_only(unsigned int* x)
+{
+  (void)x;
+  return 11u;
+}
+
+void poly_from_zero(unsigned int* res, unsigned int* x, unsigned int n)
+{
+  res[0] = (n == 0) ? 5u : (x[0] + n);
+}
