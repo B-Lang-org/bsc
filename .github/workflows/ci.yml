@@ -37,6 +37,51 @@ jobs:
           ../.github/workflows/check_confdir.py
           ../.github/workflows/check_symlinks.py
 
+  # Changes to the .bo/.ba serialization code must change the format tag
+  # strings that the readers use to detect incompatible files.  See
+  # check_bin_format_tags.sh for the rule and for the commit trailer
+  # that byte-neutral changes carry instead.
+  #
+  # A pull request is judged by what it would land.  A push is judged
+  # only on the default branch, where it is what did land; elsewhere the
+  # commits of one push are not a change that can be judged on its own.
+  build-check-bin-format:
+    name: "Check: binary format tags"
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      !github.event.created && !github.event.forced)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # The check compares two commits, reads the messages of the
+          # commits between them, and looks up the tags used before
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test the format tag check
+        shell: bash
+        run: ".github/workflows/check_bin_format_tags_test.sh"
+      - name: Check format tags against changed files
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+              # The checkout is the merge of the pull request into its
+              # target branch, whose first parent is the tip of the target
+              if ! git rev-parse --verify --quiet 'HEAD^2^{commit}' > /dev/null; then
+                  echo "Expected the merge of the pull request to be checked out"
+                  exit 2
+              fi
+              base='HEAD^1'
+          else
+              base=$PUSH_BEFORE
+          fi
+          .github/workflows/check_bin_format_tags.sh "$base" HEAD
+
   # ------------------------------
   # Builds for release, using a reliable and stable version of GHC
 
