@@ -149,17 +149,26 @@ aQForeignBlock (clks, fcalls) = do
 aQForeignCall :: AForeignCall -> QQState (Maybe AForeignCall)
 aQForeignCall (AForeignCall _ _ (c:es) _ _) | isFalse c = return Nothing
 aQForeignCall (AForeignCall id fun es ids resets) = do
-  -- turn zero-bit expressions into one-bit expression to pacify Verilog simulators
-  let fixupZeroBit e@(ASInt { ae_type = t }) | t == ATBit 0 = e { ae_type = ATBit 1 }
-      -- preserve the $unsigned qualifier (and identifier of the underlying object)
-      fixupZeroBit e@(AFunCall { ae_type = t, ae_objid = i, ae_args = [arg] })
-         | (t == ATBit 0) && (i == (idUnsigned noPosition)) = e { ae_type = ATBit 1, ae_args = [fixupZeroBit arg] }
-      -- make all other 0 bits stuff 0
-      fixupZeroBit e@(ASAny { ae_type = t }) | t == ATBit 0 = ASInt dummy_id (ATBit 1) (ilSizedBin 1 0)
-      fixupZeroBit e | ae_type e == ATBit 0 = ASInt (ae_objid e) (ATBit 1) (ilSizedBin 1 0)
-      fixupZeroBit e = e
   es' <- mapM (aQExp False) (map fixupZeroBit es)
   return (Just (AForeignCall id fun es' ids resets))
+
+-- Verilog has no zero-width expressions. Preserve the source identifier
+-- and any $unsigned qualifier when substituting a one-bit zero.
+fixupZeroBit :: AExpr -> AExpr
+fixupZeroBit e | ae_type e /= ATBit 0 = e
+fixupZeroBit e@ASInt{} = e { ae_type = ATBit 1 }
+fixupZeroBit e@AFunCall{ ae_objid = i, ae_args = [arg] }
+    | i == idUnsigned noPosition =
+        e { ae_type = ATBit 1, ae_args = [fixupZeroBit arg] }
+fixupZeroBit e = ASInt (sourceId e) (ATBit 1) (ilSizedBin 1 0)
+  where
+    sourceId ATuple{}    = dummy_id
+    sourceId ATupleSel{} = dummy_id
+    sourceId ASAny{}     = dummy_id
+    sourceId ASClock{}   = dummy_id
+    sourceId ASReset{}   = dummy_id
+    sourceId ASInout{}   = dummy_id
+    sourceId other       = ae_objid other
 
 aQForeignCallAV :: AForeignCall -> QQState AForeignCall
 aQForeignCallAV (AForeignCall id fun (cond:es) [d_id] resets) | isAVId id = do
@@ -319,6 +328,10 @@ aQExp top x@(APrim aid t p es) | p == PrimMux || p == PrimPriMux = do
 aQExp top (APrim aid t p es)       = mapM (aQExp False) es >>= return . APrim aid t p
 aQExp top (AMethCall t i m es)     = mapM (aQExp False) es >>= return . AMethCall t i m
 aQExp top (ANoInlineFunCall t i f es)      = mapM (aQExp False) es >>= return . ANoInlineFunCall t i f
+-- an imported C function, like a system task, cannot be given an argument
+-- of zero bits
+aQExp top (AFunCall t i f True es) =
+    mapM (aQExp False) (map fixupZeroBit es) >>= return . AFunCall t i f True
 aQExp top (AFunCall t i f isC es)  = mapM (aQExp False) es >>= return . AFunCall t i f isC
 aQExp top (ATuple t es)            = do
     es' <- mapM (aQExp False) es
