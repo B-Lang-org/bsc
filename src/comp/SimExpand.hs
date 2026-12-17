@@ -930,10 +930,14 @@ combineSchedInfos abis hiermap instmap pu_map curmod smap =
               Just ([],_) -> M.insert curmod curmod_csi smap
               Just (insts, _) ->
                 let
+                    -- Only the parent's own rules and methods occur in use_map.
+                    -- Keep their schedule order and skip qualified sibling nodes.
+                    parent_nodes = M.keys (csi_sched_map curmod_csi)
+
                     foldfunc :: (String, String) ->
-                                (ABinModInfo, CombSchedInfo, CSIMap) ->
-                                (ABinModInfo, CombSchedInfo, CSIMap)
-                    foldfunc (inst, mod) (p_abi, p_csi, smap) =
+                                (CombSchedInfo, CSIMap) ->
+                                (CombSchedInfo, CSIMap)
+                    foldfunc (inst, mod) (p_csi, smap) =
                       let s_abi = getABI mod abis
                           smap' = combineSchedInfos
                                       abis hiermap instmap pu_map mod smap
@@ -947,15 +951,15 @@ combineSchedInfos abis hiermap instmap pu_map curmod smap =
                           let csi' = combinePrimClocks dom_id_map p_csi
                                                        inst (getAVInst inst)
                                                        mod
-                          in (p_abi, csi', smap)
+                          in (csi', smap)
                         else
                           let csi' = combineCombSchedInfo use_map dom_id_map
-                                                          p_abi p_csi
+                                                          parent_nodes p_csi
                                                           inst (getAVInst inst)
                                                           s_abi s_csi
-                          in (p_abi, csi', smap')
-                    (_, combined_csi, new_smap) =
-                        foldr foldfunc (curmod_abi, curmod_csi, smap) insts
+                          in (csi', smap')
+                    (combined_csi, new_smap) =
+                        foldr foldfunc (curmod_csi, smap) insts
                 in
                     M.insert curmod combined_csi new_smap
 
@@ -1013,19 +1017,17 @@ makeCSIForModule curmod_abi =
 -- Function to merge one submodule's CombSchedInfo into its parent's info.
 -- This will be folded across all the submodule instances in a parent mod.
 combineCombSchedInfo :: ParentUseMap -> DomainIdMap ->
-                        ABinModInfo -> CombSchedInfo ->
+                        [SchedNode] -> CombSchedInfo ->
                         String -> AVInst ->
                         ABinModInfo -> CombSchedInfo ->
                         CombSchedInfo
-combineCombSchedInfo use_map domain_id_map parent_abi parent_csi
+combineCombSchedInfo use_map domain_id_map parent_nodes parent_csi
                      inst avinst child_abi child_csi =
     -- for each node of parent that references a method of the submod,
     -- add an edge from the parent node to all places pointed to from
     -- the Sched node for calls to RDY methods and Exec node for calls
     -- the actual non-RDY methods.
     let
-        parent_nodes = M.keys (csi_sched_map parent_csi)
-
         -- mapping from Rdy Id back to its method Id
         -- XXX store this in the info for a module?
         rdy_map = mkRdyMap child_abi
@@ -1033,7 +1035,10 @@ combineCombSchedInfo use_map domain_id_map parent_abi parent_csi
         -- for each node in the parent schedule, find its uses in the child
         makeParentNodeUses node = (node, findUses use_map rdy_map inst node)
 
-        parent_uses = map makeParentNodeUses parent_nodes
+        -- Empty uses add no edges. The reverse maps treat missing entries
+        -- as empty, and rUses already removes duplicates within each list.
+        parent_uses = filter (not . null . snd) $
+                      map makeParentNodeUses parent_nodes
 
         -- once we join the child methods to the parent rules which use
         -- them, we need to remove all the methods from the child's
