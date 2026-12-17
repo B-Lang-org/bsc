@@ -516,7 +516,19 @@ map_unionsWithM fn (m:ms) = foldM (map_unionWithM fn) m ms
 
 map_unionWithM :: (Ord k, Monad m) =>
                   (a -> a -> m a) -> M.Map k a -> M.Map k a -> m (M.Map k a)
-map_unionWithM fn m1 m2 = map_insertManyWithM fn (M.toList m2) m1
+-- The smaller map is merged into the larger one. On a collision the right
+-- map's key is kept and fn runs once, on the right map's value and then the
+-- left map's. The calls of fn are in key order.
+map_unionWithM fn m1 m2
+    | M.size m1 < M.size m2 = foldM mergeLeft m2 (M.toList m1)
+    | otherwise = map_insertManyWithM fn (M.toList m2) m1
+  where mergeLeft m (k1, b) =
+            case M.lookup k1 m of
+              Nothing -> return (M.insert k1 b m)
+              Just a  -> do c <- fn a b
+                            -- M.adjust (const c) would store a thunk that
+                            -- keeps the replaced value alive
+                            return (M.alter (const (Just c)) k1 m)
 
 map_insertWithM :: (Ord k, Monad m) =>
                    (a -> a -> m a) -> k -> a -> M.Map k a -> m (M.Map k a)
