@@ -36,7 +36,7 @@ import SimPrimitiveModules(getPrimDomainInfo, checkBluesimPrimitives)
 import SimCCBlock(SimCCBlock(..), primBlocks)
 import SchedInfo (methodConflictInfo, sSB)
 import ABin (ABin(..), ABinModInfo(..))
-import ABinUtil(HierMap, getABIHierarchy, assertNoSchedErr)
+import ABinUtil(HierMap, getABIHierarchyWith, assertNoSchedErr)
 import SimDomainInfo
 
 import SCC (tsort)
@@ -64,26 +64,35 @@ simExpand errh flags topname fabis = do
     -- (to put in the list of mods we don't need .ba for)
     let prim_names = map sb_name primBlocks
 
+    -- When -c is given more than once, each module is generated from its
+    -- own part of the .ba files on the command line, so a file that is
+    -- not used for this module is not a mistake
+    let warn_unused = not (blockCodegen flags && length (codegenNames flags) > 1)
+
     (topmodId, hiermap, instmap, ffuncmap, filemap, _, emodinfos_used_by_name)
         <- convExceptTToIO errh $
-           getABIHierarchy errh (verbose flags) (ifcPath flags) (Just Bluesim)
-                           prim_names topname fabis
+           getABIHierarchyWith warn_unused
+                               errh (verbose flags) (ifcPath flags) (Just Bluesim)
+                               prim_names topname fabis
 
     modinfos_used_by_name <- convExceptTToIO errh $
                              assertNoSchedErr emodinfos_used_by_name
 
     -- reject top-level modules with always_enabled ifc, if generating
-    -- a Bluesim executable
+    -- a Bluesim executable; in -c mode the output is never
+    -- executed, so any module may serve as the codegen root
     let topModInfo =
            case (lookup (getIdString topmodId) modinfos_used_by_name) of
                Just (mi,_) -> mi
                Nothing     -> internalError ("simExpand: topmodId not found")
-    when ((not (genSysC flags)) && (hasEnabledMethod topModInfo)) $
+    when ((not (genSysC flags)) && (not (blockCodegen flags)) &&
+          (hasEnabledMethod topModInfo)) $
         bsError errh [(noPosition, EBSimEnablePragma)]
 
     -- reject top-level modules with arguments or params in Bluesim or SystemC
     let (top_args, top_params) = getArgsAndParams topModInfo
-    if (genSysC flags)
+    when (not (blockCodegen flags)) $
+     if (genSysC flags)
      then when ((not (null top_args)) || (not (null top_params))) $
                bsError errh [(noPosition, EBSimTopLevelArgOrParam True (top_args ++ top_params))]
      else when ((not (null top_args)) || (not (null top_params))) $
