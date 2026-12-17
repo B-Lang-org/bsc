@@ -129,6 +129,55 @@ compile_fail_error ImportForeignModule_MethodDupClockedBy.bsv P0197
 compile_fail_error ImportForeignModule_DupSchedule.bsv P0201
 # Here the overlap is OK because the relationship is the same
 compile_pass ImportForeignModule_DupScheduleOK.bsv
+# The parser accepts repeated P annotations in either order
+compile_pass ImportForeignModule_DupScheduleP.bsv
+# SB repeated exactly
+compile_pass ImportForeignModule_DupScheduleSB.bsv
+# SBR repeated exactly
+compile_pass ImportForeignModule_DupScheduleSBR.bsv
+# a method named twice in one list
+compile_pass ImportForeignModule_DupScheduleInList.bsv
+# repeated SB and SBR on an import that is instantiated
+compile_verilog_pass_no_warning ImportForeignModule_DupScheduleUse.bsv
+# SB and SBR are not symmetric, so the swapped order disagrees
+compile_fail_error ImportForeignModule_DupScheduleRevSB.bsv P0201
+compare_file [make_bsc_output_name ImportForeignModule_DupScheduleRevSB.bsv]
+compile_fail_error ImportForeignModule_DupScheduleRevSBR.bsv P0201
+compare_file [make_bsc_output_name ImportForeignModule_DupScheduleRevSBR.bsv]
+compile_fail_error ImportForeignModule_DupScheduleSBvsSBR.bsv P0201
+compare_file [make_bsc_output_name ImportForeignModule_DupScheduleSBvsSBR.bsv]
+# A single statement can also disagree with itself
+compile_fail_error ImportForeignModule_DupScheduleOneStmt.bsv P0201
+compare_file [make_bsc_output_name ImportForeignModule_DupScheduleOneStmt.bsv]
+
+# ----------
+
+# Test that the ME and EXT scheduling annotations, which BSC does not
+# implement, are reported as unsupported
+compile_fail_error ImportForeignModule_ScheduleME.bsv P0226
+compare_file [make_bsc_output_name ImportForeignModule_ScheduleME.bsv]
+# the prefix form of ME, with one method
+compile_fail_error ImportForeignModule_ScheduleMEOne.bsv P0226
+compare_file [make_bsc_output_name ImportForeignModule_ScheduleMEOne.bsv]
+# the infix form of ME, with two lists
+compile_fail_error ImportForeignModule_ScheduleMETwoLists.bsv P0226
+compare_file [make_bsc_output_name ImportForeignModule_ScheduleMETwoLists.bsv]
+compile_fail_error ImportForeignModule_ScheduleEXT.bsv P0226
+compare_file [make_bsc_output_name ImportForeignModule_ScheduleEXT.bsv]
+
+# ----------
+
+# Test that each list of methods in a schedule statement must name at
+# least one method
+# both lists empty
+compile_fail_error ImportForeignModule_ScheduleEmptyLists.bsv P0005
+compare_file [make_bsc_output_name ImportForeignModule_ScheduleEmptyLists.bsv]
+# the second list empty
+compile_fail_error ImportForeignModule_ScheduleEmptySecondList.bsv P0005
+compare_file [make_bsc_output_name ImportForeignModule_ScheduleEmptySecondList.bsv]
+# the first list omitted, as in the prefix form of ME and EXT
+compile_fail_error ImportForeignModule_ScheduleNoFirstList.bsv P0005
+compare_file [make_bsc_output_name ImportForeignModule_ScheduleNoFirstList.bsv]
 
 # ----------
 
