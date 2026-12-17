@@ -84,6 +84,15 @@ import Data.Maybe(fromJust, fromMaybe, maybeToList, mapMaybe)
 
 type ExprMap = M.Map Id AExpr
 
+-- The ready condition of each method, by method name (not RDY).  A ready
+-- signal is a value method, so its interface entry is an AIDef.
+readyExprMap :: [AIFace] -> ExprMap
+readyExprMap ifc =
+    M.fromList [ (dropReadyPrefixId i, adef_expr d)
+               | AIDef { aif_name = i, aif_value = d } <- ifc
+               , isRdyId i
+               ]
+
 aAddScheduleDefs :: Flags -> [PProp] -> APackage -> AScheduleInfo ->
                     IO APackage
 aAddScheduleDefs flags pps pkg aschedinfo =
@@ -104,11 +113,7 @@ aAddScheduleDefs flags pps pkg aschedinfo =
      -- proof obligations associated with always_ready, always_en, etc.
      -- The ExprMaps map from a method name (not RDY) to the expression
      -- for that method's ready or enable condition.
-     let pre_rdy_map = M.fromList $
-                       [ (dropReadyPrefixId (aif_name m), adef_expr $ aif_value m)
-                       | m <- ifc0
-                       , isRdyId (aif_name m)
-                       ]
+     let pre_rdy_map = readyExprMap ifc0
          pre_en_map  = M.fromList $
                        [ (aif_name m, e)
                        | m <- ifc0
@@ -116,14 +121,9 @@ aAddScheduleDefs flags pps pkg aschedinfo =
                        ]
          (rdy_map, rdy_proof_obs) =
              handleAlwaysReady (unsafeAlwaysRdy flags) pkgpos pps pre_rdy_map
-         (en_map, enrdy_proof_obs) =
-             handleEnableWhenReady pps rdy_map pre_en_map
 
      -- Build proof obligations for always_enabled methods of submodules
      let ensub_proof_obs = handleSubmodAlwaysEnabled mumap insts0
-
-     let proofs1        = proofs0 ++ rdy_proof_obs ++ enrdy_proof_obs ++
-                          ensub_proof_obs
 
      -- Handle user-generated rules by building CAN_FIREs
      -- from their predicates and WILL_FIREs from the conflict
@@ -132,11 +132,9 @@ aAddScheduleDefs flags pps pkg aschedinfo =
          user_wfs = map (mkUserWF conflicts) rules0
 
      -- Build CAN_FIREs for interface rules based on the
-     -- method predicates and rule selection logic.  Use the
-     -- CAN_FIREs and EN ports to build WILL_FIREs for the
-     -- interface rules.  For value methods, the WILL_FIRE is the RDY.
+     -- method predicates and rule selection logic.
+     -- replaceReadyExpr builds the RDY after urgency from these CAN_FIREs.
      let ifc_cfs = concatMap (mkIfcCFs rdy_map) ifc0
-         ifc_wfs = concatMap (mkIfcWFs en_map rdy_map) ifc0
 
      -- Update the RDY values for each method
      let rule_map       = mapMaybe buildRuleMap ifc0
@@ -145,6 +143,17 @@ aAddScheduleDefs flags pps pkg aschedinfo =
                           | (n,cs) <- conflicts
                           ]
          ifc1           = map (replaceReadyExpr rule_map rule_conflicts) ifc0
+
+     -- Use the CAN_FIREs and EN ports to build WILL_FIREs for the
+     -- interface rules.  For value methods, the WILL_FIRE is the RDY
+     -- after urgency, which is also the EN of an enabled_when_ready method.
+     let final_rdy_map = readyExprMap ifc1
+         (en_map, enrdy_proof_obs) =
+             handleEnableWhenReady pps final_rdy_map pre_en_map
+         ifc_wfs = concatMap (mkIfcWFs en_map final_rdy_map) ifc0
+
+     let proofs1        = proofs0 ++ rdy_proof_obs ++ enrdy_proof_obs ++
+                          ensub_proof_obs
 
      -- Rewrite all rule predicates to use WILL_FIRE values
      let rules1 = map replaceRulePredicate rules0

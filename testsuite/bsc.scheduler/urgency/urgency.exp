@@ -148,3 +148,17 @@ compile_verilog_pass_warning DUSingleton.bsv G0010
 # --------------------------------------------------
 
 }
+
+# --------------------------------------------------
+# Methods preempted by a more urgent conflicting rule r: after urgency,
+# their RDY is CAN_FIRE && !WILL_FIRE_r
+
+# A parent waits for the RDY of a value method with no condition of its own
+test_c_veri_bsv_modules PreemptedValueMethod {mkPreemptedValueMethod}
+
+# An enabled_when_ready method does not run in the cycles where r fires
+test_c_veri_bsv_modules PreemptedEnabledWhenReady {mkPreemptedEnabledWhenReady}
+
+# A less urgent rule that conflicts with the value method fires in the
+# cycles where the method is not ready
+test_c_veri_bsv_modules PreemptedValueMethodWillFire {mkPreemptedValueMethodWillFire}
