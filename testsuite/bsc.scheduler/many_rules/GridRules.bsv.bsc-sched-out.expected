@@ -1,0 +1,1433 @@
+checking package dependencies
+compiling GridRules.bsv
+code generation for mkGridRules starts
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_w_15" will appear to fire before "flow_e_15" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_15.write vs. acc_15.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_15" will appear to fire before "flow_e_15" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_15.write vs. acc_15.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_15" will appear to fire before "flow_e_15" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_15.write vs. acc_15.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_15" will appear to fire before "flow_w_15" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_15.write vs. acc_15.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_15" will appear to fire before "flow_w_15" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_15.write vs. acc_15.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_15" will appear to fire before "flow_s_15" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_15.write vs. acc_15.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_w_14" will appear to fire before "flow_e_14" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_14.write vs. acc_14.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_14" will appear to fire before "flow_e_14" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_14.write vs. acc_14.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_14" will appear to fire before "flow_e_14" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_14.write vs. acc_14.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_14" will appear to fire before "flow_w_14" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_14.write vs. acc_14.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_14" will appear to fire before "flow_w_14" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_14.write vs. acc_14.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_14" will appear to fire before "flow_s_14" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_14.write vs. acc_14.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_w_13" will appear to fire before "flow_e_13" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_13.write vs. acc_13.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_13" will appear to fire before "flow_e_13" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_13.write vs. acc_13.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_13" will appear to fire before "flow_e_13" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_13.write vs. acc_13.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_13" will appear to fire before "flow_w_13" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_13.write vs. acc_13.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_13" will appear to fire before "flow_w_13" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_13.write vs. acc_13.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_13" will appear to fire before "flow_s_13" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_13.write vs. acc_13.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_w_12" will appear to fire before "flow_e_12" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_12.write vs. acc_12.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_12" will appear to fire before "flow_e_12" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_12.write vs. acc_12.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_12" will appear to fire before "flow_e_12" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_12.write vs. acc_12.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_12" will appear to fire before "flow_w_12" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_12.write vs. acc_12.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_12" will appear to fire before "flow_w_12" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_12.write vs. acc_12.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_12" will appear to fire before "flow_s_12" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_12.write vs. acc_12.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_w_11" will appear to fire before "flow_e_11" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_11.write vs. acc_11.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_11" will appear to fire before "flow_e_11" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_11.write vs. acc_11.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_11" will appear to fire before "flow_e_11" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_11.write vs. acc_11.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_11" will appear to fire before "flow_w_11" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_11.write vs. acc_11.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_11" will appear to fire before "flow_w_11" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_11.write vs. acc_11.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_11" will appear to fire before "flow_s_11" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_11.write vs. acc_11.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_w_10" will appear to fire before "flow_e_10" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_10.write vs. acc_10.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_10" will appear to fire before "flow_e_10" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_10.write vs. acc_10.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_10" will appear to fire before "flow_e_10" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_10.write vs. acc_10.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_10" will appear to fire before "flow_w_10" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_10.write vs. acc_10.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_10" will appear to fire before "flow_w_10" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_10.write vs. acc_10.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_10" will appear to fire before "flow_s_10" when both fire in
+  the same clock cycle, affecting:
+    calls to acc_10.write vs. acc_10.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_w_9" will appear to fire before "flow_e_9" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_9.write vs. acc_9.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_9" will appear to fire before "flow_e_9" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_9.write vs. acc_9.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_9" will appear to fire before "flow_e_9" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_9.write vs. acc_9.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_9" will appear to fire before "flow_w_9" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_9.write vs. acc_9.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_9" will appear to fire before "flow_w_9" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_9.write vs. acc_9.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_9" will appear to fire before "flow_s_9" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_9.write vs. acc_9.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_w_8" will appear to fire before "flow_e_8" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_8.write vs. acc_8.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_8" will appear to fire before "flow_e_8" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_8.write vs. acc_8.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_8" will appear to fire before "flow_e_8" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_8.write vs. acc_8.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_8" will appear to fire before "flow_w_8" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_8.write vs. acc_8.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_8" will appear to fire before "flow_w_8" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_8.write vs. acc_8.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_8" will appear to fire before "flow_s_8" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_8.write vs. acc_8.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_w_7" will appear to fire before "flow_e_7" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_7.write vs. acc_7.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_7" will appear to fire before "flow_e_7" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_7.write vs. acc_7.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_7" will appear to fire before "flow_e_7" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_7.write vs. acc_7.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_7" will appear to fire before "flow_w_7" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_7.write vs. acc_7.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_7" will appear to fire before "flow_w_7" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_7.write vs. acc_7.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_7" will appear to fire before "flow_s_7" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_7.write vs. acc_7.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_w_6" will appear to fire before "flow_e_6" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_6.write vs. acc_6.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_6" will appear to fire before "flow_e_6" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_6.write vs. acc_6.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_6" will appear to fire before "flow_e_6" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_6.write vs. acc_6.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_6" will appear to fire before "flow_w_6" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_6.write vs. acc_6.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_6" will appear to fire before "flow_w_6" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_6.write vs. acc_6.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_6" will appear to fire before "flow_s_6" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_6.write vs. acc_6.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_w_5" will appear to fire before "flow_e_5" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_5.write vs. acc_5.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_5" will appear to fire before "flow_e_5" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_5.write vs. acc_5.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_5" will appear to fire before "flow_e_5" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_5.write vs. acc_5.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_5" will appear to fire before "flow_w_5" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_5.write vs. acc_5.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_5" will appear to fire before "flow_w_5" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_5.write vs. acc_5.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_5" will appear to fire before "flow_s_5" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_5.write vs. acc_5.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_w_4" will appear to fire before "flow_e_4" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_4.write vs. acc_4.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_4" will appear to fire before "flow_e_4" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_4.write vs. acc_4.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_4" will appear to fire before "flow_e_4" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_4.write vs. acc_4.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_4" will appear to fire before "flow_w_4" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_4.write vs. acc_4.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_4" will appear to fire before "flow_w_4" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_4.write vs. acc_4.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_4" will appear to fire before "flow_s_4" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_4.write vs. acc_4.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_w_3" will appear to fire before "flow_e_3" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_3.write vs. acc_3.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_3" will appear to fire before "flow_e_3" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_3.write vs. acc_3.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_3" will appear to fire before "flow_e_3" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_3.write vs. acc_3.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_3" will appear to fire before "flow_w_3" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_3.write vs. acc_3.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_3" will appear to fire before "flow_w_3" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_3.write vs. acc_3.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_3" will appear to fire before "flow_s_3" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_3.write vs. acc_3.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_w_2" will appear to fire before "flow_e_2" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_2.write vs. acc_2.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_2" will appear to fire before "flow_e_2" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_2.write vs. acc_2.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_2" will appear to fire before "flow_e_2" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_2.write vs. acc_2.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_2" will appear to fire before "flow_w_2" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_2.write vs. acc_2.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_2" will appear to fire before "flow_w_2" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_2.write vs. acc_2.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_2" will appear to fire before "flow_s_2" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_2.write vs. acc_2.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_w_1" will appear to fire before "flow_e_1" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_1.write vs. acc_1.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_1" will appear to fire before "flow_e_1" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_1.write vs. acc_1.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_1" will appear to fire before "flow_e_1" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_1.write vs. acc_1.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s_1" will appear to fire before "flow_w_1" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_1.write vs. acc_1.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_1" will appear to fire before "flow_w_1" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_1.write vs. acc_1.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n_1" will appear to fire before "flow_s_1" when both fire in the
+  same clock cycle, affecting:
+    calls to acc_1.write vs. acc_1.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_w" will appear to fire before "flow_e" when both fire in the same
+  clock cycle, affecting:
+    calls to acc_0.write vs. acc_0.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s" will appear to fire before "flow_e" when both fire in the same
+  clock cycle, affecting:
+    calls to acc_0.write vs. acc_0.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n" will appear to fire before "flow_e" when both fire in the same
+  clock cycle, affecting:
+    calls to acc_0.write vs. acc_0.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_s" will appear to fire before "flow_w" when both fire in the same
+  clock cycle, affecting:
+    calls to acc_0.write vs. acc_0.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n" will appear to fire before "flow_w" when both fire in the same
+  clock cycle, affecting:
+    calls to acc_0.write vs. acc_0.write
+Warning: "GridRules.bsv", line 15, column 8: (G0036)
+  Rule "flow_n" will appear to fire before "flow_s" when both fire in the same
+  clock cycle, affecting:
+    calls to acc_0.write vs. acc_0.write
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_15' shadows the effects of `flow_w_15' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_15.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_15' shadows the effects of `flow_s_15' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_15.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_15' shadows the effects of `flow_n_15' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_15.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_15' shadows the effects of `flow_s_15' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_15.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_15' shadows the effects of `flow_n_15' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_15.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_s_15' shadows the effects of `flow_n_15' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_15.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_14' shadows the effects of `flow_w_14' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_14.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_14' shadows the effects of `flow_s_14' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_14.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_14' shadows the effects of `flow_n_14' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_14.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_14' shadows the effects of `flow_s_14' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_14.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_14' shadows the effects of `flow_n_14' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_14.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_s_14' shadows the effects of `flow_n_14' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_14.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_13' shadows the effects of `flow_w_13' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_13.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_13' shadows the effects of `flow_s_13' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_13.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_13' shadows the effects of `flow_n_13' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_13.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_13' shadows the effects of `flow_s_13' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_13.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_13' shadows the effects of `flow_n_13' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_13.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_s_13' shadows the effects of `flow_n_13' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_13.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_12' shadows the effects of `flow_w_12' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_12.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_12' shadows the effects of `flow_s_12' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_12.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_12' shadows the effects of `flow_n_12' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_12.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_12' shadows the effects of `flow_s_12' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_12.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_12' shadows the effects of `flow_n_12' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_12.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_s_12' shadows the effects of `flow_n_12' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_12.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_11' shadows the effects of `flow_w_11' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_11.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_11' shadows the effects of `flow_s_11' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_11.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_11' shadows the effects of `flow_n_11' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_11.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_11' shadows the effects of `flow_s_11' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_11.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_11' shadows the effects of `flow_n_11' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_11.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_s_11' shadows the effects of `flow_n_11' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_11.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_10' shadows the effects of `flow_w_10' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_10.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_10' shadows the effects of `flow_s_10' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_10.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_10' shadows the effects of `flow_n_10' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_10.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_10' shadows the effects of `flow_s_10' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_10.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_10' shadows the effects of `flow_n_10' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_10.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_s_10' shadows the effects of `flow_n_10' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_10.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_9' shadows the effects of `flow_w_9' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_9.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_9' shadows the effects of `flow_s_9' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_9.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_9' shadows the effects of `flow_n_9' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_9.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_9' shadows the effects of `flow_s_9' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_9.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_9' shadows the effects of `flow_n_9' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_9.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_s_9' shadows the effects of `flow_n_9' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_9.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_8' shadows the effects of `flow_w_8' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_8.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_8' shadows the effects of `flow_s_8' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_8.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_8' shadows the effects of `flow_n_8' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_8.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_8' shadows the effects of `flow_s_8' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_8.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_8' shadows the effects of `flow_n_8' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_8.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_s_8' shadows the effects of `flow_n_8' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_8.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_7' shadows the effects of `flow_w_7' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_7.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_7' shadows the effects of `flow_s_7' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_7.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_7' shadows the effects of `flow_n_7' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_7.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_7' shadows the effects of `flow_s_7' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_7.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_7' shadows the effects of `flow_n_7' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_7.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_s_7' shadows the effects of `flow_n_7' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_7.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_6' shadows the effects of `flow_w_6' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_6.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_6' shadows the effects of `flow_s_6' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_6.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_6' shadows the effects of `flow_n_6' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_6.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_6' shadows the effects of `flow_s_6' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_6.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_6' shadows the effects of `flow_n_6' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_6.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_s_6' shadows the effects of `flow_n_6' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_6.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_5' shadows the effects of `flow_w_5' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_5.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_5' shadows the effects of `flow_s_5' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_5.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_5' shadows the effects of `flow_n_5' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_5.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_5' shadows the effects of `flow_s_5' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_5.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_5' shadows the effects of `flow_n_5' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_5.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_s_5' shadows the effects of `flow_n_5' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_5.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_4' shadows the effects of `flow_w_4' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_4.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_4' shadows the effects of `flow_s_4' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_4.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_4' shadows the effects of `flow_n_4' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_4.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_4' shadows the effects of `flow_s_4' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_4.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_4' shadows the effects of `flow_n_4' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_4.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_s_4' shadows the effects of `flow_n_4' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_4.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_3' shadows the effects of `flow_w_3' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_3.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_3' shadows the effects of `flow_s_3' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_3.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_3' shadows the effects of `flow_n_3' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_3.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_3' shadows the effects of `flow_s_3' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_3.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_3' shadows the effects of `flow_n_3' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_3.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_s_3' shadows the effects of `flow_n_3' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_3.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_2' shadows the effects of `flow_w_2' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_2.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_2' shadows the effects of `flow_s_2' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_2.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_2' shadows the effects of `flow_n_2' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_2.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_2' shadows the effects of `flow_s_2' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_2.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_2' shadows the effects of `flow_n_2' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_2.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_s_2' shadows the effects of `flow_n_2' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_2.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_1' shadows the effects of `flow_w_1' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_1.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_1' shadows the effects of `flow_s_1' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_1.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e_1' shadows the effects of `flow_n_1' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_1.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_1' shadows the effects of `flow_s_1' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_1.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w_1' shadows the effects of `flow_n_1' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_1.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_s_1' shadows the effects of `flow_n_1' when they execute in the
+  same clock cycle. Affected method calls:
+    acc_1.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e' shadows the effects of `flow_w' when they execute in the same
+  clock cycle. Affected method calls:
+    acc_0.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e' shadows the effects of `flow_s' when they execute in the same
+  clock cycle. Affected method calls:
+    acc_0.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_e' shadows the effects of `flow_n' when they execute in the same
+  clock cycle. Affected method calls:
+    acc_0.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w' shadows the effects of `flow_s' when they execute in the same
+  clock cycle. Affected method calls:
+    acc_0.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_w' shadows the effects of `flow_n' when they execute in the same
+  clock cycle. Affected method calls:
+    acc_0.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+Warning: "GridRules.bsv", line 15, column 8: (G0117)
+  Rule `flow_s' shadows the effects of `flow_n' when they execute in the same
+  clock cycle. Affected method calls:
+    acc_0.write
+  To silence this warning, use the `-no-warn-action-shadowing' flag.
+=== schedule (GridRules mkGridRules):
+parallel: [esposito: [RL_flow_n -> [],
+		      RL_flow_s -> [],
+		      RL_flow_w -> [],
+		      RL_flow_e -> [],
+		      RL_flow_n_1 -> [],
+		      RL_flow_s_1 -> [],
+		      RL_flow_w_1 -> [],
+		      RL_flow_e_1 -> [],
+		      RL_flow_n_2 -> [],
+		      RL_flow_s_2 -> [],
+		      RL_flow_w_2 -> [],
+		      RL_flow_e_2 -> [],
+		      RL_flow_n_3 -> [],
+		      RL_flow_s_3 -> [],
+		      RL_flow_w_3 -> [],
+		      RL_flow_e_3 -> [],
+		      RL_flow_n_4 -> [],
+		      RL_flow_s_4 -> [],
+		      RL_flow_w_4 -> [],
+		      RL_flow_e_4 -> [],
+		      RL_flow_n_5 -> [],
+		      RL_flow_s_5 -> [],
+		      RL_flow_w_5 -> [],
+		      RL_flow_e_5 -> [],
+		      RL_flow_n_6 -> [],
+		      RL_flow_s_6 -> [],
+		      RL_flow_w_6 -> [],
+		      RL_flow_e_6 -> [],
+		      RL_flow_n_7 -> [],
+		      RL_flow_s_7 -> [],
+		      RL_flow_w_7 -> [],
+		      RL_flow_e_7 -> [],
+		      RL_flow_n_8 -> [],
+		      RL_flow_s_8 -> [],
+		      RL_flow_w_8 -> [],
+		      RL_flow_e_8 -> [],
+		      RL_flow_n_9 -> [],
+		      RL_flow_s_9 -> [],
+		      RL_flow_w_9 -> [],
+		      RL_flow_e_9 -> [],
+		      RL_flow_n_10 -> [],
+		      RL_flow_s_10 -> [],
+		      RL_flow_w_10 -> [],
+		      RL_flow_e_10 -> [],
+		      RL_flow_n_11 -> [],
+		      RL_flow_s_11 -> [],
+		      RL_flow_w_11 -> [],
+		      RL_flow_e_11 -> [],
+		      RL_flow_n_12 -> [],
+		      RL_flow_s_12 -> [],
+		      RL_flow_w_12 -> [],
+		      RL_flow_e_12 -> [],
+		      RL_flow_n_13 -> [],
+		      RL_flow_s_13 -> [],
+		      RL_flow_w_13 -> [],
+		      RL_flow_e_13 -> [],
+		      RL_flow_n_14 -> [],
+		      RL_flow_s_14 -> [],
+		      RL_flow_w_14 -> [],
+		      RL_flow_e_14 -> [],
+		      RL_flow_n_15 -> [],
+		      RL_flow_s_15 -> [],
+		      RL_flow_w_15 -> [],
+		      RL_flow_e_15 -> []]]
+order: [RL_flow_n,
+	RL_flow_s,
+	RL_flow_w,
+	RL_flow_e,
+	RL_flow_n_1,
+	RL_flow_s_1,
+	RL_flow_w_1,
+	RL_flow_e_1,
+	RL_flow_n_2,
+	RL_flow_s_2,
+	RL_flow_w_2,
+	RL_flow_e_2,
+	RL_flow_n_3,
+	RL_flow_s_3,
+	RL_flow_w_3,
+	RL_flow_e_3,
+	RL_flow_n_4,
+	RL_flow_s_4,
+	RL_flow_w_4,
+	RL_flow_e_4,
+	RL_flow_n_5,
+	RL_flow_s_5,
+	RL_flow_w_5,
+	RL_flow_e_5,
+	RL_flow_n_6,
+	RL_flow_s_6,
+	RL_flow_w_6,
+	RL_flow_e_6,
+	RL_flow_n_7,
+	RL_flow_s_7,
+	RL_flow_w_7,
+	RL_flow_e_7,
+	RL_flow_n_8,
+	RL_flow_s_8,
+	RL_flow_w_8,
+	RL_flow_e_8,
+	RL_flow_n_9,
+	RL_flow_s_9,
+	RL_flow_w_9,
+	RL_flow_e_9,
+	RL_flow_n_10,
+	RL_flow_s_10,
+	RL_flow_w_10,
+	RL_flow_e_10,
+	RL_flow_n_11,
+	RL_flow_s_11,
+	RL_flow_w_11,
+	RL_flow_e_11,
+	RL_flow_n_12,
+	RL_flow_s_12,
+	RL_flow_w_12,
+	RL_flow_e_12,
+	RL_flow_n_13,
+	RL_flow_s_13,
+	RL_flow_w_13,
+	RL_flow_e_13,
+	RL_flow_n_14,
+	RL_flow_s_14,
+	RL_flow_w_14,
+	RL_flow_e_14,
+	RL_flow_n_15,
+	RL_flow_s_15,
+	RL_flow_w_15,
+	RL_flow_e_15]
+
+-----
+
+=== resources (GridRules mkGridRules):
+[(acc_0.read, [(acc_0.read, 1)]),
+ (acc_0.write,
+  [(acc_0.write acc_0_read_PLUS_acc_12_read___d3, 1),
+   (acc_0.write acc_0_read_PLUS_acc_4_read___d5, 1),
+   (acc_0.write acc_0_read_PLUS_acc_3_read___d7, 1),
+   (acc_0.write acc_0_read_PLUS_acc_1_read___d9, 1)]),
+ (acc_1.read, [(acc_1.read, 1)]),
+ (acc_1.write,
+  [(acc_1.write acc_1_read_PLUS_acc_13_read__0___d11, 1),
+   (acc_1.write acc_1_read_PLUS_acc_5_read__2___d13, 1),
+   (acc_1.write acc_1_read_PLUS_acc_0_read___d14, 1),
+   (acc_1.write acc_1_read_PLUS_acc_2_read__5___d16, 1)]),
+ (acc_10.read, [(acc_10.read, 1)]),
+ (acc_10.write,
+  [(acc_10.write acc_10_read__0_PLUS_acc_6_read__9___d57, 1),
+   (acc_10.write acc_10_read__0_PLUS_acc_14_read__7___d58, 1),
+   (acc_10.write acc_10_read__0_PLUS_acc_9_read__5___d59, 1),
+   (acc_10.write acc_10_read__0_PLUS_acc_11_read__5___d60, 1)]),
+ (acc_11.read, [(acc_11.read, 1)]),
+ (acc_11.write,
+  [(acc_11.write acc_11_read__5_PLUS_acc_7_read__5___d61, 1),
+   (acc_11.write acc_11_read__5_PLUS_acc_15_read__3___d62, 1),
+   (acc_11.write acc_11_read__5_PLUS_acc_10_read__0___d63, 1),
+   (acc_11.write acc_11_read__5_PLUS_acc_8_read__0___d64, 1)]),
+ (acc_12.read, [(acc_12.read, 1)]),
+ (acc_12.write,
+  [(acc_12.write acc_12_read_PLUS_acc_8_read__0___d65, 1),
+   (acc_12.write acc_12_read_PLUS_acc_0_read___d66, 1),
+   (acc_12.write acc_12_read_PLUS_acc_15_read__3___d67, 1),
+   (acc_12.write acc_12_read_PLUS_acc_13_read__0___d68, 1)]),
+ (acc_13.read, [(acc_13.read, 1)]),
+ (acc_13.write,
+  [(acc_13.write acc_13_read__0_PLUS_acc_9_read__5___d69, 1),
+   (acc_13.write acc_13_read__0_PLUS_acc_1_read___d70, 1),
+   (acc_13.write acc_13_read__0_PLUS_acc_12_read___d71, 1),
+   (acc_13.write acc_13_read__0_PLUS_acc_14_read__7___d72, 1)]),
+ (acc_14.read, [(acc_14.read, 1)]),
+ (acc_14.write,
+  [(acc_14.write acc_14_read__7_PLUS_acc_10_read__0___d73, 1),
+   (acc_14.write acc_14_read__7_PLUS_acc_2_read__5___d74, 1),
+   (acc_14.write acc_14_read__7_PLUS_acc_13_read__0___d75, 1),
+   (acc_14.write acc_14_read__7_PLUS_acc_15_read__3___d76, 1)]),
+ (acc_15.read, [(acc_15.read, 1)]),
+ (acc_15.write,
+  [(acc_15.write acc_15_read__3_PLUS_acc_11_read__5___d77, 1),
+   (acc_15.write acc_15_read__3_PLUS_acc_3_read___d78, 1),
+   (acc_15.write acc_15_read__3_PLUS_acc_14_read__7___d79, 1),
+   (acc_15.write acc_15_read__3_PLUS_acc_12_read___d80, 1)]),
+ (acc_2.read, [(acc_2.read, 1)]),
+ (acc_2.write,
+  [(acc_2.write acc_2_read__5_PLUS_acc_14_read__7___d18, 1),
+   (acc_2.write acc_2_read__5_PLUS_acc_6_read__9___d20, 1),
+   (acc_2.write acc_2_read__5_PLUS_acc_1_read___d21, 1),
+   (acc_2.write acc_2_read__5_PLUS_acc_3_read___d22, 1)]),
+ (acc_3.read, [(acc_3.read, 1)]),
+ (acc_3.write,
+  [(acc_3.write acc_3_read_PLUS_acc_15_read__3___d24, 1),
+   (acc_3.write acc_3_read_PLUS_acc_7_read__5___d26, 1),
+   (acc_3.write acc_3_read_PLUS_acc_2_read__5___d27, 1),
+   (acc_3.write acc_3_read_PLUS_acc_0_read___d28, 1)]),
+ (acc_4.read, [(acc_4.read, 1)]),
+ (acc_4.write,
+  [(acc_4.write acc_4_read_PLUS_acc_0_read___d29, 1),
+   (acc_4.write acc_4_read_PLUS_acc_8_read__0___d31, 1),
+   (acc_4.write acc_4_read_PLUS_acc_7_read__5___d32, 1),
+   (acc_4.write acc_4_read_PLUS_acc_5_read__2___d33, 1)]),
+ (acc_5.read, [(acc_5.read, 1)]),
+ (acc_5.write,
+  [(acc_5.write acc_5_read__2_PLUS_acc_1_read___d34, 1),
+   (acc_5.write acc_5_read__2_PLUS_acc_9_read__5___d36, 1),
+   (acc_5.write acc_5_read__2_PLUS_acc_4_read___d37, 1),
+   (acc_5.write acc_5_read__2_PLUS_acc_6_read__9___d38, 1)]),
+ (acc_6.read, [(acc_6.read, 1)]),
+ (acc_6.write,
+  [(acc_6.write acc_6_read__9_PLUS_acc_2_read__5___d39, 1),
+   (acc_6.write acc_6_read__9_PLUS_acc_10_read__0___d41, 1),
+   (acc_6.write acc_6_read__9_PLUS_acc_5_read__2___d42, 1),
+   (acc_6.write acc_6_read__9_PLUS_acc_7_read__5___d43, 1)]),
+ (acc_7.read, [(acc_7.read, 1)]),
+ (acc_7.write,
+  [(acc_7.write acc_7_read__5_PLUS_acc_3_read___d44, 1),
+   (acc_7.write acc_7_read__5_PLUS_acc_11_read__5___d46, 1),
+   (acc_7.write acc_7_read__5_PLUS_acc_6_read__9___d47, 1),
+   (acc_7.write acc_7_read__5_PLUS_acc_4_read___d48, 1)]),
+ (acc_8.read, [(acc_8.read, 1)]),
+ (acc_8.write,
+  [(acc_8.write acc_8_read__0_PLUS_acc_4_read___d49, 1),
+   (acc_8.write acc_8_read__0_PLUS_acc_12_read___d50, 1),
+   (acc_8.write acc_8_read__0_PLUS_acc_11_read__5___d51, 1),
+   (acc_8.write acc_8_read__0_PLUS_acc_9_read__5___d52, 1)]),
+ (acc_9.read, [(acc_9.read, 1)]),
+ (acc_9.write,
+  [(acc_9.write acc_9_read__5_PLUS_acc_5_read__2___d53, 1),
+   (acc_9.write acc_9_read__5_PLUS_acc_13_read__0___d54, 1),
+   (acc_9.write acc_9_read__5_PLUS_acc_8_read__0___d55, 1),
+   (acc_9.write acc_9_read__5_PLUS_acc_10_read__0___d56, 1)])]
+
+-----
+
+=== vschedinfo (GridRules mkGridRules):
+SchedInfo [] [] [] []
+
+-----
+
+Schedule dump file created: mkGridRules.sched
+=== Generated schedule for mkGridRules ===
+
+Rule schedule
+-------------
+Rule: flow_n
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_s
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_w
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_e
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_n_1
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_s_1
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_w_1
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_e_1
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_n_2
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_s_2
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_w_2
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_e_2
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_n_3
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_s_3
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_w_3
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_e_3
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_n_4
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_s_4
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_w_4
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_e_4
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_n_5
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_s_5
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_w_5
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_e_5
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_n_6
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_s_6
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_w_6
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_e_6
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_n_7
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_s_7
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_w_7
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_e_7
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_n_8
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_s_8
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_w_8
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_e_8
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_n_9
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_s_9
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_w_9
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_e_9
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_n_10
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_s_10
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_w_10
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_e_10
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_n_11
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_s_11
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_w_11
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_e_11
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_n_12
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_s_12
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_w_12
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_e_12
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_n_13
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_s_13
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_w_13
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_e_13
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_n_14
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_s_14
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_w_14
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_e_14
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_n_15
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_s_15
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_w_15
+Predicate: True
+Blocking rules: (none)
+
+Rule: flow_e_15
+Predicate: True
+Blocking rules: (none)
+
+Logical execution order: flow_n,
+			 flow_s,
+			 flow_w,
+			 flow_e,
+			 flow_n_1,
+			 flow_s_1,
+			 flow_w_1,
+			 flow_e_1,
+			 flow_n_2,
+			 flow_s_2,
+			 flow_w_2,
+			 flow_e_2,
+			 flow_n_3,
+			 flow_s_3,
+			 flow_w_3,
+			 flow_e_3,
+			 flow_n_4,
+			 flow_s_4,
+			 flow_w_4,
+			 flow_e_4,
+			 flow_n_5,
+			 flow_s_5,
+			 flow_w_5,
+			 flow_e_5,
+			 flow_n_6,
+			 flow_s_6,
+			 flow_w_6,
+			 flow_e_6,
+			 flow_n_7,
+			 flow_s_7,
+			 flow_w_7,
+			 flow_e_7,
+			 flow_n_8,
+			 flow_s_8,
+			 flow_w_8,
+			 flow_e_8,
+			 flow_n_9,
+			 flow_s_9,
+			 flow_w_9,
+			 flow_e_9,
+			 flow_n_10,
+			 flow_s_10,
+			 flow_w_10,
+			 flow_e_10,
+			 flow_n_11,
+			 flow_s_11,
+			 flow_w_11,
+			 flow_e_11,
+			 flow_n_12,
+			 flow_s_12,
+			 flow_w_12,
+			 flow_e_12,
+			 flow_n_13,
+			 flow_s_13,
+			 flow_w_13,
+			 flow_e_13,
+			 flow_n_14,
+			 flow_s_14,
+			 flow_w_14,
+			 flow_e_14,
+			 flow_n_15,
+			 flow_s_15,
+			 flow_w_15,
+			 flow_e_15
+
+===========================================
+Verilog file created: mkGridRules.v
+All packages are up to date.
