@@ -4220,8 +4220,11 @@ find_vmodinfo ipkg = concatMap defVMIs (ipkg_defs ipkg)
     exprVMIs (IVar _) = []
     exprVMIs (ILAM _ _ body) = exprVMIs body
     exprVMIs (ICon _ (ICVerilog { vInfo = vmi })) = [vmi]
-    exprVMIs (ICon _ (ICDef { iConDef = body })) = exprVMIs body
     exprVMIs (ICon _ (ICUndet { imVal = Just body })) = exprVMIs body
+    -- No other constructor is followed.  In particular a reference to a
+    -- definition (ICDef) is not: ipkg_defs already lists every definition
+    -- of the package, and following references would visit a shared
+    -- definition once per use and would not terminate on a recursive one.
     exprVMIs (ICon _ _) = []
     exprVMIs (IRefT {}) = []
 
