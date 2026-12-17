@@ -1,0 +1,19 @@
+package SvKeywordsForeignKw(sysSvKeywordsForeignKw) where
+
+-- A hand-written Verilog function may be named after a SystemVerilog
+-- reserved word.  bsc emits the call with an escaped identifier and
+-- warns (G0131) at the position of the call.
+
+-- a hand-written Verilog function, named after a reserved word
+foreign soft :: Bit 8 -> Bit 8
+
+{-# verilog sysSvKeywordsForeignKw #-}
+sysSvKeywordsForeignKw :: Module Empty
+sysSvKeywordsForeignKw =
+  module
+    count :: Reg (Bit 8) <- mkReg 0
+
+    rules
+      "step": when True ==>
+        action
+          count := soft count
