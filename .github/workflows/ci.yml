@@ -24,6 +24,9 @@ jobs:
       - name: Check tabs and whitespace
         shell: bash
         run: ".github/workflows/check_whitespace.sh"
+      - name: Check file encodings
+        shell: bash
+        run: ".github/workflows/check_encoding.sh"
 
   build-check-testsuite:
     name: "Check: testsuite lint"
@@ -54,26 +57,14 @@ jobs:
       ghc_version: 9.6.7
       hls_version: 2.13.0.0
       timeout_override: ${{ matrix.timeout_override }}
-      # When run in parallel, each test is executed in its own directory.
-      # To confirm that test scripts still work when executed in parent
-      # directories, run non-parallel in one of the environments.
-      test_parallel: ${{ matrix.os != 'ubuntu-24.04' }}
     secrets: inherit
 
   build-and-test-macos:
     strategy:
       matrix:
-        os: [ macos-15, macos-26 ]
+        os: [ macos-14, macos-15, macos-15-intel, macos-26, macos-26-intel ]
         timeout_override: [ false ]
         brew_update: [ true ]
-        include:
-          # Homebrew no longer supports x86_64 macOS, so installs are slow
-          - os: macos-15-intel
-            timeout_override: true
-            brew_update: false
-          - os: macos-26-intel
-            timeout_override: true
-            brew_update: false
       fail-fast: false
     name: "Build/Test: ${{ matrix.os }}"
     uses: ./.github/workflows/build-and-test-macos.yml
@@ -175,16 +166,8 @@ jobs:
   build-doc-macOS:
     strategy:
       matrix:
-        os: [ macos-15, macos-26 ]
+        os: [ macos-14, macos-15, macos-15-intel, macos-26, macos-26-intel ]
         brew_update: [ true ]
-        include:
-          # Homebrew no longer supports x86_64 macOS, so installs are slow
-          - os: macos-15-intel
-            timeout_override: true
-            brew_update: false
-          - os: macos-26-intel
-            timeout_override: true
-            brew_update: false
       fail-fast: false
     name: "Build doc: ${{ matrix.os }}"
     runs-on: ${{ matrix.os }}
