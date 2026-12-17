@@ -1,0 +1,7 @@
+package QualRecursiveSyn(Foo(..), x) where
+
+type Foo = QualRecursiveSyn.Bar
+type Bar = QualRecursiveSyn.Foo
+
+x :: Foo
+x = _

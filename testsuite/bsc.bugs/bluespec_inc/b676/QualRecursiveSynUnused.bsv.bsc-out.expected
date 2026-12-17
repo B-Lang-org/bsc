@@ -1,0 +1,4 @@
+checking package dependencies
+compiling QualRecursiveSynUnused.bsv
+Error: "QualRecursiveSynUnused.bsv", line 3, column 37: (T0106)
+  There are circular references among the following type synonyms: Foo and Bar
