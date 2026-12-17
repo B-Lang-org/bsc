@@ -1,0 +1,13 @@
+package Twice_Coherent where
+
+import IncoherentBase
+import Vector
+
+class coherent DependingCoherent a where
+  dependMethod :: a -> String
+
+instance (IncoherentBase a) => DependingCoherent a where
+  dependMethod x = "coherent " +++ baseMethod x
+
+twiceDepend :: Vector n a -> String
+twiceDepend v = dependMethod v +++ dependMethod v

@@ -47,7 +47,7 @@ data SolvedBind = SolvedBind {
   freeVars :: S.Set Id,
   isRecursive :: Bool,
   isIncoherent :: Bool,
-  solvedClass :: Maybe Class  -- the class this bind resolves (for allowIncoherent check)
+  solvedClass :: Class  -- the class this bind resolves (for allowIncoherent check)
 } deriving (Show)
 
 instance PPrint SolvedBind where
@@ -59,10 +59,12 @@ instance PPrint SolvedBind where
       text "isIncoherent:" <+> pPrint d p isInc
     )
 
-mkSolvedBind :: Bind -> Bool -> SolvedBind
-mkSolvedBind b@(_,_,e) isRec =
+-- Every bind records its class, including a bind that only aliases another
+-- dictionary, since any bind can become transitively incoherent.
+mkSolvedBind :: Class -> Bind -> Bool -> SolvedBind
+mkSolvedBind c b@(_,_,e) isRec =
   SolvedBind { bind = b, freeVars = snd (getFVE e), isRecursive = isRec,
-               isIncoherent = False, solvedClass = Nothing }
+               isIncoherent = False, solvedClass = c }
 
 markIncoherent :: SolvedBind -> SolvedBind
 markIncoherent sb = sb { bind = mark (bind sb), isIncoherent = True }
@@ -106,7 +108,7 @@ fromSB (SolvedBind b@(i, t, _) fv isRec isInc cls) =
       recursiveIds = S.singleton i,
       nonRecursiveIds = S.empty,
       incoherentIds = if isInc then S.singleton i else S.empty,
-      bindClasses = maybe M.empty (M.singleton i) cls,
+      bindClasses = M.singleton i cls,
       bindTypes = M.singleton i t,
       directIncoherences = M.empty
     }
@@ -116,7 +118,7 @@ fromSB (SolvedBind b@(i, t, _) fv isRec isInc cls) =
       recursiveIds = S.empty,
       nonRecursiveIds = S.singleton i,
       incoherentIds = if isInc then S.singleton i else S.empty,
-      bindClasses = maybe M.empty (M.singleton i) cls,
+      bindClasses = M.singleton i cls,
       bindTypes = M.singleton i t,
       directIncoherences = M.empty
     }

@@ -1,0 +1,18 @@
+package Twice_Incoherent where
+
+import IncoherentBase
+import Vector
+
+class incoherent DependingIncoherent a where
+  dependMethod :: a -> String
+
+instance (IncoherentBase a) => DependingIncoherent a where
+  dependMethod x = "incoherent " +++ baseMethod x
+
+-- The alias refers to a dictionary from an incoherent match
+twiceBase :: Vector n a -> String
+twiceBase v = baseMethod v +++ baseMethod v
+
+-- The alias refers to a dictionary that depends on an incoherent match
+twiceDepend :: Vector n a -> String
+twiceDepend v = dependMethod v +++ dependMethod v
