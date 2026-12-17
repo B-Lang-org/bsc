@@ -133,3 +133,12 @@ puts [type full NSRK#(n,s,r,k)]
 puts ""
 
 # ---------------
+
+# A declaration after an `include must retain its library position.
+bpackage load OVLAssertions
+
+puts [type full OVLAssertions::OVLSeverityLevel]
+
+puts ""
+
+# ---------------
