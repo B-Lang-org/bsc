@@ -1,0 +1,4 @@
+package StringEscTooBig where
+
+s :: String
+s = "a\x110000"

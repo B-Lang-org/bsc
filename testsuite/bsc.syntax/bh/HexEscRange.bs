@@ -1,0 +1,8 @@
+package HexEscRange where
+
+-- The largest code point, and the codes on either side of the surrogates
+s :: String
+s = "\x10FFFF\xD7FF\xE000"
+
+c :: Char
+c = '\x10FFFF'

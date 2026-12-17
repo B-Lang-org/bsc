@@ -1,0 +1,5 @@
+package StringEscWrap where
+
+-- 2^64 + 0x41: the low 64 bits are the code of 'A'
+s :: String
+s = "\x10000000000000041"

@@ -1,0 +1,4 @@
+package CharEscSurrogate where
+
+c :: Char
+c = '\xD800'
