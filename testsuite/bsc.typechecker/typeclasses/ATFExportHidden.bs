@@ -1,0 +1,7 @@
+package ATFExportHidden (Container, Hidden) where
+
+class Container f e | f -> e where
+  type Elem f = e
+  extract :: f -> e
+
+data Hidden f = Hidden (Elem f)

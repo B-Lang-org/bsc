@@ -177,6 +177,14 @@ compile_pass ATFExportWithDots.bs
 compile_fail_error ATFExportNoDots.bs T0007
 compare_file ATFExportNoDots.bs.bsc-out
 
+# An exported type must resolve in the importing package.
+foreach name {ATFExportValue ATFExportNoClass ATFExportSynonym ATFExportStruct} {
+    erase $name.bo
+    compile_fail_error $name.bs T0010
+    compare_file $name.bs.bsc-out
+}
+compile_pass ATFExportValid.bs
+
 # Test ATF in BSV syntax
 
 compile_pass ATFDeclBSV.bsv

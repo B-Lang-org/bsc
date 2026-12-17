@@ -1,0 +1,18 @@
+package ATFExportValid where
+
+import qualified ATFExportAll
+import qualified ATFExportNamed
+import qualified ATFExportImplicit
+import qualified ATFExportHidden
+
+allMembers :: (ATFExportAll.Container f e) => f -> ATFExportAll.Elem f
+allMembers = ATFExportAll.unbox
+
+namedMember :: (ATFExportNamed.Container f e) => f -> ATFExportNamed.Elem f
+namedMember = ATFExportNamed.unbox
+
+implicitClass :: ATFExportImplicit.Box Integer -> Integer
+implicitClass (ATFExportImplicit.Box x) = x
+
+hidden :: ATFExportHidden.Hidden f -> ATFExportHidden.Hidden f
+hidden x = x
