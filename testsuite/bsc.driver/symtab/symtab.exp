@@ -17,5 +17,8 @@ compile_pass TypeclassDup.bsv
 # a superclass
 compile_pass TypeclassDupSuperAbstract.bsv
 
+# A local class shadows an imported class even if it has fewer methods.
+compile_pass TypeclassLocal.bs
+
 # -----
 
