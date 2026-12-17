@@ -161,12 +161,13 @@ getAVType _ = Nothing
 
 itRules, itString, itChar, itHandle, itBufferMode, itFmt :: IType
 itRules = ITCon idRules IKStar tiRules
-itString = ITCon idString IKStar tiString
+itString = itStringAt noPosition
 itChar = ITCon idChar IKStar tiChar
 itHandle = ITCon idHandle IKStar tiHandle
 itBufferMode = ITCon idBufferMode IKStar tiBufferMode
-itFmt = ITCon idFmt IKStar tiFmt
+itFmt = itFmtAt noPosition
 
+-- itString and itFmt are these variants at noPosition (see handwrittenITCons)
 itStringAt, itFmtAt :: Position -> IType
 itStringAt pos = ITCon (idStringAt pos) IKStar tiString
 itFmtAt pos = ITCon (idFmtAt pos) IKStar tiFmt
@@ -194,9 +195,9 @@ itMaybe t = ITAp itMaybeCon t
 -- Any new ITCon-literal constant added to this module MUST be registered
 -- here.  itArrow is defined in IType.hs (in scope via ISyntax) and is
 -- registered here as well; iTLog..iTDiv are defined near the end of this
--- module.  The position-parameterized variants (itStringAt, itFmtAt) share
--- their Id (positions do not participate in Id equality), kind and sort
--- with itString/itFmt, so they are covered by the entries below.
+-- module.  The position-taking variants (itStringAt, itFmtAt) need no
+-- entry of their own: itString and itFmt are those variants at noPosition,
+-- so checking the constant checks the variant's kind and sort.
 handwrittenITCons :: [IType]
 handwrittenITCons =
     [ itArrow,

@@ -7,19 +7,45 @@
 
 bsc_initialize
 
-# tconcheck is installed alongside bsc; if it is not on the PATH
-# (e.g. testing an older installation), mark the test unsupported
-set tconcheck [which tconcheck]
-if { $tconcheck == 0 } {
-    unsupported "tcon_drift: tconcheck is not available"
+# tconcheck is installed beside bsc.  Use that one, and not one found on
+# the PATH, so that the tool under test belongs to the compiler under test.
+set tconcheck [file join [file dirname $bsc] tconcheck]
+set libdir [file join $env(BLUESPECDIR) Libraries]
+
+if { ! [file executable $tconcheck] } {
+    fail "tconcheck: not installed beside bsc ($tconcheck)"
 } else {
     set here [absolute $srcdir]
     cd [file join $here $subdir]
-    set status [exec_with_log "tconcheck" "$tconcheck >& tconcheck.out" 2]
+    set status [exec_with_log "tconcheck" "$tconcheck $libdir >& tconcheck.out" 2]
+    # the same checks, on constants that are wrong on purpose
+    set selfstatus [exec_with_log "tconcheck" "$tconcheck -self-test $libdir >& tconcheck-selftest.out" 2]
+    # a directory without the Prelude (this one) is a failure
+    set nolibstatus [exec_with_log "tconcheck" "$tconcheck . >& tconcheck-nolibs.out" 2]
     cd $here
+
     if { $status == 0 } {
         pass "tconcheck: no tycon drift against the installed Prelude"
     } else {
         fail "tconcheck: tycon drift (or failure), see tconcheck.out"
+    }
+    # every section has entries, and none of them is waived
+    find_regexp tconcheck.out {^OK +Type }
+    find_regexp tconcheck.out {^OK +ISyntaxUtil }
+    find_regexp tconcheck.out {^OK +StdPrel\.preTypes }
+    find_regexp tconcheck.out {^OK +StdPrel\.preClasses\(symtab\) }
+    find_regexp tconcheck.out {^OK +StdPrel\.preClasses\(preTypes\) }
+    find_n_strings tconcheck.out {DRIFT-WAIVED} 0
+
+    if { $selfstatus == 0 } {
+        pass "tconcheck: every wrong constant of the self test is reported"
+    } else {
+        fail "tconcheck: self test failed, see tconcheck-selftest.out"
+    }
+
+    if { $nolibstatus != 0 } {
+        pass "tconcheck: fails when the Prelude cannot be read"
+    } else {
+        fail "tconcheck: succeeded without a Prelude, see tconcheck-nolibs.out"
     }
 }

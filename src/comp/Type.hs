@@ -8,7 +8,9 @@ import CType(Type(..), TyVar(..), TyCon(..), TISort(..), Kind(..), StructSubType
 
 infixr 4 `fn`
 
--- XXX these definitions should be synced with StdPrel.hs where applicable
+-- The TCon constants in this module, and the StdPrel.hs rows for the same
+-- names, are checked against the compiled Prelude by tconcheck (see
+-- handwrittenTCons below).
 
 tiData, tiEnum :: [Id] -> TISort
 tiEnum cons = TIdata { tidata_cons = cons, tidata_enum = True }
@@ -17,8 +19,10 @@ tiData cons = TIdata { tidata_cons = cons, tidata_enum = False }
 tArrow, tBit, tInt :: Type
 tArrow = TCon (TyCon (idArrow noPosition) (Just (Kfun KStar (Kfun KStar KStar))) TIabstract)
 tBit = TCon (TyCon idBit (Just (Kfun KNum KStar)) TIabstract)
-tInt = TCon (TyCon idInt (Just (Kfun KNum KStar)) (tiData [idInt]))
+tInt = tIntAt noPosition
 
+-- Where a constant has a position-taking variant, the literal is written
+-- once, in the variant, and the constant is that variant at noPosition.
 tIntAt :: Position -> Type
 tIntAt pos = TCon (TyCon (idIntAt pos) (Just (Kfun KNum KStar)) (tiData [idIntAt pos]))
 
@@ -26,14 +30,14 @@ tUInt, tBool, tPrimUnit :: Type
 tUInt = TCon (TyCon idUInt (Just (Kfun KNum KStar)) (tiData [idUInt]))
 tBool = TCon (TyCon idBool (Just KStar) (tiEnum [idFalse, idTrue]))
 --tArray = TCon (TyCon idArray (Just (Kfun KNum (Kfun KNum KStar))) (TIstruct SInterface [id_sub, id_upd]))
-tPrimUnit = TCon (TyCon idPrimUnit (Just KStar) (TIstruct SStruct []))
+tPrimUnit = tPrimUnitAt noPosition
 
 tPrimUnitAt :: Position -> Type
 tPrimUnitAt pos = TCon (TyCon (idPrimUnitAt pos) (Just KStar) (TIstruct SStruct []))
 
 tInteger, tReal :: Type
 tInteger = TCon (TyCon idInteger (Just KStar) TIabstract)
-tReal = TCon (TyCon idReal (Just KStar) TIabstract)
+tReal = tRealAt noPosition
 
 tRealAt :: Position -> Type
 tRealAt pos = TCon (TyCon (idRealAt pos) (Just KStar) TIabstract)
@@ -58,9 +62,9 @@ tAttributes = TCon (TyCon idAttributes (Just KStar) TIabstract)
 tPrimPair = TCon (TyCon idPrimPair (Just (Kfun KStar (Kfun KStar KStar))) (TIstruct (SInterface []) [idPrimFst, idPrimSnd]))
 
 tAction, tActionValue, tActionValue_, tAction_:: Type
-tAction = TCon (TyCon idAction (Just KStar) (TItype 0 (TAp tActionValue tPrimUnit)))
-tActionValue = TCon (TyCon idActionValue (Just (Kfun KStar KStar)) (tiData [idActionValue]))
-tActionValue_ = TCon (TyCon idActionValue_ (Just (Kfun KStar KStar)) (TIstruct SStruct [idAVValue_, idAVAction_]))
+tAction = tActionAt noPosition
+tActionValue = tActionValueAt noPosition
+tActionValue_ = tActionValue_At noPosition
 tAction_ = TAp tActionValue_ tPrimUnit
 
 tActionAt, tActionValueAt, tActionValue_At :: Position -> Type
@@ -70,7 +74,7 @@ tActionValue_At pos = TCon (TyCon (idActionValue_At pos) (Just (Kfun KStar KStar
 
 tPrimAction, tRules :: Type
 tPrimAction = TCon (TyCon idPrimAction (Just KStar) TIabstract)
-tRules = TCon (TyCon idRules (Just KStar) TIabstract)
+tRules = tRulesAt noPosition
 
 tRulesAt :: Position -> Type
 tRulesAt pos = TCon (TyCon (idRulesAt pos) (Just KStar) TIabstract)
@@ -134,10 +138,10 @@ tMin = TCon (TyCon idTMin (Just kNNN) TIabstract)
 -- payload is caught instead of silently drifting.
 --
 -- Any new TCon-literal constant added to this module MUST be registered
--- here.  The position-parameterized variants (tIntAt, tPrimUnitAt, tRealAt,
--- tActionAt, tActionValueAt, tActionValue_At, tRulesAt) share their Id
--- (positions do not participate in Id equality), kind and sort with a
--- registered constant, so they are covered by the entries below.
+-- here.  The position-taking variants (tIntAt, tPrimUnitAt, tRealAt,
+-- tActionAt, tActionValueAt, tActionValue_At, tRulesAt) need no entry of
+-- their own: each registered constant is its variant at noPosition, so
+-- checking the constant checks the variant's kind and sort.
 handwrittenTCons :: [Type]
 handwrittenTCons =
     [ tArrow, tBit, tInt, tUInt, tBool, tPrimUnit, tInteger, tReal,

@@ -26,8 +26,13 @@ module Main_tconcheck(main) where
 -- drifting.
 --
 -- Exit status 0 iff every entry is OK (or explicitly exempted/waived below).
+--
+-- "tconcheck -self-test" runs the same checks on constants that are wrong
+-- on purpose (see the end of this file) and exits with status 0 iff every
+-- one of them is reported.
 
-import Control.Monad(forM)
+import Control.Exception(evaluate)
+import Control.Monad(forM_)
 import Data.List(isPrefixOf)
 import qualified Data.Map as M
 import System.Environment(getArgs, lookupEnv)
@@ -35,15 +40,22 @@ import System.Exit(exitWith, ExitCode(..))
 import System.IO
 
 import Error(initErrorHandle)
+import Eval(NFData(..))
 import Flags(Flags(..))
 import FlagsDecode(defaultFlags)
+import FStringCompat(mkFString)
 import Id
+import Position(noPosition)
+import PreIds(prelude_id_no, idBit, idInteger, idBool, idFalse, idTrue,
+              idAction, idActionValue, idActionValue_,
+              idAVValue_, idAVAction_)
 import Util(fromJustOrErr)
 import PPrint(ppString)
 import CSyntax(CPackage(..), CImportedSignature(..), CSignature(..))
-import CType(Type(..), TyCon(..), TISort, Kind, CTypeclass(..))
-import Type(handwrittenTCons)
-import IType(IType(..), IKind)
+import CType(Type(..), TyCon(..), TISort(..), StructSubType(..), Kind(..),
+             CTypeclass(..))
+import Type(handwrittenTCons, tPrimUnit, tiEnum)
+import IType(IType(..), IKind(..))
 import ISyntaxUtil(handwrittenITCons)
 import IConv(iConvK)
 import StdPrel(preTypes, preClasses)
@@ -105,6 +117,32 @@ applyWaiver _ _ v = v
 -- -------------------------
 -- Comparisons against the symbol table
 
+-- Sort comparison.  Eq on a TISort compares the body of a type synonym
+-- with Eq on Type, and that identifies a type constructor by its name (see
+-- the Eq and Ord instances of TyCon), so it cannot see a wrong kind or
+-- sort written inside the body.  These compare the name, kind and sort of
+-- every type constructor.
+sameSort :: TISort -> TISort -> Bool
+sameSort (TItype n t) (TItype n' t') = n == n' && sameType t t'
+sameSort s s' = s == s'
+
+sameType :: Type -> Type -> Bool
+sameType (TCon (TyCon i mk s)) (TCon (TyCon i' mk' s')) =
+    i == i' && mk == mk' && sameSort s s'
+sameType (TAp f a) (TAp f' a') = sameType f f' && sameType a a'
+sameType t t' = t == t'
+
+-- Describe a sort difference.  The readable form leaves out some of what
+-- is compared (the kinds and sorts inside a synonym body, for one), so
+-- when it is the same on both sides the Show form is given instead.
+sortDrift :: String -> TISort -> String -> TISort -> [String]
+sortDrift lhs s rhs s'
+    | sameSort s s' = []
+    | otherwise = ["sort: " ++ lhs ++ " = " ++ str s
+                   ++ ", " ++ rhs ++ " = " ++ str s']
+  where str | ppString s == ppString s' = show
+            | otherwise = ppString
+
 -- compare a handwritten (Maybe Kind, TISort) against the symtab payload
 checkCT :: SymTab -> Id -> Maybe Kind -> TISort -> Verdict
 checkCT symt i mk s =
@@ -115,9 +153,7 @@ checkCT symt i mk s =
               (if mk == Just k then []
                else ["kind: handwritten = " ++ maybe "(none)" ppString mk
                      ++ ", Prelude = " ++ ppString k])
-           ++ (if s == s' then []
-               else ["sort: handwritten = " ++ ppString s
-                     ++ ", Prelude = " ++ ppString s'])
+           ++ sortDrift "handwritten" s "Prelude" s'
 
 -- compare a handwritten (IKind, TISort) against the symtab payload,
 -- bridging the kind with iConvK (the production Kind -> IKind conversion)
@@ -130,9 +166,7 @@ checkIT symt i ik s =
               (if iConvK k == ik then []
                else ["kind: handwritten = " ++ ppString ik
                      ++ ", Prelude = " ++ ppString (iConvK k)])
-           ++ (if s == s' then []
-               else ["sort: handwritten = " ++ ppString s
-                     ++ ", Prelude = " ++ ppString s'])
+           ++ sortDrift "handwritten" s "Prelude" s'
 
 missingVerdict :: Id -> Verdict
 missingVerdict i =
@@ -150,8 +184,8 @@ mkVerdict details = VDrift details
 type Entry = (String, String, Verdict)  -- (section, name, verdict)
 
 -- 1. Type.hs TCon constants vs symtab
-checkTCons :: SymTab -> [Entry]
-checkTCons symt = map chk handwrittenTCons
+checkTCons :: SymTab -> [Type] -> [Entry]
+checkTCons symt = map chk
   where
     section = "Type"
     chk (TCon (TyCon i mk s)) =
@@ -160,8 +194,8 @@ checkTCons symt = map chk handwrittenTCons
         (section, ppString t, VDrift ["registered entry is not a TCon literal"])
 
 -- 2. ISyntaxUtil.hs (and IType.hs) ITCon constants vs symtab
-checkITCons :: SymTab -> [Entry]
-checkITCons symt = map chk handwrittenITCons
+checkITCons :: SymTab -> [IType] -> [Entry]
+checkITCons symt = map chk
   where
     section = "ISyntaxUtil"
     chk (ITCon i ik s) =
@@ -182,9 +216,12 @@ checkPreTypes symt = map chk preTypes
 
 -- 4. StdPrel.preClasses: each class's tyConOf payload vs the symtab, and vs
 -- its preTypes row (the internal twin pair: MakeSymTab adds preTypes and
--- preClasses through independent paths with nothing enforcing agreement)
-checkClasses :: SymTab -> [Entry]
-checkClasses symt = concatMap chk (preClasses symt)
+-- preClasses through independent paths with nothing enforcing agreement).
+-- The tyConOf must name the class itself, and the rows are found by the
+-- class name, so a tyConOf taken from another class is reported even
+-- though that class's rows agree with it.
+checkClasses :: SymTab -> [Class] -> [Entry]
+checkClasses symt = concatMap chk
   where
     preTypeMap = M.fromList [ (i, (k, s))
                               | TypeInfo (Just i) k _ s _ <- preTypes ]
@@ -193,30 +230,32 @@ checkClasses symt = concatMap chk (preClasses symt)
         in  case tyConOf cls of
               TyCon i mk s ->
                   [ ("StdPrel.preClasses(symtab)", getIdString ci,
-                     checkCT symt i mk s)
+                     checkName ci i (checkCT symt ci mk s))
                   , ("StdPrel.preClasses(preTypes)", getIdString ci,
-                     checkPair i mk s)
+                     checkName ci i (checkPair ci mk s))
                   ]
               tc ->
                   [ ("StdPrel.preClasses", getIdString ci,
                      VDrift ["tyConOf is not a TyCon: " ++ ppString tc]) ]
-    checkPair i mk s =
-        case M.lookup i preTypeMap of
+    checkName ci i v
+        | i == ci = v
+        | otherwise = VDrift ["name: tyConOf = " ++ getIdString i
+                              ++ ", class = " ++ getIdString ci]
+    checkPair ci mk s =
+        case M.lookup ci preTypeMap of
           Nothing -> VDrift ["class has no preTypes row"]
           Just (k, s') ->
               mkVerdict $
                   (if mk == Just k then []
                    else ["kind: tyConOf = " ++ maybe "(none)" ppString mk
                          ++ ", preTypes = " ++ ppString k])
-               ++ (if s == s' then []
-                   else ["sort: tyConOf = " ++ ppString s
-                         ++ ", preTypes = " ++ ppString s'])
+               ++ sortDrift "tyConOf" s "preTypes" s'
 
 -- -------------------------
 
 usage :: IO a
 usage = do
-    hPutStrLn stderr "Usage: tconcheck [libraries-dir]"
+    hPutStrLn stderr "Usage: tconcheck [-self-test] [libraries-dir]"
     hPutStrLn stderr "  (default: $BLUESPECDIR/Libraries)"
     exitWith (ExitFailure 2)
 
@@ -225,7 +264,10 @@ main = do
     hSetEncoding stdout utf8
     errh <- initErrorHandle
     as <- getArgs
-    libdir <- case as of
+    let (selfTest, as') = case as of
+                            ("-self-test" : rest) -> (True, rest)
+                            _ -> (False, as)
+    libdir <- case as' of
                 [] -> do mbsdir <- lookupEnv "BLUESPECDIR"
                          case mbsdir of
                            Just bsdir | not (null bsdir)
@@ -235,6 +277,16 @@ main = do
                                    usage
                 [dir] | not ("-" `isPrefixOf` dir) -> return dir
                 _ -> usage
+    -- The constants to check are evaluated here, before the Prelude is
+    -- read, so that this program holds its own copy of each one before
+    -- anything else builds a type constructor with the same name.  (Where
+    -- type constructors are shared by name, the first one built for a name
+    -- is the one that every later use sees, and a constant evaluated after
+    -- the Prelude was read could be handed the Prelude's payload in place
+    -- of its own.)
+    let (tcons, itcons) | selfTest = (wrongTCons, wrongITCons)
+                        | otherwise = (handwrittenTCons, handwrittenITCons)
+    evaluate (rnf tcons `seq` rnf itcons)
     -- Read the Prelude the production way: an empty in-memory package gets
     -- the implicit Prelude/PreludeBSV imports (BinUtil.addPrelude), whose
     -- .bo files are read with the production binary reader, and the symbol
@@ -256,15 +308,14 @@ main = do
         cpkgFull = replaceImportedSignatures cpkg fullsigs
     symt <- mkSymTab errh cpkgFull
 
-    putStrLn ("tconcheck: checking handwritten tycon constants against "
-              ++ libdir)
-    let entries = checkTCons symt
-               ++ checkITCons symt
-               ++ checkPreTypes symt
-               ++ checkClasses symt
-        entries' = [ (sec, nm, applyWaiver sec nm v)
-                     | (sec, nm, v) <- entries ]
-    results <- forM entries' $ \ (section, nm, verdict) -> do
+    if selfTest
+      then runSelfTest symt tcons itcons
+      else runCheck libdir symt tcons itcons
+
+-- print one line per entry, with the details of anything that is not OK
+report :: [Entry] -> IO ()
+report entries =
+    forM_ entries $ \ (section, nm, verdict) -> do
         let tag = case verdict of
                     VOk -> "OK           "
                     VExempt _ -> "EXEMPT       "
@@ -278,7 +329,19 @@ main = do
           VDrift details ->
               mapM_ (putStrLn . ("             " ++)) details
           VOk -> return ()
-        return verdict
+
+runCheck :: String -> SymTab -> [Type] -> [IType] -> IO ()
+runCheck libdir symt tcons itcons = do
+    putStrLn ("tconcheck: checking handwritten tycon constants against "
+              ++ libdir)
+    let entries = checkTCons symt tcons
+               ++ checkITCons symt itcons
+               ++ checkPreTypes symt
+               ++ checkClasses symt (preClasses symt)
+        entries' = [ (sec, nm, applyWaiver sec nm v)
+                     | (sec, nm, v) <- entries ]
+        results = [ v | (_, _, v) <- entries' ]
+    report entries'
     let nOK = length (filter isOk results)
         nDrift = length (filter isDrift results)
         nOther = length results - nOK - nDrift
@@ -294,3 +357,89 @@ main = do
 
 pad :: Int -> String -> String
 pad n s = s ++ replicate (n - length s) ' '
+
+-- -------------------------
+-- Self test
+
+-- Constants that are wrong on purpose.  Each differs from the Prelude in
+-- one way that the checks must report.
+wrongTCons :: [Type]
+wrongTCons =
+    [ -- wrong kind
+      TCon (TyCon idBit (Just KStar) TIabstract)
+      -- wrong sort
+    , TCon (TyCon idInteger (Just KStar) (TIstruct SStruct []))
+      -- fields in the wrong order
+    , TCon (TyCon idActionValue_ (Just (Kfun KStar KStar))
+                  (TIstruct SStruct [idAVAction_, idAVValue_]))
+      -- constructors in the wrong order
+    , TCon (TyCon idBool (Just KStar) (tiEnum [idTrue, idFalse]))
+      -- a synonym whose body holds a type constructor with the wrong kind
+      -- and sort
+    , TCon (TyCon idAction (Just KStar)
+                  (TItype 0 (TAp (TCon (TyCon idActionValue (Just KStar)
+                                              TIabstract))
+                                 tPrimUnit)))
+      -- not declared in the Prelude
+    , TCon (TyCon (prelude_id_no (mkFString "TConCheckNoSuchType"))
+                  (Just KStar) TIabstract)
+    ]
+
+wrongITCons :: [IType]
+wrongITCons =
+    [ -- wrong kind
+      ITCon idBit IKStar TIabstract
+      -- wrong sort
+    , ITCon idInteger IKStar (TIstruct SStruct [])
+    ]
+
+-- classes whose tyConOf is another class's: each class is given the
+-- tyConOf of the next one
+wrongClasses :: SymTab -> [Class]
+wrongClasses symt =
+    zipWith (\ c c' -> c { tyConOf = tyConOf c' }) cs (drop 1 cs)
+  where cs = preClasses symt
+
+-- The comparison rule that makes the check necessary (see the Eq and Ord
+-- instances of TyCon): type constructors with the same qualified name are
+-- the same whatever their kinds say, and the kinds are compared only when
+-- a name is unqualified.
+ruleChecks :: [(String, Bool)]
+ruleChecks =
+    [ ("same qualified name, different kinds: the same",
+       q k1 == q k2 && compare (q k1) (q k2) == EQ)
+    , ("same qualified name, one kind missing: the same",
+       q k1 == q Nothing && compare (q k1) (q Nothing) == EQ)
+    , ("same unqualified name, different kinds: different",
+       u k1 /= u k2 && compare (u k1) (u k2) /= EQ)
+    , ("same name in two packages: different",
+       q k1 /= q' k1 && compare (q k1) (q' k1) /= EQ)
+    , ("a qualified and an unqualified name, different kinds: different",
+       q k1 /= u k2 && compare (q k1) (u k2) /= EQ)
+    ]
+  where
+    k1 = Just KStar
+    k2 = Just (Kfun KStar KStar)
+    base = mkFString "T"
+    q k = TyCon (mkQId noPosition (mkFString "TConCheckA") base) k TIabstract
+    q' k = TyCon (mkQId noPosition (mkFString "TConCheckB") base) k TIabstract
+    u k = TyCon (mkId noPosition base) k TIabstract
+
+runSelfTest :: SymTab -> [Type] -> [IType] -> IO ()
+runSelfTest symt tcons itcons = do
+    putStrLn "tconcheck: self test, every entry below must be a DRIFT"
+    let entries = checkTCons symt tcons
+               ++ checkITCons symt itcons
+               ++ checkClasses symt (wrongClasses symt)
+        missed = length [ () | (_, _, v) <- entries, not (isDrift v) ]
+        broken = [ what | (what, ok) <- ruleChecks, not ok ]
+    report entries
+    forM_ broken $ \ what -> putStrLn ("RULE BROKEN  " ++ what)
+    if (missed == 0 && null broken)
+      then do putStrLn ("tconcheck: self test OK, "
+                        ++ show (length entries) ++ " wrong entries reported")
+              exitWith ExitSuccess
+      else do putStrLn ("tconcheck: self test FAILED, "
+                        ++ show missed ++ " wrong entries not reported, "
+                        ++ show (length broken) ++ " comparison rules broken")
+              exitWith (ExitFailure 1)

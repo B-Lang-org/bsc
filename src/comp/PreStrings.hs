@@ -502,7 +502,7 @@ fsBitsToReal   = mkFString "$bitstoreal"
 
 fsFile = mkFString "File"
 
--- | Constructors of the File type in the Prelude
+-- Constructors of the File type in the Prelude
 fsInvalidFile, fsMCD, fsFD :: FString
 fsInvalidFile = mkFString "InvalidFile"
 fsMCD = mkFString "MCD"
