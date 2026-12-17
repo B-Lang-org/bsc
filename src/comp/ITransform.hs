@@ -724,14 +724,17 @@ iTrAp ctx (ICon _ (ICPrim _ PrimQuot)) [se,_] [e, ICon _ (ICInt { iVal = IntLit 
 iTrAp ctx (ICon _ (ICPrim _ PrimRem)) [_,sk] [_,c] | isOne c = (mkZero sk, True)
 
 -- e % 2^k  --> e[k-1:0]  (with optional zero extension)
-iTrAp ctx (ICon remid (ICPrim _ PrimRem)) [se,sk@(ITNum k_size)] [e, ICon _ (ICInt { iVal = IntLit { ilValue = n } })]
-  | m /= Nothing = if (pad == 0)
-                   then (e', True)
-                   else iTrAp2 ctx icPrimConcat [ITNum pad, ITNum k, sk] [iMkLitSize pad 0, e']
-    where e'  = iTrApExp ctx (icSelect (getIdPosition remid)) [(ITNum k), ITNum 0, se] [e]
-          m   = iLog2 n
-          k   = fromJustOrErr "iTraAp iLog2" m
-          pad = k_size - k
+-- When e is narrower than k bits the whole dividend is the remainder.
+iTrAp ctx (ICon remid (ICPrim _ PrimRem)) [se@(ITNum e_size),sk@(ITNum k_size)] [e, ICon _ (ICInt { iVal = IntLit { ilValue = n } })]
+  | Just k <- iLog2 n =
+    let width = min k e_size
+        pad = k_size - width
+        e' = if width == e_size
+             then e
+             else iTrApExp ctx (icSelect (getIdPosition remid)) [ITNum width, ITNum 0, se] [e]
+    in  if pad == 0
+        then (e', True)
+        else iTrAp2 ctx icPrimConcat [ITNum pad, ITNum width, sk] [iMkLitSize pad 0, e']
 
 -- e   <    0  -->  False
 -- e   <=   0  -->  e == 0
