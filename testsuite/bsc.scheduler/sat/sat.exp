@@ -41,6 +41,11 @@ if {$vtest == 1} {
 	}
     }
 
+    if {[lsearch -exact $flags sat-stp] != -1} {
+        # The all-ones quotient overlaps the zero-divisor guard.
+        compile_verilog_pass_warning QuotByZero.bs G0010 1 sysQuotByZero -sat-stp
+    }
+
     foreach s $sources {
         foreach flag $flags {
 

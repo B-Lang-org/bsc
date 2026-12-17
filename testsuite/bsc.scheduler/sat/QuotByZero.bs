@@ -1,0 +1,12 @@
+package QuotByZero(sysQuotByZero) where
+
+-- With y == 0, x / y is all ones, so both rules can write count.
+sysQuotByZero :: Module Empty
+sysQuotByZero =
+    module
+        x :: Reg (UInt 8) <- mkReg 7
+        y :: Reg (UInt 8) <- mkReg 0
+        count :: Reg (UInt 8) <- mkReg 0
+        rules
+            "quotient": when x / y == 255 ==> count := count + 1
+            "zero":     when y == 0      ==> count := count + 2
