@@ -1856,10 +1856,18 @@ addClockChild (parent,child) = do
 isClockAncestor :: HClock -> HClock -> G Bool
 isClockAncestor ancestor child = do
     s <- get
-    return $ canReach (clk_ancestry_map s) child ancestor
-  where canReach cam to from =
-            (from == to) ||
-            (any (canReach cam to) (M.findWithDefault [] from cam))
+    return $ canReachClock (clk_ancestry_map s) child ancestor
+
+-- BVI ancestor annotations can form cycles. Follow parent-to-child
+-- edges at most once per reachable clock, even on an unsuccessful search.
+canReachClock :: M.Map HClock [HClock] -> HClock -> HClock -> Bool
+canReachClock cam to from = search S.empty [from]
+  where search _ [] = False
+        search seen (c:cs)
+            | (c == to)           = True
+            | (c `S.member` seen) = search seen cs
+            | otherwise           = search (S.insert c seen)
+                                        (M.findWithDefault [] c cam ++ cs)
 
 make_vclockinfo :: S.Set HClock ->
                    [(HClock, InputClockInf)] -> [(HClock, OutputClockInf)] ->
@@ -1890,14 +1898,11 @@ make_vclockinfo inhighs in_cinfos out_cinfos domainToIdsMap cam =
                     , c <- same
                     , p /= c
                     ]
-        can_reach to from =
-            (from == to) ||
-            (any (can_reach to) (M.findWithDefault [] from cam))
         ancestorPairs = [ (p,c) | (p,c) <- all_pairs
                                 , let hc = getHClock c
                                 , let hp = getHClock p
                                 , hc /= hp
-                                , can_reach hc hp
+                                , canReachClock cam hc hp
                         ]
 
         -- adjust the clockinfs of input clocks
