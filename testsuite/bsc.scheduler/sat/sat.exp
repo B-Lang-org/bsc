@@ -2,7 +2,7 @@
 # (other tests are in subdirectories)
 
 set sources [list \
-                 BoolTest AddTest MultTest \
+                 BoolTest AddTest AddConstTest MultTest \
                  DivTest  RemTest \
                  ShiftRTest ShiftRATest ShiftLTest \
                  LessThanSTest LessThanTest \
