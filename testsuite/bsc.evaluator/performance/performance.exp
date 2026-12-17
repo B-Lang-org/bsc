@@ -6,4 +6,9 @@ compile_verilog_pass TestPIf.bsv "" "+RTS -M265M -RTS"
 # ~2^129 then/else paths (16 registers x 64 stages, no pack/unpack
 # involved), so a per-path push cannot terminate, while the memoized
 # push (pushBNot in IExpand) compiles it in seconds with default limits.
+#
+# ANoInline must handle the scheduler's many use-condition definitions
+# without growing the stack with the number of definitions.
+compile_verilog_pass BNotShared.bsv "" "+RTS -K1m -RTS"
+erase BNotShared.bo
 compile_verilog_pass BNotShared.bsv
