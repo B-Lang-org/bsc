@@ -537,14 +537,7 @@ void vcd_write_val(tSimStateHdl simHdl,
 		   tUInt8 value,
 		   unsigned int width)
 {
-  tTime time = time_of_change(simHdl, num);
-  if (time > (simHdl->vcd).min_pending)
-    (simHdl->vcd).changes[time].push_back(Change(num, width, value));
-  else
-  {
-    vcd_output_at_time(simHdl, time);
-    print_change(simHdl, width, num, value);
-  }
+  vcd_write_val(simHdl, num, static_cast<tUInt64>(value), width);
 }
 
 void vcd_write_val(tSimStateHdl simHdl,
@@ -552,14 +545,7 @@ void vcd_write_val(tSimStateHdl simHdl,
 		   tUInt32 value,
 		   unsigned int width)
 {
-  tTime time = time_of_change(simHdl, num);
-  if (time > (simHdl->vcd).min_pending)
-    (simHdl->vcd).changes[time].push_back(Change(num, width, value));
-  else
-  {
-    vcd_output_at_time(simHdl, time);
-    print_change(simHdl, width, num, value);
-  }
+  vcd_write_val(simHdl, num, static_cast<tUInt64>(value), width);
 }
 
 void vcd_write_val(tSimStateHdl simHdl,
@@ -567,6 +553,16 @@ void vcd_write_val(tSimStateHdl simHdl,
 		   tUInt64 value,
 		   unsigned int width)
 {
+  // The deferred writer selects the stored representation by width.
+  if (width > 64)
+  {
+    tUWide wide(width, false);
+    wide.clear();
+    wide.build_concat(value, 0, 64);
+    vcd_write_val(simHdl, num, wide, width);
+    return;
+  }
+
   tTime time = time_of_change(simHdl, num);
   if (time > (simHdl->vcd).min_pending)
     (simHdl->vcd).changes[time].push_back(Change(num, width, value));

@@ -33,3 +33,47 @@ test_c_veri_bsv SizedBRAMFIFOTest
 test_c_veri_bsv GrayCounterTest
 
 test_c_veri_bsv SyncBRAM2PortBETest
+
+# Warn only when simultaneous writes disagree on a shared byte.
+test_c_only BRAMWriteCollision
+
+# File initialization must write the entire word, including byte 64.
+test_c_veri_bsv BRAMWideBELoad
+
+# Idle edges on both ports must clear the 65-bit write enable. The slower
+# clock lets fast-port changes queue before they are flushed to the VCD.
+if { $ctest == 1 } {
+    compile_object_pass BRAMWideBEVCD.bs sysBRAMWideBEVCD
+    link_objects_pass sysBRAMWideBEVCD sysBRAMWideBEVCD
+    set vcdfile sysBRAMWideBEVCD.vcd
+    erase $vcdfile
+    sim_output sysBRAMWideBEVCD "-V $vcdfile +bscvcd"
+    set vcdpath [file join [absolute $srcdir] $subdir $vcdfile]
+    if { [file exists $vcdpath] } {
+        set fd [open $vcdpath r]
+        set waveform [read $fd]
+        close $fd
+        set vectors [regexp -all -inline -line {^b(\S+) (\S+)$} $waveform]
+        set write_mask "1[string repeat 0 64]"
+        foreach port {WEA WEB} {
+            set definition [format {^\$var reg 65 (\S+) %s \$end$} $port]
+            set values {}
+            if { [regexp -line $definition $waveform _ id] } {
+                foreach {_ value change_id} $vectors {
+                    if { $change_id eq $id } {
+                        lappend values $value
+                    }
+                }
+            }
+            if { [lrange $values end-1 end] eq [list $write_mask 0] } {
+                pass "$port in $vcdfile returns to zero after a wide write"
+            } else {
+                fail "$port in $vcdfile should return to zero after a wide write"
+                verbose -log "$port values: $values"
+            }
+        }
+        erase $vcdfile
+    } else {
+        fail "Missing $vcdfile"
+    }
+}

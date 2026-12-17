@@ -59,7 +59,7 @@ class BinFormatHandlerBRAM : public FormatHandler
         status = MF_BAD_FORMAT;
       else
       {
-        bram->METH_a_put(1, addr, value, true);
+        bram->write_word(addr, value);
         status = MF_ACCEPTED;
         rt.setAddr(addr);
       }
@@ -134,7 +134,7 @@ class HexFormatHandlerBRAM : public FormatHandler
         status = MF_BAD_FORMAT;
       else
       {
-        bram->METH_a_put(1, addr, value, true);
+        bram->write_word(addr, value);
         status = MF_ACCEPTED;
         rt.setAddr(addr);
       }
@@ -427,6 +427,46 @@ class MOD_BRAM : public Module
     }
   }
 
+  // Immediate writes, including file loads and probes, replace the whole word.
+  void write_word(const AT& addr, const DT& val)
+  {
+    DT* value_ptr = lookup_value(addr, true);
+    if (value_ptr != NULL)
+      *value_ptr = val;
+  }
+
+  // The second port to update this address checks both writes once.
+  void warn_if_write_collision()
+  {
+    for (unsigned int n = 0; n < num_wens; ++n)
+    {
+      if (is_bit_set(upd_a_wens, n) && is_bit_set(upd_b_wens, n) &&
+          !chunks_eq(upd_a_val, upd_b_val, n, chunk_size))
+      {
+        FileTarget dest(stdout);
+        printf("Warning: BRAM '");
+        write_name(&dest);
+        printf("' -- Write collision at address ");
+        dump_val(upd_a_addr, addr_bits);
+        putchar('\n');
+        return;
+      }
+    }
+  }
+
+  void warn_out_of_bounds(const AT& addr, bool is_write, char port)
+  {
+    if (addr < lo_addr || addr > hi_addr)
+    {
+      FileTarget dest(stdout);
+      printf("Warning: BRAM '");
+      write_name(&dest);
+      printf("' -- %s address on port %c is out of bounds: ", is_write ? "Write" : "Read", port);
+      dump_val(addr, addr_bits);
+      putchar('\n');
+    }
+  }
+
  public:
   // Note: BRAM has put CF read, plus has cross-port
   // issues, so we must take care to faithfully reproduce
@@ -454,35 +494,16 @@ class MOD_BRAM : public Module
         value_ptr = lookup_value(upd_a_addr, true);
         if (value_ptr != NULL)
         {
-          if ((upd_a_addr == upd_b_addr) &&
-              bk_is_same_time(sim_hdl, upd_b_at) &&
-              !is_zero(upd_b_wens))
-          {
-            // check if written values are incompatible
-            bool collision = false;
-            for (unsigned int n = 0; n < num_wens; ++n)
-            {
-              if (is_bit_set(upd_a_wens, n) && is_bit_set(upd_b_wens, n))
-                collision |= chunks_eq(upd_a_val, upd_b_val, n, chunk_size);
-            }
-            if (collision)
-            {
-              FileTarget dest(stdout);
-              printf("Warning: BRAM '");
-              write_name(&dest);
-              printf("' -- Write collision at address ");
-              dump_val(upd_a_addr, addr_bits);
-              putchar('\n');
-            }
-          }
-
           // determine the previous value at this address
           // if a simultaneous write has been handled on the other port,
           // we must use the value before that write
           written_a_at = upd_a_at;
           if (bk_is_same_time(sim_hdl, written_b_at) &&
               (upd_a_addr == upd_b_addr))
+          {
+            warn_if_write_collision();
             upd_a_prev = upd_b_prev;
+          }
           else
             upd_a_prev = *value_ptr;
           for (unsigned int n = 0; n < num_wens; ++n)
@@ -541,35 +562,16 @@ class MOD_BRAM : public Module
         value_ptr = lookup_value(upd_b_addr, true);
         if (value_ptr != NULL)
         {
-          if ((upd_a_addr == upd_b_addr) &&
-              bk_is_same_time(sim_hdl, upd_a_at) &&
-              !is_zero(upd_a_wens))
-          {
-            // check if written values are incompatible
-            bool collision = false;
-            for (unsigned int n = 0; n < num_wens; ++n)
-            {
-              if (is_bit_set(upd_a_wens, n) && is_bit_set(upd_b_wens, n))
-                collision |= chunks_eq(upd_a_val, upd_b_val, n, chunk_size);
-            }
-            if (collision)
-            {
-              FileTarget dest(stdout);
-              printf("Warning: BRAM '");
-              write_name(&dest);
-              printf("' -- Write collision at address ");
-              dump_val(upd_b_addr, addr_bits);
-              putchar('\n');
-            }
-          }
-
           // determine the previous value at this address
           // if a simultaneous write has been handled on the other port,
           // we must use the value before that write
           written_b_at = upd_b_at;
           if (bk_is_same_time(sim_hdl, written_a_at) &&
               (upd_a_addr == upd_b_addr))
+          {
+            warn_if_write_collision();
             upd_b_prev = upd_a_prev;
+          }
           else
             upd_b_prev = *value_ptr;
           for (unsigned int n = 0; n < num_wens; ++n)
@@ -610,26 +612,12 @@ class MOD_BRAM : public Module
   void METH_a_put(const ET& write_ens, const AT& addr, const DT& val,
                   bool immediate = false)
   {
-    // bounds check
-    if (addr < lo_addr || addr > hi_addr)
-    {
-      FileTarget dest(stdout);
-      printf("Warning: BRAM '");
-      write_name(&dest);
-      printf("' -- %s address on port A is out of bounds: ", is_zero(write_ens) ? "Read" : "Write");
-      dump_val(addr, addr_bits);
-      putchar('\n');
-    }
-
     bool is_write = !is_zero(write_ens);
+    warn_out_of_bounds(addr, is_write, 'A');
 
     // handle an immediate write
     if (is_write && immediate)
-    {
-      DT* value_ptr = lookup_value(addr, true);
-      if (value_ptr != NULL)
-        *value_ptr = val;
-    }
+      write_word(addr, val);
     else
     {
       // otherwise, we just record the request to be handled in clkA()
@@ -651,26 +639,12 @@ class MOD_BRAM : public Module
  void METH_b_put(const ET& write_ens, const AT& addr, const DT& val,
                   bool immediate = false)
   {
-    // bounds check
-    if (addr < lo_addr || addr > hi_addr)
-    {
-      FileTarget dest(stdout);
-      printf("Warning: BRAM '");
-      write_name(&dest);
-      printf("' -- %s address on port B is out of bounds: ", is_zero(write_ens) ? "Read" : "Write");
-      dump_val(addr, addr_bits);
-      putchar('\n');
-    }
-
     bool is_write = !is_zero(write_ens);
+    warn_out_of_bounds(addr, is_write, 'B');
 
     // handle an immediate write
     if (is_write && immediate)
-    {
-      DT* value_ptr = lookup_value(addr, true);
-      if (value_ptr != NULL)
-        *value_ptr = val;
-    }
+      write_word(addr, val);
     else
     {
       // otherwise, we just record the request to be handled in clkB()
@@ -795,6 +769,27 @@ class MOD_BRAM : public Module
     vcd_write_scope_end(sim_hdl);
     return n;
   }
+ private:
+  template<typename T>
+  static void init_zero_wens(T& value, unsigned int /* unused */)
+  {
+    value = 0;
+  }
+
+  static void init_zero_wens(WideData& value, unsigned int width)
+  {
+    value.setSize(width);
+    value.clear();
+  }
+
+  ET zero_wens() const
+  {
+    ET value;
+    init_zero_wens(value, num_wens);
+    return value;
+  }
+
+ public:
   void dump_VCD(tVCDDumpType dt, MOD_BRAM<AT,DT,ET>& backing)
   {
     // Memory contents are not dumped, only ports
@@ -835,7 +830,7 @@ class MOD_BRAM : public Module
         if ((did_write != backing_did_write) || (upd_a_wens != backing.upd_a_wens))
         {
           if (!did_ena)
-            vcd_write_val(sim_hdl, num++, 0llu, num_wens); // it's OK that 0 may not be of type ET
+            vcd_write_val(sim_hdl, num++, zero_wens(), num_wens);
           else
             vcd_write_val(sim_hdl, num++, upd_a_wens, num_wens);
         }
@@ -878,7 +873,7 @@ class MOD_BRAM : public Module
           if ((did_write != backing_did_write) || (upd_b_wens != backing.upd_b_wens))
           {
             if (!did_enb)
-              vcd_write_val(sim_hdl, num++, 0llu, num_wens); // it's OK that 0 may not be of type ET
+              vcd_write_val(sim_hdl, num++, zero_wens(), num_wens);
             else
               vcd_write_val(sim_hdl, num++, upd_b_wens, num_wens);
           }
@@ -927,7 +922,8 @@ class MOD_BRAM : public Module
           vcd_write_val(sim_hdl, num++, out_reg_b, data_bits);
       }
       backing.did_ena = did_ena;
-      backing.did_enb = did_enb;
+      if (dual_port)
+        backing.did_enb = did_enb;
     }
 
     backing.upd_a_at   = upd_a_at;
@@ -1021,8 +1017,9 @@ class MOD_BRAM : public Module
   static bool write_bram(void* obj, AT addr, const DT& data)
   {
     MOD_BRAM<AT,DT,ET>* bram = (MOD_BRAM<AT,DT,ET>*) obj;
-    bram->METH_a_put(1, addr,data,true);
-    return has_elem(obj,addr);
+    bram->warn_out_of_bounds(addr, true, 'A');
+    bram->write_word(addr, data);
+    return has_elem(obj, addr);
   }
 
  public:
