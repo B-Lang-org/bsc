@@ -140,15 +140,11 @@ files_exist { simfiles/mkDummyModule.cxx \
 # the source file given on the command line include a directory
 # (which is what we will test here).
 
-# This whole section tests the VPI wrapper machinery.  Verilator has no
-# VPI support at all (the harness implies -use-dpi there, and the DPI
-# flavor produces none of these artifacts: monomorphic imports get an
-# inline import "DPI-C" declaration and no wrapper or registration-array
-# files), so the section is unsupportable under verilator.  Note the
-# links below also only succeed where VPI code is built as a shared
-# object that tolerates the undefined my_time symbol until runtime.
-verinorun verilator "VPI wrapper machinery: verilator has no VPI support"
-if { ! [verinorun_active] } {
+# This whole section tests the VPI wrapper machinery.  -no-use-dpi
+# selects the VPI flavor whose generated files it tests (the harness
+# implies -use-dpi under verilator, and the DPI flavor produces none of
+# these artifacts: monomorphic imports get an inline import "DPI-C"
+# declaration and no wrapper or registration-array files).
 
 # ---
 # Test compile without vdir
@@ -160,7 +156,7 @@ erase_many {vpi_*.{c,h,o}}
 mkdir srcfiles
 copy GCD.bsv srcfiles
 
-compile_verilog_pass srcfiles/GCD.bsv {} {-p srcfiles:+}
+compile_verilog_pass srcfiles/GCD.bsv {} {-no-use-dpi -p srcfiles:+}
 files_exist {srcfiles/vpi_wrapper_my_time.h srcfiles/vpi_wrapper_my_time.c}
 
 # ---
@@ -177,12 +173,19 @@ copy GCD.bsv srcfiles
 # Create the vdir
 mkdir vfiles
 
-compile_verilog_pass srcfiles/GCD.bsv {} {-vdir vfiles -p srcfiles:+}
+compile_verilog_pass srcfiles/GCD.bsv {} {-no-use-dpi -vdir vfiles -p srcfiles:+}
 files_exist {vfiles/vpi_wrapper_my_time.h vfiles/vpi_wrapper_my_time.c}
 
 # The above will have placed vpi wrappers in 'vfiles/'
 # so now we test that linking can find it,
 # both with or without its own other vdir
+
+# The links need a simulator with VPI support, and Verilator has none.
+# Note the links below also only succeed where VPI code is built as a
+# shared object that tolerates the undefined my_time symbol until
+# runtime.
+verinorun verilator "VPI wrapper machinery: verilator has no VPI support"
+if { ! [verinorun_active] } {
 
 # ---
 # Test link with vdir
@@ -202,7 +205,7 @@ link_verilog_pass {srcfiles/my_time.ba} {sysGCD} {-vsearch vfiles:+}
 files_exist {vfiles/vpi_wrapper_my_time.o vpi_startup_array.o}
 
 } else {
-    verinorun_unsupported "VPI wrapper file placement and link-search section"
+    verinorun_unsupported "VPI wrapper link-search section"
 }
 verinorun_end
 

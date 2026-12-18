@@ -8,15 +8,23 @@
 # correctly (the design's own check prints OK/PASSED); only the display
 # arguments are corrupted.  Confirmed a Verilator bug with a standalone
 # non-BSC repro; upstream-report candidate.  iverilog and Bluesim agree
-# with the golden.
+# with the golden, and so does Verilator 5.032: the mark is keyed on
+# the release.
 set verilator_signed_sel_bug {}
-if { $verilog_compiler == "verilator" } {
+if { $verilog_compiler == "verilator" && $verilog_compiler_version == "5.048" } {
     set verilator_signed_sel_bug $verilog_compiler
 }
 
 test_c_veri_bsv SimpleTest sysSimpleTest.out.expected
 
 test_c_veri_bsv_modules_options DivMod {} "-no-use-negate" {} {} $verilator_signed_sel_bug
+if { $vtest == 1 && $verilator_signed_sel_bug != "" } {
+    # the comparison is an expected failure there; the design's own
+    # verdict still has to be good
+    find_n_strings sysDivMod.v.out {PASSED} 1
+    find_n_strings sysDivMod.v.out {FAILED} 0
+    find_n_strings sysDivMod.v.out {BAD:} 0
+}
 
 test_c_veri_bsv_modules_options DivModWide {} "-no-use-negate" sysDivModWide.out.expected
 

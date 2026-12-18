@@ -18,6 +18,10 @@ if {$ctest == 1} {
 }
 
 if {$vtest == 1} {
+    # showrules requires .ba files
+    compile_verilog_pass TbGCD.bsv mkTbGCD "-elab -keep-fires"
+    link_verilog_pass {mkTbGCD.v mkGCD.v} mkTbGCD "-keep-fires"
+    sim_verilog_vcd mkTbGCD
     # showrules cannot post-process VCDs produced by the Verilator harness,
     # for two bsc tool reasons (not a compiler-output or testbench bug --
     # signal VALUES in the Verilator dump match Bluesim/iverilog exactly):
@@ -30,15 +34,13 @@ if {$vtest == 1} {
     #     eval consequence (register updates, WILL_FIRE changes) is recorded
     #     at the following half-period; data-signal @time assertions are
     #     then off by half a clock period even once (1) is fixed.
-    # Both are tracked for an upstream bsc fix; until then the showrules
-    # flow is unsupportable under verilator.  The same modules' Bluesim
-    # halves above still run everywhere.
+    # Both are defects of bsc's own tools, not of Verilator (the first one
+    # shows with any dump in picosecond units); until they are fixed the
+    # annotation step is not run under verilator.  The compile, the link
+    # and the dump run above it are checked under every simulator, and so
+    # are the same modules' Bluesim halves.
     verinorun verilator "showrules cannot process the Verilator harness VCD: 1ps timescale crashes fmtUnit, and dump-before-eval shifts register changes off the posedge"
     if { ! [verinorun_active] } {
-    # showrules requires .ba files
-    compile_verilog_pass TbGCD.bsv mkTbGCD "-elab -keep-fires"
-    link_verilog_pass {mkTbGCD.v mkGCD.v} mkTbGCD "-keep-fires"
-    sim_verilog_vcd mkTbGCD
     move dump.vcd gcd_vlog.vcd
     showrules mkTbGCD gcd_vlog.vcd gcd_vlog_rules.vcd
     vcdcheck_pass gcd_vlog_rules.vcd {-c "FIRED_RULE_main.top.gcd.CLK toggles @125000" \
@@ -66,13 +68,13 @@ if {$ctest == 1} {
 }
 
 if {$vtest == 1} {
-    # See the mkTbGCD block above: showrules cannot process Verilator VCDs.
-    verinorun verilator "showrules cannot process the Verilator harness VCD: 1ps timescale crashes fmtUnit, and dump-before-eval shifts register changes off the posedge"
-    if { ! [verinorun_active] } {
     # showrules requires .ba files
     compile_verilog_pass RWireTest.bsv mkRWireTest "-elab -keep-fires"
     link_verilog_pass {mkRWireTest.v} mkRWireTest "-keep-fires"
     sim_verilog_vcd mkRWireTest
+    # See the mkTbGCD block above: showrules cannot process Verilator VCDs.
+    verinorun verilator "showrules cannot process the Verilator harness VCD: 1ps timescale crashes fmtUnit, and dump-before-eval shifts register changes off the posedge"
+    if { ! [verinorun_active] } {
     move dump.vcd rwire_vlog.vcd
     showrules mkRWireTest rwire_vlog.vcd rwire_vlog_rules.vcd
     # The RWire itself does not show up in the Verilog waves (due to inlining)
@@ -109,13 +111,13 @@ if {$ctest == 1} {
 }
 
 if {$vtest == 1} {
-    # See the mkTbGCD block above: showrules cannot process Verilator VCDs.
-    verinorun verilator "showrules cannot process the Verilator harness VCD: 1ps timescale crashes fmtUnit, and dump-before-eval shifts register changes off the posedge"
-    if { ! [verinorun_active] } {
     # showrules requires .ba files
     compile_verilog_pass Blocking.bsv mkBlockingTest "-elab -keep-fires"
     link_verilog_pass {mkBlockingTest.v} mkBlockingTest "-keep-fires"
     sim_verilog_vcd mkBlockingTest
+    # See the mkTbGCD block above: showrules cannot process Verilator VCDs.
+    verinorun verilator "showrules cannot process the Verilator harness VCD: 1ps timescale crashes fmtUnit, and dump-before-eval shifts register changes off the posedge"
+    if { ! [verinorun_active] } {
     move dump.vcd blocking_vlog.vcd
     showrules mkBlockingTest blocking_vlog.vcd blocking_vlog_rules.vcd
     vcdcheck_pass blocking_vlog_rules.vcd {-c "BLOCKED_RULE_main.top.CLK becomes x @40000" \
@@ -155,13 +157,13 @@ if {$ctest == 1} {
 }
 
 if {$vtest == 1} {
-    # See the mkTbGCD block above: showrules cannot process Verilator VCDs.
-    verinorun verilator "showrules cannot process the Verilator harness VCD: 1ps timescale crashes fmtUnit, and dump-before-eval shifts register changes off the posedge"
-    if { ! [verinorun_active] } {
     # showrules requires .ba files
     compile_verilog_pass MultWriteTest.bsv mkMultWriteTest "-elab -keep-fires"
     link_verilog_pass {mkMultWriteTest.v} mkMultWriteTest "-keep-fires"
     sim_verilog_vcd mkMultWriteTest
+    # See the mkTbGCD block above: showrules cannot process Verilator VCDs.
+    verinorun verilator "showrules cannot process the Verilator harness VCD: 1ps timescale crashes fmtUnit, and dump-before-eval shifts register changes off the posedge"
+    if { ! [verinorun_active] } {
     move dump.vcd mult_vlog.vcd
     showrules mkMultWriteTest mult_vlog.vcd mult_vlog_rules.vcd
     vcdcheck_pass mult_vlog_rules.vcd {-c "main.top.count  becomes 9 @90000" \
@@ -200,13 +202,13 @@ if {$ctest == 1} {
 }
 
 if {$vtest == 1} {
-    # See the mkTbGCD block above: showrules cannot process Verilator VCDs.
-    verinorun verilator "showrules cannot process the Verilator harness VCD: 1ps timescale crashes fmtUnit, and dump-before-eval shifts register changes off the posedge"
-    if { ! [verinorun_active] } {
     # showrules requires .ba files
     compile_verilog_pass CFTest.bsv mkCFTest "-elab -keep-fires"
     link_verilog_pass {mkCFTest.v} mkCFTest "-keep-fires"
     sim_verilog_vcd mkCFTest
+    # See the mkTbGCD block above: showrules cannot process Verilator VCDs.
+    verinorun verilator "showrules cannot process the Verilator harness VCD: 1ps timescale crashes fmtUnit, and dump-before-eval shifts register changes off the posedge"
+    if { ! [verinorun_active] } {
     move dump.vcd cf_vlog.vcd
     showrules mkCFTest cf_vlog.vcd cf_vlog_rules.vcd
     vcdcheck_pass cf_vlog_rules.vcd {-c "main.top.toggle equals 1 @23333" \
@@ -299,13 +301,13 @@ if {$ctest == 1} {
 }
 
 if {$vtest == 1} {
-    # See the mkTbGCD block above: showrules cannot process Verilator VCDs.
-    verinorun verilator "showrules cannot process the Verilator harness VCD: 1ps timescale crashes fmtUnit, and dump-before-eval shifts register changes off the posedge"
-    if { ! [verinorun_active] } {
     # showrules requires .ba files
     compile_verilog_pass FIFOTest.bsv mkFIFOTest "-elab -keep-fires"
     link_verilog_pass {mkFIFOTest.v} mkFIFOTest "-keep-fires"
     sim_verilog_vcd mkFIFOTest
+    # See the mkTbGCD block above: showrules cannot process Verilator VCDs.
+    verinorun verilator "showrules cannot process the Verilator harness VCD: 1ps timescale crashes fmtUnit, and dump-before-eval shifts register changes off the posedge"
+    if { ! [verinorun_active] } {
     move dump.vcd fifo_vlog.vcd
     showrules mkFIFOTest fifo_vlog.vcd fifo_vlog_rules.vcd
     vcdcheck_pass fifo_vlog_rules.vcd {-c "main.top.WILL_FIRE_RL_merge becomes 1 @100000" \

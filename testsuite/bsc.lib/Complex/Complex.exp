@@ -8,12 +8,13 @@ test_c_veri_bsv CmplxTest
 # 200*1024+0; negative values are correct only because the sign-extension
 # OR clobbers the stray high bits).  Pure-Verilog repro with no BSC
 # content misprints the same way; iverilog and Bluesim match the golden.
-# XFAIL the output compare under verilator only (keyed on the running
-# simulator, like iverilog09_bug in ../getput/getput.exp, so behavior
-# under every other simulator is untouched).  Verilator bug - candidate
-# for an upstream report.
+# XFAIL the output compare under that Verilator release only (keyed on
+# the running simulator and its version, like iverilog09_bug in
+# ../getput/getput.exp, so behavior under every other simulator and
+# release is untouched: Verilator 5.032 prints the right values).
+# Verilator bug - candidate for an upstream report.
 set verilator_signed_sel_bug {}
-if { $verilog_compiler == "verilator" } {
+if { $verilog_compiler == "verilator" && $verilog_compiler_version == "5.048" } {
     set verilator_signed_sel_bug $verilog_compiler
 }
 test_c_veri_bsv CmplxSatAdd {} {} $verilator_signed_sel_bug

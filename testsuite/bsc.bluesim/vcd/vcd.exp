@@ -38,7 +38,16 @@ if {$ctest == 1} {
 # +bscfst) -- so the plain simulation aborts at the $dumpvars.  (The
 # harness-driven VCD arm of these very tests passes under verilator,
 # which isolates the gap to the missing traceEverOn call.)  Remove these
-# spans when sim_main.cpp enables tracing unconditionally.
+# spans when sim_main.cpp enables tracing unconditionally.  Until then
+# that dump run is checked here, because the span skips it with the rest.
+if { $vtest == 1 && $verilog_compiler == "verilator" } {
+    foreach t {VCDTest1 VCDTest2} {
+        compile_verilog_pass $t.bsv sys$t
+        link_verilog_pass sys$t.v sys$t
+        sim_verilog_vcd sys$t
+        erase dump.vcd
+    }
+}
 verinorun verilator {design-initiated $dumpvars aborts: sim_main.cpp calls Verilated::traceEverOn only under +bscvcd}
 test_c_veri_bsv VCDTest1
 

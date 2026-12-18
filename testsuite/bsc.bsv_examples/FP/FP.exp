@@ -8,9 +8,10 @@ test_c_veri_bsv Synth sysSynth.expected
 # (e.g. "2^ 34" instead of "2^  2").  Standalone non-BSC repro confirms
 # it is a Verilator expression-width bug (iverilog, Bluesim and even
 # Verilator's own constant folding all print the IEEE-correct value),
-# so exempt the Verilog output compare under verilator only.
+# so exempt the Verilog output compare under that Verilator release
+# only (Verilator 5.032 prints the right value).
 set verilator_signed_partsel_bug {}
-if { $verilog_compiler == "verilator" } {
+if { $verilog_compiler == "verilator" && $verilog_compiler_version == "5.048" } {
     set verilator_signed_partsel_bug $verilog_compiler
 }
 test_c_veri_bsv ArithPipe sysArithPipe.expected "" $verilator_signed_partsel_bug
