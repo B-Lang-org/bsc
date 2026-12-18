@@ -401,6 +401,14 @@ if { $vtest == 1 } {
 find_n_strings mkAttrDemo.v "breadcrumb" 8
 }
 
+# The dump of the parsed package prints the strings with their escapes
+compile_verilog_pass CommentPrint.bsv "" {-dparsed}
+if {$vtest == 1} {
+    find_n_strings CommentPrint.bsv.bsc-vcomp-out {doc = "a \"quoted\" word\nand a second line"} 1
+    find_n_strings CommentPrint.bsv.bsc-vcomp-out {(* doc = "back\\slash" *)} 1
+    find_n_strings CommentPrint.bsv.bsc-vcomp-out {(* doc = "on a rule\nin two lines" *)} 1
+}
+
 # ----------
 
 # Test that duplicate strings don't get removed

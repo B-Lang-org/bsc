@@ -70,7 +70,7 @@ import CSyntax
 import CSyntaxUtil
 import IntLit
 import IntegerUtil(integerFormat)
-import Util(itos, quote, log2, fromJustOrErr, unconsOrErr)
+import Util(itos, log2, fromJustOrErr, unconsOrErr)
 
 --------
 
@@ -1064,7 +1064,7 @@ ppRP RPnoWarn                         = t"no_warn"
 ppRP RPwarnAllConflicts                  = t"warn_all_conflicts"
 ppRP RPcanScheduleFirst               = t"can_schedule_first"
 ppRP RPclockCrossingRule              = t"clock_crossing_rule"
-ppRP (RPdoc comment)                  = t ("doc = " ++ quote comment)
+ppRP (RPdoc comment)                  = t ("doc = " ++ pragmaString comment)
 ppRP RPhide                           = t"hide"
 
 --unmkTuple :: CExpr -> [CExpr]
