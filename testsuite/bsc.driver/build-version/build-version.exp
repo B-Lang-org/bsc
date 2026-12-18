@@ -16,7 +16,11 @@ namespace eval build_version {
             if {[read_file $path] ne $expected} { error "unexpected contents: $path" }
         }
     }
+}
 
+# The stages run in a proc: a variable set directly in "namespace eval" would
+# replace a global of the same name, such as DejaGnu's srcdir.
+proc build_version::run {} {
     set testdir [file normalize [file join $::srcdir $::subdir]]
     set fixture [file join $testdir build-version-tmp]
     set stage setup
@@ -97,4 +101,5 @@ buildVersionName = "release-local"
         file delete -force $fixture
     }
 }
+build_version::run
 namespace delete build_version
