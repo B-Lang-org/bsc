@@ -4509,7 +4509,10 @@ doIf f@(ICon _ (ICPrim _ PrimIf)) [T t, E cnd, E thn, E els] = do
            else do -- evaluate to WHNF and try again
              (ethn, P pthn thn') <- evalUH thn
              if thn' == els then do
-               -- els equals the unheaped WHNF thn', so it is already WHNF with predicate pTrue.
+               -- els is syntactically the WHNF thn', so it adds no top-level
+               -- predicate; implicit conditions inside it are in heap cells
+               -- shared with thn'.  Only pthn belongs to the then arm, so the
+               -- condition is dropped from the value but kept in the predicate.
                p_if <- pIf ecnd pthn pTrue
                return (P p_if thn')
               else do
