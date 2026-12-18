@@ -42,7 +42,7 @@ import TIMonad(CATFCache)
 import VModInfo(mkVModInfo, VName(..), VFieldInfo(..))
 import Type(tString, fn, tName, tAttributes)
 import TCMisc(expandSynN)
-import GroundCType(groundCTypeEnabled, internGroundCType)
+import GroundCType(internGroundCType)
 import ISyntax
 import ISyntaxSubst
 import ISyntaxUtil
@@ -211,6 +211,9 @@ cnConvTMiss = unsafePerformIO $ newIORef 0
 {-# NOINLINE cnConvTBypass #-}
 cnConvTBypass :: IORef Int
 cnConvTBypass = unsafePerformIO $ newIORef 0
+{-# NOINLINE cnConvTCanon #-}
+cnConvTCanon :: IORef Int
+cnConvTCanon = unsafePerformIO $ newIORef 0
 
 -- | Counter snapshot for the -trace-ctype-stats dump.
 iConvTStats :: IO [(String, Int)]
@@ -218,14 +221,24 @@ iConvTStats = do
     h <- readIORef cnConvTHit
     m <- readIORef cnConvTMiss
     b <- readIORef cnConvTBypass
+    c <- readIORef cnConvTCanon
     return [ ("iconvt.memo_hit", h)
            , ("iconvt.memo_miss", m)
            , ("iconvt.not_internable", b)
+           , ("iconvt.canon_direct", c)
            ]
 
 iConvT :: Flags -> SymTab -> Type -> IType
 iConvT flags s t
-  | groundCTypeEnabled, Just (nid, tc) <- internGroundCType t =
+  -- A canonical type is its own normal form (expandSynN returns it
+  -- unchanged), and iConvT' has a memo that is keyed by its id, so
+  -- the second intern table is not asked about it.
+  | typeCanonId t >= 0 =
+      if iconvStatsEnabled
+      then unsafePerformIO $ do modifyIORef' cnConvTCanon (+1)
+                                return (iConvT' t)
+      else iConvT' t
+  | Just (nid, tc) <- internGroundCType t =
       unsafePerformIO $ do
         m0 <- readIORef convTMemo
         case IM.lookup nid m0 of

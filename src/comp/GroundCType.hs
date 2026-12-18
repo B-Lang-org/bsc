@@ -1,5 +1,4 @@
-module GroundCType(groundCTypeEnabled, internGroundCType,
-                   isGroundNodeId, groundCTypeStats) where
+module GroundCType(internGroundCType, groundCTypeStats) where
 
 import qualified Data.Map.Strict as M
 import qualified Data.IntMap.Strict as IM
@@ -16,8 +15,10 @@ import CType(Type(..), TyCon(..), TISort(..), splitTAp)
 import TypeOps(opNumT, opStrT, isPrimTFunName)
 import Pred(Instantiate(..))
 import Position(noPosition)
-import FStringCompat(FString)
+import IOUtil(progArgs)
+import FStringCompat(FString, mkNumFString)
 import PreStrings(fsEmpty)
+import PreIds(idId, idTNumToStr)
 
 -- =====
 -- Ground-CType interning
@@ -48,8 +49,7 @@ import PreStrings(fsEmpty)
 -- NOINLINE discipline as IType's intern table.  No substitution
 -- rewrites a ground term and none of them depends on the symbol
 -- table, so the tables need no invalidation and no scope tracking.
--- Node ids are arrival-order and may be used only for identity and,
--- through isGroundNodeId, for groundness.
+-- Node ids are arrival-order and may be used only for identity.
 --
 -- Keys carry no positions.  An interior node is keyed on its child
 -- ids, a TCon leaf on its qualifier and base name (exactly what idEq
@@ -72,12 +72,11 @@ import PreStrings(fsEmpty)
 --   - it contains an associated type function (TIatf), which resolves
 --     against the current symbol table's instances;
 --   - a type constructor is unqualified, since identity by name needs
---     the one-tycon-per-qualified-name invariant (cf. IType.mkITCon).
-
--- Interning is a pure side table, so a consumer that never calls
--- internGroundCType pays nothing and there is nothing to gate.
-groundCTypeEnabled :: Bool
-groundCTypeEnabled = True
+--     the one-tycon-per-qualified-name invariant (cf. IType.mkITCon);
+--   - a type constructor has no kind yet: the entry of a name stands
+--     for every later use of it, so a placeholder must not get one;
+--   - it contains the identity type constructor, which expTFun removes
+--     like a redex (cf. CType.ccConKey).
 
 -- counters for the -trace-ctype-stats dump: the consultation count,
 -- the pointer-fast-path hits at the root and in the walk, and the
@@ -98,8 +97,14 @@ cnGCTWalkPtrHit = unsafePerformIO $ newIORef 0
 cnGCTWalkNodes :: IORef Int
 cnGCTWalkNodes = unsafePerformIO $ newIORef 0
 
+-- recorded only under -trace-ctype-stats, like the counters of CType,
+-- IConv and BinData
+{-# NOINLINE gctStatsEnabled #-}
+gctStatsEnabled :: Bool
+gctStatsEnabled = "-trace-ctype-stats" `elem` progArgs
+
 gctBump :: IORef Int -> IO ()
-gctBump r = modifyIORef' r (+1)
+gctBump r = when gctStatsEnabled (modifyIORef' r (+1))
 
 -- | Counter/table snapshot for the -trace-ctype-stats dump.
 groundCTypeStats :: IO [(String, Int)]
@@ -126,25 +131,6 @@ data GCTKey
         | GCTNum !Integer
         | GCTStr !FString
         deriving (Eq, Ord)
-
--- Ids pack arrival order with a groundness bit, so identity and
--- groundness stay separate questions (see isGroundNodeId).
-gctMkId :: Int -> Bool -> Int
-gctMkId n grnd = 2 * n + (if grnd then 0 else 1)
-
--- | Canonical and ground: no TVar/TGen/TDefMonad anywhere inside the
--- node this id names, so substitution, instantiation and
--- free-variable collection are all the identity on it.  This is the
--- only test that may stand in for "has no variables inside".
-isGroundNodeId :: Int -> Bool
-isGroundNodeId i = i >= 0 && even i
-
--- One variable-bearing child makes the whole spine non-ground.  A
--- leaf that interns at all is ground: the walk refuses
--- variable-bearing leaves.
-keyIsGround :: GCTKey -> Bool
-keyIsGround (GCTAp k1 k2) = isGroundNodeId k1 && isGroundNodeId k2
-keyIsGround _            = True
 
 -- key -> (node id, canonical node), whose children are already
 -- canonical
@@ -204,7 +190,7 @@ nodeEntry key cand = do
     go st@(GCTState m n) =
         case M.lookup key m of
           Just e  -> (st, (e, False))
-          Nothing -> let e = (gctMkId n (keyIsGround key), cand)
+          Nothing -> let e = (n, cand)
                      in  (GCTState (M.insert key e m) (n+1), (e, True))
 
 -- the value view of a normalized node, for evaluating primitive type
@@ -228,12 +214,9 @@ internGroundCType t = unsafePerformIO $ do
     case hit of
       Just e -> do gctBump cnGCTRootPtrHit
                    return (Just e)
-      Nothing -> do
-        r <- walk [] t
-        case r of
-          Just e -> do ptrInsert t e   -- re-interning this object: O(1)
-                       return (Just e)
-          Nothing -> return Nothing
+      -- the walk enters t in the pointer table, so interning this
+      -- object again costs one probe
+      Nothing -> walk [] t
 
 walk :: [Id] -> Type -> IO (Maybe (Int, Type))
 walk syns t0 = do
@@ -267,7 +250,8 @@ walk' syns t0 = gctBump cnGCTWalkNodes >>
                 let (as1, as2) = genericSplitAt n as
                 in  walk (i:syns) (foldl TAp (inst as1 body) as2)
           TCon (TyCon _ _ (TIatf {})) -> return Nothing
-          TCon tc@(TyCon i _ _)
+          TCon tc@(TyCon i mk _)
+            | i == idId -> return Nothing
             | isPrimTFunName i -> do
                 mks <- walkArgs syns as
                 case mks of
@@ -284,6 +268,7 @@ walk' syns t0 = gctBump cnGCTWalkNodes >>
                                              (TCon (TyStr s noPosition))
                       Nothing        -> return Nothing
             | getIdQual i == fsEmpty -> return Nothing
+            | Nothing <- mk -> return Nothing   -- unresolved
             | otherwise -> do
                 mks <- walkArgs syns as
                 case mks of
@@ -298,12 +283,18 @@ walk' syns t0 = gctBump cnGCTWalkNodes >>
           _ -> return Nothing   -- TVar/TGen/TDefMonad/ill-kinded
   where
     app (k1, c1) (k2, c2) = nodeEntry (GCTAp k1 k2) (TAp c1 c2)
-    walkArgs sy ts = do
-        mks <- mapM (walk sy) ts
-        return (sequence mks)
+    -- stop at the first argument that does not intern
+    walkArgs _ [] = return (Just [])
+    walkArgs sy (t:ts) = do
+        mk <- walk sy t
+        case mk of
+          Nothing -> return Nothing
+          Just k  -> fmap (k :) <$> walkArgs sy ts
 
 tfunVal :: Id -> [GCTView] -> Maybe (Either Integer FString)
 tfunVal i [GVNum x, GVNum y] = Left <$> opNumT i [x, y]
-tfunVal i [GVNum x]          = Left <$> opNumT i [x]
+tfunVal i [GVNum x]
+    | i == idTNumToStr       = Just (Right (mkNumFString x))
+    | otherwise              = Left <$> opNumT i [x]
 tfunVal i [GVStr x, GVStr y] = Right <$> opStrT i [x, y]
 tfunVal _ _                  = Nothing
