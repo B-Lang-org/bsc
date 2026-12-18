@@ -2820,6 +2820,22 @@ proc test_c_veri_internal { top modules extension doC doV {expected ""} {cbug ""
     test_c_veri_worker $top $sysmod $modules $extension $doC $doV $expected $cbug $veribug $sort_output
 }
 
+# true iff a `veribug' entry applies to the Verilog simulator in use: a
+# bug number applies to every simulator, a list of simulator names to
+# the simulators it names (as in check_verilog_output).  Only then is
+# the simulation run without a check of its exit status.
+proc veribug_applies { veribug } {
+    global verilog_compiler
+
+    if { $veribug == "" } {
+        return 0
+    }
+    if { [string is integer -strict $veribug] } {
+        return 1
+    }
+    return [expr {[lsearch -exact $veribug $verilog_compiler] != -1}]
+}
+
 proc test_c_veri_worker {top sysmod modules extension doC doV expected cbug veribug {sort_output 0 } {check_vcd 1} } {
     test_c_veri_worker_int $top $sysmod $modules $extension $doC $doV "" "" "" $expected $cbug $veribug $sort_output $check_vcd
 }
@@ -2869,7 +2885,7 @@ proc test_c_veri_worker_int { top sysmod modules extension doC doV gen_options l
         link_verilog_pass [join $vmods] $sysmod $link_options
         # if veribug is specified, we know the output will differ,
         # but we don't know if the sim will exit normally or not
-        if { $veribug == "" } {
+        if { ! [veribug_applies $veribug] } {
             sim_verilog $sysmod $sim_options
         } else {
             sim_verilog_int $sysmod $sim_options 0
@@ -2890,7 +2906,7 @@ proc test_c_veri_worker_int { top sysmod modules extension doC doV gen_options l
         check_verilog_output $outfile $expected $veribug
 
         if { $check_vcd == 1 } {
-            if { $veribug == "" } {
+            if { ! [veribug_applies $veribug] } {
                 sim_verilog_vcd $sysmod $sim_options
             } else {
                 sim_verilog_int $sysmod $sim_options 1
