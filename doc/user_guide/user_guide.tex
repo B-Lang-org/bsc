@@ -1293,7 +1293,24 @@ packages using  \te{Counter.v} &\verb$-D BSV_ASYNC_RESET$ \\
 \hline
 \te{BSV\_RESET\_FIFO\_ARRAY}& Allow reset on array elements of FIFO&\verb$-D BSV_RESET_FIFO_ARRAY$\\
 \hline
+\te{BSV\_PARAMETER\_STRING}& The keyword that declares a \te{String}
+module parameter in generated Verilog.&\verb$-D BSV_PARAMETER_STRING$\newline
+\verb$=parameter$\\
+\hline
 \end{tabular}
+
+A generated Verilog file that declares a \te{String} module parameter
+declares it through the macro \te{BSV\_PARAMETER\_STRING}.  When the
+macro is not defined, the file defines it for its own text only, by
+default as \te{parameter}: an untyped parameter, which every tool
+accepts.  A definition of the macro by the tool applies to every file,
+and it must have a value.  Define it as \te{parameter string} when a
+SystemVerilog tool should see these parameters as strings; Verilator,
+for example, prints an untyped parameter as a number where
+\te{\$display} has no format string.  The link step of BSC passes a
+\te{-D} value without spaces only, so give this value to the simulator
+itself, for example
+\verb|verilator '-DBSV_PARAMETER_STRING=parameter string'|.
 
 % When using a positive reset, the following flags are recommended for
 % both the compile and link stages:

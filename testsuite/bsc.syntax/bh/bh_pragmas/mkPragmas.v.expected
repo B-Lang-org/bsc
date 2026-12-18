@@ -26,12 +26,18 @@
   `define BSV_RESET_EDGE negedge
 `endif
 
+`ifdef BSV_PARAMETER_STRING
+`else
+  `define BSV_PARAMETER_STRING parameter
+  `define BSV_PARAMETER_STRING_DEFAULTED
+`endif
+
 module mkPragmas(CLK_foo,
 		 RST_N_bar,
 
 		 _read,
 		 RDY__read);
-  parameter s = "";
+  `BSV_PARAMETER_STRING s = "";
   input  CLK_foo;
   input  RST_N_bar;
 
@@ -121,4 +127,9 @@ module mkPragmas(CLK_foo,
   `endif // BSV_NO_INITIAL_BLOCKS
   // synopsys translate_on
 endmodule  // mkPragmas
+
+`ifdef BSV_PARAMETER_STRING_DEFAULTED
+  `undef BSV_PARAMETER_STRING
+  `undef BSV_PARAMETER_STRING_DEFAULTED
+`endif
 
