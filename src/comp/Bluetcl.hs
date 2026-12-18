@@ -126,6 +126,9 @@ withBluetcl :: (BluetclInterp -> IO a) -> IO a
 withBluetcl action = do
   identity <- newUnique
   CE.bracket_ (acquire identity) release $
+    -- Deleting the interpreter runs Tcl code as well (traces, the last
+    -- flush), which can reach a Bluetcl command after the reset below.
+    (`CE.finally` resetSession) $
     HTclRuntime.withTcl $ \interp -> CE.mask $ \restore -> do
       thread <- myThreadId
       result <- CE.try $ restore $ do
