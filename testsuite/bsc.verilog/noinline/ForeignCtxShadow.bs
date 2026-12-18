@@ -1,0 +1,21 @@
+package ForeignCtxShadow(sysForeignCtxShadow, IfcShadow) where
+
+{-# verilog sysForeignCtxShadow #-}
+
+-- A local definition may reuse the name of a foreign function that has
+-- a proviso.  Applications of the local definition keep all their
+-- arguments; applications of the foreign function still work.
+foreign vdup :: (Add iw iw ow) => Bit iw -> Bit ow = "Dup",("i","o")
+
+interface IfcShadow =
+  getForeign :: Bit 16
+  getLocal   :: Bit 8
+
+sysForeignCtxShadow :: Module IfcShadow
+sysForeignCtxShadow =
+  module
+    interface
+      getForeign = vdup (8 :: Bit 8)
+      getLocal   = let vdup :: Bit k -> Bit k
+                       vdup y = invert y
+                   in  vdup (165 :: Bit 8)

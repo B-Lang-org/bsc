@@ -10,3 +10,7 @@ test_veri_only_bsv_modules_options Signed "" ""
 ## arguments by name too (ForeignParamsMod.v declares its parameters in
 ## another order)
 test_veri_only ForeignParams
+
+## The same with numeric provisos on the declaration: they are checked
+## and erased, so the instances get the same parameters
+test_veri_only ForeignCtxParams

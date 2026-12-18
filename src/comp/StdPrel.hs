@@ -1,6 +1,6 @@
 {-# LANGUAGE PatternGuards #-}
 module StdPrel(
-    preTypes, preClasses, isPreClass, preValues,
+    preTypes, preClasses, isPreClass, isPreClassPred, preValues,
     tiArrow,
     tiUnit, tiPair, tiMaybe, tiList,
     tiBit, tiBool,
@@ -1115,6 +1115,12 @@ isPreClass :: Class -> Bool
 isPreClass cl =
     let preClassNames = map name (preClasses (internalError "isPreClass"))
     in  (name cl) `elem` preClassNames
+
+-- A proviso on one of these classes.  They have no methods, so the
+-- dictionary of such a proviso carries no content.
+isPreClassPred :: PredWithPositions -> Bool
+isPreClassPred pp = let (IsIn cl _) = removePredPositions pp
+                    in  isPreClass cl
 
 preValues :: [(Id, VarInfo)]
 preValues = [

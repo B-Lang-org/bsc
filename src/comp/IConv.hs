@@ -41,6 +41,7 @@ import ISyntaxSubst
 import ISyntaxUtil
 import Undefined
 import Prim
+import StdPrel(isPreClassPred)
 import Pragma(CSchedulePragma, Pragma(..))
 import IConvLet(docycles, reorderDs, unpoly)
 
@@ -93,7 +94,7 @@ iConvVar flags r env i =
                             -- arrows; any other provisos (noinline's
                             -- WrapField, pre-resolution) convert as-is
                             Forall ks (ps :=> qt) = sc
-                            t = if all isNumericForeignPred ps
+                            t = if all isPreClassPred ps
                                 then iConvSc flags r (Forall ks ([] :=> qt))
                                 else iConvSc flags r sc
                             -- inputs are grouped per argument;
@@ -497,9 +498,9 @@ iConvE errh flags r env pvs eee@(CStructT ct fs@((f,_):_)) =
 -- each application by the typechecker, and the dictionaries carry no
 -- content (the numeric classes have no methods), so they are erased
 -- here, mirroring the dropDicts treatment of primitives below.
-iConvE errh flags r env pvs (CApply ct@(CTApply (CVar i) ts) es)
-    | Just n <- foreignPredCount r i =
-        iAps (iConvE errh flags r env pvs ct) []
+iConvE errh flags r env pvs (CApply f es)
+    | Just n <- foreignPredCount r env f =
+        iAps (iConvE errh flags r env pvs f) []
              (map (iConvE errh flags r env pvs) (drop n es))
 -- Get rid of dictionary argument to primConcat & co
 iConvE errh flags r env pvs (CApply (CTApply (CVar i) ts) (_: es))
@@ -659,23 +660,27 @@ ruleStrConcat e1 e2 =
 str_ :: CExpr
 str_ = CLitT tString (CLiteral noPosition (LString "_"))
 
--- The number of dictionary arguments a foreign function's applications
--- carry (the number of provisos on its declaration), or Nothing if it
--- is not a foreign function or has none.
-foreignPredCount :: SymTab -> Id -> Maybe Int
-foreignPredCount r i =
-    case findVar r i of
-      Just (VarInfo (VarForg _ _ _) (_ :>: Forall _ (ps :=> _)) _ _)
-        | not (null ps), all isNumericForeignPred ps -> Just (length ps)
-      _ -> Nothing
+-- The number of dictionary arguments that an application of this
+-- expression carries (the number of provisos on the declaration), if
+-- the expression is a foreign function declared with provisos; Nothing
+-- otherwise.  The typechecker applies such a function to its
+-- dictionaries directly, with a type application in between unless the
+-- function has no type variables.  A local definition with the name of
+-- a foreign function is not that function: like iConvVar, look in the
+-- environment first.
+foreignPredCount :: SymTab -> Env a -> CExpr -> Maybe Int
+foreignPredCount r env (CTApply (CVar i) _) = foreignVarPredCount r env i
+foreignPredCount r env (CVar i) = foreignVarPredCount r env i
+foreignPredCount _ _ _ = Nothing
 
--- numeric provisos on a foreign declaration (checked at applications,
--- then erased); must agree with the allowlist in MakeSymTab.chkTopDef
-isNumericForeignPred :: PredWithPositions -> Bool
-isNumericForeignPred pp =
-    let (IsIn cl _) = removePredPositions pp
-    in  any (qualEq (typeclassId (name cl)))
-            [idAdd, idMul, idDiv, idLog, idMax, idMin, idNumEq]
+foreignVarPredCount :: SymTab -> Env a -> Id -> Maybe Int
+foreignVarPredCount r env i
+    | M.member i env = Nothing
+    | otherwise =
+        case findVar r i of
+          Just (VarInfo (VarForg _ _ _) (_ :>: Forall _ (ps :=> _)) _ _)
+            | not (null ps), all isPreClassPred ps -> Just (length ps)
+          _ -> Nothing
 
 dropDicts :: [(Id, IExpr a)]
 dropDicts = [(idPrimConcat, icPrimConcat),

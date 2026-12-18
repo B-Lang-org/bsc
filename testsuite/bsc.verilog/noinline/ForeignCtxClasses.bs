@@ -1,0 +1,48 @@
+package ForeignCtxClasses(sysForeignCtxClasses, IfcClasses) where
+
+{-# verilog sysForeignCtxClasses #-}
+
+-- One foreign function for each size class other than Add that a
+-- proviso may use, two foreign functions that are plain Verilog
+-- functions, and two polymorphic callers that pass their own proviso on
+-- (the second one uses the foreign function without applying it).
+foreign vmul :: (Mul n 2 m) => Bit n -> Bit m = "VMul",("i","o")
+foreign vdiv :: (Div n 2 m) => Bit n -> Bit m = "VDiv",("i","o")
+foreign vlog :: (Log n m) => Bit n -> Bit m = "VLog",("i","o")
+foreign vmax :: (Max n 16 m) => Bit n -> Bit m = "VMax",("i","o")
+foreign vmin :: (Min n 4 m) => Bit n -> Bit m = "VMin",("i","o")
+foreign vdup :: (Add n n m) => Bit n -> Bit m = "Dup",("i","o")
+foreign vfn  :: (Add n n m) => Bit n -> Bit m = "vfn"
+-- (NumEq makes the two sizes one size)
+foreign veq  :: (NumEq n m) => Bit n -> Bit m = "veq"
+
+dup :: (Add a a b) => Bit a -> Bit b
+dup x = vdup x
+
+dupPointFree :: (Add a a b) => Bit a -> Bit b
+dupPointFree = vdup
+
+interface IfcClasses =
+  getMul :: Bit 16
+  getDiv :: Bit 8
+  getLog :: Bit 3
+  getMax :: Bit 16
+  getMin :: Bit 4
+  getDup :: Bit 8
+  getDupPointFree :: Bit 12
+  getFn  :: Bit 16
+  getEq  :: Bit 8
+
+sysForeignCtxClasses :: Module IfcClasses
+sysForeignCtxClasses =
+  module
+    interface
+      getMul = vmul (165 :: Bit 8)
+      getDiv = vdiv (165 :: Bit 16)
+      getLog = vlog (165 :: Bit 8)
+      getMax = vmax (165 :: Bit 8)
+      getMin = vmin (165 :: Bit 8)
+      getDup = dup (3 :: Bit 4)
+      getDupPointFree = dupPointFree (5 :: Bit 6)
+      getFn  = vfn (165 :: Bit 8)
+      getEq  = veq (165 :: Bit 8)
