@@ -2171,15 +2171,16 @@ evalPTerm m op =
            (P pc c', ws_c) <- walkNF c
            ((pc', ws_c'), m3) <- evalPred' m2 pc
            --traceM ("evalPTerm PIf " ++ ppReadable (pc, c', t', e'))
-           -- XXX the pred of the cond should be ANDd into the result,
-           -- XXX not the condition?
-           let c'' = (ieAnd pc' c')
-               aggressive_res = (ieIfx itBit1 c'' t' e',
+           -- The condition's own implicit condition must hold whichever
+           -- arm is selected, so it is ANDed into the result (as PSel does
+           -- for its index).  ANDed into the condition, it would make a
+           -- condition that is not ready select the else arm.
+           let aggressive_res = (ieAnd pc' (ieIfx itBit1 c' t' e'),
                                  wsJoinMany [ws_c, ws_c', ws_t, ws_e])
            -- revert to conservative condition if the aggressive form would
            -- lift an expression that can't be lifted (a method argument or
            -- an actionvalue)
-           canLift <- canLiftCond c''
+           canLift <- canLiftCond (ieAnd pc' c')
            let res = if canLift
                      then aggressive_res
                      else conservative_res

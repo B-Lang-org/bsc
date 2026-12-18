@@ -1,0 +1,77 @@
+package IfGuardedCond where
+
+-- The condition of each "if" has an implicit condition of its own ("crdy"
+-- or "drdy"), which is needed whichever arm is selected.  Except in
+-- "dynamic", the arms have the same value, so the "if" remains only in
+-- the implicit condition of the rule or method.
+
+interface Guarded a =
+    val :: a
+
+guarded :: Bool -> a -> Guarded a
+guarded c x =
+    interface Guarded
+        val = x when c
+
+interface Ifc =
+    marg :: Bool -> Bit 8
+    mval :: Bit 8
+
+{-# verilog sysIfGuardedCond #-}
+sysIfGuardedCond :: Module Ifc
+sysIfGuardedCond =
+  module
+    crdy   :: Reg Bool <- mkReg False
+    selr   :: Reg Bool <- mkReg False
+    drdy   :: Reg Bool <- mkReg False
+    dr     :: Reg Bool <- mkReg False
+    s2     :: Reg Bool <- mkReg False
+    ready  :: Reg Bool <- mkReg False
+    ready2 :: Reg Bool <- mkReg False
+    let gc :: Guarded Bool
+        gc = guarded crdy selr
+        gd :: Guarded Bool
+        gd = guarded drdy dr
+        g5 :: Guarded (Bit 8)
+        g5 = guarded ready 5
+        g5b :: Guarded (Bit 8)
+        g5b = guarded ready2 5
+        g6 :: Guarded (Bit 8)
+        g6 = guarded ready2 6
+    rules
+      -- only the then arm has an implicit condition
+      "oneArm": when True ==>
+        let v = if gc.val then g5.val else 5
+        in  $display "oneArm %d" v
+
+      -- both arms have an implicit condition
+      "twoArms": when True ==>
+        let v = if gc.val then g5.val else g5b.val
+        in  $display "twoArms %d" v
+
+      -- arms with different values: the "if" remains in the value
+      "dynamic": when True ==>
+        let v = if gc.val then g5.val else g6.val
+        in  $display "dynamic %d" v
+
+      "negated": when True ==>
+        let v = if not gc.val then g5.val else 5
+        in  $display "negated %d" v
+
+      -- the condition's implicit condition is under a dynamic "if"
+      "nested": when True ==>
+        let c = if s2 then gc.val else gd.val
+            v = if c then g5.val else 5
+        in  $display "nested %d" v
+
+      -- the condition's implicit condition is under a dynamic "&&"
+      "anded": when True ==>
+        let c = s2 && gc.val
+            v = if c then g5.val else 5
+        in  $display "anded %d" v
+
+    interface
+      -- a method argument cannot be lifted into the ready signal, so the
+      -- implicit conditions of both arms are needed
+      marg s = if s && gc.val then g5.val else 5
+      mval = if gc.val then g5.val else 5

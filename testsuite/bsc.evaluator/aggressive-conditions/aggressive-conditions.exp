@@ -9,6 +9,15 @@ compile_verilog_pass ExpandedBug.bsv "" "+RTS -M384M -RTS"
 
 # -----
 
+# Test that the implicit condition of the condition of an if is needed
+# whichever arm is selected, also when the arms have the same value
+compile_verilog_pass IfGuardedCond.bs {} {-aggressive-conditions -show-schedule}
+if { $vtest == 1 } {
+compare_file sysIfGuardedCond.sched
+}
+
+# -----
+
 # Test that conditions arising from array selection are not lifted
 compile_verilog_pass MethodCondVecSel.bsv {} {-aggressive-conditions}
 if { $vtest == 1 } {

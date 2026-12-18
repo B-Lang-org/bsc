@@ -1,0 +1,60 @@
+=== Generated schedule for sysIfGuardedCond ===
+
+Method schedule
+---------------
+Method: marg
+Ready signal: ready
+Conflict-free: marg, mval
+
+Method: mval
+Ready signal: crdy && ((! selr) || ready)
+Conflict-free: marg, mval
+
+Rule schedule
+-------------
+Rule: oneArm
+Predicate: crdy && ((! selr) || ready)
+Blocking rules: (none)
+
+Rule: twoArms
+Predicate: crdy &&
+	   (selr
+	    ? ready
+	    : ready2)
+Blocking rules: (none)
+
+Rule: dynamic
+Predicate: crdy &&
+	   (selr
+	    ? ready
+	    : ready2)
+Blocking rules: (none)
+
+Rule: negated
+Predicate: crdy && (selr || ready)
+Blocking rules: (none)
+
+Rule: nested
+Predicate: (s2
+	    ? crdy
+	    : drdy) &&
+	   ((s2
+	     ? ! selr
+	     : (! dr)) ||
+	    ready)
+Blocking rules: (none)
+
+Rule: anded
+Predicate: ((! s2) || crdy) && ((! s2) || (! selr) || ready)
+Blocking rules: (none)
+
+Logical execution order: marg,
+			 mval,
+			 oneArm,
+			 twoArms,
+			 dynamic,
+			 negated,
+			 nested,
+			 anded
+
+================================================
