@@ -57,4 +57,13 @@ main = do
         noModel interp
         void $ evalBluetcl interp load
         loaded interp
+    -- Tcl code still runs while the interpreter is deleted (here a trace
+    -- on the last flush); a model it loads must not outlive the session.
+    withBluetcl $ \interp -> void $ evalBluetcl interp $
+        "trace add execution flush enter {apply {args {catch {" ++ load ++ "}}}}"
+    maps <- try (readFile "/proc/self/maps") :: IO (Either SomeException String)
+    case maps of
+        Right text -> unless (not (reverse (takeWhile (/= '/') (reverse model)) `isInfixOf` text)) $
+            ioError (userError "a model stayed loaded after its session")
+        Left _ -> pure ()  -- no /proc: not checked
     putStrLn "withBluetcl: simulator lifecycle checks passed"

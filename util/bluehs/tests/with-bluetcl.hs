@@ -5,10 +5,10 @@ module Main (main) where
 import Bluetcl (BluetclInterp, evalBluetcl, withBluetcl)
 import Control.Concurrent
     (forkFinally, forkIO, isCurrentThreadBound, killThread, newEmptyMVar, putMVar,
-     rtsSupportsBoundThreads, takeMVar, threadDelay)
+     rtsSupportsBoundThreads, runInBoundThread, takeMVar, threadDelay)
 import Control.Exception (SomeException, bracket, displayException, throwIO, try)
 import Control.Monad (forever, replicateM_, unless, void, when)
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, isPrefixOf)
 import System.Environment (withArgs)
 import System.Mem (performMinorGC)
 import System.Timeout (timeout)
@@ -54,8 +54,16 @@ checkFresh interp expected = do
     require "package or flag state leaked between sessions" (actual == expected)
     expectResult interp "info exists ::withBluetclProbe" "0"
 
+-- The signals the process ignores (Linux): a child process inherits them.
+ignoredSignals :: IO [String]
+ignoredSignals = do
+    status <- tryAny (readFile "/proc/self/status")
+    pure (either (const []) (filter ("SigIgn:" `isPrefixOf`) . lines) status)
+
 main :: IO ()
 main = withArgs ["with-bluetcl-host-argv-probe"] $ do
+    ignoredBefore <- ignoredSignals
+    require "could not read the ignored signals" (length ignoredBefore <= 1)
     (escaped, initial) <- withBluetcl $ \interp -> do
         bound <- isCurrentThreadBound
         require "withBluetcl callback is not on a bound thread" (bound || not rtsSupportsBoundThreads)
@@ -93,6 +101,10 @@ main = withArgs ["with-bluetcl-host-argv-probe"] $ do
         expectResult interp "expr {6 * 7}" "42"
         pure (interp, initial)
 
+    -- Tcl's start-up ignores SIGPIPE; the program's own handling is back
+    ignoredAfter <- ignoredSignals
+    require ("the first session changed the ignored signals: " ++ show (ignoredBefore, ignoredAfter))
+        (ignoredAfter == ignoredBefore)
     expectFailure "escaped interpreter" "current withBluetcl interpreter" $ evalBluetcl escaped "expr {6 * 7}"
     withBluetcl $ \interp -> do
         checkFresh interp initial
@@ -124,5 +136,8 @@ main = withArgs ["with-bluetcl-host-argv-probe"] $ do
     killThread collector
     withBluetcl $ \interp -> do
         checkFresh interp initial
+        expectResult interp "expr {6 * 7}" "42"
+    -- a caller that is already on a bound thread keeps it
+    when rtsSupportsBoundThreads $ runInBoundThread $ withBluetcl $ \interp ->
         expectResult interp "expr {6 * 7}" "42"
     putStrLn "withBluetcl: all checks passed"
