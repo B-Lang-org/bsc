@@ -469,6 +469,9 @@ foreign import ccall "wrapper"
 foreign import ccall "wrapper"
  wrapHTclDeleteCommand :: TclCmdDeleteProc -> IO PTclCmdDeleteProc
 
+-- The callbacks made for each managed interpreter.  One table for the
+-- process: a command is registered through its interpreter alone, so the
+-- scope that owns a new callback is found by that address.
 {-# NOINLINE managedTclCallbacks #-}
 managedTclCallbacks :: MVar [(TclInterp, [FunPtr ()])]
 managedTclCallbacks = unsafePerformIO (newMVar [])

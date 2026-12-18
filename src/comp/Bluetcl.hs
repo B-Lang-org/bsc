@@ -178,7 +178,9 @@ evalBluetcl (BluetclInterp identity owner interp) script = do
     ioError $ userError "evalBluetcl: use the current withBluetcl interpreter on its callback thread"
   HTclRuntime.evalTcl interp script
 
--- The session in progress, by the identity its handle carries
+-- The session in progress, by the identity its handle carries.  One cell
+-- for the process: the compiler state a session uses is process-global, so
+-- every withBluetcl call must see the same claim.
 {-# NOINLINE activeSession #-}
 activeSession :: IORef (Maybe Unique)
 activeSession = unsafePerformIO $ newIORef Nothing

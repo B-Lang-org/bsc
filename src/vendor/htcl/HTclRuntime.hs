@@ -79,6 +79,8 @@ foreign import ccall unsafe "dynamic"
 foreign import ccall unsafe "sigaction"
     c_sigaction :: CInt -> Ptr () -> Ptr () -> IO CInt
 
+-- The Tcl library, loaded and started once: Tcl's start-up state is
+-- process-wide, and every interpreter of the process uses this one copy.
 {-# NOINLINE runtimeCache #-}
 runtimeCache :: MVar (Maybe Runtime)
 runtimeCache = unsafePerformIO (newMVar Nothing)
