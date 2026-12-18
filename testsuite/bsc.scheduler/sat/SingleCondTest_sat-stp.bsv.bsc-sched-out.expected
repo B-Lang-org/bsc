@@ -1,0 +1,171 @@
+checking package dependencies
+compiling SingleCondTest_sat-stp.bsv
+code generation for sysSingleCondTest starts
+Warning: "SingleCondTest_sat-stp.bsv", line 11, column 8: (G0010)
+  Rule "a1_sat" was treated as more urgent than "a2_always". Conflicts:
+    "a1_sat" cannot fire before "a2_always": calls to wa.wset vs. wa.wset
+    "a2_always" cannot fire before "a1_sat": calls to wa.wset vs. wa.wset
+Warning: "SingleCondTest_sat-stp.bsv", line 11, column 8: (G0010)
+  Rule "b1_always" was treated as more urgent than "b2_sat". Conflicts:
+    "b1_always" cannot fire before "b2_sat": calls to wb.wset vs. wb.wset
+    "b2_sat" cannot fire before "b1_always": calls to wb.wset vs. wb.wset
+Warning: "SingleCondTest_sat-stp.bsv", line 11, column 8: (G0010)
+  Rule "c2_always" was treated as more urgent than "c3_sat". Conflicts:
+    "c2_always" cannot fire before "c3_sat": calls to wc2.wset vs. wc2.wset
+    "c3_sat" cannot fire before "c2_always": calls to wc2.wset vs. wc2.wset
+Warning: "SingleCondTest_sat-stp.bsv", line 11, column 8: (G0010)
+  Rule "d1_sat" was treated as more urgent than "d2_always". Conflicts:
+    "d1_sat" cannot fire before "d2_always": calls to wd.wset vs. wd.wset
+    "d2_always" cannot fire before "d1_sat": calls to wd.wset vs. wd.wset
+=== schedule (SingleCondTest_sat-stp sysSingleCondTest):
+parallel: [esposito: [RL_a1_sat -> [],
+		      RL_a1_unsat -> [],
+		      RL_a2_always -> [RL_a1_sat],
+		      RL_b1_always -> [],
+		      RL_b2_sat -> [RL_b1_always],
+		      RL_b2_unsat -> [],
+		      RL_c1_sat -> [],
+		      RL_c1_unsat -> [],
+		      RL_c2_always -> [],
+		      RL_c3_sat -> [RL_c2_always],
+		      RL_c3_unsat -> [],
+		      RL_d1_sat -> [],
+		      RL_d1_unsat -> [],
+		      RL_d2_always -> [RL_d1_sat]]]
+order: [RL_a1_sat,
+	RL_a1_unsat,
+	RL_a2_always,
+	RL_b1_always,
+	RL_b2_sat,
+	RL_b2_unsat,
+	RL_c1_sat,
+	RL_c1_unsat,
+	RL_c2_always,
+	RL_c3_sat,
+	RL_c3_unsat,
+	RL_d1_sat,
+	RL_d1_unsat,
+	RL_d2_always]
+
+-----
+
+=== resources (SingleCondTest_sat-stp sysSingleCondTest):
+[(idx.read, [(idx.read, 1)]),
+ (rg_0.read, [(rg_0.read, 1)]),
+ (rg_1.read, [(rg_1.read, 1)]),
+ (rg_2.read, [(rg_2.read, 1)]),
+ (wa.wset,
+  [(if x_ULT_3___d2 then wa.wset 1'd0, 1),
+   (if x_ULT_3_AND_NOT_x_ULE_5___d5 then wa.wset 1'd0, 1),
+   (wa.wset 1'd1, 1)]),
+ (wb.wset,
+  [(if x_ULT_4___d6 then wb.wset 1'd0, 1),
+   (if x_ULT_4_AND_NOT_x_ULE_6___d9 then wb.wset 1'd0, 1),
+   (wb.wset 1'd1, 1)]),
+ (wc1.wset,
+  [(if x_ULT_5___d10 then wc1.wset 1'd0, 1),
+   (if x_ULT_5_0_AND_NOT_x_ULE_7_1_2___d13 then wc1.wset 1'd0, 1)]),
+ (wc2.wset,
+  [(if x_ULT_5___d10 then wc2.wset 1'd0, 1),
+   (if x_ULT_5_0_AND_NOT_x_ULE_7_1_2___d13 then wc2.wset 1'd0, 1),
+   (wc2.wset 1'd1, 1)]),
+ (wd.wset,
+  [(if SEL_ARR_rg_0_4_rg_1_5_rg_2_6_7_idx_8___d19 then wd.wset 1'd0, 1),
+   (if SEL_ARR_rg_0_4_rg_1_5_rg_2_6_7_idx_8_9_AND_x_U_ETC___d24 then wd.wset 1'd0, 1),
+   (wd.wset 1'd1, 1)]),
+ (x.read, [(x.read, 1)])]
+
+-----
+
+=== vschedinfo (SingleCondTest_sat-stp sysSingleCondTest):
+SchedInfo [] [] [] []
+
+-----
+
+Schedule dump file created: sysSingleCondTest.sched
+=== Generated schedule for sysSingleCondTest ===
+
+Rule schedule
+-------------
+Rule: a1_sat
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: a1_unsat
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: a2_always
+Predicate: True
+Blocking rules: a1_sat
+ 
+Rule: b1_always
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: b2_sat
+Predicate: True
+Blocking rules: b1_always
+ 
+Rule: b2_unsat
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: c1_sat
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: c1_unsat
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: c2_always
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: c3_sat
+Predicate: True
+Blocking rules: c2_always
+ 
+Rule: c3_unsat
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: d1_sat
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: d1_unsat
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: d2_always
+Predicate: True
+Blocking rules: d1_sat
+ 
+Logical execution order: a1_sat,
+			 a1_unsat,
+			 a2_always,
+			 b1_always,
+			 b2_sat,
+			 b2_unsat,
+			 c1_sat,
+			 c1_unsat,
+			 c2_always,
+			 c3_sat,
+			 c3_unsat,
+			 d1_sat,
+			 d1_unsat,
+			 d2_always
+
+=================================================
+Warning: "SingleCondTest_sat-stp.bsv", line 49, column 9: (G0021)
+  According to the generated schedule, rule `a2_always' can never fire.
+Warning: "SingleCondTest_sat-stp.bsv", line 59, column 9: (G0021)
+  According to the generated schedule, rule `b2_sat' can never fire.
+Warning: "SingleCondTest_sat-stp.bsv", line 82, column 9: (G0021)
+  According to the generated schedule, rule `c3_sat' can never fire.
+Warning: "SingleCondTest_sat-stp.bsv", line 102, column 9: (G0021)
+  According to the generated schedule, rule `d2_always' can never fire.
+Verilog file created: sysSingleCondTest.v
+All packages are up to date.
