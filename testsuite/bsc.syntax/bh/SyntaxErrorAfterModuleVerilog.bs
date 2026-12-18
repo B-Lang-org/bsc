@@ -1,0 +1,5 @@
+package SyntaxErrorAfterModuleVerilog where
+
+-- The error should be reported at the ), not at verilog
+g :: Module Empty
+g = module verilog )
