@@ -27,6 +27,7 @@ module Main_tconcheck(main) where
 --
 -- Exit status 0 iff every entry is OK (or explicitly exempted/waived below).
 
+import Control.Exception(evaluate)
 import Control.Monad(forM)
 import Data.List(isPrefixOf)
 import qualified Data.Map as M
@@ -222,6 +223,9 @@ usage = do
 
 main :: IO ()
 main = do
+    -- mkTCon returns the leaf it stored first for one name, kind and sort
+    -- tag, so intern the handwritten constants before any .bo is read
+    mapM_ evaluate handwrittenTCons
     hSetEncoding stdout utf8
     errh <- initErrorHandle
     as <- getArgs
