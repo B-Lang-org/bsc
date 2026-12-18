@@ -1,0 +1,12 @@
+checking package dependencies
+compiling TNumToStrLiteralMismatch.bs
+Error: "TNumToStrLiteralMismatch.bs", line 8, column 9: (T0020)
+  Type error at:
+    x
+
+  Expected type:
+    TNumToStrLiteralMismatch.WrapStr "43"
+
+  Inferred type:
+    TNumToStrLiteralMismatch.WrapStr "42"
+

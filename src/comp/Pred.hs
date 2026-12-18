@@ -20,6 +20,8 @@ import Error(ErrMsg(..), internalError, bsErrorReallyUnsafe)
 import Position
 import Id
 import IdPrint
+import PreIds(idTNumToStr)
+import FStringCompat(mkNumFString)
 import Type
 import TypeOps
 import PFPrint
@@ -309,6 +311,8 @@ apTFun :: Type -> Id -> [Type] -> Type
 apTFun _ i [TCon (TyNum x px), TCon (TyNum y py)] | Just n <- opNumT i [x, y] = TCon (TyNum n p')
   where p' = bestPosition px py
 apTFun _ i [TCon (TyNum x px)] | Just n <- opNumT i [x] = TCon (TyNum n px)
+-- as in normTAp (CType), which gives the result the operator's position
+apTFun _ i [TCon (TyNum x _)] | i == idTNumToStr = cTStr (mkNumFString x) (getPosition i)
 apTFun _ i [TCon (TyStr x px), TCon (TyStr y py)] | Just s <- opStrT i [x, y] = TCon (TyStr s p')
   where p' = bestPosition px py
 apTFun t _ as = foldl TAp t as

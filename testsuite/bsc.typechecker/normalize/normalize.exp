@@ -17,3 +17,24 @@ compile_pass InstHeadDropsVarImport.bs
 # nothing at the use site determines it
 compile_fail_error InstHeadDropsNumVar.bsv T0035
 compare_file InstHeadDropsNumVar.bsv.bsc-out
+
+# ---------------
+# TNumToStr of a numeric literal is the string literal
+
+test_c_veri TNumToStrLiteral
+
+compile_fail_error TNumToStrLiteralMismatch.bs T0020
+compare_file TNumToStrLiteralMismatch.bs.bsc-out
+
+# ---------------
+# A literal application of a numeric type function in a written type
+# is shown as its value, in messages and in the Bluetcl listing
+
+compile_fail_error LiteralTypeFun.bsv T0020 2
+compare_file LiteralTypeFun.bsv.bsc-out
+
+if { [bsc_compile LiteralTypeFunSig.bsv] } {
+    bluetcl_run_compare_pass literaltypefunsig.tcl
+} else {
+    fail "`LiteralTypeFunSig.bsv' should compile"
+}

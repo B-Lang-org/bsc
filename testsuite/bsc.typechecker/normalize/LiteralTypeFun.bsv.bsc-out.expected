@@ -1,0 +1,22 @@
+checking package dependencies
+compiling LiteralTypeFun.bsv
+Error: "LiteralTypeFun.bsv", line 6, column 46: (T0020)
+  Type error at:
+    x
+
+  Expected type:
+    Bool
+
+  Inferred type:
+    Bit#(3)
+
+Error: "LiteralTypeFun.bsv", line 8, column 46: (T0020)
+  Type error at:
+    x
+
+  Expected type:
+    Bool
+
+  Inferred type:
+    Bit#(8)
+
