@@ -93,8 +93,10 @@ groups.list: test_list.sh Makefile
 %.check : clean
 	$(RUNTESTENV) $(RUNTEST) $(RUNTESTFLAGS) --tool bsc $(basename $@).exp
 
+## releasecheck is not a prerequisite: under -j it would run alongside clean.
 .PHONY: fullcheck
-fullcheck: clean releasecheck
+fullcheck: clean
+	$(MAKE) releasecheck
 
 .PHONY: enablelongtests
 enablelongtests:
