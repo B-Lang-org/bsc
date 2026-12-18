@@ -1,7 +1,7 @@
 name: Cabal build
 
 # Reproducible-build check for the Cabal build (bsc.cabal, cabal.project,
-# SetupHooks.hs) and the installed bluehs runtime (util/bluehs).
+# SetupHooks.hs) and the installed tree, with the bluehs runtime (util/bluehs).
 #
 # Runs `util/check-reproducible-build.sh run` on a single runner per platform so every leg
 # shares the same host environment: six fresh checkouts (`c-j1` reference,
@@ -30,6 +30,10 @@ on:
       - src/Makefile
       - src/comp/Makefile
       - src/comp/*.sh
+      - src/**/Makefile
+      - src/**/*.mk
+      - src/vendor/yices/v2.6/make_source_version
+      - src/vendor/yices/v2.6/yices2
       - .github/workflows/install_dependencies_*.sh
       - util/check-reproducible-build-test.sh
       - util/check-reproducible-build.sh

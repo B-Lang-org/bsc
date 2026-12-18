@@ -23,6 +23,12 @@ To achieve this, the build:
 - Tracks the selected version so incremental builds reflect Git metadata or
   an explicitly frozen version (section 4).
 
+In the installed tree, the compiler stores file names relative to the build
+directory, the Bluesim and VPI libraries map the checkout out of their debug
+information (`-ffile-prefix-map`), the STP build omits debug info from its
+MiniSat release objects on rebuilds, and the Yices library's version stamp
+carries the source's commit date, not the build day (`make_source_version`).
+
 ## 2. Package layout
 
 [`bsc.cabal`](../bsc.cabal) uses `build-type: Hooks`: one library containing
@@ -208,7 +214,7 @@ utility) so that `make` builds and installs it.
 `util/check-reproducible-build.sh run` tests build determinism across six fresh checkouts
 of `HEAD` (`c-j1` as the reference, `a-j1`, `c-j16`, `c-j64`, `a-j64`, and
 `d-j64`), building and installing each in its own directory at the `-j` count
-in its name, hashing the build tree and `inst/bluehs`, and comparing every leg
+in its name, hashing the build tree and the installed tree `inst`, and comparing every leg
 against the reference. The serial legs (`c-j1`, `a-j1`) also rebuild in place
 with no changes and, on GHC >= 9.12, after a comment edit and its revert: first
 of one optimised module (`Libs/IOUtil.hs`), then of the `-O0` module
