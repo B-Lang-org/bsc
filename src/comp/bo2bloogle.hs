@@ -272,12 +272,8 @@ printDefn (Cstruct visible _ ik args fields _) = do
               <> (asHSTyVar <$> args)
               <> ["->", asHS cf_type]
           )
-printDefn (Cclass _ _ ik args _ tyFuns fields) = do
-  hsPrintWords
-    ( ["class", asHS ik]
-        <> (asHSTyVar <$> args)
-        <> ["where"]
-    )
+printDefn (Cclass _ supers ik args fundeps tyFuns fields) = do
+  printClassHead supers ik args fundeps
   forM_ tyFuns $ \(CAssocDepFun {ca_name, ca_params, ca_rhs}) ->
     catch 1 ("converting " <> getIdBaseString ca_name) $ do
       hsPrintWords
@@ -285,9 +281,14 @@ printDefn (Cclass _ _ ik args _ tyFuns fields) = do
             <> (asHSTyVar <$> ca_params)
             <> ["=", asHSTyVar ca_rhs]
         )
-  forM_ fields $ \(CField {cf_name, cf_type}) ->
-    catch 1 ("converting " <> getIdBaseString cf_name) $ do
-      hsPrintWords [asHS cf_name, "::", asHS cf_type]
+  -- As in the Hoogle text that Haddock writes, a method is a line of its own
+  -- and its type starts with the class predicate (compare getMethods in
+  -- MakeSymTab).
+  forM_ fields $ \(CField {cf_name, cf_type = CQType provisos ty}) ->
+    catch 0 ("converting " <> getIdBaseString cf_name) $
+      hsPrintWords [asHS cf_name, "::", asHS (CQType (classPred : provisos) ty)]
+  where
+    classPred = CPred (CTypeclass (iKName ik)) (cTVar <$> args)
 printDefn (Cinstance {}) =
   error "unreachable: (Bin CDefn) never produces Cinstance"
 printDefn (CValueSign {}) =
@@ -301,12 +302,8 @@ printDefn (Cforeign {cforg_name, cforg_type}) =
 printDefn (CIinstance _ qt) = hsPrintWords ["instance", asHS qt]
 printDefn (CItype ik args _) =
   hsPrintWords (["data", asHS ik] <> (asHSTyVar <$> args))
-printDefn (CIclass _ _ ik args _ tyFuns _) = do
-  hsPrintWords
-    ( ["class", asHS ik]
-        <> (asHSTyVar <$> args)
-        <> ["where"]
-    )
+printDefn (CIclass _ supers ik args fundeps tyFuns _) = do
+  printClassHead supers ik args fundeps
   forM_ tyFuns $ \(CAssocDepFun {ca_name, ca_params, ca_rhs}) ->
     catch 1 ("converting " <> getIdBaseString ca_name) $ do
       hsPrintWords
@@ -315,6 +312,23 @@ printDefn (CIclass _ _ ik args _ tyFuns _) = do
             <> ["=", asHSTyVar ca_rhs]
         )
 printDefn (CIValueSign i ty) = hsPrintWords [asHS i, "::", asHS ty]
+
+-- | The first line of a class, with its superclasses and its functional
+-- dependencies.
+printClassHead :: [CPred] -> IdK -> [Id] -> CFunDeps -> M ()
+printClassHead supers ik args fundeps =
+  hsPrintWords
+    ( ["class"]
+        <> [hsUnwords [hsTuple (asHS <$> supers), "=>"] | not (null supers)]
+        <> [asHS ik]
+        <> (asHSTyVar <$> args)
+        <> [ hsUnwords ["|", hsIntercalate ", " (fundep <$> fundeps)]
+             | not (null fundeps)
+           ]
+    )
+  where
+    fundep (from, to) =
+      hsUnwords ((asHSTyVar <$> from) <> ["->"] <> (asHSTyVar <$> to))
 
 whatIsDefn :: CDefn -> String
 whatIsDefn (Ctype ik _ _) = "the type " <> getIdBaseString (iKName ik)
