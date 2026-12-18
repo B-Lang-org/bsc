@@ -308,7 +308,9 @@ blockKwOf kw p = l kw `into` \ tp -> blockOf tp p
 -- block that fails at its first token is not ahead of its alternatives
 block :: Position -> CParser a -> CParser a
 block tp p = startBlock tp `into` \ braces ->
-                if braces then hBlock p else p +.. rc
+                if braces then hBlock p else orBrace ..+ p +.. rc
+  where -- for the list of expected tokens: an explicit `{' can start the block too
+        orBrace = failure (prLexItem L_lcurl) ||! succeed ()
 
 blockKw :: LexItem -> CParser a -> CParser a
 blockKw kw p = l kw `into` \ tp -> block tp p

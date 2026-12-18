@@ -122,6 +122,11 @@ compile_fail_error SyntaxErrorAfterModuleVerilog.bs P0005
 find_n_strings [make_bsc_output_name SyntaxErrorAfterModuleVerilog.bs] \
     {line 5, column 19: (P0005)} 1
 
+# A layout block that fails at its first token: an explicit open brace
+# is among the expected tokens
+compile_fail_error SyntaxErrorAfterLet.bs P0005
+compare_file SyntaxErrorAfterLet.bs.bsc-out
+
 # -----
 # Test lexer positions
 
