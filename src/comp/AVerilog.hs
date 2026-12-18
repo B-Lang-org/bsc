@@ -90,7 +90,7 @@ aVerilog errh flags pps aspack ffmap =
     -- package elements
 
         mi = aspkg_name aspack
-        ps = aspkg_parameters aspack
+        ps = filter (\(_,t) -> isNotZeroSized t) (aspkg_parameters aspack)
         os = filter (\(_,t) -> isNotZeroSized t) (aspkg_outputs aspack)
         is = filter (\(_,t) -> isNotZeroSized t) (aspkg_inputs aspack)
         fs = aspkg_foreign_calls aspack
