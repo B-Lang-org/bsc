@@ -14,6 +14,7 @@ import Control.Monad.IO.Class (MonadIO (..))
 import Control.Monad.Reader (MonadReader (..), ReaderT, asks, runReaderT)
 import Control.Monad.Trans (lift)
 import Data.Bifunctor (Bifunctor (..))
+import Data.List (dropWhileEnd)
 import qualified Data.ByteString as BS
 import Data.String (IsString (..))
 import Error (initErrorHandle)
@@ -219,36 +220,50 @@ instance AsHaskell TyCon where
   asHS (TyStr {tystr_value}) = pure (toS (show tystr_value))
 
 instance AsHaskell TyVar where
-  asHS (TyVar {tv_name}) = asHS tv_name
+  asHS (TyVar {tv_name}) = asHSTyVar tv_name
+
+-- The name of a type variable does not matter to a search, so a variable
+-- whose name Haskell reserves (data, in, ...) is printed with an underscore
+-- added. A name that is such a word plus underscores gets one more, so two
+-- variables of one declaration never get the same name.
+asHSTyVar :: Id -> M ShowS
+asHSTyVar i
+  | Nothing <- checkRepresentable (dropWhileEnd (== '_') name),
+    Just Id <- checkRepresentable renamed =
+      pure (toS renamed)
+  | otherwise = asHS i
+  where
+    name = getIdBaseString i
+    renamed = name <> "_"
 
 printDefn :: CDefn -> M ()
 printDefn (Ctype ik args ty) =
-  hsPrintWords (["type", asHS ik] <> (asHS <$> args) <> ["=", asHS ty])
+  hsPrintWords (["type", asHS ik] <> (asHSTyVar <$> args) <> ["=", asHS ty])
 printDefn (Cdata {cd_name, cd_type_vars}) =
-  hsPrintWords (["data", asHS cd_name] <> (asHS <$> cd_type_vars))
+  hsPrintWords (["data", asHS cd_name] <> (asHSTyVar <$> cd_type_vars))
 printDefn (Cstruct _ _ ik args fields _) = do
-  hsPrintWords (["data", asHS ik] <> (asHS <$> args))
+  hsPrintWords (["data", asHS ik] <> (asHSTyVar <$> args))
   forM_ fields $ \(CField {cf_name, cf_type}) ->
     catch 0 ("converting " <> getIdBaseString cf_name) $ do
       -- TODO: This is the wrong syntax for field accessors, but we don't have a
       -- way to get the right syntax.
       hsPrintWords
         ( [asHS cf_name, "::", asHS ik]
-            <> (asHS <$> args)
+            <> (asHSTyVar <$> args)
             <> ["->", asHS cf_type]
         )
 printDefn (Cclass _ _ ik args _ tyFuns fields) = do
   hsPrintWords
     ( ["class", asHS ik]
-        <> (asHS <$> args)
+        <> (asHSTyVar <$> args)
         <> ["where"]
     )
   forM_ tyFuns $ \(CAssocDepFun {ca_name, ca_params, ca_rhs}) ->
     catch 1 ("converting " <> getIdBaseString ca_name) $ do
       hsPrintWords
         ( ["type", asHS ca_name]
-            <> (asHS <$> ca_params)
-            <> ["=", asHS ca_rhs]
+            <> (asHSTyVar <$> ca_params)
+            <> ["=", asHSTyVar ca_rhs]
         )
   forM_ fields $ \(CField {cf_name, cf_type}) ->
     catch 1 ("converting " <> getIdBaseString cf_name) $ do
@@ -265,19 +280,19 @@ printDefn (Cforeign {cforg_name, cforg_type}) =
   hsPrintWords [asHS cforg_name, "::", asHS cforg_type]
 printDefn (CIinstance _ qt) = hsPrintWords ["instance", asHS qt]
 printDefn (CItype ik args _) =
-  hsPrintWords (["data", asHS ik] <> (asHS <$> args))
+  hsPrintWords (["data", asHS ik] <> (asHSTyVar <$> args))
 printDefn (CIclass _ _ ik args _ tyFuns _) = do
   hsPrintWords
     ( ["class", asHS ik]
-        <> (asHS <$> args)
+        <> (asHSTyVar <$> args)
         <> ["where"]
     )
   forM_ tyFuns $ \(CAssocDepFun {ca_name, ca_params, ca_rhs}) ->
     catch 1 ("converting " <> getIdBaseString ca_name) $ do
       hsPrintWords
         ( ["type", asHS ca_name]
-            <> (asHS <$> ca_params)
-            <> ["=", asHS ca_rhs]
+            <> (asHSTyVar <$> ca_params)
+            <> ["=", asHSTyVar ca_rhs]
         )
 printDefn (CIValueSign i ty) = hsPrintWords [asHS i, "::", asHS ty]
 
