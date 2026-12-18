@@ -637,6 +637,28 @@ bool check_version(tBluesimVersionInfo* version)
           !strcmp(version_name,version->name));
 }
 
+/* Free everything bk_init built, once no simulation thread runs */
+static void free_sim_state(tSimStateHdl simHdl)
+{
+  /* clean up semaphores and mutexes */
+  release_semaphore(simHdl->start_semaphore);
+  simHdl->start_semaphore = NULL;
+  release_semaphore(simHdl->stop_semaphore);
+  simHdl->stop_semaphore = NULL;
+  pthread_mutex_destroy(&(simHdl->sim_mutex));
+
+  simHdl->model->destroy_model();
+  shutdown_mem_allocator();
+  for (unsigned int i = 0; i < simHdl->clocks.size(); ++i)
+    free(simHdl->clocks[i].name);
+  simHdl->clocks.clear();
+  delete simHdl->queue;
+  simHdl->queue = NULL;
+  clear_plusargs(simHdl);
+  vcd_reset(simHdl);
+  delete simHdl;
+}
+
 /* Initialize the Bluesim kernel */
 tSimStateHdl bk_init(tModel model, tBool master)
 {
@@ -721,14 +743,20 @@ tSimStateHdl bk_init(tModel model, tBool master)
   simHdl->stop_semaphore = create_semaphore();
   if (simHdl->start_semaphore == NULL || simHdl->stop_semaphore == NULL)
   {
-    release_semaphore(simHdl->start_semaphore);
-    release_semaphore(simHdl->stop_semaphore);
+    free_sim_state(simHdl);
     return NULL; // ERROR
   }
 
   /* start the simulation thread and wait for it to block in pause_sim */
   simHdl->sim_running = true;
-  pthread_create(&(simHdl->sim_thread_id), NULL, sim_thread, (void*)simHdl);
+  int status = pthread_create(&(simHdl->sim_thread_id), NULL, sim_thread, (void*)simHdl);
+  if (status != 0)
+  {
+    /* nobody would ever post the semaphore that the wait below is for */
+    fprintf(stderr, "pthread_create: %s\n", strerror(status));
+    free_sim_state(simHdl);
+    return NULL; // ERROR
+  }
   wait_for_sim_stop(simHdl);
 
   return simHdl;
@@ -749,23 +777,7 @@ void bk_shutdown(tSimStateHdl simHdl)
   pthread_join(simHdl->sim_thread_id, NULL);
   simHdl->sim_running = false;
 
-  /* clean up semaphores and mutexes */
-  release_semaphore(simHdl->start_semaphore);
-  simHdl->start_semaphore = NULL;
-  release_semaphore(simHdl->stop_semaphore);
-  simHdl->stop_semaphore = NULL;
-  pthread_mutex_destroy(&(simHdl->sim_mutex));
-
-  simHdl->model->destroy_model();
-  shutdown_mem_allocator();
-  for (unsigned int i = 0; i < simHdl->clocks.size(); ++i)
-    free(simHdl->clocks[i].name);
-  simHdl->clocks.clear();
-  delete simHdl->queue;
-  simHdl->queue = NULL;
-  clear_plusargs(simHdl);
-  vcd_reset(simHdl);
-  delete simHdl;
+  free_sim_state(simHdl);
 }
 
 /* Add edges into the event queue for a particular clock waveform.
