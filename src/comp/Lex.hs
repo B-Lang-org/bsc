@@ -483,7 +483,7 @@ svSymbolSet =
 
 -- Utilities for checking symbols based on the GHC lexical syntax.
 
-data Representable = Id | Sym
+data Representable = RepId | RepSym
 
 -- | Returns whether a name can be represented at all in Haskell syntax. This
 -- essentially just checks if the string parses as @varid@, @conid@, @varsym@,
@@ -492,8 +492,8 @@ checkRepresentable :: String -> Maybe Representable
 checkRepresentable name
   | name `elem` reserved = Nothing
   | length name >= 2 && all (== '-') name = Nothing
-  | isVarIdOrConIdOrReservedId name = Just Id
-  | isVarSymOrConSymOrReservedOpOrDashes name = Just Sym
+  | isVarIdOrConIdOrReservedId name = Just RepId
+  | isVarSymOrConSymOrReservedOpOrDashes name = Just RepSym
   | otherwise = Nothing
   where
     isSmallOrLarge :: Char -> Bool

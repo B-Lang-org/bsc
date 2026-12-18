@@ -1,4 +1,3 @@
-{-# LANGUAGE CPP #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# OPTIONS_GHC -Wall #-}
@@ -18,6 +17,7 @@ import Data.List (dropWhileEnd, isPrefixOf, isSuffixOf)
 import qualified Data.ByteString as BS
 import Data.String (IsString (..))
 import Error (initErrorHandle)
+import ErrorUtil (internalError)
 import GenBin (readBinFile)
 import ISyntax (IPackage)
 import Id (Id, getIdBaseString)
@@ -51,7 +51,7 @@ main = do
             "    bloogle generate asdf.hoo baz",
             "",
             "    # Run a single Bloogle search",
-            "    bloogle search asdf.hoo 'Fin 32 -> Vector n a -> a'",
+            "    bloogle search asdf.hoo 'Vector n a -> List a'",
             "",
             "    # Start the Bloogle server",
             "    bloogle server asdf.hoo"
@@ -166,8 +166,8 @@ instance AsHaskell Id where
   asHS i =
     let name = getIdBaseString i
      in case checkRepresentable name of
-          Just Id -> pure (toS name)
-          Just Sym -> parens (pure (toS name))
+          Just RepId -> pure (toS name)
+          Just RepSym -> parens (pure (toS name))
           Nothing ->
             notRepresentable
               ( "the name "
@@ -200,7 +200,7 @@ instance AsHaskell CType where
         toSpineLoop acc f = f : acc
      in parens (hsUnwords (asHS <$> toSpineLoop [] ty))
   asHS (TDefMonad _) =
-    error "unreachable: (Bin Type) never produces TDefMonad"
+    internalError "bo2bloogle: (Bin Type) never produces TDefMonad"
   asHS (TGen _ n)
     | n < 0 = notRepresentable ("(TGen (" <> show n <> ")) had a negative index")
     | otherwise = pure (toS ("tGen_" <> show n))
@@ -231,7 +231,7 @@ instance AsHaskell TyVar where
 asHSTyVar :: Id -> M ShowS
 asHSTyVar i
   | Nothing <- checkRepresentable (dropWhileEnd (== '_') name),
-    Just Id <- checkRepresentable renamed =
+    Just RepId <- checkRepresentable renamed =
       pure (toS renamed)
   | otherwise = asHS i
   where
@@ -286,10 +286,11 @@ printDefn (Cclass _ supers ik args fundeps tyFuns fields) = do
   where
     classPred = CPred (CTypeclass (iKName ik)) (cTVar <$> args)
 printDefn (Cinstance {}) =
-  error "unreachable: (Bin CDefn) never produces Cinstance"
+  internalError "bo2bloogle: (Bin CDefn) never produces Cinstance"
 printDefn (CValueSign {}) =
-  error "unreachable: (Bin CDefn) never produces CValueSign"
-printDefn (CValue {}) = error "unreachable: (Bin CDefn) never produces CValue"
+  internalError "bo2bloogle: (Bin CDefn) never produces CValueSign"
+printDefn (CValue {}) =
+  internalError "bo2bloogle: (Bin CDefn) never produces CValue"
 printDefn (Cprimitive i ty) = hsPrintWords [asHS i, "::", asHS ty]
 printDefn (CPragma _) = pure ()
 printDefn (CprimType ik) = hsPrintWords ["data", asHS ik]
@@ -336,10 +337,11 @@ whatIsDefn (Cstruct _ _ ik _ _ _) = "the type " <> getIdBaseString (iKName ik)
 whatIsDefn (Cclass _ _ ik _ _ _ _) =
   "the class " <> getIdBaseString (iKName ik)
 whatIsDefn (Cinstance {}) =
-  error "unreachable: (Bin CDefn) never produces Cinstance"
+  internalError "bo2bloogle: (Bin CDefn) never produces Cinstance"
 whatIsDefn (CValueSign {}) =
-  error "unreachable: (Bin CDefn) never produces CValueSign"
-whatIsDefn (CValue {}) = error "unreachable: (Bin CDefn) never produces CValue"
+  internalError "bo2bloogle: (Bin CDefn) never produces CValueSign"
+whatIsDefn (CValue {}) =
+  internalError "bo2bloogle: (Bin CDefn) never produces CValue"
 whatIsDefn (Cprimitive i _) = "the value " <> getIdBaseString i
 whatIsDefn (CPragma _) = "a pragma"
 whatIsDefn (CprimType ik) = "the type " <> getIdBaseString (iKName ik)
