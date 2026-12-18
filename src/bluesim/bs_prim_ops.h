@@ -122,17 +122,30 @@ static inline tUWide maskWide(tUInt32 n, const tUWide& val)
  *
  * The Verilog backend defers to the Verilog simulator, which yields X.
  * Bluesim is 2-state and has no X, so instead we define the result of
- * a divide by zero to be all ones.  All ones is chosen because it can
- * never be produced by a well-defined remainder: for b != 0 we have
- * a % b <= b - 1 <= 2^w - 2, so an all-ones remainder is an
- * unambiguous marker that a zero divisor was seen.  The quotient uses
- * the same value for consistency.
+ * a divide by zero: the quotient is all ones, and the remainder is the
+ * dividend.
  *
- * That marker is a property of the unsigned primitives, primQuot and
- * primRem, which are what these helpers implement.  The signed
- * operators on Int#(n) divide the magnitudes and then restore the sign
- * (signedQuot and signedRem in the Prelude), so with a zero divisor a
- * negative dividend yields +1, not all ones.
+ * These are the values that SMT-LIB gives to bvudiv and bvurem, and
+ * the compiler depends on that.  To decide whether the conditions of
+ * two rules can be true together, it asks an SMT solver, and the
+ * solver uses its own definition of a division by zero.  If Bluesim
+ * computed anything else, two rules that the compiler had found to be
+ * mutually exclusive, and so had scheduled without a conflict check
+ * between them, could both fire in one cycle.  (RISC-V defines DIVU
+ * and REMU the same way.)
+ *
+ * BSC types a remainder to the width of the divisor, not the dividend
+ * (primRem :: Bit k -> Bit n -> Bit n), so the dividend is truncated
+ * when k > n and zero-extended when k < n.  The solver encoding does
+ * the same: it extends both operands to the larger width and
+ * truncates the result.
+ *
+ * This describes the unsigned primitives, primQuot and primRem, which
+ * are what these helpers implement.  The signed operators on Int#(n)
+ * divide the magnitudes and then restore the sign (signedQuot and
+ * signedRem in the Prelude).  With a zero divisor, a signed remainder
+ * is therefore also the dividend, and a signed quotient is -1 for a
+ * non-negative dividend and +1 for a negative one.
  *
  * These helpers are deliberately pure -- they have no side effects for
  * any argument values -- so the optimizer stays free to hoist, sink or
@@ -144,14 +157,11 @@ static inline tUWide maskWide(tUInt32 n, const tUWide& val)
  * force the division to be evaluated unconditionally.
  *
  * The caller masks the result to the operation's width, so returning
- * all ones in the argument's type is correct for every width.
+ * all ones in the dividend's type, or the low bits of the dividend in
+ * the divisor's type, is correct for every width.
  *
- * To switch to RISC-V semantics (quotient all ones, remainder equal to
- * the dividend), change safe_rem and the zero-divisor branch of
- * wide_quot_rem in wide_data.cxx.  Note that BSC types a remainder to
- * the width of the divisor, not the dividend (primRem :: Bit k ->
- * Bit n -> Bit n), so returning the dividend would truncate it
- * whenever k > n.
+ * The same two values are produced for operands wider than 64 bits by
+ * the zero-divisor branch of wide_quot_rem in wide_data.cxx.
  *
  * The helpers are in a namespace, and generated code calls them by
  * their qualified names.  A function that the design imports through
@@ -172,10 +182,13 @@ inline TA safe_quot(TA a, TB b)
   return (b == 0) ? (TA)~0ull : (TA)(a / b);
 }
 
+// With a zero divisor the result is the low bits of the dividend.  The
+// dividend is masked before the conversion because TB can be bool, and
+// a conversion to bool tests for non-zero instead of keeping bit 0.
 template<typename TA, typename TB>
 inline TB safe_rem(TA a, TB b)
 {
-  return (b == 0) ? (TB)~0ull : (TB)(a % b);
+  return (b == 0) ? (TB)(a & (TB)~0ull) : (TB)(a % b);
 }
 
 /* Both operands wide.  A wide division normally has a named result

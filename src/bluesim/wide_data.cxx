@@ -1202,6 +1202,16 @@ static inline void set_all_ones(unsigned int* buf, unsigned int nWords,
   buf[nWords-1] &= mask(word_offset(nBits-1)+1);
 }
 
+// Copy a value into a buffer of nWords words, zero-extended or
+// truncated to nBits bits.
+static inline void set_resized(unsigned int* buf, unsigned int nWords,
+                               unsigned int nBits, const WideData& v)
+{
+  for (unsigned int i = 0; i < nWords; ++i)
+    buf[i] = (i < v.numWords()) ? v.data[i] : 0u;
+  buf[nWords-1] &= mask(word_offset(nBits-1)+1);
+}
+
 // Perform division on the wide values, writing the quotient and
 // remainder into their respective buffers.
 void wide_quot_rem(const WideData& v1, const WideData& v2,
@@ -1224,14 +1234,14 @@ void wide_quot_rem(const WideData& v1, const WideData& v2,
   }
 
   // Handle division by zero.  Bluesim is 2-state and has no X, so a
-  // zero divisor yields all ones for both the quotient and the
-  // remainder rather than raising SIGFPE, which would kill the whole
-  // simulation with no indication of where it came from.  This matches
-  // the narrow case; see safe_quot/safe_rem in bs_prim_ops.h.
+  // zero divisor yields all ones for the quotient and the dividend for
+  // the remainder, rather than raising SIGFPE, which would kill the
+  // whole simulation with no indication of where it came from.  This
+  // matches the narrow case; see safe_quot/safe_rem in bs_prim_ops.h.
   if (first_divisor_bit < 0)
   {
     set_all_ones(quot, dividend.numWords(), dividend.size());
-    set_all_ones(rem,  divisor.numWords(),  divisor.size());
+    set_resized(rem, divisor.numWords(), divisor.size(), dividend);
     return;
   }
 

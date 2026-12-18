@@ -8,7 +8,7 @@ test_c_veri_bsv_modules_options DivMod {} "-no-use-negate"
 test_c_veri_bsv_modules_options DivModWide {} "-no-use-negate" sysDivModWide.out.expected
 
 # Bluesim is 2-state and has no X, so a runtime divide-by-zero is
-# defined to produce all ones for both the quotient and the remainder.
+# defined: the quotient is all ones and the remainder is the dividend.
 # It must not raise SIGFPE (which used to happen on the wide path, and
 # on the narrow path at low optimization levels) and must not be
 # undefined behavior (which is what the narrow path used to be: the
@@ -27,7 +27,7 @@ test_c_only_bsv DivideByZeroWide sysDivideByZeroWide.out.expected
 # In Verilog it silently produces x's
 test_veri_only_bsv DivideByZeroWide sysDivideByZeroWide.v.out.expected
 
-# All ones at every width, on both paths.  Covers widths that are not
+# Every width, on both paths.  Covers widths that are not
 # multiples of the 32-bit word size, to check the masking of the top
 # partial word.  Bluesim only; Verilog produces x for all of these.
 test_c_only_bsv DivideByZeroWidths sysDivideByZeroWidths.out.expected
@@ -36,6 +36,12 @@ if { $ctest == 1 } {
     # bool.  Test that there were no warnings during C++ compilation.
     compare_file [make_bsc_ccomp_output_name sysDivideByZeroWidths]
 }
+
+# The compiler finds rules to be mutually exclusive with an SMT solver,
+# which has its own definition of a division by zero.  Bluesim must
+# compute the same values, or rules that were scheduled as exclusive
+# fire together.  Bluesim only; Verilog produces x.
+test_c_only_bsv DivideByZeroExclusive sysDivideByZeroExclusive.out.expected
 
 # A division in the argument of a submodule instantiation is emitted
 # as a C++ expression instead of a statement with a destination, which

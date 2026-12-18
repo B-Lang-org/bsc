@@ -1,5 +1,6 @@
-// Check that a runtime divide-by-zero yields all ones at every width,
-// on both the narrow (<= 64 bit) and wide (> 64 bit) Bluesim paths.
+// Check that a runtime divide-by-zero yields an all-ones quotient and
+// a remainder equal to the dividend at every width, on both the narrow
+// (<= 64 bit) and wide (> 64 bit) Bluesim paths.
 // The widths 65, 70 and 100 are deliberately not multiples of the
 // 32-bit word size, to exercise the masking of the top partial word.
 //
@@ -7,7 +8,8 @@
 // reaches the generated C++ as a bool.
 //
 // The signed operators divide the magnitudes and restore the sign, so
-// a negative dividend gives +1 where a non-negative one gives all ones.
+// a negative dividend gives a quotient of +1 where a non-negative one
+// gives all ones, and a signed remainder is again the dividend.
 //
 // Bluesim only: the Verilog backend produces x for all of these.
 
@@ -40,6 +42,9 @@ rule test (!done);
   UInt#(1) is8 = unpack(pack(d32 == 8));
   $display("q1    %h", is7 / z1);
   $display("r1    %h", z1 % is8);
+  // A wider dividend over a bool divisor that is zero.  The remainder
+  // is the dividend's low bit, which is 0 for an even dividend.
+  $display("r8/1  %h", primRem(8'd200, pack(d32 == 9)));
   $display("q8    %h", UInt#(8)'(200)     / z8);
   $display("r8    %h", UInt#(8)'(200)     % z8);
   $display("q16   %h", UInt#(16)'(1203)   / z16);
