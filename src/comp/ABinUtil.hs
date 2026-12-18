@@ -16,10 +16,12 @@ import Control.Monad.State(StateT, runStateT, lift, get, put)
 
 import Version(bscVersionStr)
 import Backend
+import qualified Flags as F(Flags(..))
 import FileNameUtil(abinSuffix)
 import FileIOUtil(readBinaryFileCatch, readBinFilePath, readBinaryFileMaybe)
 import Util(fromMaybeM)
 
+import ErrorUtil(tryInternalError)
 import Error(internalError, EMsg, EMsgs(..), ErrMsg(..),
              ErrorHandle, bsError, bsWarning, convExceptTToIO)
 import Id(Id, getIdString)
@@ -536,30 +538,37 @@ decodeABin errh backend filename contents =
             (ABinModSchedErr {}) -> Right abi
 
 -- Tolerant counterpart of the decodeABin checks, for deciding whether
--- an existing .ba file can be used by the current compilation: it must
--- be readable, in the current format and BSC version, and elaborated
--- for a compatible backend.  A missing file returns False (not stale);
--- absence is the timestamp check's concern.  Used by the -u
--- recompilation check, where an unusable .ba (e.g. one left by
--- "-verilog -g" when compiling with -sim, or written by another BSC
--- version) must force re-elaboration rather than be trusted as an
--- up-to-date generated product.
+-- an existing .ba file is the one that the current compilation would
+-- write.  It is stale if it cannot be decoded (another format, or a
+-- damaged file), if another BSC version wrote it, if it records a
+-- scheduling error, if it was elaborated for an incompatible backend,
+-- or if the compilation that wrote it had another backend flag.  The
+-- last test is needed because elaboration can depend on the backend
+-- without leaving a mark in the file: the preprocessor defines
+-- __GENC__ or __GENVERILOG__, and -opt-undetermined-vals goes further
+-- for Verilog.  A missing file returns False (not stale); absence is
+-- the timestamp check's concern.  Used by the -u recompilation check.
 isStaleABinFile :: Maybe Backend -> String -> IO Bool
 isStaleABinFile be fname = do
     mbytes <- readBinaryFileMaybe fname
     case mbytes of
       Nothing -> return False
-      Just bytes ->
-          let beOf (ABinMod mi _) = apkg_backend (abmi_apkg mi)
-              beOf (ABinModSchedErr mi _) = apkg_backend (abmsei_apkg mi)
-              beOf (ABinForeignFunc {}) = Nothing
-              stale = case readABinFileMaybe bytes of
-                        Nothing -> True
-                        Just abin ->
-                            (ab_version abin /= bscVersionStr True) ||
-                            not (backendMatches be (beOf abin))
-          in  CE.evaluate stale `CE.catch` handler
-  where handler :: CE.SomeException -> IO Bool
-        handler _ = return True
+      Just bytes -> do
+          -- the decoder reports a damaged file as an internal error;
+          -- here that only means that the file has to be written again
+          res <- tryInternalError (CE.evaluate (staleContents bytes))
+          return (either (const True) id res)
+  where
+    staleContents bytes =
+        case readABinFileMaybe bytes of
+          Nothing -> True
+          Just abin ->
+              (ab_version abin /= bscVersionStr True) ||
+              case abin of
+                ABinMod mi _ ->
+                    not (backendMatches be (apkg_backend (abmi_apkg mi))) ||
+                    (F.backend (abmi_flags mi) /= be)
+                ABinModSchedErr {} -> True
+                ABinForeignFunc {} -> False
 
 -- ===============

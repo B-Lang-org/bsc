@@ -1,9 +1,10 @@
 #
 # Tests for the -c codegen mode with the Verilog backend:
 # "bsc -verilog -c M" generates M.v from M.ba, and only M.v (root-only).
-# The output is byte-identical to the .v the -g compile produces from the
-# same elaboration (the testsuite passes -no-show-timestamps
-# -no-show-version, so generated headers are deterministic).
+# For the small modules compared here the output is the same text as the
+# .v that the -g compile writes (the testsuite passes -no-show-timestamps
+# -no-show-version, so generated headers are deterministic).  That does
+# not hold for every design: see the codegen-mode notes in DEVELOP.md.
 #
 
 # Check that none of the listed files exist
@@ -39,6 +40,9 @@ proc vgen_pass { module { options "" } } {
     }
 }
 
+# Everything below needs the files of a Verilog compile
+if { $vtest == 1 } {
+
 # -------------------------
 # Elaborate a two-level design; -verilog writes .v and .ba for each module
 
@@ -51,8 +55,8 @@ copy mkGenTop.v mkGenTop-from-g.v
 
 # -------------------------
 # Regenerate each module's .v from its .ba alone, into a separate
-# directory; the result is byte-identical to the -g output, and root-only
-# (no other module's files, no link artifacts)
+# directory; for these modules the result is the same text as the -g
+# output, and it is root-only (no other module's files, no link artifacts)
 
 mkdir gendir
 vgen_pass mkGenSub {-vdir gendir}
@@ -74,11 +78,51 @@ compile_verilog_pass GenModeTb.bsv sysGenModeTb
 erase mkGenSub.v
 vgen_pass mkGenSub
 files_exist { mkGenSub.v }
-if { $vtest == 1 } {
-    link_verilog_pass {sysGenModeTb.v mkGenSub.v} sysGenModeTb
-    sim_verilog sysGenModeTb
-    compare_file sysGenModeTb.out sysGenModeTb.out.expected
+link_verilog_pass {sysGenModeTb.v mkGenSub.v} sysGenModeTb
+sim_verilog sysGenModeTb
+compare_file sysGenModeTb.out sysGenModeTb.out.expected
+
+# -------------------------
+# .ba files given on the command line
+
+# two files that define the same module are refused, in either order
+mkdir gendir3
+copy mkGenSub.ba gendir3/mkGenSub.ba
+compile_no_source_fail_error "verilog_c_two_files" \
+    {-no-show-timestamps -no-show-version -verilog -vdir gendir3 -c mkGenSub mkGenSub.ba gendir3/mkGenSub.ba} S0041
+compile_no_source_fail_error "verilog_c_two_files_rev" \
+    {-no-show-timestamps -no-show-version -verilog -vdir gendir3 -c mkGenSub gendir3/mkGenSub.ba mkGenSub.ba} S0041
+
+# a file that defines none of the named modules is reported as unused
+set unused_out [make_bsc_output_name verilog_c_unused_file]
+if [ gen_basic_output {-no-show-timestamps -no-show-version -verilog -vdir gendir3 -c mkGenSub mkGenSub.ba mkGenTop.ba} $unused_out ] {
+    pass "-verilog -c with an unused .ba generates"
+} else {
+    fail "-verilog -c with an unused .ba should generate"
 }
+find_n_warning $unused_out S0039 1
+find_regexp $unused_out {mkGenTop\.ba}
+
+# a module whose elaboration ended in a scheduling error is reported by
+# its own name, also when its file is given on the command line and
+# another module is named too
+compile_verilog_fail_error GenModeSchedErr.bsv G0030 1 mkGenSchedErr
+files_exist { mkGenSchedErr.ba }
+set schederr_out [make_bsc_output_name verilog_c_sched_err]
+compile_no_source_fail_error "verilog_c_sched_err" \
+    {-no-show-timestamps -no-show-version -verilog -vdir gendir3 -c mkGenSub -c mkGenSchedErr} S0076
+find_regexp $schederr_out {provided for `mkGenSchedErr' indicates}
+move mkGenSchedErr.ba gendir3/mkGenSchedErr.ba
+compile_no_source_fail_error "verilog_c_sched_err_file" \
+    {-no-show-timestamps -no-show-version -verilog -vdir gendir3 -c mkGenSchedErr gendir3/mkGenSchedErr.ba} S0076
+
+# -------------------------
+# 'X' and 'Z' don't-care values follow the rule of a compile from source:
+# they need -opt-undetermined-vals (S0075 without it)
+
+compile_no_source_fail_error "verilog_c_unspecified_x" \
+    {-no-show-timestamps -no-show-version -verilog -vdir gendir3 -unspecified-to X -c mkGenSub} S0075
+vgen_pass mkGenSub {-vdir gendir3 -opt-undetermined-vals -unspecified-to X}
 
 # -------------------------
 # A .ba elaborated for the Bluesim backend is rejected by -verilog -c
@@ -87,4 +131,6 @@ if { $ctest == 1 } {
     compile_object_pass GenMode.bsv mkGenC
     compile_no_source_fail_error "verilog_c_wrong_backend" \
         {-no-show-timestamps -no-show-version -verilog -c mkGenC} S0042
+}
+
 }

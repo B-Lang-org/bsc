@@ -79,6 +79,38 @@ link_objects_pass {} sysCrossElab
 }
 
 # -----
+# The same holds when the elaboration depends on the backend without
+# leaving a mark in the .ba: the preprocessor defines __GENVERILOG__ or
+# __GENC__.  After a Verilog compile, a Bluesim compile with -u must
+# elaborate again, so that the simulation shows the Bluesim branch.
+
+if { $ctest == 1 && $vtest == 1 } {
+
+compile_verilog_pass CrossElabMacro.bsv sysCrossElabMacro
+test_c_only_bsv CrossElabMacro
+
+}
+
+# -----
+# A damaged .ba (here cut short by one byte) is written again by a
+# compile with -u, and that is not reported as an internal error
+
+if { $vtest == 1 } {
+
+compile_verilog_pass VerilogElab.bsv {} {}
+set bafile [file join [absolute $srcdir] $subdir sysVerilogElab.ba]
+set bafd [open $bafile r+]
+chan truncate $bafd [expr {[file size $bafile] - 1}]
+close $bafd
+compile_verilog_pass VerilogElab.bsv {} {}
+find_regexp_fail [make_bsc_vcomp_output_name VerilogElab.bsv] \
+    {Internal Bluespec Compiler Error}
+find_regexp [make_bsc_vcomp_output_name VerilogElab.bsv] \
+    {Elaborated module file created: sysVerilogElab\.ba}
+
+}
+
+# -----
 # With the Verilog backend, .ba files are now written by default
 # (-elab is on, as it has always been for -sim); -no-elab suppresses them
 

@@ -368,6 +368,12 @@ checkCodeGenFlags flags names =
                   -- Everything is OK for Bluesim code generation
                   DCodeGen flags mods anames
               Just Verilog ->
+                  -- As for a compile from source: unless the backends are
+                  -- allowed to diverge, don't-cares are 2-state values
+                  if (not (optUndet flags) &&
+                      ( (unSpecTo flags == "X") || (unSpecTo flags == "Z") ))
+                  then DError [(cmdPosition, ENoOptUndetNoXZ (unSpecTo flags))]
+                  else
                   -- Everything is OK for Verilog code generation
                   DCodeGen flags mods anames
 

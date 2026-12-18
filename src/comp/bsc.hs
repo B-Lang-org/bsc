@@ -1451,26 +1451,42 @@ vCodeGen :: ErrorHandle -> Flags -> [String] -> [String] -> IO ()
 vCodeGen errh flags mods afilenames = do
     tStart <- getNow
     user_abis <- mapM (readAndCheckABin errh (Just Verilog)) (nub afilenames)
-    let abinModName (ABinMod mi _) =
-            getIdString (unQualId (apkg_name (abmi_apkg mi)))
-        abinModName _ = ""
+    -- The files given on the command line, by the name that each one
+    -- defines (the names of the link-time lookup in ABinUtil).  A file
+    -- that records a scheduling error or a foreign function has a name
+    -- too, so that asking for it is reported as what it is.
+    let abinName (ABinMod mi _) = getIdString (apkg_name (abmi_apkg mi))
+        abinName (ABinModSchedErr mi _) =
+            getIdString (apkg_name (abmsei_apkg mi))
+        abinName (ABinForeignFunc ffi _) =
+            getIdString (ff_name (abffi_foreign_func ffi))
+        user_map = M.fromListWith (flip (++))
+                       [ (abinName abin, [fa]) | fa@(_, abin) <- user_abis ]
         findMod name =
-            case [ (fn, abin) | (fn, abin) <- user_abis
-                              , abinModName abin == name ] of
-              ((fn, abin):_) -> return (fn, abin)
+            case M.findWithDefault [] name user_map of
+              [fa] -> return fa
               [] -> let err = (cmdPosition,
                                EMissingABinModFile name Nothing)
                     in  readAndCheckABinPathCatch errh
                             (verbose flags) (ifcPath flags) (Just Verilog)
                             name err
-        assertMod (fn, ABinMod mi _) = return (fn, mi)
-        assertMod (_, ABinModSchedErr {}) =
-            bsError errh [(cmdPosition, EABinModSchedErr (unwords mods) Nothing)]
-        assertMod (fn, ABinForeignFunc {}) =
+              fas -> bsError errh
+                         [(cmdPosition,
+                           EMultipleABinFilesForName name (map fst fas))]
+        assertMod _ (fn, ABinMod mi _) = return (fn, mi)
+        assertMod name (_, ABinModSchedErr {}) =
+            bsError errh [(cmdPosition, EABinModSchedErr name Nothing)]
+        assertMod name (_, ABinForeignFunc {}) =
             bsError errh [(cmdPosition,
-                           EWrongABinTypeExpectedModule fn Nothing)]
-    named_abis <- mapM findMod mods
-    abmis <- mapM assertMod named_abis
+                           EWrongABinTypeExpectedModule name Nothing)]
+        -- Only the named modules are generated, and the files of the
+        -- foreign functions that they call are read from the search
+        -- path (genModuleVerilog), so any other file given is not used.
+        unused_fnames = [ fn | (fn, abin) <- user_abis
+                             , abinName abin `notElem` mods ]
+    abmis <- mapM (\ name -> findMod name >>= assertMod name) mods
+    when (not (null unused_fnames)) $
+        bsWarning errh [(cmdPosition, WExtraABinFiles unused_fnames)]
     _ <- vGenMods errh flags tStart abmis
     return ()
 
@@ -1481,6 +1497,9 @@ vCodeGen errh flags mods afilenames = do
 vGenMods :: ErrorHandle -> Flags -> TimeInfo -> [(String, ABinModInfo)] ->
             IO (TimeInfo, [VFileName])
 vGenMods errh flags t0 abmis = do
+    -- the Verilog optimizer uses the SAT solver, which a compile from
+    -- source checks before it starts (S0081 when it is not available)
+    _ <- checkSATFlags errh flags
     pwd <- getCurrentDirectory
     -- output goes to the current directory unless -vdir overrides it
     -- (a .ba's own directory is typically -bdir, which is not where
@@ -2269,49 +2288,6 @@ vGenFFuncs errh flags t prefix cfilenames_unique ffuncs = do
           return (t, files)
 
       return (t, ofiles1 ++ ofiles2 ++ ofiles3)
-
--- ===============
-
-{-
-vGenMods :: TimeInfo -> Flags -> [(String, ABinModInfo)] ->
-            IO (TimeInfo, [VFileName])
-vGenMods t0 flags abmis = do
-    -- function to generate an individual module
-    let genV (t, vfilenames_so_far) (filename, abmi@(ABinModInfo {})) = do
-            let modId = apkg_name (abmi_apkg abmi)
-                modstr = getIdString (unQualId modId)
-            -- XXX should the file and package name be set?
-            let dumpnames = (Nothing, Nothing, Just modstr)
-            -- verbose message
-            when (verbose flags) $ putStrLnF ("*****")
-            when (showCodeGen flags || verbose flags) $
-                putStrLnF ("Verilog generation for " ++ modstr ++ " starts")
-            -- prepare directory info
-            pwd <- getCurrentDirectory
-            let filename' = createEncodedFullFilePath filename pwd
-                prefix = dirName filename' ++ "/"
-            -- call into the regular flow
-            blurb <- mkGenFileHeader flags
-            let apkg = abmi_apkg abmi
-                pps = abmi_pps abmi
-                methodConflict = abmi_method_dump abmi
-                methodConflictBlurb
-                  | methodConf flags =
-                      ["Method conflict info:"]
-                      ++ lines (pretty 78 78
-                                   (vcat (dumpMethodInfo flags methodConflict)))
-                  | otherwise = []
-                pathinfo = abmi_pathinfo abmi
-                aschedinfo = abmi_aschedinfo abmi
-            (t, _, _) <-
-                genModuleVerilog pps flags dumpnames t prefix modstr
-                    blurb methodConflictBlurb pathinfo aschedinfo apkg
-            -- result
-            return (t, vfilenames ++ vfilenames_so_far)
-
-    -- generate the Verilog files
-    foldM genV (t0,[]) abmis
--}
 
 -- ===============
 
