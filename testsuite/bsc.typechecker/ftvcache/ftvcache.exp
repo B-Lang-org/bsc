@@ -1,0 +1,34 @@
+# The free-variable cache of interned types, and the pruned type
+# substitution that uses it, can be switched off with a hidden flag.
+# Both states must accept the same sources and write the same Verilog,
+# and a package compiled in one state must be usable from the other.
+#
+# The .bo file of FTVCacheLib can differ between the two states (in a
+# quantifier binder name), so the two mixed runs make the importer read a
+# file that its own state would not have written.
+
+set off {-hack-no-itype-ftv-cache}
+
+if { $vtest == 1 } {
+
+# both packages with the cache
+compile_verilog_pass FTVCacheTop.bs sysFTVCache
+copy sysFTVCache.v sysFTVCache_cached.v
+
+# importer without the cache, library with it
+erase FTVCacheTop.bo
+compile_verilog_pass FTVCacheTop.bs sysFTVCache $off
+compare_file sysFTVCache.v sysFTVCache_cached.v
+
+# both packages without the cache
+erase FTVCacheTop.bo
+erase FTVCacheLib.bo
+compile_verilog_pass FTVCacheTop.bs sysFTVCache $off
+compare_file sysFTVCache.v sysFTVCache_cached.v
+
+# importer with the cache, library without it
+erase FTVCacheTop.bo
+compile_verilog_pass FTVCacheTop.bs sysFTVCache
+compare_file sysFTVCache.v sysFTVCache_cached.v
+
+}
