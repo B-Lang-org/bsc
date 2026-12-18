@@ -1243,10 +1243,12 @@ interface.  An executable file, \te{mkFoo.exe} is created.
 \index{value change dump!Verilog}
 \label{plusarg}
 
-The default \te{main.v} allows two plusarg arguments to be used during
+The default \te{main.v} allows three plusarg arguments to be used during
 simulation:
-\te{+bscvcd} and \te{+bsccycle}.  The argument \te{+bscvcd}  generates
-a value change dump file (VCD) or a FSDB file;   \te{+bsccycle} prints a
+\te{+bscvcd}, \te{+bscfsdb} and \te{+bsccycle}.  The argument \te{+bscvcd}  generates
+a value change dump file (VCD);   \te{+bscfsdb} generates a FSDB file, if
+the simulation was linked with the \te{BSC\_FSDB} macro
+(Section \ref{sec-preprocessor-macro});   \te{+bsccycle} prints a
 message each clock cycle.  These are specified from the command line:
 \begin{centerboxverbatim}
 ./mkFoo.exe +bscvcd +bsccycle
@@ -1281,7 +1283,8 @@ simulation.&\verb$-D BSV_ASSIGNMENT_DELAY = #0$\\
 \te{BSV\_NO\_INITIAL\_BLOCKS}& Sets initial values to \te{X} at
 the start of simulation.&\verb$-D BSV_NO_INITIAL_BLOCKS$\\
 \hline
-\te{BSV\_FSDB}&Generates a FSDB file during simulation.&\verb$-D BSV_FSDB$\\
+\te{BSC\_FSDB}&Allows a FSDB file to be generated during simulation
+(with \te{+bscfsdb}).&\verb$-D BSC_FSDB$\\
 \hline
 \te{BSV\_POSITIVE\_RESET}&Changes the sense of reset to asserted hi
 from asserted low&\verb$-D BSV_POSITIVE_RESET$\\
@@ -1475,7 +1478,7 @@ simulation.
 
 To dump a FSDB file directly from a supported Verilog simulator using
 the BSC-provided \te{main.v} file, you  need to specify the
-\te{+bscvcd} flag during simulation and the  \te{-D BSV\_FSDB} flag
+\te{+bscfsdb} flag during simulation and the  \te{-D BSC\_FSDB} flag
 during linking.
 Note that not all simulators can generate an FSDB file.
 Additional command line arguments are required, dependent on the simulator.
