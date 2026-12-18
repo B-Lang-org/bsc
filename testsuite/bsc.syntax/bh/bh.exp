@@ -112,6 +112,16 @@ compile_pass_bug EmptyDo_Braces.bs
 # Confirm that the failure was due to an internal error
 find_regexp [make_bsc_output_name EmptyDo_Braces.bs] {Internal.*Error}
 
+# An error right after 'module verilog' is reported at the failing token,
+# not at 'verilog': the layout block that 'module' can also start fails
+# at its first token and is not ahead of the foreign module
+compile_fail_error LexErrorAfterModuleVerilog.bs P0000
+find_n_strings [make_bsc_output_name LexErrorAfterModuleVerilog.bs] \
+    {line 5, column 19: (P0000)} 1
+compile_fail_error SyntaxErrorAfterModuleVerilog.bs P0005
+find_n_strings [make_bsc_output_name SyntaxErrorAfterModuleVerilog.bs] \
+    {line 5, column 19: (P0005)} 1
+
 # -----
 # Test lexer positions
 
