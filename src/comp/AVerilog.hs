@@ -1285,7 +1285,7 @@ mkInstGroup flags sos sztm comments_map (instname, vmi, info) =
             map (mkInstOutputDecl sos instname VDWire . snd) (nub (special ++ outs))
         user_comment = case (lookup instname comments_map) of
                            Nothing -> []
-                           Just cs -> concatMap lines cs
+                           Just cs -> commentLines cs
         inst_comment =
             ("submodule " ++ getIdString instname) : user_comment
         decl_comment =
@@ -1328,7 +1328,7 @@ mkProbeGroup sos sztm comments_map probe_infos =
                 Nothing -> Nothing
                 Just cs -> Just (("Comments for probe " ++
                                   quote (getIdString instname) ++ ":") :
-                                 indentLines 2 (concatMap lines cs))
+                                 indentLines 2 (commentLines cs))
         inst_comments =
             insertBlankLines $
                 mapMaybe (mkProbeComment . fst3) probe_infos
@@ -1471,6 +1471,11 @@ insertBlankLines :: [[String]] -> [String]
 insertBlankLines [] = []
 insertBlankLines xss = foldr1 (\xs ys -> xs ++ [""] ++ ys) xss
 
+-- Split comments into lines.  The comments of an instance are already
+-- split and can hold an empty line, which "lines" alone would drop.
+commentLines :: [String] -> [String]
+commentLines = concatMap (\ c -> if null c then [""] else lines c)
+
 indentLines :: Int -> [String] -> [String]
 indentLines n xs =
     let spaces = replicate n ' '
@@ -1490,7 +1495,7 @@ makeTopComments item_type ics =
         ics_merged = foldr mergeComment [] ics
 
         -- split and indent lines
-        splitAndIndent cs = indentLines 2 (concatMap lines cs)
+        splitAndIndent cs = indentLines 2 (commentLines cs)
 
         -- convert them into top-level comments
         mkTopComment ([],cs) = internalError ("makeTopComments mkTopComment")
