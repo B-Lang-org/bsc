@@ -708,8 +708,16 @@ chkTopDef r mi src_pkg isDep (Cforeign i qt on ops ni) = do
         -- order of the type arguments at applications, where AConv pairs
         -- these names with the numeric arguments.  A variable of another
         -- kind (a phantom argument of a type synonym) is not a parameter.
+        -- Neither is a variable that occurs only in a proviso: provisos
+        -- are checked and then erased, so they must not change what the
+        -- module is given.  Such a variable keeps its place in the list,
+        -- with an empty name, so that the names still pair with the
+        -- numeric arguments.
+        type_tvs = tv t
         tvnames = if isJust ops
-                  then [ getIdString (getTyVarId v) | v <- tvs, kind v == KNum ]
+                  then [ if v `elem` type_tvs
+                         then getIdString (getTyVarId v) else ""
+                       | v <- tvs, kind v == KNum ]
                   else []
     let name = case on of
                 Just s -> s
@@ -753,7 +761,8 @@ chkTopDef r mi src_pkg isDep (Cforeign i qt on ops ni) = do
         -- The parameter names are written into the generated Verilog as
         -- they are, so each must be a Verilog identifier (a Classic type
         -- variable can contain a prime) and must not be a Verilog keyword.
-        bad_names = [ n | n <- tvnames,
+        -- (an empty name is not a parameter, see tvnames)
+        bad_names = [ n | n <- tvnames, not (null n),
                           not (vIsValidIdent n) || n `elem` vKeywords ]
     -- (the first component is matched first, so the lists are only
     -- computed for a function that is bound to a module)

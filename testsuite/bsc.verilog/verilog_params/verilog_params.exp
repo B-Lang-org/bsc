@@ -14,3 +14,11 @@ test_veri_only ForeignParams
 ## The same with numeric provisos on the declaration: they are checked
 ## and erased, so the instances get the same parameters
 test_veri_only ForeignCtxParams
+
+## A type variable that occurs only in a proviso is not a parameter:
+## the module has only the parameters of the type (iw, ow)
+test_veri_only ForeignCtxProvisoOnly
+if { $vtest == 1 } {
+# (both instances have exactly these two parameters, in either order)
+find_n_regexp sysForeignCtxProvisoOnly.v {ForeignParamsMod #\(\.(iw|ow)\([0-9]+\), \.(iw|ow)\([0-9]+\)\) instance_v} 2
+}

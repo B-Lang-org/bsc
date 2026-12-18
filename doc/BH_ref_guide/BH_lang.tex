@@ -1541,8 +1541,11 @@ Since the parameters are passed by name, these rules apply to a function
 that is bound to a module:
 \begin{itemize}
 \item The module must declare a parameter with the name of each numeric
-type variable of the declaration; the order of the parameters does not
-matter.  A {\veri} tool rejects an instance that names a parameter which
+type variable in the type of the function; the order of the parameters
+does not matter.  A type variable that occurs only in the context, as
+\te{k} in \te{(Add 1 k n) => Bit n -> Bit n}, is not a parameter, and
+the rule for names below does not apply to it.
+A {\veri} tool rejects an instance that names a parameter which
 the module does not have.  Two names that are exchanged are still legal
 {\veri} (a tool reports at most a mismatch of port widths), so check
 that each type variable has the name of the parameter that it stands

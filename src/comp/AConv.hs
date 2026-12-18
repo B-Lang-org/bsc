@@ -548,8 +548,10 @@ aExpr e@(IAps (ICon i (ICForeign { fName = name, isC = False, foports = (Just op
                                    fTyVarNames = tvns })) ts es) = do
         es' <- mapM aSExpr es
         let nvals = [ n | ITNum n <- ts ]
+            -- an empty name is a numeric type variable that occurs only
+            -- in a proviso of the declaration: it is not a parameter
             ns = if length tvns == length nvals
-                 then zip tvns nvals
+                 then [ (tvn, n) | (tvn, n) <- zip tvns nvals, not (null tvn) ]
                  else internalError ("AConv.aExpr ANoInlineFunCall: " ++
                                      "parameter names do not pair with values: " ++
                                      ppReadable (name, tvns, nvals))
