@@ -274,13 +274,7 @@ printDefn (Cstruct visible _ ik args fields _) = do
           )
 printDefn (Cclass _ supers ik args fundeps tyFuns fields) = do
   printClassHead supers ik args fundeps
-  forM_ tyFuns $ \(CAssocDepFun {ca_name, ca_params, ca_rhs}) ->
-    catch 1 ("converting " <> getIdBaseString ca_name) $ do
-      hsPrintWords
-        ( ["type", asHS ca_name]
-            <> (asHSTyVar <$> ca_params)
-            <> ["=", asHSTyVar ca_rhs]
-        )
+  printAssocTypes tyFuns
   -- As in the Hoogle text that Haddock writes, a method is a line of its own
   -- and its type starts with the class predicate (compare getMethods in
   -- MakeSymTab).
@@ -304,13 +298,7 @@ printDefn (CItype ik args _) =
   hsPrintWords (["data", asHS ik] <> (asHSTyVar <$> args))
 printDefn (CIclass _ supers ik args fundeps tyFuns _) = do
   printClassHead supers ik args fundeps
-  forM_ tyFuns $ \(CAssocDepFun {ca_name, ca_params, ca_rhs}) ->
-    catch 1 ("converting " <> getIdBaseString ca_name) $ do
-      hsPrintWords
-        ( ["type", asHS ca_name]
-            <> (asHSTyVar <$> ca_params)
-            <> ["=", asHSTyVar ca_rhs]
-        )
+  printAssocTypes tyFuns
 printDefn (CIValueSign i ty) = hsPrintWords [asHS i, "::", asHS ty]
 
 -- | The first line of a class, with its superclasses and its functional
@@ -329,6 +317,15 @@ printClassHead supers ik args fundeps =
   where
     fundep (from, to) =
       hsUnwords ((asHSTyVar <$> from) <> ["->"] <> (asHSTyVar <$> to))
+
+-- | An associated type is printed as a type family of its own: the form
+-- "type T a = n" would use a variable of the class that the line does not
+-- bind.
+printAssocTypes :: [CAssocDepFun] -> M ()
+printAssocTypes tyFuns =
+  forM_ tyFuns $ \(CAssocDepFun {ca_name, ca_params}) ->
+    catch 0 ("converting " <> getIdBaseString ca_name) $
+      hsPrintWords (["type", "family", asHS ca_name] <> (asHSTyVar <$> ca_params))
 
 whatIsDefn :: CDefn -> String
 whatIsDefn (Ctype ik _ _) = "the type " <> getIdBaseString (iKName ik)
