@@ -82,5 +82,12 @@ compile_verilog_fail_error BadForeignWidth.bs T0162
 # The numeric type variables name the instance parameters, so each must
 # be usable as a Verilog identifier (one error for each declaration)
 compile_verilog_fail_error BadForeignParamName.bs T0172 2
+
+# Numeric provisos on foreign functions are permitted (checked at each
+# application, then erased); anything else is rejected
+compile_verilog_pass ForeignCtxGood.bs
+find_regexp sysForeignCtxGood.v {Dup #\(\.iw\(8\), \.ow\(16\)\)}
+compile_verilog_fail ForeignCtxViolated.bs T0031
+compile_verilog_fail ForeignCtxBad.bs T0160
 }
 
