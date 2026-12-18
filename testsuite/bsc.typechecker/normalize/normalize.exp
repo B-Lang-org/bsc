@@ -1,0 +1,19 @@
+# Types and predicates are put in normal form where they are built, not
+# as a side effect of a later substitution: synonyms in predicates are
+# expanded, and literal applications of the primitive type functions
+# are folded.
+
+# ---------------
+# A synonym in an instance head that ignores one of its parameters.
+# The instance still quantifies over the ignored variable, so a type
+# variable of the same name at a use site must not capture it.
+
+test_c_veri InstHeadDropsVar
+
+# The instance comes from another package
+compile_pass InstHeadDropsVarImport.bs
+
+# The ignored parameter is numeric and the method reads its value;
+# nothing at the use site determines it
+compile_fail_error InstHeadDropsNumVar.bsv T0035
+compare_file InstHeadDropsNumVar.bsv.bsc-out

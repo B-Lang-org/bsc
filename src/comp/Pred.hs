@@ -246,8 +246,13 @@ mkInst :: CExpr -> Qual Pred -> Maybe Id -> Inst
 -- incidentally re-expanding every pred it touched.)  Context preds
 -- need no expansion here -- subgoals are minted through mkVPred*,
 -- which normalizes.
-mkInst e (ps :=> p) pkg = let i' = ps :=> expandSynPred p
-                          in  Inst e (tv i') i' pkg
+-- The quantified variables are those of the instance as written.  The
+-- dictionary expression is built from them (doInst in MakeSymTab), and
+-- a synonym that ignores a parameter drops that variable from the
+-- expanded head.  newInst must still give it a fresh variable, or a
+-- type variable of the same name at the use site captures it.
+mkInst e i pkg = Inst e (tv i) (ps :=> expandSynPred p) pkg
+  where (ps :=> p) = i
 
 expandSynPred :: Pred -> Pred
 expandSynPred (IsIn c ts) = IsIn c (map expandSyn ts)
