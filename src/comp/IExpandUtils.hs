@@ -25,7 +25,6 @@ module IExpandUtils(
         getTypeNormalizer, getTypeNormalizerC, fullTypeNormalizer, mergeATFCache,
         instFunType,
         getNewRuleSuffix, updNewRuleSuffix,
-        mapPExprPosition,
         chkClockDomain, chkResetDomain, fixupActionWireSet,
         chkModuleArgument, chkModuleArgumentClkRst,
         getMethodsByClockDomain, getMethodsByReset,
@@ -109,7 +108,6 @@ import Changed
 
 import IConv(iConvT)
 import IOUtil(progArgs)
-import ISyntaxXRef(mapIExprPosition2)
 import IStateLoc(IStateLoc, IStateLocPathComponent(..), StateLocMap,
                  newIStateLocTop, hasIgnore, isAddRules, isLoop, extendStateLocMap,
                  stateLocToPrefix, createSuffixedId,  hasHide, hasHideAll, stateLocToHierName)
@@ -3720,15 +3718,6 @@ condPrim PrimIf = True
 condPrim PrimCase = True
 condPrim PrimArrayDynSelect = True
 condPrim _ = False
-
--- #############################################################################
--- # Methods for carrying along Id Position info through IExpr
--- # transformations.
--- #############################################################################
-
-mapPExprPosition :: Bool -> (PExpr,PExpr) -> G PExpr
-mapPExprPosition doit ((P pred_0 iexpr_0), (P pred_1 iexpr_1)) = do
-                         return (P pred_1 (mapIExprPosition2 doit (iexpr_0, iexpr_1)))
 
 -----------------------------------------------------------------------------
 
