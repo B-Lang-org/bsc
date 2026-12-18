@@ -266,8 +266,9 @@ type_key (TDefMonad _) = internalError $ "BinData.type_key: TDefMonad"
 -- key, so the intern unique IS the node's structural identity, and the
 -- deep structural key that used to be built here (which re-walked
 -- shared subtrees once per path, exponentially many times on
--- DAG-shaped types) is unnecessary.  Leaves are not interned and keep
--- their exact keys.  The unique never enters the byte stream: it only
+-- DAG-shaped types) is unnecessary.  Leaves keep their exact keys (a
+-- constructor is interned by name, but is keyed here by its whole
+-- payload).  The unique never enters the byte stream: it only
 -- keys the writer-local sharing map, and the emitted bytes remain
 -- structure plus first-occurrence LOCAL indices, fully
 -- content-determined.

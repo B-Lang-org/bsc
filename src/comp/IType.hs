@@ -117,8 +117,8 @@ iTypeNodeId t =
 -- the pattern synonyms, so key-equal is byte-equal by construction,
 -- representative choice cannot drift .bo output, and no consumer can
 -- smuggle per-type data through the Id side-channel.  Per-type data
--- belongs in IType/TISort.  The consumer audit behind this (which
--- reads survive, which regold) is in ITYPE-INTERNING-DESIGN.md.
+-- belongs in IType/TISort.  A message that needs a position takes
+-- it from a term-side Id (an instance name, a field of an import).
 
 tidyTypeId :: Id -> Id
 tidyTypeId i = setIdPosition noPosition (setIdProps i [])
@@ -134,6 +134,10 @@ tidyTypeId i = setIdPosition noPosition (setIdProps i [])
 -- same entity either way.  Local names (PIArgNames dummies) and
 -- references to OTHER packages' entities (the TIatf class, tycons
 -- inside a synonym body) keep their own qualification.
+-- One exception: the member list of a class sort (TIstruct SClass)
+-- also names the superclasses, and they are re-qualified to the
+-- owner together with the methods.  No reader takes a superclass
+-- from that list.
 -- Paid once per distinct tycon (tconTable).
 tidySort :: FString -> TISort -> TISort
 tidySort _ (TItype n t) = TItype n (tidyCT t)
@@ -177,16 +181,24 @@ tidyCT (TGen _ n) = TGen noPosition n
 tidyCT (TDefMonad _) = TDefMonad noPosition
 
 -- The smart constructor behind the ITVar pattern synonym: type
--- variables are local names -- normalized, never qualified, never
--- interned (no payload to amortize).
+-- variables are local names -- normalized, never interned (no payload
+-- to amortize).  A type variable is never qualified, and the intern
+-- keys rely on it: TKVar holds the base name only.
 mkITVar :: Id -> IType
-mkITVar i = ITVar_ (tidyTypeId i)
+mkITVar i
+    | getIdQual i /= fsEmpty =
+        internalError ("IType.mkITVar: qualified type variable: " ++ show i)
+    | otherwise = ITVar_ (tidyTypeId i)
 
 -- ITCon leaves are interned by qualified name.  Soundness rests on
 -- the one-tycon-per-qualified-name invariant (front-end enforced,
 -- tconcheck-verified): the qualified Id determines the kind and sort,
 -- so a by-name hit may return the canonical node without normalizing
 -- the requested payload -- that walk is paid once, at first intern.
+-- The table and the intern table below live as long as the process
+-- and are never reset.  A Bluetcl session that loads a second,
+-- different definition of one qualified name (a recompiled package
+-- after "bpackage clear") keeps the kind and sort of the first.
 -- To re-instrument hit verification, add a structural verify on hit
 -- plus a trace flag; the commit that deleted internSanityOn/structEqT
 -- (git log -S internSanityOn) has the removed scaffolding.
