@@ -4,10 +4,12 @@
 
 For the same commit, toolchain, dependencies, and build options, serial,
 parallel, and relocated builds must produce identical binaries so that
-compiler behavior does not depend on how it was built. An incremental build
-after an edit and revert must produce the same bytes.
+compiler behavior does not depend on how it was built. A rebuild in place with
+nothing changed and, on GHC >= 9.12, after an edit and revert must produce the
+same bytes. The reproducible-build check (section 7) tests these requirements;
+that section says what it compares and which files it edits.
 
-Validation of these requirements is incomplete. To achieve them, the build:
+To achieve this, the build:
 
 - Compiles the compiler library once and links every executable against it (section 2).
 - Loads the interfaces of the library's direct dependencies in a fixed order
@@ -200,3 +202,35 @@ executable example
 
 Add the name to the matching list in `src/comp/Makefile` (`UTILEXES` for a
 utility) so that `make` builds and installs it.
+
+## 7. The reproducible-build check
+
+`util/check-reproducible-build.sh run` tests build determinism across six fresh checkouts
+of `HEAD` (`c-j1` as the reference, `a-j1`, `c-j16`, `c-j64`, `a-j64`, and
+`d-j64`), building and installing each in its own directory at the `-j` count
+in its name, hashing the build tree and `inst/bluehs`, and comparing every leg
+against the reference. The serial legs (`c-j1`, `a-j1`) also rebuild in place
+with no changes and, on GHC >= 9.12, after a comment edit and its revert: first
+of one optimised module (`Libs/IOUtil.hs`), then of the `-O0` module
+`Parser/Classic/CParser.hs` together with three optimised modules that are
+compiled after it. Run
+`util/check-reproducible-build.sh` with no arguments for subcommand and environment-variable
+usage. `util/check-reproducible-build-test.sh` tests the script itself on small
+made-up checkouts.
+
+Objects, archives, shared libraries, programs and installed files are compared
+as bytes. An interface is compared as the text that `ghc --show-iface` prints
+for it, without its `interface hash` line and its `flags: fingerprint` line
+(`flag hash` up to GHC 9.12), so two interfaces that differ only in those
+lines count as the same. The packages that the build depends on are built
+once, by the reference leg, and the other legs take them from the Cabal
+store: the check compares builds of this package, not of its dependencies.
+
+`.github/workflows/cabal.yml` runs the check (one job per platform on
+`ubuntu-24.04` and `macos-15`) on pull requests that touch build files,
+nightly, and on manual dispatch (defaulting to GHC 9.14.1), uploading the hash
+lists, toolchain records, and logs as an artifact. Source-only PRs skip this
+workflow because `src/comp/check-warmup-roots.sh` already enforces the
+`Warmup` root-import invariant on every PR. If the check fails, check for a
+root module missing `import Warmup ()`, non-deterministic interface content, or
+an executable entry module discrepancy.
