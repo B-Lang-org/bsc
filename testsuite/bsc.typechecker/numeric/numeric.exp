@@ -421,3 +421,22 @@ compile_fail_error MinFunDeps.bsv T0079 2
 compare_file MinFunDeps.bsv.bsc-out
 
 # ---------------
+# Test that the SAT solver knows that Div and Log round up
+# (the encodings of TDiv and TLog rounded down, and the upper bound
+# in the encoding of TDiv used the divisor instead of the quotient)
+
+# Div#(x,2,q) implies x <= 2*q
+compile_pass Imply_Div_UpperBound.bsv
+# Mul#(q,2,x) implies Div#(x,2,q)
+compile_pass Imply_Mul_Div.bsv
+# Log#(x,q) implies x <= 2^q
+compile_pass Imply_Log_UpperBound.bsv
+# Log#(x,q) implies 2^q <= 2*x
+compile_pass Imply_Log_LowerBound.bsv
+
+# Div#(x,2,q) does not bound x
+compile_fail_error NotImply_Div_Bound.bsv T0030
+# Log#(x,q) does not imply 2^q <= x
+compile_fail_error NotImply_Log_LowerBound.bsv T0030
+
+# ---------------

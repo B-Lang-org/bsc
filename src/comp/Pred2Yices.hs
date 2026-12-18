@@ -298,49 +298,39 @@ convType2YExpr' t@(TAp (TAp tc t1) t2) | (tc == tDiv) = do
   when traceConv $ traceM("conv TDiv: " ++ ppReadable t)
   (yt1, as1) <- convType2YExpr t1
   (yt2, as2) <- convType2YExpr t2
-  -- A division operator exists, but TDiv returns the ceiling, not floor.
+  -- A division operator exists, but it rounds down and TDiv rounds up.
   -- So create a variable "v" ...
   ty <- gets intType
   var <- liftIO $ Y.mkUninterpretedTerm ty
-  -- and assert that:
-  -- (t2 * v <= t1)
+  -- and assert that it is the least value with (t1 <= t2 * v):
   ymul <- liftIO $ Y.mkBVMul yt2 var
-  yle <- liftIO $ Y.mkBVLe ymul yt1
-  -- and (t1 < t2 * (v + 1))
-  -- XXX consider using (t2 * v) + t2 for better sharing?
-  yone <- liftIO $ Y.mkBVConstantOne intWidth
-  yt2plus1 <- liftIO $ Y.mkBVAdd yt2 yone
-  ymul1 <- liftIO $ Y.mkBVMul yt2 yt2plus1
-  ylt <- liftIO $ Y.mkBVLt yt1 ymul1
-  -- assert that t2 is not zero
-  -- XXX is this necessary?
-  yzero <- liftIO $ Y.mkBVConstantFromInteger intWidth 0
-  yneqz2 <- liftIO $ Y.mkBVNEq yt2 yzero
+  yle <- liftIO $ Y.mkBVLe yt1 ymul
+  -- that is, (t2 * v - t1 < t2); the subtraction cannot wrap around,
+  -- given the above, and t2 cannot be zero
+  ydiff <- liftIO $ Y.mkBVSub ymul yt1
+  ylt <- liftIO $ Y.mkBVLt ydiff yt2
+  -- and (v <= t1), which excludes a product that has wrapped around
+  -- (as long as t1 * t2 is in range)
+  ybound <- liftIO $ Y.mkBVLe var yt1
   -- return the variable
-  return (var, [yle, ylt, yneqz2] ++ as1 ++ as2)
+  return (var, [yle, ylt, ybound] ++ as1 ++ as2)
 convType2YExpr' t@(TAp tc t1) | (tc == tLog) = do
   when traceConv $ traceM("conv TLog: " ++ ppReadable t)
   (yt1, as1) <- convType2YExpr t1
-  -- Create a variable "v" ...
+  -- TLog rounds up.  Create a variable "v" ...
   ty <- gets intType
   var <- liftIO $ Y.mkUninterpretedTerm ty
-  -- and assert that:
-  -- ((1 << v) <= t1)
+  -- and assert that it is the least value with (t1 <= (1 << v)):
   yone <- liftIO $ Y.mkBVConstantOne intWidth
   texp <- liftIO $ Y.mkBVShiftLeft yone var
-  yle <- liftIO $ Y.mkBVLe texp yt1
-  -- and (t1 < (1 << (v + 1)))
-  -- but expressed as a multiply for better sharing:
-  -- (t1 < (2 * (1 << v)))
-  ytwo <- liftIO $ Y.mkBVConstantFromInteger intWidth 2
-  yexp1 <- liftIO $ Y.mkBVMul ytwo texp
-  ylt <- liftIO $ Y.mkBVLt yt1 yexp1
-  -- assert that t1 is not zero
-  -- XXX is this necessary?
-  yzero <- liftIO $ Y.mkBVConstantFromInteger intWidth 0
-  yneqz1 <- liftIO $ Y.mkBVNEq yt1 yzero
+  yle <- liftIO $ Y.mkBVLe yt1 texp
+  -- that is, (((1 << v) >> 1) < t1), which is (0 < t1) when v is zero;
+  -- so t1 cannot be zero.  (A shift by the width or more gives zero,
+  -- so no solution has such a v.)
+  thalf <- liftIO $ Y.mkBVShiftRightLogical texp yone
+  ylt <- liftIO $ Y.mkBVLt thalf yt1
   -- return the variable
-  return (var, [yle, ylt, yneqz1] ++ as1)
+  return (var, [yle, ylt] ++ as1)
 convType2YExpr' t = do
   when traceConv $ traceM("conv unknown: " ++ ppReadable t)
   addUnknownType t
