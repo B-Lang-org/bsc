@@ -85,6 +85,14 @@ Linux symbol cleanup. Its comments describe the implementation.
 
 The library compiles the Tcl binding with the Tcl headers; only `bluetcl`
 links libtcl, so the other programs do not depend on it at run time.
+The shared library therefore has undefined Tcl symbols, which the dynamic
+linker binds on first use: `ghci` loads the library, but not with eager
+binding (`LD_BIND_NOW=1`).
+
+The symbol cleanup is partial. The linker computes the build-id note of an
+executable before the hook removes the symbols, so two builds whose stub
+file names differ in length still differ in that note. The shared library
+keeps its symbols.
 
 Changing a configure hook does not make `cabal-install` reconfigure an
 existing build tree; after editing `preConfComponent`, run `make -C src/comp
