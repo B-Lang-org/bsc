@@ -10,6 +10,11 @@ find_n_error StepsIntervalError.bsv.bsc-vcomp-out G0024 1
 # ---------------
 
 compile_verilog_fail_error ImplicitErrors.bsv G0014 2
+# The errors are reported at the two uses of "when"
+find_n_strings ImplicitErrors.bsv.bsc-vcomp-out \
+    {Error: "ImplicitErrors.bsv", line 8, column 15: (G0014)} 1
+find_n_strings ImplicitErrors.bsv.bsc-vcomp-out \
+    {Error: "ImplicitErrors.bsv", line 14, column 15: (G0014)} 1
 
 # ---------------
 
