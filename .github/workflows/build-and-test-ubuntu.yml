@@ -247,9 +247,11 @@ jobs:
 
       # Restore previous ccache cache of compiled object files. Use a SHA
       # in the key so that a new cache file is generated after every
-      # successful build, and have the restore-key use the most recent.
-      - name: CCache cache files
-        uses: actions/cache@v5
+      # run, and have the restore-key use the most recent.  A step below
+      # saves the cache: actions/cache would save it only when the job
+      # succeeds, and this job is not expected to succeed yet.
+      - name: Restore ccache
+        uses: actions/cache/restore@v5
         with:
           path: ${{ GITHUB.WORKSPACE }}/ccache
           key: test-verilator-${{ inputs.os }}-ghc-${{ inputs.ghc_version }}-ccache-${{ github.sha }}
@@ -274,8 +276,21 @@ jobs:
           export LDFLAGS="-Wl,-fuse-ld=$LINKER"
 
           # Use -O0 for significantly faster C++ compiles (which more
-          # than make up for slower simulations)
+          # than make up for slower simulations).  Only Verilator 5
+          # honours it: Verilator 4 puts its own -Os after CXXFLAGS.
           export CXXFLAGS="-O0"
+
+          # The suite already runs one test per core, so ask for one
+          # C++ compile at a time in each test's Verilator build.  A
+          # link script that does not read VSIM_BUILD_JOBS runs its
+          # make with a bare -j.
+          export VSIM_BUILD_JOBS=1
+
+          # A simulation that never ends can also print without end.
+          # End any process that writes more than 512 MiB to one file
+          # (ulimit counts in units of 1024 bytes), so that the
+          # runner's disk cannot fill up.
+          ulimit -f 524288
 
           # Always archive logs, even if make fails (and terminates this script
           # because it's invoked with :set -eo pipefile)
@@ -285,14 +300,27 @@ jobs:
           echo "Cores: ${CORES}"
           verilator --version
 
-          make -j ${CORES} -C testsuite checkparallel \
-               TEST_BSC_VERILOG_SIM=verilator CTEST=0 SYSTEMCTEST=0
+          # Stop the run before the job's own limit, so that it ends as
+          # a failure with its logs and its cache saved, not as a
+          # cancelled job
+          timeout -k 60 330m \
+              make -j ${CORES} -C testsuite checkparallel \
+                   TEST_BSC_VERILOG_SIM=verilator CTEST=0 SYSTEMCTEST=0
 
       # Show ccache stats so we can see what the hit-rate is like.
       - name: CCache stats
+        if: always()
         env:
           CCACHE_DIR: ${{ GITHUB.WORKSPACE }}/ccache
         run: ccache --show-stats
+
+      # A failed run has compiled the same generated C++ as a passing one
+      - name: Save ccache
+        if: always()
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ GITHUB.WORKSPACE }}/ccache
+          key: test-verilator-${{ inputs.os }}-ghc-${{ inputs.ghc_version }}-ccache-${{ github.sha }}
 
       # Surface a tolerated failure without turning the job red
       # (step outcome is the pre-continue-on-error result)

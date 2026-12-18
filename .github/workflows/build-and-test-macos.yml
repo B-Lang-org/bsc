@@ -229,6 +229,12 @@ jobs:
   # build-and-test-ubuntu.yml.  CTEST=0 SYSTEMCTEST=0 makes the run
   # Verilog-only: the Bluesim and SystemC backends are already covered
   # by the main testsuite job.
+  #
+  # ci.yml does not request this job at present: the hosted macOS
+  # runners have too little memory for the per-test C++ builds, and the
+  # extra legs wait in the queue behind the main macOS jobs.  Its run
+  # step has none of the limits of the Ubuntu job (file size, run time,
+  # VSIM_BUILD_JOBS); add them before requesting it again.
   test-macOS-verilator:
     name: "Test Verilator ${{ inputs.os }} ghc-${{ inputs.ghc_version }}"
     runs-on: ${{ inputs.os }}

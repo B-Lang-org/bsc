@@ -84,7 +84,6 @@ jobs:
       hls_version: 2.13.0.0
       timeout_override: ${{ matrix.timeout_override }}
       brew_update: ${{ matrix.brew_update }}
-      verilator_testsuite: true
     secrets: inherit
 
   # ------------------------------
