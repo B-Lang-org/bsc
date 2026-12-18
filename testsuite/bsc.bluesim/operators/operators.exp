@@ -12,6 +12,14 @@ if {$ctest == 1} {
     find_regexp_fail sysWideConcatWords.cxx {bs_wide_tmp}
 }
 
+# A chain of wide concatenations that are each used once becomes one
+# concatenation: every word of the result is written once.
+test_c_veri_bsv WideConcatOnce
+if {$ctest == 1} {
+    find_n_regexp sysWideConcatOnce.cxx {\.set_whole_word\(} 16
+    find_n_regexp sysWideConcatOnce.cxx {\.set_bits_in_word\(} 1
+}
+
 # Test shifting left and right with various size data
 test_c_veri_bsv ShiftL
 test_c_veri_bsv ShiftR

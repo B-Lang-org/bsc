@@ -142,7 +142,21 @@ inlineDefs pkg =
         | isTaskOrForeignFunc d           = True
         | isCase d                        = True
         | otherwise                       = False
-      dangerous = [ i | (i,d) <- defs0, isNotOk d ]
+      -- A wide def is not inlined, so that its value is built in place in
+      -- its own variable.  The exception is a wide concat whose only use is
+      -- as an operand of another def's concat: optimizeConcats flattens the
+      -- two into one, and each word is then written once instead of being
+      -- copied from def to def.
+      concat_operand_uses =
+          S.fromList [ (user, i)
+                     | (user, ADef _ _ (APrim _ _ PrimConcat args) _) <- defs0
+                     , ASDef _ i <- args ]
+      isMergedConcat i (ADef _ _ (APrim _ _ PrimConcat _) _) =
+          case M.lookup i use_map of
+            Just (Only user) -> (user, i) `S.member` concat_operand_uses
+            _ -> False
+      isMergedConcat _ _ = False
+      dangerous = [ i | (i,d) <- defs0, isNotOk d, not (isMergedConcat i d) ]
 
       -- don't inline these
       keep = S.fromList (used_vars ++ dangerous)
@@ -178,10 +192,11 @@ processDef use_map subst (name,def) =
 optimizeConcats :: SimPackage -> SimPackage
 optimizeConcats pkg =
    let optConcat p@(APrim pid pty PrimConcat args) =
-          let -- flatten sub-concats into this one
-              flatten ((APrim _ _ PrimConcat es):rest) = (flatten es) ++ (flatten rest)
-              flatten (x:xs)                           = x:(flatten xs)
-              flatten []                               = []
+          let -- flatten sub-concats into this one (with an accumulator,
+              -- because a chain of inlined concats can be nested deeply)
+              flatten es = foldr flattenArg [] es
+              flattenArg (APrim _ _ PrimConcat es) rest = foldr flattenArg rest es
+              flattenArg x rest = x:rest
               -- combine adjacent constants (this can happen because ASAny
               -- was only replaced with a value at the start of the Bluesim
               -- backend
