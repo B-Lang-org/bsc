@@ -95,13 +95,29 @@ else
         echo "bluehs: no $GHC_NAME on PATH" >&2
         exit 1
     fi
-    ENVFILE=$(ls "$REPO"/.ghc.environment.*-"$VERSION" 2>/dev/null | head -1)
+    # runghc of the same installation, where it has one: it need not be on
+    # PATH when GHC is given as a path
+    for r in "$(dirname "$GHC")/runghc-$VERSION" "$(dirname "$GHC")/runghc"; do
+        if [ -x "$r" ]; then RUNGHC=$r; break; fi
+    done
+    # A checkout that several machines share holds one file per platform:
+    # this machine's, when cabal's name for it is the expected one.
+    ARCH=$(uname -m)
+    [ "$ARCH" != arm64 ] || ARCH=aarch64
+    case "$(uname -s)" in
+        Darwin) OS=osx ;;
+        *) OS=$(uname -s | tr A-Z a-z) ;;
+    esac
+    ENVFILE=$REPO/.ghc.environment.$ARCH-$OS-$VERSION
+    [ -f "$ENVFILE" ] || ENVFILE=$(ls "$REPO"/.ghc.environment.*-"$VERSION" 2>/dev/null | head -1)
     if [ ! -f "$ENVFILE" ]; then
         echo "bluehs: no .ghc.environment.*-$VERSION at $REPO --- run make install-src with ghc $VERSION" >&2
         exit 1
     fi
     DEFAULT_BLUESPECDIR=$REPO/inst/lib
-    SAT=$REPO/inst/lib/SAT
+    # the solvers of the installation BLUESPECDIR names: with another PREFIX
+    # a default inst may be absent, or left from an older build
+    SAT=${BLUESPECDIR:-$DEFAULT_BLUESPECDIR}/SAT
 fi
 
 case "$TOOL" in
