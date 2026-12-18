@@ -689,11 +689,13 @@ addMask sz expr = (var (sizedName "mask" sz)) `cCall` [mkUInt32 sz,expr]
 -- Bluesim can evaluate a division whose result is discarded (a rule
 -- body "if (b != 0) r <= a / b" divides unconditionally and only
 -- guards the write), so a zero divisor reaches the operator even in
--- correct designs.  safe_quot/safe_rem in bs_prim_ops.h define that
--- case to be all ones; see the comment there.
+-- correct designs.  safe_quot/safe_rem in bs_prim_ops.h define the
+-- result in that case; see the comment there.  The names are qualified
+-- so that a user function of the same name (for example, one imported
+-- through BDPI) cannot be chosen instead.
 cSafeQuot, cSafeRem :: CCExpr -> CCExpr -> CCExpr
-cSafeQuot e1 e2 = (var "safe_quot") `cCall` [e1, e2]
-cSafeRem  e1 e2 = (var "safe_rem")  `cCall` [e1, e2]
+cSafeQuot e1 e2 = (var "bs_prim::safe_quot") `cCall` [e1, e2]
+cSafeRem  e1 e2 = (var "bs_prim::safe_rem")  `cCall` [e1, e2]
 
 -- cast an expression to the correct type for its desired size
 

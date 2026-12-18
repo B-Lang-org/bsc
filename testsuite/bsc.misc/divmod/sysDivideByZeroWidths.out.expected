@@ -1,9 +1,13 @@
+q1    1
+r1    1
 q8    ff
 r8    ff
 q16   ffff
 r16   ffff
 q32   ffffffff
 r32   ffffffff
+q40   ffffffffff
+r40   ffffffffff
 q64   ffffffffffffffff
 r64   ffffffffffffffff
 q65   1ffffffffffffffff
@@ -14,5 +18,9 @@ q100  fffffffffffffffffffffffff
 r100  fffffffffffffffffffffffff
 q128  ffffffffffffffffffffffffffffffff
 r128  ffffffffffffffffffffffffffffffff
+sq16+ ffff
+sr16+ ffff
+sq16- 0001
+sr16- 0001
 ok32       17636          4
 ok100                            1763                               4

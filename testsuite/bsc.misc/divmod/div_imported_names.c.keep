@@ -1,0 +1,12 @@
+/* Deliberately not a division and a remainder, so that a call that
+ * reaches the wrong function shows in the output.
+ */
+unsigned int safe_quot(unsigned int a, unsigned int b)
+{
+  return a + b + 1000;
+}
+
+unsigned int safe_rem(unsigned int a, unsigned int b)
+{
+  return a + b + 2000;
+}

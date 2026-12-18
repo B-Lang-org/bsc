@@ -128,6 +128,12 @@ static inline tUWide maskWide(tUInt32 n, const tUWide& val)
  * unambiguous marker that a zero divisor was seen.  The quotient uses
  * the same value for consistency.
  *
+ * That marker is a property of the unsigned primitives, primQuot and
+ * primRem, which are what these helpers implement.  The signed
+ * operators on Int#(n) divide the magnitudes and then restore the sign
+ * (signedQuot and signedRem in the Prelude), so with a zero divisor a
+ * negative dividend yields +1, not all ones.
+ *
  * These helpers are deliberately pure -- they have no side effects for
  * any argument values -- so the optimizer stays free to hoist, sink or
  * eliminate a division exactly as it would any other expression.  That
@@ -141,23 +147,56 @@ static inline tUWide maskWide(tUInt32 n, const tUWide& val)
  * all ones in the argument's type is correct for every width.
  *
  * To switch to RISC-V semantics (quotient all ones, remainder equal to
- * the dividend), safe_rem is the only function to change.  Note that
- * BSC types a remainder to the width of the divisor, not the dividend
- * (primRem :: Bit k -> Bit n -> Bit n), so returning the dividend
- * would truncate it whenever k > n.
+ * the dividend), change safe_rem and the zero-divisor branch of
+ * wide_quot_rem in wide_data.cxx.  Note that BSC types a remainder to
+ * the width of the divisor, not the dividend (primRem :: Bit k ->
+ * Bit n -> Bit n), so returning the dividend would truncate it
+ * whenever k > n.
+ *
+ * The helpers are in a namespace, and generated code calls them by
+ * their qualified names.  A function that the design imports through
+ * BDPI is declared at global scope under a name the user chooses.  If
+ * these helpers were global too, an imported function called safe_quot
+ * or safe_rem with matching argument types would be a better match
+ * than the templates and would silently replace the division.
  */
 
+namespace bs_prim {
+
+// All ones is written as ~0ull, converted to the result type, because
+// TA can be bool (a 1-bit operand that was inlined as a comparison),
+// and '~' on a bool is a compiler warning.
 template<typename TA, typename TB>
 inline TA safe_quot(TA a, TB b)
 {
-  return (b == 0) ? (TA)~(TA)0 : (TA)(a / b);
+  return (b == 0) ? (TA)~0ull : (TA)(a / b);
 }
 
 template<typename TA, typename TB>
 inline TB safe_rem(TA a, TB b)
 {
-  return (b == 0) ? (TB)~(TB)0 : (TB)(a % b);
+  return (b == 0) ? (TB)~0ull : (TB)(a % b);
 }
+
+/* Both operands wide.  A wide division normally has a named result
+ * and is emitted as a wop_quot/wop_rem call, but a division in the
+ * argument of a submodule instantiation is emitted as an expression
+ * and arrives here.  The wide operators handle a zero divisor
+ * themselves.  These are deliberately not templates: for two wide
+ * operands an exact non-template match is preferred to the templates
+ * above, whose bodies do not compile for WideData.
+ */
+inline tUWide safe_quot(const tUWide& a, const tUWide& b)
+{
+  return a / b;
+}
+
+inline tUWide safe_rem(const tUWide& a, const tUWide& b)
+{
+  return a % b;
+}
+
+} // namespace bs_prim
 
 /* Sign testing operations used for signed relational primitives */
 
