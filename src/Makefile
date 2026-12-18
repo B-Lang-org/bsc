@@ -31,6 +31,14 @@ BSC_TOOLS=
 endif
 $(foreach tool,$(TOOLS),$(call checktool,$(tool)))
 
+# bsc.cabal needs cabal-install 3.16 or later: say so before the solvers
+# build, for every goal that runs cabal (the default goal is one)
+ifneq ($(filter-out clean full_clean install-solvers,$(or $(MAKECMDGOALS),all)),)
+ifeq ($(shell $(CABAL) --numeric-version | awk -F. '{ print ($$1 > 3 || ($$1 == 3 && $$2 >= 16)) }'),0)
+$(error $(CABAL) is older than version 3.16, which this build needs (see INSTALL.md))
+endif
+endif
+
 # Check all submodules are initialized
 submodexists=$(shell git submodule status $(1) 2> /dev/null )
 in_git_repo:=$(foreach submod,$(SUBMODS),$(call submodexists,$(submod)))
