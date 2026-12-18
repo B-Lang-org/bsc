@@ -9,9 +9,11 @@ import System.IO.Unsafe(unsafePerformIO)
 data SyntaxMode = BSV | CLASSIC
                    deriving Eq
 
+{-# NOINLINE syntax #-}
 syntax :: MutableVar SyntaxMode
 syntax = unsafePerformIO $ (newVar CLASSIC)
 
+{-# NOINLINE syntaxFrozen #-}
 syntaxFrozen :: MutableVar Bool
 syntaxFrozen = unsafePerformIO $ newVar False
 
