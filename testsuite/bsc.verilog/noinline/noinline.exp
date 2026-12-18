@@ -9,6 +9,9 @@ test_c_veri_bs_modules NoInline {module_testAdd}
 # basic test for noinline function of no arguments
 test_c_veri_bsv NoInline_NoArgs
 
+# a foreign function that is bound to a module, with an argument of zero bits
+test_veri_only ForeignZeroWidthArg
+
 # -----
 
 # test for bug 488

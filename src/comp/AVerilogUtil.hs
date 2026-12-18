@@ -547,6 +547,10 @@ vDefMpd vco (ADef i t
         -- An argument that can't be selected in place (not a variable or literal
         -- tuple, e.g. a bare concat) is bound to a wire <inst>_arg_<k> first.
         mkInputs _ []             = ([], [])
+        -- an argument of zero bits has no connection
+        -- (as for the ports of an imported module)
+        mkInputs k ((e, _):rest)
+            | not (isNotZeroSized (aType e)) = mkInputs (k+1) rest
         mkInputs k ((e, pts):rest) =
             let (wires, base)
                   | length pts <= 1 || isSelectable e = ([], e)
