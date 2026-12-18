@@ -1,0 +1,25 @@
+# The scheduler answers "may these two methods of an instance be used
+# together" from one table of method pairs per instance (the no-conflict
+# sets ncSetCF, ncSetPC and ncSetSC of ASchedule).
+
+# The methods of sysNCSets are the methods of two instances that have
+# the same method names and different annotations, so its own schedule
+# repeats the annotations of both, pair by pair.
+compile_backend_pass NCSets.bsv {-dvschedinfo=%m.sched}
+compare_file sysNCSets.sched
+
+# Which files a compile reports as created is not part of these tests
+set no_files {/file\ created:/d}
+
+# Two methods of an instance in one rule: CF and SB pairs are accepted,
+# SBR and C pairs are rejected.
+compile_verilog_fail_error NCSetsOneRule.bsv G0004 4
+if {$vtest == 1} {
+compare_file_filtered NCSetsOneRule.bsv.bsc-vcomp-out {} $no_files
+}
+
+# The dump of the three sets
+compile_verilog_pass NCSetsDump.bsv sysNCSetsDump {-trace-ncsets}
+if {$vtest == 1} {
+compare_file_filtered NCSetsDump.bsv.bsc-vcomp-out {} $no_files
+}
