@@ -14,6 +14,7 @@ import Control.Monad.Reader (MonadReader (..), ReaderT, asks, runReaderT)
 import Control.Monad.Trans (lift)
 import Data.Bifunctor (Bifunctor (..))
 import Data.List (dropWhileEnd, isPrefixOf, isSuffixOf)
+import Data.Maybe (isNothing)
 import qualified Data.ByteString as BS
 import Data.String (IsString (..))
 import Error (initErrorHandle)
@@ -230,13 +231,16 @@ instance AsHaskell TyVar where
 -- variables of one declaration never get the same name.
 asHSTyVar :: Id -> M ShowS
 asHSTyVar i
-  | Nothing <- checkRepresentable (dropWhileEnd (== '_') name),
-    Just RepId <- checkRepresentable renamed =
-      pure (toS renamed)
+  | reservedInTypes, Just RepId <- checkRepresentable renamed = pure (toS renamed)
   | otherwise = asHS i
   where
     name = getIdBaseString i
+    stem = dropWhileEnd (== '_') name
     renamed = name <> "_"
+    -- "family" and "role" are fine as names of values, but GHC reserves them
+    -- in types.
+    reservedInTypes =
+      stem `elem` ["family", "role"] || isNothing (checkRepresentable stem)
 
 printDefn :: CDefn -> M ()
 printDefn (Ctype ik args ty) =

@@ -564,6 +564,18 @@ checkRepresentable name
         "then",
         "type",
         "where",
+        -- Reserved by GHC with the extensions that Hoogle turns on: forall,
+        -- and the Unicode forms of forall, ::, =>, ->, <-, the linear arrow
+        -- and the two banana brackets.
+        "forall",
+        "\x2200",
+        "\x2237",
+        "\x21d2",
+        "\x2192",
+        "\x2190",
+        "\x22b8",
+        "\x2987",
+        "\x2988",
         "_",
         "..",
         ":",
