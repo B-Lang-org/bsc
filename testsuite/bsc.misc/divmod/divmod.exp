@@ -68,19 +68,13 @@ test_c_veri_bsv DivideByZeroGuarded sysDivideByZeroGuarded.out.expected
 # narrow one used to fail to compile, and two wide operands with the
 # dividend wider than the divisor used to hang.  Bluesim only, because
 # iverilog cannot do wide division.
-compile_object_pass DivMixedWidth.bsv sysDivMixedWidth
-link_objects_pass sysDivMixedWidth sysDivMixedWidth
-sim_output sysDivMixedWidth
-compare_file sysDivMixedWidth.out sysDivMixedWidth.out.expected
+test_c_only_bsv DivMixedWidth sysDivMixedWidth.out.expected
 
 # Divide-by-zero at mixed widths: the quotient is all ones at the
 # dividend's width and the remainder is the dividend at the divisor's
 # width, which are not the same width and are not the width the
 # division is computed at.  Bluesim only; Verilog produces x.
-compile_object_pass DivideByZeroMixedWidth.bsv sysDivideByZeroMixedWidth
-link_objects_pass sysDivideByZeroMixedWidth sysDivideByZeroMixedWidth
-sim_output sysDivideByZeroMixedWidth
-compare_file sysDivideByZeroMixedWidth.out sysDivideByZeroMixedWidth.out.expected
+test_c_only_bsv DivideByZeroMixedWidth sysDivideByZeroMixedWidth.out.expected
 
 # Test that compile-time divide-by-zero produces a compile-time failure
 compile_object_fail_error DivideByZeroStatic.bsv G0059 1 sysDivideByZeroStatic
