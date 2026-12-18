@@ -10,3 +10,20 @@ test_c_veri_bsv ShiftL
 test_c_veri_bsv ShiftR
 test_c_veri_bsv ShiftRA
 
+# Large wide concatenations must not create increasingly nested C++ calls.
+# Simulation checks every segment of values that are captured once and held.
+test_c_only_bsv_modules WideConcat mkWideConcatSource
+if {$ctest == 1} {
+    # Bound nesting while allowing inline expressions within each word.
+    # Reject 1024 indentation columns, accounting for tabs and spaces.
+    find_regexp_fail sysWideConcat.cxx {^(\t| {8}){128}}
+    find_regexp_fail mkWideConcatSource.cxx {^(\t| {8}){128}}
+}
+
+# A wide concatenation that is the only statement under the ready check of
+# an always_enabled method: every write must stay inside the check's block.
+test_c_veri_bsv_modules WideConcatGuard mkWideConcatGuardSub
+if {$ctest == 1} {
+    find_regexp mkWideConcatGuardSub.cxx {if \(PORT_RDY_get\)\n\s*\{\n\s*PORT_get\.set_whole_word}
+    find_regexp mkWideConcatGuardSub.cxx {;\n\s*\}\n\s*return PORT_get;}
+}
