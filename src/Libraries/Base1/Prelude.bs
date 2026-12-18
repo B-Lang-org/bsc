@@ -4808,7 +4808,10 @@ instance (Bits a n, NonEmptyBits n ab, WrapPorts b bb) =>
 instance (Bits a n, NonEmptyBits n pb) => WrapPorts (Port a) pb where
   packPorts (Port a) = toNonEmptyBits (pack a)
   unpackPorts = Port ∘ unpack ∘ fromNonEmptyBits
-  savePortTypes _ modName (Cons h Nil) = primSavePortType modName h $ typeOf (_ :: a)
+  savePortTypes _ modName (Cons h Nil) =
+    if valueOf n > 0
+      then primSavePortType modName h $ typeOf (_ :: a)
+      else return ()
   savePortTypes _ _ _ = error "savePortTypes: expected one port name"
   filterZeroWidthPorts _ (Cons h Nil) =
     if valueOf n > 0 then Cons h Nil else Nil
