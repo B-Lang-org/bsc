@@ -1227,7 +1227,7 @@ mkVPredNoNewPos p = do
     v <- newDict
     expTConPred (expandSynVPred $ VPred v p)
 
--- entry point when we don't need synonyms reduced
+-- entry point for a predicate built from existing types,
 -- mainly deriving and other places where we check reducibility
 mkVPredFromPred :: [Position] -> Pred -> TI VPred
 mkVPredFromPred poss p = do

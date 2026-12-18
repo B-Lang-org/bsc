@@ -17,7 +17,7 @@ import CType
 import Type
 import Util(fromJustOrErr)
 import Data.List(nub,union)
-import Data.Maybe(fromMaybe, isNothing)
+import Data.Maybe(fromMaybe)
 import Position
 
 import qualified Data.Set as Set
