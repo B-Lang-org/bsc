@@ -96,14 +96,20 @@ jobs:
           export BSC_BUILD_PKGINFO=1
 
           make -j ${CORES} GHCJOBS=2 GHCRTSFLAGS='+RTS -M4500M -A128m -RTS' install-src
+
+          # Also build and install the other programs of the package, so
+          # that the link check below sees all of them
+          make -C src/comp -j ${CORES} GHCJOBS=2 GHCRTSFLAGS='+RTS -M4500M -A128m -RTS' install-extra
+
           tar czf inst.tar.gz inst
       - name: Check that only bluetcl links Tcl
         run: |
-          for exe in inst/bin/*; do
-            if otool -L "$exe" | tail -n +2 | grep -q -i 'tcl'; then
-              [ "$(basename "$exe")" = bluetcl ] || { echo "$exe links Tcl"; exit 1; }
+          for name in bsc bluetcl bsc2bsv bsv2bsc dumpba dumpbo showrules vcdcheck; do
+            libs=$(otool -L "inst/bin/$name")
+            if echo "$libs" | tail -n +2 | grep -q -i 'tcl'; then
+              [ "$name" = bluetcl ] || { echo "$name links Tcl"; exit 1; }
             else
-              [ "$(basename "$exe")" != bluetcl ] || { echo "bluetcl does not link Tcl"; exit 1; }
+              [ "$name" != bluetcl ] || { echo "bluetcl does not link Tcl"; exit 1; }
             fi
           done
       - name: CCache stats

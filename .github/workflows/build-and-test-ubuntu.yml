@@ -92,15 +92,26 @@ jobs:
             fi
 
           make -j ${CORES} GHCJOBS=2 GHCRTSFLAGS='+RTS -M5G -A128m -RTS' install-src
+
+          # Also build and install the other programs of the package, so
+          # that the link check below sees all of them
+          make -C src/comp -j ${CORES} GHCJOBS=2 GHCRTSFLAGS='+RTS -M5G -A128m -RTS' install-extra
+
           tar czf inst.tar.gz inst
-      - name: Check that only bluetcl links Tcl
+      - name: Check which programs link Tcl and the solvers
         run: |
-          for exe in inst/bin/*; do
-            if readelf -d "$exe" | grep -q 'NEEDED.*libtcl'; then
-              [ "$(basename "$exe")" = bluetcl ] || { echo "$exe links libtcl"; exit 1; }
-            else
-              [ "$(basename "$exe")" != bluetcl ] || { echo "bluetcl does not link libtcl"; exit 1; }
-            fi
+          # All programs link one library: only bluetcl may need libtcl,
+          # and only bsc and bluetcl may need the solver libraries
+          for name in bsc bluetcl bsc2bsv bsv2bsc dumpba dumpbo showrules vcdcheck; do
+            needed=$(readelf -d "inst/bin/$name")
+            for lib in libtcl libstp libyices; do
+              case "$lib:$name" in
+                libtcl:bluetcl | libstp:bsc | libstp:bluetcl | libyices:bsc | libyices:bluetcl) want=yes ;;
+                *) want=no ;;
+              esac
+              if echo "$needed" | grep -q "NEEDED.*$lib"; then have=yes; else have=no; fi
+              [ "$have" = "$want" ] || { echo "$name: needs $lib: $have (expected: $want)"; exit 1; }
+            done
           done
       - name: CCache stats
         env:
