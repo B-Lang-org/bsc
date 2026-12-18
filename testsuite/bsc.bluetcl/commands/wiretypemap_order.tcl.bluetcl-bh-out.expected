@@ -5,8 +5,14 @@ CLK Prelude.Clock
 RST_N Prelude.Reset
 RDY_push Prelude.Bool
 EN_push Prelude.Bool
+CAN_FIRE_push Prelude.Bool
+WILL_FIRE_push Prelude.Bool
 RDY_top Prelude.Bool
+CAN_FIRE_top Prelude.Bool
+WILL_FIRE_top Prelude.Bool
 RDY_depth Prelude.Bool
+CAN_FIRE_depth Prelude.Bool
+WILL_FIRE_depth Prelude.Bool
 CAN_FIRE_RL_sink Prelude.Bool
 WILL_FIRE_RL_sink Prelude.Bool
 {last$D_IN} WireTypes.Pixel

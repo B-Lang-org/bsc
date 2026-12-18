@@ -3,36 +3,68 @@
   EN_bump Bool
   EN_sub_put Bool
   EN_sub_putHdr Bool
+  EN_sub_swap Bool
   RDY_bump Bool
   RDY_sub_count Bool
   RDY_sub_get Bool
   RDY_sub_getHdr Bool
+  RDY_sub_getPair Bool
   RDY_sub_put Bool
   RDY_sub_putHdr Bool
+  RDY_sub_swap Bool
   RST_N Reset
   sub_count Bit#(16)
   sub_get SplitPortsTest::Inner
   sub_getHdr SplitPortsTest::Header
+  sub_getPair_hi Bit#(5)
+  sub_getPair_lo Bit#(3)
   sub_putHdr_1 SplitPortsTest::Header
   sub_put_1 SplitPortsTest::Inner
+  sub_swap_1_hi Bit#(5)
+  sub_swap_1_lo Bit#(3)
+  sub_swap_hi Bit#(5)
+  sub_swap_lo Bit#(3)
 === methods ===
-OK (2 top-level fields)
+  sub {{put sub_put {ready RDY_sub_put}} {putHdr sub_putHdr {ready RDY_sub_putHdr}} {get sub_get {ready RDY_sub_get}} {getHdr sub_getHdr {ready RDY_sub_getHdr}} {count sub_count {ready RDY_sub_count}} {getPair sub_getPair {ready RDY_sub_getPair}} {swap sub_swap {ready RDY_sub_swap}}}
+  bump bump {ready RDY_bump}
+=== ports ===
+  interface {{interface sub {{method put sub_put {clock default_clock} {reset default_reset} {args {{{name sub_put_1} {port sub_put_1} {size 16}}}} {results {}} {enable EN_sub_put} {ready RDY_sub_put}} {method putHdr sub_putHdr {clock default_clock} {reset default_reset} {args {{{name sub_putHdr_1} {port sub_putHdr_1} {size 20}}}} {results {}} {enable EN_sub_putHdr} {ready RDY_sub_putHdr}} {method get sub_get {clock default_clock} {reset default_reset} {args {}} {results {{{port sub_get} {size 16}}}} {ready RDY_sub_get}} {method getHdr sub_getHdr {clock default_clock} {reset default_reset} {args {}} {results {{{port sub_getHdr} {size 20}}}} {ready RDY_sub_getHdr}} {method count sub_count {clock default_clock} {reset default_reset} {args {}} {results {{{port sub_count} {size 16}}}} {ready RDY_sub_count}} {method getPair sub_getPair {clock default_clock} {reset default_reset} {args {}} {results {{{port sub_getPair_lo} {size 3}} {{port sub_getPair_hi} {size 5}}}} {ready RDY_sub_getPair}} {method swap sub_swap {clock default_clock} {reset default_reset} {args {{{name sub_swap_1_lo} {port sub_swap_1_lo} {size 3}} {{name sub_swap_1_hi} {port sub_swap_1_hi} {size 5}}}} {results {{{port sub_swap_lo} {size 3}} {{port sub_swap_hi} {size 5}}}} {enable EN_sub_swap} {ready RDY_sub_swap}}}} {method bump bump {clock default_clock} {reset default_reset} {args {}} {results {}} {enable EN_bump} {ready RDY_bump}}}
+  args {{clock default_clock {osc CLK}} {reset default_reset {port RST_N} {clock default_clock}}}
 === wiretypemap ===
   CAN_FIRE_RL_unnamed Bool
   CAN_FIRE_RL_unnamed_1 Bool
+  CAN_FIRE_bump Bool
+  CAN_FIRE_sub_count Bool
+  CAN_FIRE_sub_get Bool
+  CAN_FIRE_sub_getHdr Bool
+  CAN_FIRE_sub_getPair Bool
+  CAN_FIRE_sub_put Bool
+  CAN_FIRE_sub_putHdr Bool
+  CAN_FIRE_sub_swap Bool
   CLK Clock
   EN_bump Bool
   EN_sub_put Bool
   EN_sub_putHdr Bool
+  EN_sub_swap Bool
   RDY_bump Bool
   RDY_sub_count Bool
   RDY_sub_get Bool
   RDY_sub_getHdr Bool
+  RDY_sub_getPair Bool
   RDY_sub_put Bool
   RDY_sub_putHdr Bool
+  RDY_sub_swap Bool
   RST_N Reset
   WILL_FIRE_RL_unnamed Bool
   WILL_FIRE_RL_unnamed_1 Bool
+  WILL_FIRE_bump Bool
+  WILL_FIRE_sub_count Bool
+  WILL_FIRE_sub_get Bool
+  WILL_FIRE_sub_getHdr Bool
+  WILL_FIRE_sub_getPair Bool
+  WILL_FIRE_sub_put Bool
+  WILL_FIRE_sub_putHdr Bool
+  WILL_FIRE_sub_swap Bool
   cnt Bit#(16)
   cnt.CLK Clock
   cnt.D_IN Bit#(16)
@@ -60,11 +92,23 @@ OK (2 top-level fields)
   last_inner.EN Bool
   last_inner.Q_OUT SplitPortsTest::Inner
   last_inner.RST Reset
+  last_pair SplitPortsTest::Pair
+  last_pair.CLK Clock
+  last_pair.D_IN SplitPortsTest::Pair
+  last_pair.EN Bool
+  last_pair.Q_OUT SplitPortsTest::Pair
+  last_pair.RST Reset
   sub_count Bit#(16)
   sub_get SplitPortsTest::Inner
   sub_getHdr SplitPortsTest::Header
+  sub_getPair_hi Bit#(5)
+  sub_getPair_lo Bit#(3)
   sub_putHdr_1 SplitPortsTest::Header
   sub_put_1 SplitPortsTest::Inner
+  sub_swap_1_hi Bit#(5)
+  sub_swap_1_lo Bit#(3)
+  sub_swap_hi Bit#(5)
+  sub_swap_lo Bit#(3)
   {cnt$CLK} Clock
   {cnt$D_IN} Bit#(16)
   {cnt$EN} Bool
@@ -89,11 +133,19 @@ OK (2 top-level fields)
   {last_inner$EN} Bool
   {last_inner$Q_OUT} SplitPortsTest::Inner
   {last_inner$RST} Reset
+  {last_pair$CLK} Clock
+  {last_pair$D_IN} SplitPortsTest::Pair
+  {last_pair$EN} Bool
+  {last_pair$Q_OUT} SplitPortsTest::Pair
+  {last_pair$RST} Reset
 === assertions ===
 PASS: sub_put_1 reports type (SplitPortsTest::Inner)
 PASS: sub_putHdr_1 reports type (SplitPortsTest::Header)
 PASS: sub_get reports type (SplitPortsTest::Inner)
 PASS: sub_count reports type (Bit#(16))
+PASS: sub_getPair_lo reports type (Bit#(3))
+PASS: sub_swap_1_lo reports type (Bit#(3))
+PASS: sub_swap_lo reports type (Bit#(3))
 PASS: last_inner.D_IN reports type (SplitPortsTest::Inner)
 PASS: last_header.Q_OUT reports type (SplitPortsTest::Header)
 PASS: inflight.D_IN reports type (SplitPortsTest::Inner)

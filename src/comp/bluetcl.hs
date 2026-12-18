@@ -1128,14 +1128,7 @@ tclModule ["methods",modname] = do
                ifc_map = [ (aif_name aif, rawIfcFieldFromAIFace pps aif)
                            | aif <- ifc ]
            let tifc = getModuleIfc abmi
-           fs <-
-             let defl_fs = [ Field fId inf Nothing | (fId, inf) <- ifc_map ]
-             in do mres <- runExceptT $ mgetIfcHierarchy Nothing ifc_map tifc
-                   case mres of
-                     Right res -> return res
-                     Left _ -> -- source ifc type didn't match the synthesized
-                               --   ports (e.g. SplitPorts); use the flat list
-                               return defl_fs
+           fs <- getIfcHierarchy Nothing ifc_map tifc
            return (dispIfcHierarchyNames fs)
 
 ------
@@ -1216,12 +1209,14 @@ tclModule ["wiretypemap",modname] = do
        Just abmi -> do
            let apkg = abemi_apkg abmi
                entries = getWireTypeMap apkg
-               -- render each distinct type once: a large module has many
-               -- wires but few distinct types, and pfpString would
-               -- otherwise dominate, re-run per entry
-               typeObjs = M.fromList [ (t, TStr (pfpString t))
-                                     | (_, t) <- entries ]
-               mkEntryObj (name, t) = TLst [TStr name, typeObjs M.! t]
+           -- render each distinct type once, as one Tcl object that its
+           -- entries share: a large module has many wires but few
+           -- distinct types
+           typeObjs <- mapM (toTclObj . pfpString)
+                           (M.fromList [ (t, t) | (_, t) <- entries ])
+           let mkEntryObj (name, t) =
+                   TLst [TStr name,
+                         maybe (TStr (pfpString t)) TCL (M.lookup t typeObjs)]
            return $ TLst $ map mkEntryObj entries
 ------
 tclModule ["flags",modname] = do
@@ -3566,14 +3561,7 @@ getModPortInfo apkg pps tifc = do
     let -- map from flattened ifc name to its raw info
         ifc_map = [ (aif_name aif, rawIfcFieldFromAIFace pps aif)
                     | aif <- ifc ]
-    ifc_hier <-
-      let defl_ifc_hier = [ Field fId inf Nothing | (fId, inf) <- ifc_map ]
-      in do mres <- runExceptT $ mgetIfcHierarchy Nothing ifc_map tifc
-            case mres of
-              Right res -> return res
-              Left _ -> -- the source ifc type didn't match the synthesized
-                        --   ports (e.g. SplitPorts), so use the flat list
-                        return defl_ifc_hier
+    ifc_hier <- getIfcHierarchy Nothing ifc_map tifc
 
     -- module arguments
     let inps :: [(AAbstractInput, VArgInfo)]

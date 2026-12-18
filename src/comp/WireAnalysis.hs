@@ -97,30 +97,49 @@ getWireTypeMap apkg =
     -- RDY_RDY_foo). RDY is always emitted for actual methods by
     -- canonical name, even for always_ready methods -- over-emission
     -- is fine; names that don't show up in any VCD just go unmatched.
+    -- The ready port can have another name (ready= and prefix=), so
+    -- the name of the port itself is emitted as well.  The scheduler
+    -- also makes CAN_FIRE_ and WILL_FIRE_ signals for a method.
     methodEnRdyEntries aif =
         case aif_fieldinfo aif of
             Method { vf_enable = mEn } | not (isRdyId (aif_name aif)) ->
-                let nm = aif_name aif
+                let rdyId = mkRdyId (aif_name aif)
                     en = case mEn of
                            Just (vn, _) -> [mkEntry (getVNameString vn) itBool]
                            Nothing      -> []
-                    rdy = mkEntry (getIdString (mkRdyId nm)) itBool
-                in  rdy : en
+                    rdy = [ mkEntry n itBool
+                          | n <- getIdString rdyId
+                                 : M.findWithDefault [] rdyId rdyPorts ]
+                in  rdy ++ en ++ concatMap fireEntries (aIfaceSchedNames aif)
             _ -> []
+
+    -- ready port names by ready-method Id (lookups only: the order of
+    -- this map never reaches the result)
+    rdyPorts = M.fromList
+                   [ (aif_name a, map (getVNameString . fst) outs)
+                   | a <- apkg_interface apkg
+                   , isRdyId (aif_name a)
+                   , Method { vf_outputs = outs } <- [aif_fieldinfo a] ]
 
     -- CAN_FIRE_RL_<rule> and WILL_FIRE_RL_<rule> (Bool). These signals
     -- may be optimized away by aOpt, but over-emission is harmless.
-    ruleFireEntries r =
-        let ri = arule_id r
-        in  [ mkEntry (getIdString (mkIdCanFire ri))  itBool
-            , mkEntry (getIdString (mkIdWillFire ri)) itBool ]
+    ruleFireEntries r = fireEntries (arule_id r)
+
+    fireEntries ri =
+        [ mkEntry (getIdString (mkIdCanFire ri))  itBool
+        , mkEntry (getIdString (mkIdWillFire ri)) itBool ]
 
     submodEntries avi =
         candidateNames avi ++
-        (if isCRegInst avi then candidateNames (cregToReg avi) else []) ++
+        -- the converted register has its own enable port (EN)
+        (if isCRegInst avi
+         then let reg = cregToReg avi
+              in  candidateNames reg ++ submodEnRdyCandidates reg
+         else []) ++
         cregInlinedCandidates avi ++
         inlinedWireCandidates avi ++
-        probeCandidates avi ++
+        -- (a Probe needs no case of its own: PROBE and PROBE_VALID are
+        -- ordinary ports of the import, covered by the general walks)
         counterCandidates avi ++
         submodClockResetCandidates avi ++
         submodEnRdyCandidates avi
@@ -139,8 +158,11 @@ getWireTypeMap apkg =
     submodEnRdyCandidates avi =
         let inst_str = getIdString (avi_vname avi)
             vmi = avi_vmi avi
-            emit vn = [ mkEntry (inst_str ++ "$" ++ getVNameString vn) itBool
-                      , mkEntry (inst_str ++ "." ++ getVNameString vn) itBool ]
+            copies = portCopies avi
+            emit vn = concat
+                      [ [ mkEntry (inst_str ++ "$" ++ getVNameString c) itBool
+                        , mkEntry (inst_str ++ "." ++ getVNameString c) itBool ]
+                      | c <- copies vn ]
             enOf (Method { vf_enable = Just (vn, props) })
                 | VPinhigh `notElem` props = emit vn
             enOf _ = []
@@ -199,7 +221,28 @@ getWireTypeMap apkg =
                                    then [mkEntry inst_str t]
                                    else []
                 in  [verilog_flat, bluesim_form] ++ reg_shortcut
-        in  concatMap mkCandidates (M.toList (avi_port_types avi))
+            copies = portCopies avi
+        in  concatMap mkCandidates
+                [ (c, t) | (vn, t) <- M.toList (avi_port_types avi)
+                         , c <- copies vn ]
+
+    -- An imported method with multiplicity n > 1 has n copies of each of
+    -- its ports, numbered from 1 (createMapForOneMeth in
+    -- BackendNamingConventions); vFields and avi_port_types hold only
+    -- the base name of such a port.
+    portCopies avi =
+        let mults = M.fromList
+                        [ (vn, m)
+                        | Method { vf_mult = m, vf_inputs = ins,
+                                   vf_outputs = outs, vf_enable = men }
+                              <- vFields (avi_vmi avi)
+                        , (vn, _) <- concat ins ++ outs ++
+                                     [ p | Just p <- [men] ] ]
+        in  \vn -> case M.lookup vn mults of
+                      Just m | m > 1 ->
+                          [ VName (getVNameString vn ++ "_" ++ show k)
+                          | k <- [1 .. m] ]
+                      _ -> [vn]
 
     -- When aInlineWires removes an RWire/BypassWire AVInst, the wires
     -- that remain in the post-renameio Verilog are <inst>$wget (data,
@@ -237,8 +280,10 @@ getWireTypeMap apkg =
                 -- BypassWire0 -- which has neither WGET nor WHAS in
                 -- avi_port_types because both are constant -- Bluesim
                 -- still dumps a 1-bit "always 1" wire, so we hardcode
-                -- itBool for that case. Verilog disallows port/instance
-                -- name collisions, so this can't shadow a real port.
+                -- itBool for that case. The Verilog backend rejects a
+                -- port/instance name collision (G0027), so this cannot
+                -- shadow a real port there; Bluesim accepts one, and the
+                -- name then carries both types.
                 bareEntry =
                     case M.lookup (VName "WGET") pts of
                         Just t -> [ mkEntry inst_str t ]
@@ -288,25 +333,4 @@ getWireTypeMap apkg =
                     in  [ mkEntry inst_str t
                         , mkEntry (inst_str ++ ".q_state") t ]
                 Nothing -> []
-        | otherwise = []
-
-    -- Probe primitives don't generate a real submodule instance --
-    -- bsc inlines them as wire pairs in the parent module. Both
-    -- backends use the same naming convention at the parent scope:
-    --   <inst>$PROBE       -- the probed data value
-    --   <inst>$PROBE_VALID -- Bool, asserted when the probe is written
-    --                        (Verilog only; Bluesim emits just $PROBE
-    --                         and folds validity into the dump policy)
-    -- See bs_prim_mod_probe.h for Bluesim, and the inlined wire decls
-    -- in the generated Verilog for the Verilog convention. There is
-    -- no scope-relative `.PROBE` form -- the `$PROBE` suffix is part
-    -- of the wire name, not a scope separator.
-    probeCandidates avi
-        | vName (avi_vmi avi) == VName "Probe" =
-            let inst_str = getIdString (avi_vname avi)
-                validEntry = mkEntry (inst_str ++ "$PROBE_VALID") itBool
-            in  case M.lookup (VName "IN") (avi_port_types avi) of
-                    Just t  -> [ mkEntry (inst_str ++ "$PROBE") t
-                               , validEntry ]
-                    Nothing -> [ validEntry ]
         | otherwise = []

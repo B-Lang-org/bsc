@@ -21,6 +21,12 @@ struct Header =
   flags :: Bit 4
  deriving (Bits, Eq)
 
+-- A struct that stays split: each field is a port of its own.
+struct Pair =
+  lo :: Bit 3
+  hi :: Bit 5
+ deriving (Bits, Eq)
+
 -- Collapse Inner and Header to single opaque ports via DeepSplitPorts
 instance DeepSplitPorts Inner (Port Inner) where
   deepSplitPorts x = Port x
@@ -40,6 +46,8 @@ interface Inside =
   get     :: Inner
   getHdr  :: Header
   count   :: Bit 16
+  getPair :: DeepSplit Pair
+  swap    :: DeepSplit Pair -> ActionValue (DeepSplit Pair)
 
 -- A top-level interface with the sub-interface plus an Action method.
 interface Outer =
@@ -56,6 +64,7 @@ mkSplitPortsTest =
     last_header :: Reg Header  <- mkReg (Header  { src = 0; dst = 0; flags = 0 })
     inflight    :: FIFOF Inner <- mkFIFOF
     cnt         :: Reg (Bit 16) <- mkReg 0
+    last_pair   :: Reg Pair    <- mkReg (Pair { lo = 0; hi = 0 })
 
     rules
       when True ==> cnt := cnt + 1
@@ -68,4 +77,8 @@ mkSplitPortsTest =
               get    = last_inner
               getHdr = last_header
               count  = cnt
+              getPair = DeepSplit last_pair
+              swap (DeepSplit p) = do
+                  last_pair := p
+                  return (DeepSplit last_pair)
       bump = cnt := cnt + 17

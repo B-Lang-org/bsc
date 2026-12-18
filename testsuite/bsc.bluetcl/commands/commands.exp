@@ -8,6 +8,8 @@ bsc_compile WireTypes.bsv {-verilog -elab}
 bsc_compile WireTypeMapCases.bsv {-verilog -elab}
 bsc_compile SplitPortsTest.bs {-verilog -elab}
 bsc_compile ClockTest.bsv {-verilog -elab}
+bsc_compile WireTypeMapPorts.bsv {-verilog -elab -keep-fires}
+bsc_compile WireTypeMapTwoTypes.bsv {-sim -elab}
 
 set sedPosition {-e /position.*%/s/\[0-9\]/N/g}
 set sedCRegPosition { -e s/CReg\[0-9\]\+/CRegNNNN/g }
@@ -60,6 +62,11 @@ bluetcl_run_compare_pass splitports.tcl
 # Coverage: clock/reset variants (output clocks, argument clocks,
 # clock gates, submodule clock/reset connections)
 bluetcl_run_compare_pass clocks.tcl
+
+# Every port of the generated Verilog has an entry (renamed, removed
+# and numbered ports); one name with two types (Bluesim only)
+bluetcl_run_compare_pass wiretypemap_ports.tcl
+bluetcl_run_compare_pass wiretypemap_twotypes.tcl
 
 # Test "schedule"
 bluetcl_run_compare_pass schedule.tcl

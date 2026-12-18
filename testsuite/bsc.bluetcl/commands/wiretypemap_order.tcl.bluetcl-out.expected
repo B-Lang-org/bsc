@@ -5,8 +5,14 @@ CLK Clock
 RST_N Reset
 RDY_push Bool
 EN_push Bool
+CAN_FIRE_push Bool
+WILL_FIRE_push Bool
 RDY_top Bool
+CAN_FIRE_top Bool
+WILL_FIRE_top Bool
 RDY_depth Bool
+CAN_FIRE_depth Bool
+WILL_FIRE_depth Bool
 CAN_FIRE_RL_sink Bool
 WILL_FIRE_RL_sink Bool
 {last$D_IN} WireTypes::Pixel

@@ -1,7 +1,9 @@
 #!/bin/sh
 
-# localcheck produces bsc.log and bsc.sum in each directory; name them
-# explicitly (even though '*.log' matches) so they are always captured
+# The top-level "make check" writes bsc.log and bsc.sum.  A run in one
+# directory (localcheck and the parallel targets) writes testrun.log and
+# testrun.sum there.  '*.log' takes testrun.log and the logs that a test
+# driver writes itself, and '*.out' the output of the test programs.
 find . \
     -name bsc.log -o \
     -name bsc.sum -o \

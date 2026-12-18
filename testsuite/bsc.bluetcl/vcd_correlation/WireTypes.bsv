@@ -75,9 +75,12 @@ endmodule
 //     RDY_tick does not exist either);
 //   * count is always_ready: RDY_count does not exist;
 //   * push  is unannotated: EN_push and RDY_push are real wires.
-// The map must contain EN/RDY candidates for push only -- an entry
-// for a removed port would be a phantom that can never correlate
-// (see the phantom check in vcd_correlation.exp).
+// The parent's entries for this instance (annot$...) must contain
+// EN/RDY candidates for push only -- an entry for a removed port would
+// be a phantom that can never correlate (see the phantom check in
+// vcd_correlation.exp).  The module's own map lists the canonical
+// EN/RDY names of all three methods, as candidates: which of them
+// exist depends on the backend (Bluesim has RDY_tick).
 
 interface AnnotStash;
     method Action   tick();

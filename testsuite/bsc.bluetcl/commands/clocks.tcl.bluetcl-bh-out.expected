@@ -1,10 +1,12 @@
 Command: module wiretypemap mkClockOut
+CAN_FIRE_enabled Prelude.Bool
 CLK Prelude.Clock
 CLK_GATE_newClk Prelude.Bool
 CLK_newClk Prelude.Clock
 RDY_enabled Prelude.Bool
 RST_N Prelude.Reset
 RST_N_newRst Prelude.Reset
+WILL_FIRE_enabled Prelude.Bool
 en Prelude.Bool
 en.CLK Prelude.Clock
 en.D_IN Prelude.Bool
@@ -50,6 +52,9 @@ mr.RST Prelude.Reset
 ---------
 Command: module wiretypemap mkArgClock
 CAN_FIRE_RL_drain Prelude.Bool
+CAN_FIRE_feed Prelude.Bool
+CAN_FIRE_lastAlt Prelude.Bool
+CAN_FIRE_lastDefault Prelude.Bool
 CLK Prelude.Clock
 CLK_altClk Prelude.Clock
 EN_feed Prelude.Bool
@@ -59,6 +64,9 @@ RDY_lastDefault Prelude.Bool
 RST_N Prelude.Reset
 RST_N_altRst Prelude.Reset
 WILL_FIRE_RL_drain Prelude.Bool
+WILL_FIRE_feed Prelude.Bool
+WILL_FIRE_lastAlt Prelude.Bool
+WILL_FIRE_lastDefault Prelude.Bool
 altReg {Prelude.Bit 16}
 altReg.CLK Prelude.Clock
 altReg.D_IN {Prelude.Bit 16}
@@ -157,13 +165,13 @@ taker.lastDefault {Prelude.Bit 16}
 {taker$lastDefault} {Prelude.Bit 16}
 ---------
 === assertions ===
-FAIL: mkClockOut CLK_newClk = 'Prelude.Clock' (expected 'Clock')
-FAIL: mkClockOut CLK_GATE_newClk = 'Prelude.Bool' (expected 'Bool')
-FAIL: mkClockOut RST_N_newRst = 'Prelude.Reset' (expected 'Reset')
-FAIL: mkArgClock CLK_altClk = 'Prelude.Clock' (expected 'Clock')
-FAIL: mkArgClock RST_N_altRst = 'Prelude.Reset' (expected 'Reset')
-FAIL: mkClockTest maker.CLK_newClk = 'Prelude.Clock' (expected 'Clock')
-FAIL: mkClockTest maker.CLK_GATE_newClk = 'Prelude.Bool' (expected 'Bool')
-FAIL: mkClockTest maker.RST_N_newRst = 'Prelude.Reset' (expected 'Reset')
-FAIL: mkClockTest taker.CLK_altClk = 'Prelude.Clock' (expected 'Clock')
-FAIL: mkClockTest taker.RST_N_altRst = 'Prelude.Reset' (expected 'Reset')
+PASS: mkClockOut CLK_newClk = Prelude.Clock
+PASS: mkClockOut CLK_GATE_newClk = Prelude.Bool
+PASS: mkClockOut RST_N_newRst = Prelude.Reset
+PASS: mkArgClock CLK_altClk = Prelude.Clock
+PASS: mkArgClock RST_N_altRst = Prelude.Reset
+PASS: mkClockTest maker.CLK_newClk = Prelude.Clock
+PASS: mkClockTest maker.CLK_GATE_newClk = Prelude.Bool
+PASS: mkClockTest maker.RST_N_newRst = Prelude.Reset
+PASS: mkClockTest taker.CLK_altClk = Prelude.Clock
+PASS: mkClockTest taker.RST_N_altRst = Prelude.Reset
