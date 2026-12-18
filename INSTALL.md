@@ -461,7 +461,8 @@ the compiler by
 make install-bluehs
 ```
 
-It needs `python3`, `cpio` and, on Linux, `patchelf`; see
+It compiles the library a second time, in a build directory of its own, and
+needs the additional tools listed under Requirements; see
 `util/bluehs/README.md`.
 
 ## Building a release

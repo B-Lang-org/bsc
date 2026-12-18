@@ -116,7 +116,9 @@ data BluetclInterp = BluetclInterp Unique ThreadId TclInterp
 
 -- Run with an initialized Bluetcl interpreter on a bound OS thread (the
 -- program's one thread without -threaded).  An asynchronous exception to the
--- caller reaches the callback once the Tcl command in progress returns.
+-- caller reaches the callback once the Tcl command in progress returns;
+-- while a Bluesim model is loaded, Ctrl-C goes to the simulator instead and
+-- raises no exception.
 -- BLUESPECDIR must name the installation's lib directory, as bsc sets it
 -- (the bluehs launcher defaults it).  The interpreter and Tcl objects must
 -- stay within this callback.  Compiler state is process-global, so

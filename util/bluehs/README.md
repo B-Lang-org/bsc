@@ -23,10 +23,12 @@ uses that library, and the installed tree under `inst` (the default
 
 **Re-run `make install-src` after pulling or switching commits**, not a
 bare `cabal build`, which can leave the version stale. This is a
-correctness requirement, not hygiene: `.bo`/`.ba` files embed the build
-version string (git hash), and the library rejects `.ba` files whose stamp
-differs from its own (`EBinFileVerMismatch`). The library and the `bsc` that
-produced your files must share a `BuildVersion.hs`.
+correctness requirement, not hygiene: a `.ba` file records the version
+string of the `bsc` that wrote it, build stamp (git hash) included, and the
+library rejects one whose string differs from its own
+(`EBinFileVerMismatch`). A `.bo` file carries a format tag only, which
+changes when the format does. The library and the `bsc` that produced your
+`.ba` files must share a `BuildVersion.hs`.
 
 ## Running scripts
 
@@ -103,7 +105,10 @@ main = withBluetcl $ \interp -> do
 `evalBluetcl` only within that callback and on that thread; escaped
 handles, nested sessions, and overlapping sessions are rejected. An
 interrupt to the caller (Ctrl-C, `timeout`, `killThread`) reaches the
-callback when the Tcl command in progress returns. Each session
+callback when the Tcl command in progress returns. While a Bluesim model
+is loaded (`sim load`), the simulator handles SIGINT and SIGPIPE itself, as
+it does in `bluetcl`: Ctrl-C stops the running simulation and does not
+reach the callback. Each session
 starts with fresh Tcl variables, loaded-package state, and compiler flags,
 and is cleaned up when the callback returns or throws. Tcl errors become
 Haskell exceptions. Support scripts are initialized, but personal
@@ -113,7 +118,12 @@ embedded `exit` reports a Tcl error instead of exiting the host.
 Compiler syntax is selected once for the process, not independently for each
 session. The Tcl runtime also remains loaded for the process lifetime. Tcl
 is required only when calling `withBluetcl`, not for ordinary Bluehs
-scripts; it must match the Tcl version used to build the package.
+scripts; it must match the Tcl version used to build the package. This
+relies on lazy binding: the library has undefined Tcl symbols, which the
+dynamic linker binds on first use. With eager binding (`LD_BIND_NOW=1`) no
+script or tool loads the library, whether it uses Tcl or not
+(`undefined symbol: Tcl_AppendAllObjTypes`), unless the Tcl library is
+preloaded as well (`LD_PRELOAD`).
 
 The runtime probe exercises these boundaries with the compiled package:
 
@@ -143,11 +153,19 @@ The runtime probe exercises these boundaries with the compiled package:
   the distribution ships) needs `-optl-Wl,--allow-shlib-undefined`, and a
   static link of one that calls `withBluetcl` needs Tcl's library
   (`-ltcl8.6`).
+* **The compiler's hidden switches are read from the program's arguments.**
+  The compiler's modules look up their hidden switches (`-trace-*`,
+  `-hack-*` and a few more, such as `-outlaw-sv-kws-as-classic-ids`) in
+  the process's arguments and in `BSC_OPTIONS`, once, the first time one is
+  consulted, as they do in `bsc`. A script that takes arguments spelled like
+  them should remove them with `System.Environment.withArgs` before its
+  first call into the compiler.
 * **`BLUESPECDIR` must name a real `inst/lib`** for the tools that read it
   (`showrules` and `vcdcheck` use it for `%` expansion and default `.ba`
   search paths). The launcher defaults it to `<repo>/inst/lib`, which is
   where `make install-src` puts it with the default `PREFIX`; after
-  `make install-src PREFIX=<dir>`, set `BLUESPECDIR=<dir>/lib` yourself.
+  `make install-src PREFIX=<dir>`, set `BLUESPECDIR=<dir>/lib` yourself;
+  the launcher then takes the solvers from `<dir>/lib/SAT` too.
 
 ## Distribution
 
@@ -169,8 +187,11 @@ for the Linux bindist); other scripts run with no C compiler reachable.
 `util/bluehs/mk-dist.sh` does the work; it needs `ghc` and `cabal` on `PATH`
 (the GHC it ships, or the one `GHC` names), `python3`, `cpio`, and
 `patchelf` on Linux, and takes the make build's `GHC`, `GHCJOBS`,
-`GHCRTSFLAGS` and `BSC_BUILD` settings and the checkout's
-`cabal.project.local`. It builds the project a second time from another
+`GHCRTSFLAGS` and `BSC_BUILD` settings (not `BSC_BUILD=PROF`: no profiling
+libraries are shipped) and the checkout's `cabal.project.local`. Its work
+directory (`build/bluehs`) must be empty or its own from an earlier run,
+and neither it nor the install directory may hold the other. It builds
+the project a second time from another
 directory, so the checkout's own build and environment file are untouched,
 and resolves dependencies against the project's `index-state` into the
 cabal store rather than one under the checkout, whose path the files a
