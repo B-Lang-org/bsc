@@ -498,7 +498,13 @@ checkRepresentable name
   | otherwise = Nothing
   where
     isSmallOrLarge :: Char -> Bool
-    isSmallOrLarge ch = isLowerCase ch || isUpperCase ch || ch == '_'
+    -- The classes of GHC's lexer (alexGetByte in GHC.Parser.Lexer), which
+    -- differ from the Unicode properties Lowercase and Uppercase: a letter
+    -- with or without case starts a name, a modifier letter does not.
+    isSmallOrLarge ch =
+      ch == '_'
+        || generalCategory ch
+          `elem` [UppercaseLetter, TitlecaseLetter, LowercaseLetter, OtherLetter]
     isUnicodeDigit :: Char -> Bool
     isUnicodeDigit ch = generalCategory ch == DecimalNumber
     -- Despite what the Haskell 2010 Report says, the 'otherwise' case is _not_
@@ -524,7 +530,12 @@ checkRepresentable name
     isVarIdOrConIdOrReservedId (hd : tl) = isSmallOrLarge hd && all isIdRest tl
       where
         isIdRest :: Char -> Bool
-        isIdRest ch = isSmallOrLarge ch || isUnicodeDigit ch || ch == '\''
+        isIdRest ch =
+          isSmallOrLarge ch
+            || isUnicodeDigit ch
+            || ch == '\''
+            || generalCategory ch
+              `elem` [ModifierLetter, NonSpacingMark, LetterNumber, OtherNumber]
     isVarSymOrConSymOrReservedOpOrDashes :: String -> Bool
     isVarSymOrConSymOrReservedOpOrDashes [] = False
     isVarSymOrConSymOrReservedOpOrDashes s = all isHsSymbol s

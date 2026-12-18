@@ -119,7 +119,7 @@ instance IsString (M ShowS) where
   fromString s = pure (s <>)
 
 instance Semigroup (M ShowS) where
-  (<>) = liftA2 (.)
+  a <> b = (.) <$> a <*> b
 
 instance Monoid (M ShowS) where
   mempty = pure id
