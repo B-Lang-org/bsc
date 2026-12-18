@@ -1282,7 +1282,7 @@ mkInstGroup flags sos sztm comments_map (instname, vmi, info) =
         -- "special" clock/reset outputs and method outputs
         wire_decls =
             map (mkInstInputDecl sztm instname . snd) ins ++
-            map (mkInstOutputDecl sos instname VDWire . snd) (nub (special ++ outs))
+            map (mkInstOutputDecl sos instname VDWire . snd) (stableOrdNub (special ++ outs))
         user_comment = case (lookup instname comments_map) of
                            Nothing -> []
                            Just cs -> concatMap lines cs
