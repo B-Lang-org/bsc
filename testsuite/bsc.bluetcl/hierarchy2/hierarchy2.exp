@@ -12,4 +12,11 @@ foreach f $files {
     bluetcl_run_compare_pass "ShowH.tcl sys$root"
 }
 
+# The order of sibling instances must not depend on what the session
+# loaded before the module: expect the same listing after a preload.
+set golden ShowH.tcl_sysTest2.bluetcl
+foreach pkg { List Vector } {
+    bluetcl_run_compare_pass "ShowH.tcl sysTest2 $pkg" $golden-out.expected $golden-bh-out.expected
+}
+
 }
