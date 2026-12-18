@@ -1,0 +1,25 @@
+package ATFInInstHeadSynonymReducible where
+
+-- A type function applied to ground arguments behind a type synonym
+-- reduces to a type when an instance gives its result: `ElemSyn (Box
+-- Integer)' is Integer, and the instance is an instance for Integer.
+
+class Container f e | f -> e where
+  type Elem f = e
+  wrap :: e -> f
+
+type ElemSyn f = Elem f
+
+data Box a = Box a
+
+instance Container (Box a) a where
+  wrap = Box
+
+class Foo a where
+  foo :: a -> Bool
+
+instance Foo (ElemSyn (Box Integer)) where
+  foo _ = True
+
+use :: Integer -> Bool
+use x = foo x

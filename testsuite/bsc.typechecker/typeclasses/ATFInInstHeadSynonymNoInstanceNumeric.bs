@@ -1,0 +1,13 @@
+package ATFInInstHeadSynonymNoInstanceNumeric where
+
+-- Like ATFInInstHeadSynonymNoInstance, with the numeric type function
+-- SizeOf: a function type has no Bits instance, so the width behind
+-- the synonym reduces to no number.
+
+type BadSize = SizeOf (Bool -> Bool)
+
+class Foo a where
+  foo :: a -> Bool
+
+instance Foo (Bit BadSize) where
+  foo _ = True

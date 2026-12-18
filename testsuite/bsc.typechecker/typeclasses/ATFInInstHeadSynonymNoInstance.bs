@@ -1,0 +1,18 @@
+package ATFInInstHeadSynonymNoInstance where
+
+-- A type function applied to ground arguments behind a type synonym is
+-- allowed in an instance head when it reduces to a type.  There is no
+-- Container instance for Bool, so `ElemSyn Bool' reduces to no type
+-- and the instance is rejected.
+
+class Container f e | f -> e where
+  type Elem f = e
+  wrap :: e -> f
+
+type ElemSyn f = Elem f
+
+class Foo a where
+  foo :: a -> Bool
+
+instance Foo (ElemSyn Bool) where
+  foo _ = True
