@@ -222,6 +222,8 @@ instance Types Type where
   apSubM s _ | isNullSubst s = Nothing
   apSubM (S seo _) t0 = go t0
     where
+      -- a canonical subterm of an open type is ground as well
+      go t | isCanonType t = Nothing
       go v@(TVar u) =
         case slookup u seo of
         Just t  ->
