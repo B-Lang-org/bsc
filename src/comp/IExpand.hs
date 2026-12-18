@@ -34,6 +34,7 @@ import System.IO(Handle, BufferMode(..), IOMode(..), stdout, stderr,
 import System.FilePath(isRelative)
 import qualified Data.Array as Array
 import qualified Data.IntMap as IM
+import qualified Data.IntSet as IS
 import qualified Data.Map as M
 import qualified Data.Set as S
 import Debug.Trace(traceM)
@@ -276,11 +277,17 @@ iExpand errh flags symt alldefs atf_cache is_noinlined_func pps def@(IDef mi _ _
       -- a list of just the pointers
       ptrs0 = IM.keys iheap
       -- CSE the pointers and return a map from old pointers to the remaining
-      -- canonical ones.  The pointers are returned in tsorted order.
-      -- The tsort does a non-circularity check, which is a property we
-      -- expect in IModule, but the function "pDef" below also relies on it
-      -- (since "pDef" and "m" are recursively built)
-      (tsorted_cse_ptrs, ptr_map) = eqPtrs iheap ptrs0
+      -- canonical ones.  NOTE: despite the internal tsort, the pointers are
+      -- NOT returned in topological order -- they come back in the CSE
+      -- map's key order (canonicalized-expression order), so the defs list
+      -- built from them below is not dependencies-first and downstream
+      -- code must not assume it is.  The tsort orders only the internal
+      -- CSE fold (dependencies first, so duplicate detection compares
+      -- canonical pointers) and performs a non-circularity check, which is
+      -- a property we expect in IModule and which the function "pDef"
+      -- below also relies on (since "pDef" and "m" are recursively built,
+      -- the lazy knot terminates only on acyclic references)
+      (cse_ptrs, ptr_map) = eqPtrs iheap ptrs0
       -- function for translating old pointers to new ones
       ptran p = IM.findWithDefault p p ptr_map
 
@@ -331,7 +338,7 @@ iExpand errh flags symt alldefs atf_cache is_noinlined_func pps def@(IDef mi _ _
       -- a map from the new pointers to their expressions
       --    Actually, a map to a pair of an expression and maybe an IDef;
       --    if the expr is a def reference, the maybe contains the def.
-      ptr_info = [ (p, pDef p) | p <- tsorted_cse_ptrs ]
+      ptr_info = [ (p, pDef p) | p <- cse_ptrs ]
 
       -- a lookup function for the "ptr_info" map,
       -- returning just the expression to replace the ptr reference
@@ -544,13 +551,19 @@ removeInlinedPositions flags imod0 =
 -- -----
 
 -- After the evaluator has run and the heap pointers have been collected,
--- this code does CSE and tsorts the defs, in preparation for converting
--- to IDefs in the resulting IModule.
+-- this code does CSE on the heap cells, in preparation for converting
+-- them to IDefs in the resulting IModule.
 
 -- eqPtrs has two outputs:
--- 1. a tsorted list of the heap pointers (used to build the output module)
--- 2. a heap-reference to heap-reference map that seems to be used to do
--- some sort of heap compression and/or CSE (is this still useful)?
+-- 1. a list of the heap pointers that remain after CSE, one for each
+--    distinct expression (used to build the output module).  The list is
+--    in the order of the CSE map's keys (the canonicalized expressions),
+--    which is NOT a topological order; see the note at the call site.
+-- 2. a map from each heap pointer that was merged away to the pointer
+--    that replaces it (a pointer that is not in the map was kept).
+-- Internally the cells are tsorted, dependencies first, so that the CSE
+-- fold has canonicalized the references of a cell before it reaches the
+-- cell; the tsort also reports an error if the references are circular.
 eqPtrs :: IM.IntMap HeapCell -> [HeapPointer] ->
           ([HeapPointer], IM.IntMap HeapPointer)
 eqPtrs heap ptrs =
@@ -561,11 +574,43 @@ eqPtrs heap ptrs =
                 case (getHeapCell p) of
                 HNF { hc_pexpr = P _ e } -> e
                 e -> internalError ("eqPtrs.heapOf " ++ ppReadable e)
-        hptrs (IAps f _ es) = foldr (union . hptrs) [] (f:es)
-        hptrs (ICon _ (ICStateVar { iVar = IStateVar { isv_iargs = es } }))
-                            = foldr (union . hptrs) [] es
-        hptrs (IRefT _ p _ _) = [p]
-        hptrs _ = []
+        -- Collect the heap pointers referenced by a cell's expression.
+        -- An IntSet provides the duplicate check (the old formulation
+        -- was quadratic in the number of references, via Data.List.union
+        -- per subexpression).  The result is kept in first-occurrence
+        -- order, as the old formulation produced it.  The tsort does not
+        -- need that: for an acyclic graph (a cyclic one is an error
+        -- below) the result of tSortInt depends on which edges there
+        -- are, not on the order within a node's edge list.  What does
+        -- matter is the set of edges: the CSE fold's processing order
+        -- follows the tsort and decides -- between duplicate defs --
+        -- which pointer becomes the representative, whose number and
+        -- name appear in the generated defs.  So a new kind of edge
+        -- (such as the array arm below) can change def names.  (The
+        -- emitted defs LIST is in canonicalized-expression order, not
+        -- tsort order; see the note at the call site.)  Def names
+        -- surface as signal names in the generated code, but nothing
+        -- downstream is entitled to particular def names or order.
+        hptrs e0 = reverse (snd (go e0 (IS.empty, [])))
+          where
+            go (IAps f _ es) acc = foldl' (flip go) acc (f:es)
+            go (ICon _ (ICStateVar { iVar = IStateVar { isv_iargs = es } })) acc =
+                foldl' (flip go) acc es
+            -- array elements are heap pointers hidden from expression
+            -- traversal (see the ArrayCell comment in ISyntax); without
+            -- this arm the tsort has no edges from a residual dynamic
+            -- selection to its element cells, and the CSE below can
+            -- never identify two selections over equal arrays
+            go (ICon _ (ICLazyArray _ arr _)) acc =
+                foldl' (\a (ArrayCell p _) -> ins p a) acc (Array.elems arr)
+            go (IRefT _ p _ _) acc = ins p acc
+            go _ acc = acc
+            -- the folds are strict and the set is forced as it grows, so
+            -- that no chain of suspended updates builds up over a wide
+            -- application or a large array at any optimization level
+            ins p acc@(s, xs) | p `IS.member` s = acc
+                              | otherwise       = let s' = IS.insert p s
+                                                  in  s' `seq` (s', p : xs)
         g = [(p, hptrs (heapOf p)) | p <- ptrs ]
         -- tSortInt (Data.Graph), not SCC.tsort: the two sorts break ties
         -- between independent nodes differently, and the tie order decides
@@ -587,6 +632,19 @@ eqPtrs heap ptrs =
                         Nothing -> e
                         -- hd_ref errors because we don't use it once we have the iheap
                         Just i' -> IRefT t i' (internalError "eqPtrs ref") (internalError "eqPtrs ref")
+                    -- canonicalize array element pointers the same way,
+                    -- so that selections over CSE-equal arrays compare
+                    -- equal (cmpC compares arrays by ac_ptr); like the
+                    -- IRefT arm, this only affects the comparison key --
+                    -- emission goes through the pointer-translation map
+                    -- built by the caller, which translates the original
+                    -- pointers cell by cell
+                    sub (ICon i ic@(ICLazyArray { iArray = arr })) =
+                        let remap cell@(ArrayCell q _) =
+                                case IM.lookup q ptrm of
+                                  Nothing -> cell
+                                  Just q' -> ArrayCell q' (internalError "eqPtrs ref")
+                        in  ICon i (ic { iArray = fmap remap arr })
                     sub e = e
                 in  case M.lookup e dsm of
                     Nothing -> (M.insert e p dsm, ptrm)
