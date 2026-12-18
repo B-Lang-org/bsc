@@ -61,8 +61,15 @@ test_c_only_bsv DynamicFormat2
 # Test that $swrite output which overflows the destination register is
 # truncated correctly when it wraps Bluesim's circular buffer (an
 # off-by-one in BufferTarget wrote past the buffer and visibly
-# corrupted the Bit 24 case)
-test_c_only SwriteWrap
+# corrupted the result for a Bit 24 destination).  The expected output
+# is also what Verilog simulation gives, except with Verilator (5.048),
+# which keeps the first characters of the output instead of the last.
+set verilator_bug {}
+if { $verilog_compiler == "verilator" } {
+    # add 'verilator' to the list of simulators to exempt
+    set verilator_bug $verilog_compiler
+}
+test_c_veri SwriteWrap {} {} $verilator_bug
 
 # Verilog uses a top-level wrapper module which shows up in %m.
 # Remove that name before checking the Bluesim output.  Also, since
