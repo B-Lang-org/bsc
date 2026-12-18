@@ -6,28 +6,19 @@ import HTcl (TclInterp, htcl_AddObjErrorInfo)
 import Control.Concurrent
 import Control.Monad (void)
 import qualified Control.Exception as CE
-import Foreign.C.String (CString, newCString)
-import Foreign.C.Types (CInt(..))
-import Foreign.Marshal.Array (newArray0)
-import Foreign.Ptr (Ptr, nullPtr)
-import System.Environment (getArgs, getProgName)
 import System.IO.Error (ioeGetErrorString)
 import System.Posix.Signals
 import TopUtils (getBluespecDir)
 
+-- The shim takes the program's arguments from the RTS, so none are passed.
 foreign import ccall "run_bluetcl"
-  c_run_bluetcl :: CInt -> Ptr CString -> IO ()
+  c_run_bluetcl :: IO ()
 
 main :: IO ()
 main = do
   -- The Tcl startup code reads BLUESPECDIR.
   void getBluespecDir
-  prog <- getProgName
-  args <- getArgs
-  let argList = prog : args
-  cArgs <- mapM newCString argList
-  argv <- newArray0 nullPtr cArgs
-  c_run_bluetcl (fromIntegral (length argList)) argv
+  c_run_bluetcl
 
 foreign export ccall "blueshell_Init_Foreign"
   blueshell_Init :: TclInterp -> IO Int
