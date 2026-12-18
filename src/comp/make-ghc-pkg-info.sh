@@ -77,8 +77,19 @@ add_pkg() {
 
     #echo "Looking up $1"
 
-    # Different installed versions or instances can have different dependencies.
-    PKG_KEY=`echo "${PKG_ID}" | tr .- _`
+    # Different installed versions or instances can have different
+    # dependencies, so the key is the id, spelled as part of a shell variable
+    # name: "_" is doubled, and ".", "-" and "+" become "_d", "_h" and "_p".
+    case "${PKG_ID}" in
+	*[!A-Za-z0-9._+-]*)
+	    echo "Unexpected character in package id ${PKG_ID}" >&2
+	    exit 1
+	    ;;
+    esac
+    PKG_KEY=${PKG_ID//_/__}
+    PKG_KEY=${PKG_KEY//./_d}
+    PKG_KEY=${PKG_KEY//-/_h}
+    PKG_KEY=${PKG_KEY//+/_p}
 
     aget arr_name "${PKG_KEY}" i_name
     if [ -z ${i_name+x} ] ; then
@@ -132,9 +143,16 @@ done
 # Generate the output, starting with a delimiter
 echo $DELIM
 
-# For each package in the database
-keys=$(akeys arr_name)
-sorted_keys=`echo ${keys} | tr ' ' '\012' | sort | tr '\012' ' '`
+# For each package in the database, ordered by name, then version, then id,
+# in the C locale: an id need not start with the package's name (see
+# add_pkg), and the order should not follow the builder's locale.
+sorted_keys=$(
+    for i in $(akeys arr_name)
+    do
+	aget arr_name $i pkg
+	aget arr_ver $i i_ver
+	echo "${pkg} ${i_ver} $i"
+    done | LC_ALL=C sort | cut -d' ' -f3)
 for i in ${sorted_keys}
 do
     aget arr_name $i pkg

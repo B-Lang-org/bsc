@@ -1,0 +1,13 @@
+# Run the build's package-license script on made-up package registrations.
+# In a proc, so that no variable of this file can replace a DejaGnu global.
+proc ghc_pkg_info_test {} {
+    set here [file normalize [file join $::srcdir $::subdir]]
+    set script [file join $here .. .. .. src comp make-ghc-pkg-info.sh]
+    if {[catch {exec bash [file join $here ghc-pkg-info-test.sh] $script 2>@1} output]} {
+        verbose -log $output
+        fail "ghc-pkg-info"
+    } else {
+        pass "ghc-pkg-info"
+    }
+}
+ghc_pkg_info_test
