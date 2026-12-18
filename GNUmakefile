@@ -37,9 +37,20 @@ help:
 
 # -------------------------
 
+# Stop when the directory that variable $(1) names is the source tree or a
+# directory above it: "rm -fr" would take the sources with it.
+define refuse-source-tree
+@[ -n "$($(1))" ] && d=`cd "$($(1))" 2>/dev/null && pwd -P` || exit 0; \
+t=`cd "$(TOP)" && pwd -P`; \
+case "$$t/" in "$${d%/}/"*) \
+    echo "$(1)=$($(1)) holds the source tree: not removed" >&2; exit 1 ;; \
+esac
+endef
+
 .PHONY: rem_inst
 rem_inst:
-	rm -fr $(PREFIX)
+	$(call refuse-source-tree,PREFIX)
+	rm -fr "$(PREFIX)"
 
 .PHONY: rem_build
 rem_build:
