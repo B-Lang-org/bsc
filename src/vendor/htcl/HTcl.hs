@@ -218,10 +218,10 @@ foreign import capi "tcl.h Tcl_NewWideIntObj"
 foreign import capi "tcl.h Tcl_NewDoubleObj"
  tcl_NewDoubleObj :: CDouble -> IO PTclObj -- tcl double
 
-foreign import capi "tcl.h Tcl_NewStringObj"
+foreign import capi unsafe "tcl.h Tcl_NewStringObj"
  tcl_NewStringObj :: Ptr CChar -> CInt -> IO PTclObj
 
-foreign import capi "tcl.h Tcl_NewListObj"
+foreign import capi unsafe "tcl.h Tcl_NewListObj"
  tcl_NewListObj :: CInt -> Ptr PTclObj ->  IO PTclObj
 
 
@@ -230,7 +230,7 @@ foreign import capi "tcl.h Tcl_NewListObj"
 foreign import capi "tcl.h Tcl_DecrRefCount"
  tcl_DecrRefCount :: PTclObj -> IO ()
 
-foreign import capi "tcl.h Tcl_IncrRefCount"
+foreign import capi unsafe "tcl.h Tcl_IncrRefCount"
  tcl_IncrRefCount :: PTclObj -> IO ()
 
 -- We do not need "capi" for wrappers that we have written
@@ -307,7 +307,9 @@ instance TclObjCvt PTclObj where
 instance {-# OVERLAPPABLE #-} TclObjCvt a =>  TclObjCvt [a] where
     toTclObj os = do
       let len = length os
-      fpobjs <- mapM toTclObj os
+      let convert acc []     = return (reverse acc)
+          convert acc (x:xs) = do { o <- toTclObj x; convert (o:acc) xs }
+      fpobjs <- convert [] os
       let pobjs = map unsafeForeignPtrToPtr fpobjs
       outs <- newArray pobjs
       res <- tcl_NewListObj (castI len) outs
