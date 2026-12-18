@@ -363,7 +363,10 @@ to execute in parallel, however this does not control the parallelism of
 the cabal build of the compiler.  That is `GHCJOBS`.  By default it is
 the number of logical CPUs, at most 16, and fewer on a machine with little
 memory, because each job adds 1 GB to the heap limit of the GHC that
-compiles the tools.  To choose the number, define `GHCJOBS` in the
+compiles the tools.  With a GHC older than 9.12 the compiler's own package
+compiles one module at a time whatever the number is, which takes longer
+(see [Project settings and variants](doc/cabal.md#5-project-settings-and-variants)).
+To choose the number, define `GHCJOBS` in the
 environment; for example, for a serial build, which needs the least memory:
 
 ```bash
@@ -478,7 +481,9 @@ because Git will not include them.
 For two, the version information the compiler and the Bluesim kernel
 carry is generated from Git by `src/comp/update-build-version.sh`, which
 the build runs. The script queries Git in its own source tree when Git
-metadata is available, regardless of the caller's directory. `git archive`
+metadata is available, regardless of the caller's directory. A tree with
+neither Git metadata nor a version file gets the name `no-git`, and the
+script says so. `git archive`
 also works: `.gitattributes` marks the script for substitution of the commit
 hash and tag, if any, during export. No manual change is required.
 
@@ -487,6 +492,10 @@ edit `src/comp/BuildVersion.hs` and build with
 `make install-src NOUPDATEBUILDVERSION=1`. If the file is absent, the first
 build generates it. The compiler and Bluesim use this same version; include
 the file when distributing a source snapshot with a custom version.
+Keep the line `import Warmup ()` that the script writes into the file;
+the build stops if a kept file does not have it.
+Keep the definition of `buildVersionName` on one line too: the Bluesim
+build reads the name from that line.
 Omit the option to resume generating version information from Git.
 `make full_clean` deletes the file, so keep a copy outside the tree.
 

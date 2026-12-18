@@ -17,6 +17,8 @@
 
 :set -I/usr/include/tcl
 
+-- The solvers as installed under the default PREFIX; change this line when
+-- building with another one.
 :set -L../../inst/lib/SAT
 :set -lstp
 :set -lyices

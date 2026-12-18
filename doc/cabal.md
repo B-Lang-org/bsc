@@ -10,7 +10,8 @@ after an edit and revert must produce the same bytes.
 Validation of these requirements is incomplete. To achieve them, the build:
 
 - Compiles the compiler library once and links every executable against it (section 2).
-- Loads external package interfaces in a deterministic order via `Warmup` (section 4).
+- Loads the interfaces of the library's direct dependencies in a fixed order
+  via `Warmup` (section 4).
 - Enables `-fobject-determinism` on GHC >= 9.12, and compiles each package
   serially on older GHCs (section 5).
 - Links solvers by name with relative runtime paths (`rpath`), avoiding solver
@@ -64,6 +65,12 @@ relative `rpath` (`../lib/SAT` relative to `bin/`) or standard system paths.
 suggested `--extra-lib-dirs`, which records the directory in the package
 registration.
 
+A relative `PREFIX` names a directory under the one where `make` starts, so
+give an absolute path when the calls start in different directories. The
+build tree keeps links to `PREFIX/lib/SAT` for programs run in place
+(section 4), and only a rebuild of the library renews them: after a change
+of `PREFIX`, run `make -C src/comp clean` first.
+
 BSC can use system solver shared libraries with compatible names and ABIs.
 The standard Make build still builds and installs the vendored copies; it
 has no option to select only system libraries. At least one real solver is
@@ -90,6 +97,15 @@ It is separate from the object-code ordering addressed by
 other library module) must `import Warmup ()`.
 `src/comp/check-warmup-roots.sh` checks this invariant.
 
+`Warmup` imports the exposed modules of the library's direct dependencies.
+It cannot import a hidden module or a module of an indirect dependency; GHC
+loads those interfaces when a module first needs them. An incremental build
+does not compile `Warmup` again, so the first module that GHC recompiles
+loads the interfaces. A module compiled with `-O0` would then drop their
+unfoldings and rules for the rest of that run, unless its `OPTIONS_GHC`
+pragma also sets `-fno-ignore-interface-pragmas`, as
+`Parser/Classic/CParser.hs` does.
+
 `src/comp/update-build-version.sh` maintains `src/comp/BuildVersion.hs` as
 the version shared by the compiler and Bluesim. Make refreshes it before
 invoking Cabal. The hook also runs the script, but a direct `cabal build`
@@ -99,6 +115,8 @@ The module is also listed in `extra-source-files`, so a changed version
 rebuilds the package even when no other source changed.
 See [Exporting the source code](../INSTALL.md#exporting-the-source-code)
 for Git archives and frozen or custom versions.
+`cabal sdist` packages the file, so it works only after a build. A tree
+unpacked from the result has no Git metadata and keeps the file it has.
 
 ## 5. Project settings and variants
 
@@ -106,12 +124,16 @@ for Git archives and frozen or custom versions.
 GHC >= 9.12 with `-fobject-determinism` enabled for all packages.
 `semaphore: True` shares a single job limit across
 `cabal` and `ghc`. Older GHCs compile each package serially while still
-building independent dependency packages in parallel.
+building independent dependency packages in parallel. A serial compile of
+the `bsc` package takes about four times as long as one with 12 jobs
+(`src/comp/Makefile` has the measurement); GHC 9.12 or later keeps the
+parallel compile.
 
 `GHCJOBS` (default: the number of logical CPUs, at most 16, and fewer on a
 machine with little memory; `src/comp/default-ghc-jobs.sh`) sets `cabal build -j`. The
 project also sets `optimization: 2` and writes `.ghc.environment.*` files for
-`ghci` and `runghc` (`src/comp/.ghci`).
+`ghci` and `runghc` (`src/comp/.ghci`). Any `ghc` started inside the
+checkout reads that file and sees the build's package set.
 
 `index-state` pins the Hackage snapshot used to resolve dependencies.
 See [INSTALL.md](../INSTALL.md#haskell-libraries-via-cabal)
