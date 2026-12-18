@@ -91,6 +91,8 @@ library
     extra-libraries: c++
     ld-options: -Wl,-rpath,@loader_path/../lib/SAT
   else
+    -- Keep the solver libraries out of the programs that do not use them
+    ld-options: -Wl,--as-needed
     extra-libraries: stdc++
     ld-options: -Wl,-rpath,$ORIGIN/../lib/SAT
   c-sources:
