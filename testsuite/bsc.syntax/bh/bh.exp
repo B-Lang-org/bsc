@@ -206,6 +206,13 @@ compile_pass IfcArgNamesUpper.bs
 compile_fail_error IfcArgNamesQual.bs P0005
 
 
+# Errors after a keyword that can also start a layout block are reported
+# at the right token
+compile_fail_error LexErrorInModuleVerilog.bs P0000
+check_lex_pos LexErrorInModuleVerilog.bs 5 25 P0000
+compile_fail_error LexErrorInInterfaceTuple.bs P0000
+check_lex_pos LexErrorInInterfaceTuple.bs 5 26 P0000
+
 # Errors right after a function application are reported at the right token
 compile_fail_error SyntaxErrorAfterApp.bs P0005
 compare_file SyntaxErrorAfterApp.bs.bsc-out
