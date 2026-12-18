@@ -239,8 +239,25 @@ asHSTyVar i
 printDefn :: CDefn -> M ()
 printDefn (Ctype ik args ty) =
   hsPrintWords (["type", asHS ik] <> (asHSTyVar <$> args) <> ["=", asHS ty])
-printDefn (Cdata {cd_name, cd_type_vars}) =
-  hsPrintWords (["data", asHS cd_name] <> (asHSTyVar <$> cd_type_vars))
+printDefn (Cdata {cd_visible, cd_name, cd_type_vars, cd_original_summands}) = do
+  hsPrintWords (["data", asHS cd_name] <> vars)
+  -- One line per constructor, in the form that Hoogle reads as a
+  -- constructor: no parentheses around the whole type or its result. A type
+  -- that is exported without its constructors gets none.
+  when cd_visible $
+    forM_ cd_original_summands $ \(COriginalSummand {cos_names, cos_arg_types}) ->
+      forM_ cos_names $ \con ->
+        catch 0 ("converting " <> getIdBaseString con) $
+          hsPrintWords
+            [ asHS con,
+              "::",
+              hsIntercalate " -> " ((argType <$> cos_arg_types) <> [result])
+            ]
+  where
+    vars = asHSTyVar <$> cd_type_vars
+    result = hsUnwords (asHS cd_name : vars)
+    argType (CQType [] ty) = asHS ty
+    argType qt = parens (asHS qt)
 printDefn (Cstruct visible _ ik args fields _) = do
   hsPrintWords (["data", asHS ik] <> (asHSTyVar <$> args))
   -- The .bo file also holds the fields of a type that is exported without
