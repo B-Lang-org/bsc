@@ -8,7 +8,7 @@ module Main_bo2bloogle (main) where
 import CSyntax
 import CType (isTConArrow, isTConPair)
 import Control.Category ((>>>))
-import Control.Monad (forM_, void)
+import Control.Monad (forM_, void, when)
 import Control.Monad.Except (ExceptT (..), MonadError (..), runExceptT)
 import Control.Monad.IO.Class (MonadIO (..))
 import Control.Monad.Reader (MonadReader (..), ReaderT, asks, runReaderT)
@@ -241,17 +241,20 @@ printDefn (Ctype ik args ty) =
   hsPrintWords (["type", asHS ik] <> (asHSTyVar <$> args) <> ["=", asHS ty])
 printDefn (Cdata {cd_name, cd_type_vars}) =
   hsPrintWords (["data", asHS cd_name] <> (asHSTyVar <$> cd_type_vars))
-printDefn (Cstruct _ _ ik args fields _) = do
+printDefn (Cstruct visible _ ik args fields _) = do
   hsPrintWords (["data", asHS ik] <> (asHSTyVar <$> args))
-  forM_ fields $ \(CField {cf_name, cf_type}) ->
-    catch 0 ("converting " <> getIdBaseString cf_name) $ do
-      -- TODO: This is the wrong syntax for field accessors, but we don't have a
-      -- way to get the right syntax.
-      hsPrintWords
-        ( [asHS cf_name, "::", asHS ik]
-            <> (asHSTyVar <$> args)
-            <> ["->", asHS cf_type]
-        )
+  -- The .bo file also holds the fields of a type that is exported without
+  -- them, but a user of the package cannot name those.
+  when visible $
+    forM_ fields $ \(CField {cf_name, cf_type}) ->
+      catch 0 ("converting " <> getIdBaseString cf_name) $ do
+        -- TODO: This is the wrong syntax for field accessors, but we don't
+        -- have a way to get the right syntax.
+        hsPrintWords
+          ( [asHS cf_name, "::", asHS ik]
+              <> (asHSTyVar <$> args)
+              <> ["->", asHS cf_type]
+          )
 printDefn (Cclass _ _ ik args _ tyFuns fields) = do
   hsPrintWords
     ( ["class", asHS ik]
