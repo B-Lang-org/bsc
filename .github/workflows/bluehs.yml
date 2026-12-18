@@ -125,6 +125,7 @@ jobs:
           util/bluehs/bin/dumpbo inst/lib/Libraries/Prelude.bo > dumpbo.out
           grep -q 'Internal Symbols' dumpbo.out
           util/bluehs/bluehs util/bluehs/tests/no-prelude.hs
+          util/bluehs/bluehs util/bluehs/tests/map-turns.hs
           util/bluehs/bluehs util/bluehs/tests/with-bluetcl.hs
           util/bluehs/bluehs util/bluehs/tests/late-release.hs
           mkdir -p probe/sim
