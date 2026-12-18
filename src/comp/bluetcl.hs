@@ -2267,8 +2267,6 @@ instance ExpandInfoHelper BInst where
                   getAuxType :: Maybe CType -> [HTclObj]
                   getAuxType Nothing = []
                   getAuxType (Just t) = [TStr "Interface", toHTObj t]
-                   ++ let p =  getPosition t
-                      in if (isRealPosition p) then [TStr "IfcPosition", toHTObj $ tclPosition p] else []
                   --
                   getAux :: BInstSub -> [HTclObj]
                   getAux (BTop) =
