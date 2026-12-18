@@ -1,0 +1,4 @@
+checking package dependencies
+Error: "SyntaxErrorAfterLet.bs", line 5, column 8: (P0005)
+  Unexpected ")"; expected "{", "<var>", "(", "<con>", "_", "<real>",
+  "<integer>", "'0", ";", "; from layout", "}", or "} from layout"
