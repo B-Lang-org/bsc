@@ -1,0 +1,13 @@
+package MultiParam where
+
+class Conv a b where
+  conv :: a -> b
+
+instance Conv Bool (Bit 1) where
+  conv x = pack x
+
+instance Conv Bool (Bit 2) where
+  conv x = zeroExtend (pack x)
+
+instance Conv Bool (Bit 1) where
+  conv x = 0
