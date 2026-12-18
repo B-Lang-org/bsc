@@ -8,7 +8,7 @@ set sources [list \
                  LessThanSTest LessThanTest \
                  ZextTest SextTest  IteTest \
                  TruncateTest ShiftRATest2 \
-                 SingleCondTest \
+                 SingleCondTest ManyCondTest \
 		 ArraySelectTest CaseTest \
 		 ArraySelectShortIndexTest ArraySelectLongIndexTest \
 		 ArraySelectImplCondTest \

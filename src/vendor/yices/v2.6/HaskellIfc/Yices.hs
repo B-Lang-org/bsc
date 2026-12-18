@@ -122,7 +122,9 @@ module Yices (
 
     -- * Contexts
     mkContext,
+    mkSiblingContext,
     ctxStatus,
+    ctxStatusAssuming,
     ctxReset,
     ctxPush,
     ctxPop,
@@ -253,7 +255,9 @@ yicesReset = yices_reset
 -- init/reset is built into mkContext.  And we'll settle for not putting
 -- a reset in the finalizer for the context, but instead just call reset
 -- when the next context is created, relying on the assumption that only
--- one context is ever in use.
+-- one session is ever in use: the context made by mkContext, the contexts
+-- made for its terms by mkSiblingContext, and those terms.  mkContext ends
+-- the session before it, whose contexts and terms must not be used again.
 
 -- XXX We should probably keep a count of the number of outstanding contexts
 -- XXX and do a reset only when deleting the last one (in the finalizer),
@@ -670,10 +674,27 @@ getBVSize e = do
 ------------------------------------------------------------------------
 -- Contexts
 
+-- Starts a session: the first call initializes Yices and every later call
+-- resets it, which deletes all contexts and terms made before (see the note
+-- above globalInit).
 mkContext :: IO Context
 mkContext = do
   -- make sure that Yices is initialized
   doInit
+  newContext
+
+-- Another context for the terms of the session that the last mkContext
+-- started.  It is valid until the next mkContext, which resets Yices and so
+-- deletes all terms and contexts.
+mkSiblingContext :: IO Context
+mkSiblingContext = do
+  isInit <- readIORef globalInit
+  when (not isInit) $
+    internalError "Yices.mkSiblingContext: Yices is not initialized"
+  newContext
+
+newContext :: IO Context
+newContext = do
   cfg <- yices_new_config
   -- XXX set cfg to BV only?
   ctx <- yices_new_context cfg
@@ -690,15 +711,29 @@ ctxStatus :: Context -> IO Status
 ctxStatus c = do
   res <- withForeignPtr (yContext c) $ \cptr ->
          yices_check_context cptr nullPtr
-  return $ case res of
-              0 -> Idle
-              1 -> Searching
-              2 -> Unknown
-              3 -> Satisfiable
-              4 -> Unsatisfiable
-              5 -> Interrupted
-              6 -> Error
-              _ -> internalError "Yices.ctxStatus: unexpected status"
+  return (toStatus res)
+
+-- Check the context's assertions together with the given formulas, which
+-- are not asserted (they stay internalized in the context).
+ctxStatusAssuming :: Context -> [Expr] -> IO Status
+ctxStatusAssuming c es = do
+  res <- withArray (map unExpr es) $ \aptr ->
+         withForeignPtr (yContext c) $ \cptr ->
+         yices_check_context_with_assumptions cptr nullPtr
+             (fromIntegral (length es)) aptr
+  return (toStatus res)
+
+toStatus :: YStatus -> Status
+toStatus res =
+  case res of
+    0 -> Idle
+    1 -> Searching
+    2 -> Unknown
+    3 -> Satisfiable
+    4 -> Unsatisfiable
+    5 -> Interrupted
+    6 -> Error
+    _ -> internalError "Yices.toStatus: unexpected status"
 
 ctxReset :: Context -> IO ()
 ctxReset c = do
