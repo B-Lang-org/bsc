@@ -87,7 +87,7 @@ import PreIds(idArrow, idPrimPair, idPrimUnit, idBit, idString,
               idTNumToStr, idId)
 import Util(itos)
 import ErrorUtil
-import Pragma(IfcPragma)
+import Pragma(IfcPragma(..))
 import TypeOps
 import PVPrint(PVPrint(..))
 import FStringCompat
@@ -394,7 +394,14 @@ ccTidySST :: FString -> StructSubType -> StructSubType
 ccTidySST q (SDataCon i nf)     = SDataCon (ccOwnedId q i) nf
 ccTidySST q (SPolyWrap a mc f)  = SPolyWrap (ccOwnedId q a) (fmap (ccOwnedId q) mc)
                                             (ccOwnedId q f)
+ccTidySST _ (SInterface ps)     = SInterface (map ccTidyIfcP ps)
 ccTidySST _ ss                  = ss
+
+-- as IType.tidyIfcP: only PIArgNames holds Ids
+ccTidyIfcP :: IfcPragma -> IfcPragma
+ccTidyIfcP (PIArgNames is) =
+    PIArgNames [ setIdPosition noPosition (setIdProps i []) | i <- is ]
+ccTidyIfcP p = p
 
 -- the owner is always qualified (ccConKey refuses unqualified tycons)
 ccOwnedId :: FString -> Id -> Id
