@@ -17,6 +17,7 @@
 /* forward declarations of some static helper functions */
 static void setup_state_dump_events(tSimStateHdl simHdl, bool initial);
 static void setup_vcd_events(tSimStateHdl simHdl);
+static void remove_dummy_schedule_events(tSimStateHdl simHdl);
 static void setup_clock_edges(tSimStateHdl simHdl, tClock clk);
 
 /* mutex operations */
@@ -335,6 +336,9 @@ static tTime run_combo_schedule_event(tSimStateHdl simHdl, tEvent& ev)
 
 static tTime vcd_event(tSimStateHdl simHdl, tEvent& ev)
 {
+  if ((simHdl->vcd).vcd_file == NULL)
+    return 0llu;
+
   // if writing a new header, dump the hierarchy and id map
   if (vcd_write_header(simHdl))
   {
@@ -404,7 +408,11 @@ static tTime vcd_event(tSimStateHdl simHdl, tEvent& ev)
     default: break;
   }
 
-  vcd_check_file_size(simHdl);
+  // a size limit stop turns dumping off: release the clock edges
+  // that enabling it asked for
+  bool was_enabled = (simHdl->vcd).vcd_enabled;
+  if (!vcd_check_file_size(simHdl) && was_enabled)
+    remove_dummy_schedule_events(simHdl);
 
   return 0llu;
 }
@@ -1542,6 +1550,23 @@ void bk_disable_VCD_dumping(tSimStateHdl simHdl)
   remove_dummy_schedule_events(simHdl);
   vcd_set_state(simHdl, false);
   vcd_dump_xs(simHdl);
+}
+
+void vcd_stop_without_file(tSimStateHdl simHdl)
+{
+  tVCDState* s = &(simHdl->vcd);
+
+  if (simHdl->queue)
+    simHdl->queue->remove(simHdl, isVCDEvent);
+
+  if (s->vcd_enabled)
+  {
+    remove_dummy_schedule_events(simHdl);
+    s->vcd_enabled = false;
+  }
+  s->vcd_checkpoint = false;
+  s->go_xs = false;
+  s->state = VCD_OFF;
 }
 
 tBool bk_is_VCD_dumping_enabled(tSimStateHdl simHdl)

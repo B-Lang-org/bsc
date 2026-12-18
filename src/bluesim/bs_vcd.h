@@ -33,6 +33,7 @@ extern bool vcd_write_header(tSimStateHdl simHdl);
 extern tVCDDumpType get_VCD_dump_type(tSimStateHdl simHdl);
 extern bool vcd_check_file_size(tSimStateHdl simHdl);
 extern void vcd_set_backing_instance(tSimStateHdl simHdl, bool b);
+extern void vcd_stop_without_file(tSimStateHdl simHdl);
 
 extern void vcd_task(tSimStateHdl simHdl, const char* task);
 
