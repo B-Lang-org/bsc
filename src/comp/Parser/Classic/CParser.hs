@@ -667,6 +667,7 @@ pRulePragma = l L_lpragma ..+ pRulePragma' +.. l L_rpragma
              ||! no_warn .> RPnoWarn
              ||! warn_all_conflicts .> RPwarnAllConflicts
              ||! hide .> RPhide
+             ||! literal (mkFString "doc") ..+ eq ..+ pString >>- RPdoc
 
 qvar :: CParser Id
 qvar = con +.+ dot ..+ varSym                                                >>> qualId

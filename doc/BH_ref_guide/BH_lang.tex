@@ -3745,6 +3745,25 @@ explicit rule predicate controls whether it is enabled or not.
 \gram{ruleAssert}{\term{\{-\#} \term{ASSERT}
 	\term{no} \term{implicit} \term{conditions} \term{\#-\}}}
 
+% ----------------
+
+\subsection{Comments on rules}
+\index{doc@\te{doc} (pragma)!on a rule}
+
+A \te{doc} pragma in front of a rule attaches a comment to the rule.
+It is written in the place of a rule assertion.
+
+\gram{rule}{\nterm{ruleDoc} \opt{\term{;}} \nterm{rule}}
+
+\gram{ruleDoc}{\term{\{-\#} \term{doc} \term{=} \nterm{string} \term{\#-\}}}
+
+The comment is carried through to the generated {\veri} code, where it
+precedes the scheduling signals of the rule.  When these signals are
+not kept in the generated module, the comment appears in the header at
+the beginning of the module, under the name of the rule.  Each string
+starts a new comment line, and so does each newline (\te{{\BSL}n}) in a
+string.
+
 
 % ================================================================
 

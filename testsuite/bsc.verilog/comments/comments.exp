@@ -171,6 +171,18 @@ if {$vtest == 1} {
 
 # Allow comments on "addRules" for the multiple rules being added?
 
+# Test the Classic (BH) syntax for comments on a rule
+compile_verilog_pass CommentOnRuleClassic.bs
+if {$vtest == 1} {
+    find_regexp mkCommentOnRuleClassic.v {
+// Comments on the inlined rule `RL_do_something':
+//   This rule is important
+//   Foo
+//   Bar
+//
+}
+}
+
 # ----------
 # Test comments on a method
 
