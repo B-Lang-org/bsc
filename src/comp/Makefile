@@ -1,5 +1,8 @@
 TOP:=$(shell pwd)/../..
 
+# The license file's rule comes first when BSC_BUILD_PKGINFO is set
+.DEFAULT_GOAL := all
+
 # -----
 # System tools
 
@@ -30,8 +33,10 @@ export NOUPDATEBUILDVERSION
 # -----
 # Paths and environment
 
-# PREFIX is where things are installed
+# PREFIX is where things are installed.  Absolute, because one recipe
+# below uses it from $(TOP).
 PREFIX?=$(TOP)/inst
+override PREFIX := $(abspath $(PREFIX))
 BINDIR=$(PREFIX)/bin
 
 # Where package information is installed
