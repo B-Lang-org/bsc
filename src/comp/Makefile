@@ -358,7 +358,11 @@ vcdcheck: $(SOURCES)
 # executables here, with the <config.h> that fstapi.c includes
 # supplied from src/libfst_config
 LIBFST_SRC = ../vendor/libfst/src
-LIBFST_CFLAGS = -O2 -I$(LIBFST_SRC) -I../libfst_config
+# with the language and file offset flags of the kernel's copy
+# (src/bluesim/Makefile): fstapi.c seeks with fseeko
+LIBFST_CFLAGS = -O2 -std=gnu99 -D_FILE_OFFSET_BITS=64 \
+	-I$(LIBFST_SRC) -I../libfst_config
+LIBFST_HDRS = $(wildcard $(LIBFST_SRC)/*.h) ../libfst_config/config.h
 # The C objects are compiled explicitly into $(BUILDDIR) and the
 # objects passed to GHC: letting GHC compile the C sources places
 # their objects at the source-relative path under -odir, which
@@ -366,11 +370,11 @@ LIBFST_CFLAGS = -O2 -I$(LIBFST_SRC) -I../libfst_config
 LIBFST_OBJS = $(BUILDDIR)/fstscopes_hier.o $(BUILDDIR)/fstapi.o \
 	$(BUILDDIR)/fastlz.o $(BUILDDIR)/lz4.o
 
-$(BUILDDIR)/fstscopes_hier.o: fstscopes_hier.c $(LIBFST_SRC)/fstapi.h
+$(BUILDDIR)/fstscopes_hier.o: fstscopes_hier.c $(LIBFST_HDRS)
 	mkdir -p $(BUILDDIR)
 	$(CC) $(LIBFST_CFLAGS) -c -o $@ $<
 
-$(BUILDDIR)/%.o: $(LIBFST_SRC)/%.c
+$(BUILDDIR)/%.o: $(LIBFST_SRC)/%.c $(LIBFST_HDRS)
 	mkdir -p $(BUILDDIR)
 	$(CC) $(LIBFST_CFLAGS) -c -o $@ $<
 

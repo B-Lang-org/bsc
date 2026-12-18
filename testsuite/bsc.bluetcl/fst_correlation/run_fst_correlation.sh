@@ -48,10 +48,10 @@ build_verilog () {
       $BSC $extra -p +:$SRC -bdir "$bo" -verilog -vdir "$veri" -elab -u -g sysSplitPortsTest $SRC/SplitPortsSim.bsv
       $BSC $extra -p +:$SRC -bdir "$bo" -verilog -vdir "$veri" -dump-formats fst -e sysSplitPortsTest -o "$veri/sysSplitPortsTest"
       echo "[WireTypes][$variant] Running Verilog sim (vvp ... -fst)..."
-      (cd "$veri" && vvp sysWireTypeTest -fst +bscfst 2>&1) > "$veri/WireTypes_sim.log" || true
+      (cd "$veri" && vvp sysWireTypeTest -fst +bscfst 2>&1) > "$veri/WireTypes_sim.log"
       mv "$veri/dump.fst" "$veri/WireTypes.fst"
       echo "[SplitPorts][$variant] Running Verilog sim (vvp ... -fst)..."
-      (cd "$veri" && vvp sysSplitPortsTest -fst +bscfst 2>&1) > "$veri/SplitPorts_sim.log" || true
+      (cd "$veri" && vvp sysSplitPortsTest -fst +bscfst 2>&1) > "$veri/SplitPorts_sim.log"
       mv "$veri/dump.fst" "$veri/SplitPorts.fst"
       echo "[$variant] Extracting FST hierarchies..."
       "$FSTSCOPES" "$veri/WireTypes.fst"  > "$veri/WireTypes.fsthier"
@@ -69,9 +69,9 @@ build_verilog () {
   $BSC -p +:$SRC -bdir bo_sim -sim -simdir sim -elab -u -g sysSplitPortsTest $SRC/SplitPortsSim.bsv
   $BSC -p +:$SRC -bdir bo_sim -sim -simdir sim -dump-formats fst -e sysSplitPortsTest -o sim/sysSplitPortsTest
   echo "[WireTypes] Running Bluesim (+bscfst)..."
-  (cd sim && ./sysWireTypeTest +bscfst=WireTypes.fst 2>&1) > sim/WireTypes_sim.log || true
+  (cd sim && ./sysWireTypeTest +bscfst=WireTypes.fst 2>&1) > sim/WireTypes_sim.log
   echo "[SplitPorts] Running Bluesim (+bscfst)..."
-  (cd sim && ./sysSplitPortsTest +bscfst=SplitPorts.fst 2>&1) > sim/SplitPorts_sim.log || true
+  (cd sim && ./sysSplitPortsTest +bscfst=SplitPorts.fst 2>&1) > sim/SplitPorts_sim.log
   echo "Extracting FST hierarchies..."
   "$FSTSCOPES" sim/WireTypes.fst  > sim/WireTypes.fsthier
   "$FSTSCOPES" sim/SplitPorts.fst > sim/SplitPorts.fsthier

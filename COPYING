@@ -15,7 +15,8 @@ license.  The following are known to have other authors and licenses:
 * libfst - GTKWave's FST waveform file format library (with FastLZ and LZ4)
   * src/vendor/libfst is a Git submodule of GTKWave's standalone libfst
     repository (fstapi and its bundled FastLZ and LZ4 compression
-    libraries), used by Bluesim to write FST waveform dumps
+    libraries), used by Bluesim to write FST waveform dumps and by
+    the fstcheck and fstscopes utilities to read them
   * See LICENSES/LICENSE.fst and the LICENSE file in the submodule
   * The submodule references https://github.com/gtkwave/libfst
 

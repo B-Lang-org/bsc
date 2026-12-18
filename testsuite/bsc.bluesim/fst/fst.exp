@@ -30,6 +30,31 @@ proc file_absent { fname } {
     }
 }
 
+# make a symbolic link to a new empty file
+proc link_to_empty_file { lname tname } {
+    global srcdir
+    global subdir
+
+    set lfile [join [concat $subdir $lname] "/"]
+    set tfile [join [concat $subdir $tname] "/"]
+    close [open $tfile w]
+    file delete $lfile
+    file link -symbolic $lfile $tname
+}
+
+# pass if a file is still a symbolic link
+proc file_is_link { fname } {
+    global srcdir
+    global subdir
+
+    set afile [join [concat $subdir $fname] "/"]
+    if { [file type $afile] eq "link" } {
+        pass "file `$fname' is a symbolic link"
+    } else {
+        fail "file `$fname' is no longer a symbolic link"
+    }
+}
+
 # convert an FST file to VCD text with fst2vcd
 proc fst_to_vcd { fst2vcd fname outname } {
     global srcdir
@@ -64,7 +89,45 @@ proc fst_hierarchy { fstscopes fname outname } {
     }
 }
 
+# pass if fstscopes refuses a file
+proc fst_hierarchy_fail { fstscopes fname outname } {
+    global srcdir
+    global subdir
+
+    set here [pwd]
+    cd [file join [absolute $srcdir] $subdir]
+    set status [exec_with_log "fstscopes" "$fstscopes $fname >& $outname"]
+    cd $here
+    if { $status != 0 } {
+        pass "`$fname' hierarchy is refused"
+    } else {
+        fail "`$fname' hierarchy should be refused"
+    }
+}
+
+# write the first half of a file to a new file
+proc cut_file_in_half { fname outname } {
+    global subdir
+
+    set in [open [join [concat $subdir $fname] "/"] r]
+    fconfigure $in -translation binary
+    set data [read $in]
+    close $in
+    set out [open [join [concat $subdir $outname] "/"] w]
+    fconfigure $out -translation binary
+    puts -nonewline $out [string range $data 0 [expr {[string length $data] / 2 - 1}]]
+    close $out
+}
+
 if { $ctest == 1 } {
+
+    # the checks of the FST content need these tools; say so when one
+    # is missing, since its checks are skipped
+    foreach {tool path} [list fst2vcd [which fst2vcd] fstscopes [find_fstscopes]] {
+        if { $path == 0 } {
+            unsupported "FST checks that need $tool: $tool is not available"
+        }
+    }
 
     compile_object_pass FstDump.bsv
 
@@ -108,6 +171,16 @@ if { $ctest == 1 } {
         string_occurs sysFstDump.fst-hier "var 1 CLK (alias)"
     }
 
+    # a damaged FST file is refused by both tools
+    cut_file_in_half sysFstDump.fst sysFstCut.fst
+    if { $fstscopes != 0 } {
+        fst_hierarchy_fail $fstscopes sysFstCut.fst sysFstCut.fst-hier
+    }
+    if { [find_fstcheck] != 0 } {
+        fstcheck_fail sysFstCut.fst {-c "main.top.core.counter exists"}
+        string_occurs sysFstCut.fst.fstcheck-out "cannot open"
+    }
+
     # the same value assertions that vcdcheck provides for VCDs, run
     # natively on the FST (skipped when fstcheck, from
     # `make install-extra`, is not available)
@@ -118,6 +191,15 @@ if { $ctest == 1 } {
                                   -c "main.top.core.mid equals 294 @420" \
                                   -c "main.top.core.wide equals 126 @420" \
                                   -c "main.top.core.CLK toggles @425"}
+
+    # -l bounds the messages that fstcheck shows
+    if { [find_fstcheck] != 0 } {
+        fstcheck_fail sysFstDump.fst {-l 1 \
+                                      -c "main.top.core.counter equals 1 @420" \
+                                      -c "main.top.core.mid equals 1 @420" \
+                                      -c "main.top.core.wide equals 1 @420"}
+        find_n_strings sysFstDump.fst.fstcheck-out "!= 1 at 420" 1
+    }
 
     # requesting VCD from an FST-only model is a loud error, but the
     # simulation still runs (and no VCD file is created)
@@ -157,7 +239,40 @@ if { $ctest == 1 } {
     string_occurs sysFstSw.vcd "Bluespec VCD dumper"
     file_nonempty sysFstSw.fst
     file_nonempty dump.vcd
+    # a file that a switch closes holds the changes of the time of the
+    # switch (the clock edge and the register updates at time 90 in
+    # the VCD and at time 190 in the FST), and a file that a switch
+    # starts gives a time before its first value change
+    find_regexp sysFstSw.vcd {^#90$}
+    fstcheck_pass sysFstSw.fst {-c "main.top.core.counter becomes 19 @190"}
+    find_regexp dump.vcd {\$enddefinitions \$end\n#[0-9]+$}
     erase dump.vcd
+
+    # turning off a format that is not being dumped leaves the dump in
+    # the other format alone
+    sim_output sysFstBoth {-f fstoff.cmd}
+    move sysFstBoth.out sysFstOff.out
+    compare_file sysFstOff.out fstoff.out.expected
+    find_regexp sysFstOff.vcd {^#150$}
+    string_does_not_occur sysFstOff.vcd "\$dumpoff"
+
+    # a dump file that cannot be opened is reported; the simulation
+    # runs on, and no dump goes to the default file in its place
+    sim_output sysFstBoth {+bscfst=no-such-dir/x.fst}
+    string_occurs sysFstBoth.out "counter = 35"
+    file_absent dump.fst
+    sim_output sysFstBoth {+bscvcd=no-such-dir/x.vcd}
+    string_occurs sysFstBoth.out "counter = 35"
+    file_absent dump.vcd
+
+    # an FST dump to a symbolic link goes to the file that the link
+    # names, as a VCD dump does
+    link_to_empty_file sysFstLink.fst sysFstTarget.fst
+    sim_output sysFstBoth {+bscfst=sysFstLink.fst}
+    file_is_link sysFstLink.fst
+    file_nonempty sysFstTarget.fst
+    erase sysFstLink.fst
+    erase sysFstTarget.fst
 
     # -------------------------
     # model built with VCD support only (the default)
@@ -216,4 +331,17 @@ if { $ctest == 1 } {
         string_occurs sysFstTasks.fst-vcd "\$dumpon \$end"
         string_occurs sysFstTasks.fst-vcd "bxxxxxxxxxxxxxxxx"
     }
+
+    # -------------------------
+    # the form of $dumpfile without a file name (which a design can
+    # reach through its own foreign declaration) names the default
+    # file of the format in use
+
+    compile_object_pass FstDumpFile0.bs
+    link_objects_pass sysFstDumpFile0 sysFstDumpFile0 {-dump-formats fst}
+
+    sim_output sysFstDumpFile0
+    file_nonempty dump.fst
+    file_absent dump.vcd
+    erase dump.fst
 }

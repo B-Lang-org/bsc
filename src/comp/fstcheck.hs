@@ -20,7 +20,7 @@ import System.Console.GetOpt
 import System.IO
 import System.Exit
 import Control.Monad(when, msum)
-import Data.List(partition)
+import Data.List(partition, genericTake)
 import Data.Maybe(fromMaybe, isJust, fromJust)
 import Text.Regex
 import Numeric(readDec, readSigned)
@@ -80,7 +80,8 @@ options =
 
 -- Header used in usage message
 usage_header :: String
-usage_header = "Usage: fstcheck [OPTIONS] <FST>"
+usage_header = "Usage: fstcheck [OPTIONS] <FST>\n" ++
+               "All value changes of the file are read into memory before the first check."
 
 -- Parse the command line to produce the option structure, etc.
 parseOpts :: [String] -> String -> (Options, [String], [EMsg])
@@ -170,5 +171,6 @@ checkOneFST opts =
                        return False
          Just stream ->
              do let msgs = checkStream (optCheckCmds opts) fst_in stream
-                when (not (null msgs)) $ mapM_ putStrLn msgs
+                -- the limit bounds the messages shown, not the exit status
+                mapM_ putStrLn (genericTake (optLimit opts) msgs)
                 return (null msgs)

@@ -12,8 +12,13 @@
  */
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
+
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "bluesim_kernel_api.h"
 #include "kernel.h"
@@ -76,7 +81,33 @@ public:
 
   bool open(const char* name)
   {
-    ctx = fstWriterCreate(name, 1 /* compressed hierarchy */);
+    // libfst removes an existing file before it creates the new one,
+    // so it would replace a read-only file, a symbolic link or a
+    // device.  Ask here for what fopen(name, "w") asks of an existing
+    // target, and write to the file that a link names.
+    std::string path = name;
+    struct stat st;
+    if (stat(name, &st) == 0)
+    {
+      if (!S_ISREG(st.st_mode))
+      {
+        fprintf(stderr, "%s: Not a regular file\n", name);
+        return false;
+      }
+      if (access(name, W_OK) != 0)
+      {
+        perror(name);
+        return false;
+      }
+      char* real = realpath(name, NULL);
+      if (real != NULL)
+      {
+        path = real;
+        free(real);
+      }
+    }
+
+    ctx = fstWriterCreate(path.c_str(), 1 /* compressed hierarchy */);
     if (ctx == NULL)
     {
       perror(name);

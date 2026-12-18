@@ -242,7 +242,7 @@ static WaveWriter* new_vcd_writer()
 }
 
 // forward declarations
-static void flush_changes(tSimStateHdl simHdl);
+static void flush_changes(tSimStateHdl simHdl, bool all = false);
 static void print_X(tSimStateHdl simHdl, unsigned int bits, unsigned int num);
 static void print_change(tSimStateHdl simHdl,
 			 unsigned int bits, unsigned int num, tUInt64 val);
@@ -314,6 +314,33 @@ static const char* default_file_name(tSimStateHdl simHdl)
                                                       : "dump.vcd";
 }
 
+// End the dump file in use while the simulation goes on.  The ids of
+// the buffered changes are those of this file's header, so all of
+// them are written here, including the changes of the current time,
+// which flush_changes() holds back by default.  (Combinational values
+// that take effect at the current time are computed at the next clock
+// edge; they belong to the next file.)  The per-file state is then
+// cleared, so that the next file gets its own first time stamp and
+// clock map.
+static void end_dump_file(tSimStateHdl simHdl)
+{
+  tVCDState* s = &(simHdl->vcd);
+
+  // without a header the file has no ids to write changes for
+  if ((s->writer != NULL) && (s->state != VCD_OFF))
+  {
+    s->changes_now = false;
+    flush_changes(simHdl, true);
+    if (s->need_end_task)
+      s->writer->finish_task_block();
+    s->last_time_written = ~bk_now(simHdl);
+  }
+  s->changes.clear();
+  s->tasks.clear();
+  s->clk_map.clear();
+  s->need_end_task = false;
+}
+
 tStatus bk_set_waveform_format(tSimStateHdl simHdl, const char* format)
 {
   tVCDState* s = &(simHdl->vcd);
@@ -358,20 +385,7 @@ tStatus bk_set_waveform_format(tSimStateHdl simHdl, const char* format)
   // no final all-X dump or checkpoint: the file is closing
   s->go_xs = false;
   s->vcd_checkpoint = false;
-  if (s->writer != NULL)
-  {
-    // flush buffered changes to the closing file
-    s->changes_now = false;
-    s->min_pending = bk_now(simHdl);
-    flush_changes(simHdl);
-    if (s->need_end_task)
-    {
-      s->writer->finish_task_block();
-      s->need_end_task = false;
-    }
-  }
-  s->changes.clear();
-  s->tasks.clear();
+  end_dump_file(simHdl);
   bk_set_VCD_file(simHdl, NULL);
   s->format = fmt;
 
@@ -735,7 +749,7 @@ void vcd_advance(tSimStateHdl simHdl, bool immediate)
   (simHdl->vcd).changes_now = immediate;
 }
 
-static void flush_changes(tSimStateHdl simHdl)
+static void flush_changes(tSimStateHdl simHdl, bool all)
 {
   if ((simHdl->vcd).writer == NULL)
   {
@@ -749,7 +763,7 @@ static void flush_changes(tSimStateHdl simHdl)
        )
   {
     tTime t = cl->first;
-    if (t >= (simHdl->vcd).min_pending)
+    if (!all && (t >= (simHdl->vcd).min_pending))
       return;
 
     vcd_output_at_time(simHdl, t);

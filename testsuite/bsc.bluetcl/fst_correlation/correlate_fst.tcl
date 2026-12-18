@@ -64,13 +64,15 @@ if { [info exists ::env(SIM_HIER)] && [file exists $::env(SIM_HIER)] } {
 
 # Compute candidate lookup keys for a given (scope, name) relative to dut
 proc candidateKeys { scope name dutScope } {
-    set keys [list $name]
-    if { $scope ne $dutScope } {
-        set relScope [string range $scope [expr {[string length $dutScope] + 1}] end]
-        lappend keys "${relScope}.${name}"
-        lappend keys "${relScope}\$${name}"
-        if { $name eq "Q_OUT" } { lappend keys $relScope }
+    if { $scope eq $dutScope } {
+        return [list $name]
     }
+    # a signal of a submodule: its qualified names first, so that a
+    # signal of the same name in the parent cannot stand in for it
+    set relScope [string range $scope [expr {[string length $dutScope] + 1}] end]
+    set keys [list "${relScope}.${name}" "${relScope}\$${name}"]
+    if { $name eq "Q_OUT" } { lappend keys $relScope }
+    lappend keys $name
     return $keys
 }
 

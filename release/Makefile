@@ -23,6 +23,7 @@ NOASCIIDOCTOR ?= 0
 LICDIR = ../LICENSES
 
 LICFILES = $(addprefix $(LICDIR)/, \
+	LICENSE.fst \
 	LICENSE.ghc \
 	LICENSE.hbc \
 	LICENSE.parsec \

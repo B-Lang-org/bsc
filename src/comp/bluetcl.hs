@@ -3109,15 +3109,20 @@ simWaveform fmt args = do
                                  _ <- bk_enable_VCD_dumping bs
                                  return ()
                                return $ TLst []
-                 ["off"] -> -- turn off waveform dumping
-                            do bk_disable_VCD_dumping bs
+                 ["off"] -> -- turn off waveform dumping, when it is
+                            -- this command's format that is dumped
+                            do cur <- bk_get_waveform_format bs
+                               when (cur == fmt) $ bk_disable_VCD_dumping bs
                                return $ TLst []
                  [file]  -> -- dump to named file
                             do st <- bk_set_waveform_format bs fmt
                                when (st == OK) $ do
-                                 _ <- bk_set_VCD_file bs file
-                                 _ <- bk_enable_VCD_dumping bs
-                                 return ()
+                                 st2 <- bk_set_VCD_file bs file
+                                 -- no dump without the named file: do
+                                 -- not fall back to the default file
+                                 when (st2 == OK) $ do
+                                   _ <- bk_enable_VCD_dumping bs
+                                   return ()
                                return $ TLst []
                  _ -> internalError $ "simWaveform: grammar mismatch: " ++ (show args)
 

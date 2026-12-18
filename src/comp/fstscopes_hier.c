@@ -48,3 +48,22 @@ int bsc_fsthier_var_is_alias(struct fstHier *h)
 {
     return h->u.var.is_alias;
 }
+
+/* 0 = bit vector, 1 = real number, 2 = string.  libfst hands every
+ * value to the reader callback as text, so the kind of a value is
+ * known from the variable's declaration only.
+ */
+int bsc_fsthier_var_kind(struct fstHier *h)
+{
+    switch (h->u.var.typ) {
+    case FST_VT_VCD_REAL:
+    case FST_VT_VCD_REAL_PARAMETER:
+    case FST_VT_VCD_REALTIME:
+    case FST_VT_SV_SHORTREAL:
+        return 1;
+    case FST_VT_GEN_STRING:
+        return 2;
+    default:
+        return 0;
+    }
+}

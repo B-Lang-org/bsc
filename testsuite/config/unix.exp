@@ -332,11 +332,12 @@ proc find_fstcheck {} {
     return [which fstcheck]
 }
 
-# Run fstcheck assertions against an FST file, skipping silently when
-# the fstcheck utility is not available
+# Run fstcheck assertions against an FST file; the run is reported as
+# unsupported when the fstcheck utility is not available
 proc fstcheck_pass { fstfile options } {
     set fstcheck [find_fstcheck]
     if { $fstcheck == 0 } {
+        unsupported "checks on `$fstfile': fstcheck is not available"
         return
     }
 
@@ -354,6 +355,32 @@ proc fstcheck_pass { fstfile options } {
         pass "checks on `$fstfile' succeed"
     } else {
         fail "checks on `$fstfile' should succeed"
+    }
+}
+
+# Run fstcheck on assertions that do not hold, or on a file that it
+# must refuse, with the same soft probing as fstcheck_pass
+proc fstcheck_fail { fstfile options } {
+    set fstcheck [find_fstcheck]
+    if { $fstcheck == 0 } {
+        unsupported "checks on `$fstfile': fstcheck is not available"
+        return
+    }
+
+    incr_stat "fstcheck_fail"
+
+    global srcdir
+    global subdir
+
+    set here [pwd]
+    cd [file join [absolute $srcdir] $subdir]
+    set output "$fstfile.fstcheck-out"
+    set status [exec_with_log "fstcheck" "$fstcheck $options $fstfile >& $output"]
+    cd $here
+    if { $status == 0 } {
+        fail "checks on `$fstfile' should not succeed"
+    } else {
+        pass "checks on `$fstfile' fail as expected"
     }
 }
 

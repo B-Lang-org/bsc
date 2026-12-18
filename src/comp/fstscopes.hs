@@ -12,6 +12,7 @@ module Main_fstscopes(main) where
 -- fstscopes_hier.c provides flat accessors for libfst's fstHier
 -- record, which contains a union that the FFI cannot express.
 
+import Control.Exception(finally)
 import Control.Monad(when)
 import Foreign.Ptr
 import Foreign.C.Types
@@ -27,6 +28,8 @@ foreign import ccall unsafe "fstReaderOpen"
     fstReaderOpen :: CString -> IO (Ptr FstReader)
 foreign import ccall unsafe "fstReaderClose"
     fstReaderClose :: Ptr FstReader -> IO ()
+foreign import ccall unsafe "fstReaderIterateHierRewind"
+    fstReaderIterateHierRewind :: Ptr FstReader -> IO CInt
 foreign import ccall unsafe "fstReaderIterateHier"
     fstReaderIterateHier :: Ptr FstReader -> IO (Ptr FstHier)
 
@@ -59,8 +62,13 @@ dumpHierarchy fname = do
   when (ctx == nullPtr) $ do
     hPutStrLn stderr ("cannot open '" ++ fname ++ "'")
     exitWith (ExitFailure 1)
-  printEntries ctx
-  fstReaderClose ctx
+  -- libfst opens a file that was cut short when its header is intact
+  ok <- fstReaderIterateHierRewind ctx
+  when (ok == 0) $ do
+    fstReaderClose ctx
+    hPutStrLn stderr ("cannot read the hierarchy of '" ++ fname ++ "'")
+    exitWith (ExitFailure 1)
+  printEntries ctx `finally` fstReaderClose ctx
 
 printEntries :: Ptr FstReader -> IO ()
 printEntries ctx = do

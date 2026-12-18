@@ -32,7 +32,7 @@ $(foreach pkg,$(GHC_PKGS),$(call checkghcpkg,$(pkg)))
 # Check all submodules are initialized
 submodexists=$(shell git submodule status $(1) 2> /dev/null )
 in_git_repo:=$(foreach submod,$(SUBMODS),$(call submodexists,$(submod)))
-ifneq ($(in_git_repo),)
+ifneq ($(strip $(in_git_repo)),)
 define SUBMOD_MSG
 Submodule $(1) missing. Initialize with
     git submodule update --init --recursive
