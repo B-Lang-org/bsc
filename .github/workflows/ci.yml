@@ -58,7 +58,8 @@ jobs:
       # To confirm that test scripts still work when executed in parent
       # directories, run non-parallel in one of the environments.
       test_parallel: ${{ matrix.os != 'ubuntu-24.04' }}
-      verilator_testsuite: true
+      # Not on ubuntu-22.04: its Verilator (4.038) is too old for the suite
+      verilator_testsuite: ${{ matrix.os != 'ubuntu-22.04' }}
     secrets: inherit
 
   build-and-test-macos:

@@ -213,11 +213,9 @@ jobs:
   # Run the Verilog testsuite with Verilator in place of iverilog.
   # Informational for now (continue-on-error at the job level): a failure
   # reports Verilator compatibility without failing the workflow or
-  # blocking the merge.  On ubuntu-22.04 the tolerance moves down to the
-  # testsuite step itself, so that job reports green with a warning
-  # annotation rather than a red X: its Verilator (4.038) predates
-  # several fixes the suite relies on and serves as a permanent
-  # old-version canary, never expected to run clean.  CTEST=0
+  # blocking the merge.  ci.yml does not request the job on
+  # ubuntu-22.04: its Verilator (4.038) predates several fixes the
+  # suite relies on, so a run there cannot come out clean.  CTEST=0
   # SYSTEMCTEST=0 makes the run Verilog-only: the Bluesim and SystemC
   # backends are already covered by the main testsuite job.
   test-ubuntu-verilator:
@@ -259,10 +257,6 @@ jobs:
             test-verilator-${{ inputs.os }}-ghc-${{ inputs.ghc_version }}-ccache-
 
       - name: Run testsuite with Verilator
-        id: testsuite
-        # ubuntu-22.04 (Verilator 4.038) is informational-only: don't let
-        # its expected failures turn the step (and job) red
-        continue-on-error: ${{ inputs.os == 'ubuntu-22.04' }}
         env:
           CCACHE_DIR: ${{ GITHUB.WORKSPACE }}/ccache
         run: |
@@ -322,19 +316,9 @@ jobs:
           path: ${{ GITHUB.WORKSPACE }}/ccache
           key: test-verilator-${{ inputs.os }}-ghc-${{ inputs.ghc_version }}-ccache-${{ github.sha }}
 
-      # Surface a tolerated failure without turning the job red
-      # (step outcome is the pre-continue-on-error result)
-      - name: Report informational failure
-        if: steps.testsuite.outcome == 'failure'
-        run: |
-          echo "::warning::Verilator testsuite failed on ${{ inputs.os }} (informational only)"
-          echo "Verilator testsuite failed on ${{ inputs.os }} (informational only)" \
-               >> "$GITHUB_STEP_SUMMARY"
-
       # Save test logs on failure so we can diagnose
-      # (also on a tolerated failure, where failure() stays false)
       - name: Archive test logs
-        if: failure() || steps.testsuite.outcome == 'failure'
+        if: failure()
         uses: actions/upload-artifact@v6
         with:
           name: test-logs-verilator-${{ inputs.os }}-ghc-${{ inputs.ghc_version }}
