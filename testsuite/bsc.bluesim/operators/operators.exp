@@ -34,3 +34,10 @@ if {$ctest == 1} {
     find_regexp mkWideConcatGuardSub.cxx {if \(PORT_RDY_get\)\n\s*\{\n\s*PORT_get\.set_whole_word}
     find_regexp mkWideConcatGuardSub.cxx {;\n\s*\}\n\s*return PORT_get;}
 }
+
+# A wide tuple, here the result of a method with one port per element, is
+# assigned with separate statements as well.
+test_c_veri_bsv_modules WideConcatTuple mkWideConcatTupleSource
+if {$ctest == 1} {
+    find_regexp_fail mkWideConcatTupleSource.cxx {^(\t| {8}){128}}
+}
