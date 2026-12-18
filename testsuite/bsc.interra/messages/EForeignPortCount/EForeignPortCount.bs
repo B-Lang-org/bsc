@@ -1,0 +1,16 @@
+package EForeignPortCount(vfew, vmany, vnone, vtwo) where
+
+-- A foreign function that is bound to a module must name one input port
+-- for each argument and one output port for the result.
+
+-- two arguments, one input port name
+foreign vfew :: Bit 8 -> Bit 8 -> Bit 8 = "Mod",("a","o")
+
+-- one argument, two input port names
+foreign vmany :: Bit 8 -> Bit 8 = "Mod",("a" "b","o")
+
+-- one argument, no input port name
+foreign vnone :: Bit 8 -> Bit 8 = "Mod",(,"o")
+
+-- two output port names (and a polymorphic type)
+foreign vtwo :: Bit n -> Bit n = "Mod",("a",("o1","o2"))

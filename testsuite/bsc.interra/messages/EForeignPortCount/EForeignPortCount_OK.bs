@@ -1,0 +1,22 @@
+package EForeignPortCount_OK(sysEForeignPortCount_OK, Ifc) where
+
+type Byte = Bit 8
+type BinOp = Byte -> Byte -> Byte
+
+-- the arguments are counted after type synonyms are expanded
+foreign vadd :: BinOp = "Add8",("a" "b","o")
+
+-- a value without arguments has no input port
+foreign vconst :: Byte = "Const8",(,"o")
+
+interface Ifc =
+  getAdd   :: Bit 8
+  getConst :: Bit 8
+
+{-# verilog sysEForeignPortCount_OK #-}
+sysEForeignPortCount_OK :: Module Ifc
+sysEForeignPortCount_OK =
+  module
+    interface
+      getAdd   = vadd 3 4
+      getConst = vconst
