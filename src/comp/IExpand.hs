@@ -2163,34 +2163,37 @@ evalPTerm m op =
         -- should be surfaced aggressively or conservatively
        ((t', ws_t), m1) <- evalPred' m t
        ((e', ws_e), m2) <- evalPred' m1 e
+       (P pc c', ws_c) <- walkNF c
+       ((pc', ws_c'), m3) <- evalPred' m2 pc
        agg <- isAggressive
-       let conservative_res = (ieAnd t' e', wsJoin ws_t ws_e)
-       ((res_e, res_ws), res_m) <-
+       -- The condition's own implicit condition must hold whichever
+       -- arm is selected, so it is ANDed into both the aggressive and
+       -- conservative results.  ANDed into the condition, it would make
+       -- a condition that is not ready select the else arm; omitted from
+       -- the conservative result, it would be lost when the if folded
+       -- out of the value expression.
+       let conservative_res = (ieAnd pc' (ieAnd t' e'),
+                               wsJoinMany [ws_c', ws_t, ws_e])
+       (res_e, res_ws) <-
          if agg
          then do
-           (P pc c', ws_c) <- walkNF c
-           ((pc', ws_c'), m3) <- evalPred' m2 pc
            --traceM ("evalPTerm PIf " ++ ppReadable (pc, c', t', e'))
-           -- XXX the pred of the cond should be ANDd into the result,
-           -- XXX not the condition?
-           let c'' = (ieAnd pc' c')
-               aggressive_res = (ieIfx itBit1 c'' t' e',
+           let aggressive_res = (ieAnd pc' (ieIfx itBit1 c' t' e'),
                                  wsJoinMany [ws_c, ws_c', ws_t, ws_e])
            -- revert to conservative condition if the aggressive form would
            -- lift an expression that can't be lifted (a method argument or
            -- an actionvalue)
-           canLift <- canLiftCond c''
-           let res = if canLift
-                     then aggressive_res
-                     else conservative_res
-           return (res, m3)
+           canLift <- canLiftCond (ieAnd pc' c')
+           return $ if canLift
+                    then aggressive_res
+                    else conservative_res
          else
-           return (conservative_res, m2)
+           return conservative_res
        -- memoize the result
        -- creating a heap ref (if necessary) to avoid duplication
        res_r <- addHeapPred "aggr2" res_e
        let res = (res_r, res_ws)
-           res_m' = M.insert op res res_m
+           res_m' = M.insert op res m3
        return (res, res_m')
     (PSel idx idx_sz es) -> do
        let foldFn (ews_acc, m_acc) e = do
