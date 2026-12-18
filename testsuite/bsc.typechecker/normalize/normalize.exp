@@ -38,3 +38,21 @@ if { [bsc_compile LiteralTypeFunSig.bsv] } {
 } else {
     fail "`LiteralTypeFunSig.bsv' should compile"
 }
+
+# ---------------
+# Self-recursive instances whose proviso is written with a synonym
+
+test_c_veri SelfRecSynonymContext
+
+# ---------------
+# A superclass written with a synonym is found for the expanded proviso
+
+compile_pass SuperclassSynonym.bsv
+
+# ---------------
+# The check that every predicate reaching the solver is expanded
+# (the last argument forces a compile even when the .bo is up to date)
+
+compile_pass InstHeadDropsVar.bs {-hack-check-pred-expanded} 1
+compile_pass TNumToStrLiteral.bs {-hack-check-pred-expanded} 1
+compile_pass SelfRecSynonymContext.bs {-hack-check-pred-expanded} 1
