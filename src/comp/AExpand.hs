@@ -13,6 +13,7 @@ import Position(noPosition)
 import SCC
 import Error(internalError, ErrMsg(..), ErrorHandle, bsErrorUnsafe)
 import Id
+import PreIds(idSvaRuntimeCheck)
 import Prim
 import ASyntax
 import ASyntaxUtil
@@ -429,7 +430,13 @@ aCollectUses :: [AVInst] -> [AId] -> [AId] -> [ADef] -> [AForeignBlock] -> [AId]
 aCollectUses ss ws muxes ds fs =
     let uses = aVars ds
         vuse = ws ++ muxes ++ aVars ss
-        fuse = aVars fs ++ (concat [afc_writes fc | (_,fcs) <- fs, fc <- fcs])
+        -- The twin of a runtime check (see ARemoveAssumps.svaTwin) repeats the
+        -- arguments of the check.  It must not count as a second use,
+        -- or -sva-runtime-checks would change what is inlined.
+        fs_counted = [ (clks, filter ((/= idSvaRuntimeCheck) . afc_name) fcs)
+                     | (clks, fcs) <- fs ]
+        fuse = aVars fs_counted ++
+               (concat [afc_writes fc | (_,fcs) <- fs, fc <- fcs])
         -- Pretend variables in instances and rwire ports are used
         -- twice so they don't get inlined.
         -- This makes it more readable and easier to transform.

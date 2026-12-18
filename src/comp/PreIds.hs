@@ -653,7 +653,7 @@ idSvaParam   = prelude_id_no fsSvaParam
 idSvaBool    = prelude_id_no fsSvaBool
 idSvaNumber  = prelude_id_no fsSvaNumber
 
--- | Pseudo-task that -sva-runtime-checks adds next to each runtime check,
+-- Pseudo-task that -sva-runtime-checks adds next to each runtime check,
 -- which Verilog generation turns into an assertion that it never fires
 idSvaRuntimeCheck :: Id
 idSvaRuntimeCheck = prelude_id_no fsSvaRuntimeCheck

@@ -56,9 +56,48 @@ compile_verilog_pass_warning MESingleton.bsv G0010
 
 # -sva-runtime-checks adds an assertion for the runtime check
 
-compile_verilog_pass MutuallyExclusiveSVA.bs sysMutuallyExclusiveSVA -sva-runtime-checks
+compile_verilog_pass MutuallyExclusiveSVA.bs sysMutuallyExclusiveSVA "-elab -sva-runtime-checks"
 compare_verilog sysMutuallyExclusiveSVA.v
 compile_verilog_pass MutuallyExclusiveSVAGated.bsv sysMutuallyExclusiveSVAGated -sva-runtime-checks
 compare_verilog sysMutuallyExclusiveSVAGated.v
+
+if { $vtest == 1 } {
+
+# The elaborated module doesn't hold the assertion, so Bluesim can link it
+link_objects_pass sysMutuallyExclusiveSVA sysMutuallyExclusiveSVA
+
+# Without the flag, the Verilog is the same except for the assertion
+erase MutuallyExclusiveSVA.bo
+compile_verilog_pass MutuallyExclusiveSVA.bs sysMutuallyExclusiveSVA
+find_n_strings sysMutuallyExclusiveSVA.v {FORMAL} 0
+compare_file_filter_ids sysMutuallyExclusiveSVA.v {} \
+    {-e "/Bluespec Compiler/d" -e "/ifdef FORMAL/,/endif/d" -e "/./!d"}
+
+# A check and its assertion have the reset of one rule of the pair
+# (here the first one, which has none), and three rules in one attribute
+# give a check and an assertion for each pair
+compile_verilog_pass MutuallyExclusiveSVAShapes.bsv "" -sva-runtime-checks
+find_n_strings sysMutuallyExclusiveSVANoReset.v \
+    {always@(posedge CLK) assert property (!(!r[0] && !s[0]));} 1
+find_n_strings sysMutuallyExclusiveSVANoReset.v {if (RST_N != `BSV_RESET_VALUE)} 0
+find_n_strings sysMutuallyExclusiveSVAThree.v {assert property} 3
+
+# An assertion is not a second use of the signals in its condition, so
+# the rest of the Verilog is the same without the flag
+find_n_strings sysMutuallyExclusiveSVAInline.v {assert property} 1
+copy sysMutuallyExclusiveSVAInline.v sysMutuallyExclusiveSVAInline-checks.v
+erase MutuallyExclusiveSVAShapes.bo
+compile_verilog_pass MutuallyExclusiveSVAShapes.bsv
+find_n_strings sysMutuallyExclusiveSVAInline.v {FORMAL} 0
+compare_file_filter_ids sysMutuallyExclusiveSVAInline.v \
+    sysMutuallyExclusiveSVAInline-checks.v \
+    {-e "/ifdef FORMAL/,/endif/d" -e "/./!d"}
+
+}
+
+# The flag has no effect on a Bluesim compile
+erase MutuallyExclusiveSVA.bo
+compile_object_pass MutuallyExclusiveSVA.bs sysMutuallyExclusiveSVA -sva-runtime-checks
+link_objects_pass sysMutuallyExclusiveSVA sysMutuallyExclusiveSVA
 
 # -----
