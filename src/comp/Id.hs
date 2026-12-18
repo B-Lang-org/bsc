@@ -259,8 +259,31 @@ idCompareWithPos a b = case (compare a b) of
                        LT -> LT
                        GT -> GT
 
+-- Orders as comparing getIdString would, without building the qualified
+-- strings: schedule maps key on hierarchical names with long shared prefixes.
 cmpIdByName :: Id -> Id -> Ordering
-i `cmpIdByName` i' = getIdString i `compare` getIdString i'
+cmpIdByName i i'
+    | q == q'   = if b == b' then EQ else getFString b `compare` getFString b'
+    | otherwise = let (s, ss) = segs q b
+                      (s', ss') = segs q' b'
+                  in  cmpSegs s ss s' ss'
+  where q = getIdQual i
+        q' = getIdQual i'
+        b = getIdBase i
+        b' = getIdBase i'
+        segs qual base | qual == fsEmpty = (getFString base, [])
+                       | otherwise       = (getFString qual, [".", getFString base])
+
+-- Lexicographic comparison of (concat (x:xss)) with (concat (y:yss)).
+cmpSegs :: String -> [String] -> String -> [String] -> Ordering
+cmpSegs (c:cs) xss (c':cs') yss = case compare c c' of
+                                      EQ -> cmpSegs cs xss cs' yss
+                                      o  -> o
+cmpSegs [] (x:xss) y yss = cmpSegs x xss y yss
+cmpSegs x xss [] (y:yss) = cmpSegs x xss y yss
+cmpSegs [] [] [] [] = EQ
+cmpSegs [] [] _ _ = LT
+cmpSegs _ _ [] [] = GT
 
 cmpSuffixedIdByName :: Id -> Id -> Ordering
 cmpSuffixedIdByName x y =
@@ -340,6 +363,8 @@ createPositionString pos =
     let file = (getRelativeFilePath (getPositionFile pos))
     in ((take 3 (dropSuf file)) ++ "." ++ (takeSuf file) ++ "_" ++ (show (getPositionLine pos)) ++ "_" ++ (show (getPositionColumn pos)))
 
+-- cmpIdByName repeats this rule to order Ids by the spelling without
+-- building it: change both together.
 getIdString :: Id -> String
 getIdString a | mfs == fsEmpty = getFString fs
               | otherwise = getFString mfs ++ "." ++ getFString fs
