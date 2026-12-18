@@ -125,6 +125,11 @@ script or tool loads the library, whether it uses Tcl or not
 (`undefined symbol: Tcl_AppendAllObjTypes`), unless the Tcl library is
 preloaded as well (`LD_PRELOAD`).
 
+The compiler keeps its state (flags, the table of interned names) once for
+the process and without locks: call it from one thread at a time, outside a
+session as well. Interned names stay for the life of the process, so a host
+that keeps loading unrelated packages keeps growing.
+
 The runtime probe exercises these boundaries with the compiled package:
 
     util/bluehs/bluehs util/bluehs/tests/with-bluetcl.hs
