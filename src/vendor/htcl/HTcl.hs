@@ -47,6 +47,7 @@ module HTcl
     ,htclRegisterCommandFull
     ,withTclCallbacks
     ,htclReleaseObjs
+    ,htclRetireObjs
     ,htclRegCommands
     ,htclCmdName
     ,htclFirstCmdElem
@@ -120,13 +121,14 @@ import Foreign.ForeignPtr
 import Foreign.ForeignPtr.Unsafe(unsafeForeignPtrToPtr)
 import qualified Foreign.Concurrent as FC
 
-import Control.Monad(foldM, mplus, msum, when)
+import Control.Monad(foldM, mplus, msum, replicateM_, when)
 import Control.Concurrent.MVar (MVar, newMVar, modifyMVar, modifyMVar_)
 import System.IO.Error
 import System.Exit(ExitCode(..))
 import System.IO.Unsafe (unsafePerformIO)
 import Data.IORef (IORef, newIORef, atomicModifyIORef')
 import Data.List(intersperse, nub, isPrefixOf)
+import qualified Data.Map.Strict as M
 
 import qualified Control.Exception as CE
 
@@ -247,24 +249,51 @@ foreign import ccall unsafe "htcl_finalizeTclObj"
 -- Tcl reference counts are not atomic and belong to the interpreter's
 -- thread, but the threaded RTS runs finalizers on whichever OS thread holds
 -- the capability, possibly while the interpreter runs.  A finalizer only
--- queues its object; the interpreter's thread releases the queue.
-{-# NOINLINE pendingTclObjs #-}
-pendingTclObjs :: IORef [PTclObj]
-pendingTclObjs = unsafePerformIO (newIORef [])
+-- queues its object; the interpreter's thread releases the queue.  When
+-- that thread's Tcl state ends, it releases every reference still held
+-- (htclRetireObjs); a finalizer that runs later finds its generation gone
+-- and does nothing, so no later thread touches the object.
+data TclObjRefs = TclObjRefs
+    !Int                    -- the generation of the references below
+    !(M.Map PTclObj Int)    -- held by Haskell values, with their counts
+    [PTclObj]               -- queued by finalizers
+
+{-# NOINLINE tclObjRefs #-}
+tclObjRefs :: IORef TclObjRefs
+tclObjRefs = unsafePerformIO (newIORef (TclObjRefs 0 M.empty []))
 
 -- Release the Tcl objects Haskell no longer references.  Call it only on
--- the interpreter's thread, with no other interpreter running.
+-- the interpreter's thread, with no other interpreter running.  Masked: an
+-- exception between taking the queue and the last release would lose the
+-- rest of it.
 htclReleaseObjs :: IO ()
-htclReleaseObjs = do
-  objs <- atomicModifyIORef' pendingTclObjs (\objs -> ([], objs))
+htclReleaseObjs = CE.mask_ $ do
+  objs <- atomicModifyIORef' tclObjRefs $ \(TclObjRefs gen held pending) ->
+    (TclObjRefs gen held [], pending)
   mapM_ htcl_finalizeTclObj objs
+
+-- Release every reference Haskell holds, queued or not.  Call it on the
+-- interpreter's thread once the interpreter is deleted and before the
+-- thread's Tcl state ends; Haskell values that still name these objects
+-- must not be used again.
+htclRetireObjs :: IO ()
+htclRetireObjs = CE.mask_ $ do
+  (held, pending) <- atomicModifyIORef' tclObjRefs $ \(TclObjRefs gen held pending) ->
+    (TclObjRefs (gen + 1) M.empty [], (held, pending))
+  mapM_ htcl_finalizeTclObj pending
+  mapM_ (\(obj, n) -> replicateM_ n (htcl_finalizeTclObj obj)) (M.toList held)
 
 -- Function to wrap tcl object into finalizer
 wrapPtrForExport :: PTclObj -> IO TclObj
 wrapPtrForExport pobj = do
   tcl_IncrRefCount pobj
+  gen <- atomicModifyIORef' tclObjRefs $ \(TclObjRefs gen held pending) ->
+    (TclObjRefs gen (M.insertWith (+) pobj 1 held) pending, gen)
   FC.newForeignPtr pobj $
-    atomicModifyIORef' pendingTclObjs (\objs -> (pobj : objs, ()))
+    atomicModifyIORef' tclObjRefs $ \refs@(TclObjRefs gen' held pending) ->
+      if gen' /= gen then (refs, ()) else
+        (TclObjRefs gen' (M.update (\n -> if n > 1 then Just (n - 1) else Nothing) pobj held)
+                    (pobj : pending), ())
 
 ---------------------------------------------------------
 -- A class to provide means to convert to tcl objects and

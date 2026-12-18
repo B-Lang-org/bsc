@@ -29,7 +29,7 @@ import System.Environment (getExecutablePath)
 import System.IO.Unsafe (unsafePerformIO)
 import System.Posix.DynamicLinker (DL, RTLDFlags(..), dlopen, dlsym)
 
-import HTcl (TclInterp, htclReleaseObjs, withTclCallbacks)
+import HTcl (TclInterp, htclReleaseObjs, htclRetireObjs, withTclCallbacks)
 
 #ifdef TCL9
 type TclSize = CPtrdiff
@@ -147,6 +147,9 @@ withTcl action = do
                 _ <- try (evalTcl interp "catch {flush stdout}; catch {flush stderr}")
                     :: IO (Either SomeException String)
                 deleteInterp runtime interp
+                -- before this thread's Tcl state ends: no later thread may
+                -- release an object that was made here
+                htclRetireObjs
             work = do
                 status <- initInterp runtime interp
                 unless (status == 0) $ tclError runtime interp "Tcl_Init" status
