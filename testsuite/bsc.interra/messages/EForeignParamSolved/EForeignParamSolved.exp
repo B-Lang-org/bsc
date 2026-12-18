@@ -1,0 +1,11 @@
+# A proviso that is solved at the declaration must not determine a type
+# variable of a foreign function that is bound to a module
+compile_fail_error EForeignParamSolved.bs T0173
+compare_file EForeignParamSolved.bs.bsc-out
+compile_fail_error EForeignParamSolved_Value.bs T0173
+compile_fail_error EForeignParamSolved_Result.bs T0173
+
+# A solved proviso that determines no type variable of the type is
+# accepted, and so is any solved proviso on a function that is not bound
+# to a module
+compile_verilog_pass EForeignParamSolved_OK.bs
