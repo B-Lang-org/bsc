@@ -25,10 +25,14 @@ import PPrint (pp80)
 import PreIds (idPrimUnit)
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitWith)
-import System.IO (hPutStrLn, stderr)
+import System.IO (hPutStrLn, hSetEncoding, stderr, stdout, utf8)
 
 main :: IO ()
 main = do
+  -- The output is UTF-8 text in every locale: library names such as the
+  -- composition operator of the Prelude (U+2218) are not ASCII.
+  hSetEncoding stdout utf8
+  hSetEncoding stderr utf8
   -- We require at least one path, because it's not particularly meaningful to
   -- make a Bloogle database from an empty package.
   (hooglePkgName, paths) <-
