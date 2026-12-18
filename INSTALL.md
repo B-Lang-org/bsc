@@ -360,11 +360,14 @@ make install-src GHC=ghc-9.14.1
 
 You can provide the `-j` flag to `make` to specify the number of targets
 to execute in parallel, however this does not control the parallelism of
-the cabal build of the compiler.  To set that, define `GHCJOBS` in the
-environment:
+the cabal build of the compiler.  That is `GHCJOBS`.  By default it is
+the number of logical CPUs, at most 16, and fewer on a machine with little
+memory, because each job adds 1 GB to the heap limit of the GHC that
+compiles the tools.  To choose the number, define `GHCJOBS` in the
+environment; for example, for a serial build, which needs the least memory:
 
 ```bash
-make install-src GHCJOBS=4
+make install-src GHCJOBS=1
 ```
 
 The [Cabal build guide](doc/cabal.md#5-project-settings-and-variants) explains

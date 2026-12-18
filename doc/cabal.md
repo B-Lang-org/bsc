@@ -108,7 +108,8 @@ GHC >= 9.12 with `-fobject-determinism` enabled for all packages.
 `cabal` and `ghc`. Older GHCs compile each package serially while still
 building independent dependency packages in parallel.
 
-`GHCJOBS` (default: processor count, capped at 16) sets `cabal build -j`. The
+`GHCJOBS` (default: the number of logical CPUs, at most 16, and fewer on a
+machine with little memory; `src/comp/default-ghc-jobs.sh`) sets `cabal build -j`. The
 project also sets `optimization: 2` and writes `.ghc.environment.*` files for
 `ghci` and `runghc` (`src/comp/.ghci`).
 

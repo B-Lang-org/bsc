@@ -50,9 +50,18 @@ GHC ?= ghc
 # -j1, 82.9s at -j4, 67.7s at -j12, and flat (within ~1%) from -j12
 # through -j32 -- the module graph's average ready-set width (~5-6
 # compiles) bounds useful parallelism well below the core count, and
-# SMT threads add nothing. 16 captures the plateau with margin; each
-# job also wants ~1 GB of headroom under -M (see GHCRTSFLAGS).
-GHCJOBS ?= $(shell n=`nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1`; if [ "$$n" -gt 16 ]; then echo 16; else echo "$$n"; fi)
+# SMT threads add nothing. So the default is the number of logical
+# CPUs, at most 16, which captures the plateau with margin. Each job
+# also wants ~1 GB of headroom under -M (see GHCRTSFLAGS), so
+# default-ghc-jobs.sh lowers the count on a machine with little memory.
+# The probe runs once per make; set GHCJOBS to choose the count.
+ifeq ($(origin GHCJOBS),undefined)
+GHCJOBS := $(shell ./default-ghc-jobs.sh)
+endif
+# An empty GHCJOBS would leave -j and -M without a number
+ifeq ($(strip $(GHCJOBS)),)
+override GHCJOBS := 1
+endif
 
 # RTS options for the GHC that compiles the bsc package.
 #
