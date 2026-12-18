@@ -1,0 +1,20 @@
+package TypeArgBinderNames where
+
+-- The field f is polymorphic in c, so the internal type of its selector has
+-- a quantifier inside the function type:
+--   forall a b . S a b -> (forall c . c -> a -> b)
+-- The compiler names the three variables _v100, _v101 and _v102.
+struct S a b =
+    f :: c -> a -> b
+
+-- The second type argument has the name of the inner quantifier.
+inner :: S Bool _v102 -> Bool -> Bool -> _v102
+inner s = s.f
+
+-- The first type argument has the name of the second quantifier.
+outer :: S _v101 Bool -> Bool -> _v101 -> Bool
+outer s = s.f
+
+-- Names that take no part in the selector's type.
+plain :: S x y -> Bool -> x -> y
+plain s = s.f
