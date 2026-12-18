@@ -515,8 +515,11 @@ give a particular version name to installations built from the
 snapshot.  The build in that directory uses Git to automatically
 generate the version information for the compiler and place it in the
 file `BuildVersion.hs`.  The script that generates this,
-`update-build-version.sh`, can only query Git for version info when
-called from inside a Git repository.  The script will still work if
+`update-build-version.sh`, queries the Git repository of the source
+tree that it is in, whatever directory it is called from.  A tree
+with no repository of its own, such as a tarball unpacked inside
+another checkout, gets the version name `no-git`, and the script says
+so.  The script will still work if
 `git archive` is used to export the snapshot, because we have
 specified (in `.gitattributes`) that patterns in the file should be
 substituted with their values (the commit hash and tag, if any) during

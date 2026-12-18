@@ -69,6 +69,7 @@ getGITVersion () {
 	elif [ ! -e "$root/.git" ]; then
 
 	    # A tree without a repository, such as an unpacked sdist
+	    echo "No Git repository in $root: using the version name no-git (NOGIT=1 does this silently)" >&2
 	    GITCOMMIT="0000000"
 	    GITDESCR="no-git"
 	else
