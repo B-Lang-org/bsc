@@ -94,6 +94,7 @@ instance PPrint VProgram where
         parameter_string_macro $+$
         dpi_decls $+$
         vsepEmptyLine (map (pPrint d 0) ms) $+$
+        parameter_string_undef $+$
         text ""
       where -- define BSV_ASSIGNMENT_DELAY when the user does not override it
         assignment_delay_macro =
@@ -115,13 +116,28 @@ instance PPrint VProgram where
         -- define BSV_PARAMETER_STRING when the user does not override it,
         -- but only in a file that declares a String-typed parameter
         -- (so that every other file is unchanged)
+        has_string_param = any vmHasStringParam ms
         parameter_string_macro =
-          if any vmHasStringParam ms
+          if has_string_param
           then text "`ifdef BSV_PARAMETER_STRING" $+$
                text "`else" $+$
                text "  `define BSV_PARAMETER_STRING" <+> pPrint d 0 strdef $+$
+               text "  `define BSV_PARAMETER_STRING_DEFAULTED" $+$
                text "`endif" $+$
                text ""
+          else empty
+        -- A macro stays defined for the rest of the compilation unit, and
+        -- the default differs between files (see VStringParamDefault), so
+        -- a default that this file supplied must not reach the next file:
+        -- the marker records that the definition is ours, and the end of
+        -- the file removes both.  A predefined macro is left alone.
+        parameter_string_undef =
+          if has_string_param
+          then text "" $+$
+               text "`ifdef BSV_PARAMETER_STRING_DEFAULTED" $+$
+               text "  `undef BSV_PARAMETER_STRING" $+$
+               text "  `undef BSV_PARAMETER_STRING_DEFAULTED" $+$
+               text "`endif"
           else empty
         dpi_decls =
           vsep (map (pPrint d 0) dpis) $+$
@@ -134,7 +150,8 @@ instance NFData VProgram where
 --    What `BSV_PARAMETER_STRING, the keyword that declares a String-typed
 --    module parameter, defaults to in a generated file.  The header of a
 --    file that declares such a parameter defines the macro unless the
---    tool environment predefines it (see PPrint VProgram).
+--    tool environment predefines it, and the end of the file removes a
+--    definition that the header made (see PPrint VProgram).
 data VStringParamDefault
         = VSPParameter        -- "parameter" (untyped, plain Verilog)
         | VSPParameterString  -- "parameter string" (SystemVerilog)
