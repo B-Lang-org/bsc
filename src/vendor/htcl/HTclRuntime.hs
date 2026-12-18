@@ -23,11 +23,12 @@ import Foreign.C.Types (CUShort)
 #endif
 import Foreign.Marshal.Alloc (alloca, allocaBytes)
 import Foreign.Marshal.Array (peekArray)
-import Foreign.Ptr (FunPtr, Ptr, nullPtr, plusPtr)
+import Foreign.Ptr (FunPtr, Ptr, WordPtr, castPtr, nullPtr, plusPtr)
 import Foreign.Storable (peek, pokeByteOff)
 import System.Environment (getExecutablePath)
 import System.IO.Unsafe (unsafePerformIO)
-import System.Posix.DynamicLinker (DL, RTLDFlags(..), dlopen, dlsym)
+import System.Posix.DynamicLinker (DL, RTLDFlags(..), dlclose, dlopen, dlsym)
+import System.Posix.Signals (sigPIPE)
 
 import HTcl (TclInterp, htclReleaseObjs, htclRetireObjs, withTclCallbacks)
 
@@ -75,6 +76,8 @@ foreign import ccall unsafe "dynamic"
 foreign import ccall unsafe "dynamic"
     callCharToUtf :: FunPtr (CInt -> CString -> IO TclSize)
                   -> CInt -> CString -> IO TclSize
+foreign import ccall unsafe "sigaction"
+    c_sigaction :: CInt -> Ptr () -> Ptr () -> IO CInt
 
 {-# NOINLINE runtimeCache #-}
 runtimeCache :: MVar (Maybe Runtime)
@@ -86,18 +89,26 @@ getRuntime = mask_ $ modifyMVar runtimeCache $ \cached ->
         Just runtime -> pure (cached, runtime)
         Nothing -> do
             library <- openLibrary libraryNames []
-            findExecutable <- callFindExecutable <$> dlsym library "Tcl_FindExecutable"
-            runtime <- Runtime library
-                <$> (callCreateInterp <$> dlsym library "Tcl_CreateInterp")
-                <*> (callInitInterp <$> dlsym library "Tcl_Init")
-                <*> (callDeleteInterp <$> dlsym library "Tcl_DeleteInterp")
-                <*> (callEvalEx <$> dlsym library "Tcl_EvalEx")
-                <*> (callGetObjResult <$> dlsym library "Tcl_GetObjResult")
-                <*> (callGetUnicode <$> dlsym library "Tcl_GetUnicodeFromObj")
-                <*> (callCharToUtf <$> dlsym library "Tcl_UniCharToUtf")
-                <*> (callFinalizeThread <$> dlsym library "Tcl_FinalizeThread")
-            executable <- getExecutablePath
-            void (withCString executable findExecutable)
+            -- Until Tcl is started a failure closes the library again, or
+            -- every later attempt would hold one more reference to it.
+            (findExecutable, runtime) <- flip onException (dlclose library) $ do
+                find <- callFindExecutable <$> dlsym library "Tcl_FindExecutable"
+                loaded <- Runtime library
+                    <$> (callCreateInterp <$> dlsym library "Tcl_CreateInterp")
+                    <*> (callInitInterp <$> dlsym library "Tcl_Init")
+                    <*> (callDeleteInterp <$> dlsym library "Tcl_DeleteInterp")
+                    <*> (callEvalEx <$> dlsym library "Tcl_EvalEx")
+                    <*> (callGetObjResult <$> dlsym library "Tcl_GetObjResult")
+                    <*> (callGetUnicode <$> dlsym library "Tcl_GetUnicodeFromObj")
+                    <*> (callCharToUtf <$> dlsym library "Tcl_UniCharToUtf")
+                    <*> (callFinalizeThread <$> dlsym library "Tcl_FinalizeThread")
+                pure (find, loaded)
+            -- Tcl takes the name as a hint only; where the system cannot
+            -- give it (Linux without /proc), Tcl starts without one.
+            executable <- try getExecutablePath :: IO (Either IOException FilePath)
+            keepingSigPipe $ void $ case executable of
+                Right path -> withCString path findExecutable
+                Left _ -> findExecutable nullPtr
             pure (Just runtime, runtime)
   where
     openLibrary [] errors = throwIO . userError $
@@ -107,6 +118,17 @@ getRuntime = mask_ $ modifyMVar runtimeCache $ \cached ->
         case result of
             Right library -> pure library
             Left err -> openLibrary names ((name ++ ": " ++ show err) : errors)
+
+-- Tcl's start-up makes the whole process ignore SIGPIPE, and an ignored
+-- signal stays ignored in every program the process starts.  Where the
+-- program had a handler (the GHC RTS installs one that turns the signal
+-- into a write error, which is all Tcl needs), put it back.
+keepingSigPipe :: IO a -> IO a
+keepingSigPipe act = allocaBytes 1024 $ \saved -> do
+    known <- c_sigaction sigPIPE nullPtr saved
+    -- struct sigaction starts with the handler; 0 and 1 are SIG_DFL and SIG_IGN
+    handler <- peek (castPtr saved) :: IO WordPtr
+    act `finally` when (known == 0 && handler > 1) (void (c_sigaction sigPIPE saved nullPtr))
 
 tclVersion :: String
 #if defined(TCL9)
