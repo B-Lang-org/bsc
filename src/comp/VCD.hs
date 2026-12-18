@@ -233,8 +233,9 @@ readTimeUnit "ms" = 3
 readTimeUnit "us" = 6
 readTimeUnit "ns" = 9
 readTimeUnit "ps" = 12
-readTimeUnit "fs" = 18
-readTimeUnit "as" = 21
+readTimeUnit "fs" = 15
+readTimeUnit "as" = 18
+readTimeUnit "zs" = 21
 readTimeUnit x    = error $ "bad time unit " ++ x
 
 -- create a Scope command
@@ -398,8 +399,9 @@ formatTimescale (n,u) =
         fmtUnit 6  = "us"
         fmtUnit 9  = "ns"
         fmtUnit 12 = "ps"
-        fmtUnit 18 = "fs"
-        fmtUnit 21 = "as"
+        fmtUnit 15 = "fs"
+        fmtUnit 18 = "as"
+        fmtUnit 21 = "zs"
         fmtUnit n  = error $ "fmtUnit: " ++ (show n)
 
 -- Convert a VCD identifier code to a string
