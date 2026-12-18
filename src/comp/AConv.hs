@@ -24,6 +24,7 @@ import ITransform(iTransExpr, iTransBoolExpr)
 import IntLit(ilDec)
 import ASyntax
 import ASyntaxUtil
+import ADropUndet(unsharedWiring, joinConcats)
 import GenWrapUtils(isGenId, dropGenSuffixId)
 import Prim
 import Data.List(genericLength, nub)
@@ -69,6 +70,7 @@ data AState = AState {
         cseMap :: CSEMap, -- for CSE
         stVarMap :: IdMap, -- I-expr names to A-expr names
         ieDefMap :: IEDefMap, -- accumulated definitions
+        ieUnshared :: M.Map Id AExpr, -- their unshared forms (aSExprU)
         flags :: Flags, -- to hold the flags on the Monad
         wmsgs :: [WMsg] -- to hold accumulated warnings
         }
@@ -85,6 +87,7 @@ aInitState errh svm flags =
              cseMap = M.empty,
              stVarMap = svm,
              ieDefMap = M.empty,
+             ieUnshared = M.empty,
              flags = flags,
              wmsgs = []
            }
@@ -108,10 +111,10 @@ newAIdFromAExpr p expr = do
   where isSignCast (AFunCall { ae_funname = name }) = name == sSigned
         isSignCast _ = False
 
-addMap :: AExpr -> AId -> AType -> M ()
-addMap e i t = do
+addMap :: AExpr -> AExpr -> AId -> AType -> M ()
+addMap k e i t = do
         s <- get
-        put (s { cseMap = M.insert e (i, t, e) (cseMap s) })
+        put (s { cseMap = M.insert k (i, t, e) (cseMap s) })
 
 transId :: Id -> M Id
 transId i = do s <- get
@@ -124,6 +127,11 @@ addDA :: Id -> AExpr -> [DefProp] -> M ()
 addDA i e p = do s <- get
                  -- traceM $ "addDa adding " ++ ppReadable (i,p)
                  put (s { ieDefMap = M.insert i (e,p) (ieDefMap s) })
+
+addUnshared :: Id -> Maybe AExpr -> M ()
+addUnshared i (Just u) = do s <- get
+                            put (s { ieUnshared = M.insert i u (ieUnshared s) })
+addUnshared _ Nothing = return ()
 
 addWarning :: WMsg -> M ()
 addWarning w = do s <- get
@@ -456,10 +464,36 @@ dropPrimUnitArgs = filter (not . isPrimUnitArg)
     isPrimUnitArg _          = False
 
 aSExpr :: IExpr a -> M AExpr
-aSExpr e = do
-        e' <- aExpr e
+aSExpr e = liftM fst (aSExprU e)
+
+-- aSExpr, and the unshared form of the result, if it has one.
+--
+-- With -split-undetermined-vals, ADropUndet gives the undetermined bits of
+-- an if-arm the bits of the other arm.  It runs after scheduling, and the
+-- scheduler (like every pass before ADropUndet) takes a def to have one
+-- value at all its references, so ADropUndet fills such bits of a def only
+-- where the def has a single reference.  That would leave most padded values
+-- unfilled: the evaluator and the CSE here make one def of all the equal
+-- ones in a module.  A padded value is wiring (a concatenation or a constant
+-- extract) that holds an undetermined value.  Its unshared form is that
+-- wiring written out, and an if-expression takes this form as its arm (see
+-- aIf).  Each if-expression then has undetermined bits of its own, for the
+-- scheduler too, as it has for an arm that is a whole undetermined value (an
+-- ASAny is never a def).  No logic is copied.
+--
+-- The unshared form is built next to the shared one, from the unshared forms
+-- of the arguments, and defs are still shared, numbered and named by the
+-- shared form (see find), so no def is looked up and no def changes its
+-- name.  The order of identifiers depends on when their names are first
+-- compared, and that order reaches the output (the order of the inputs of a
+-- mux, for one); a pass that compared def names here would change it in
+-- unrelated logic.  The result differs from the one without the flag only in
+-- the arms of these if-expressions.
+aSExprU :: IExpr a -> M (AExpr, Maybe AExpr)
+aSExprU e = do
+        (k, e', u) <- aExprU e
         noCSE <- ask
-        case e' of
+        r <- case e' of
          (ASInt _ _ _) -> return e'
          (ASDef _ _) -> return e'
          (ASPort _ _) -> return e'
@@ -471,8 +505,25 @@ aSExpr e = do
          (ASInout _ _) -> return e'
          _ | noCSE -> return e'
          _ -> do
-                (i, t, e'') <- find e' (aType e') (getIExprPosition e)
+                (i, t, e'') <- find k e' (aType e') (getIExprPosition e)
                 return (ASDef t i)
+        return (r, if noCSE then Nothing else u)
+
+-- aExpr, with the key under which aSExprU shares the result (the result in
+-- its shared form) before it and its unshared form after it (see aSExprU)
+aExprU :: IExpr a -> M (AExpr, AExpr, Maybe AExpr)
+aExprU e | Just m <- aWiring e = do
+        (e', u) <- m
+        return (e', e', u)
+aExprU e | Just m <- aIf e = do
+        (k, e') <- m
+        return (k, e', Nothing)
+aExprU (ICon i (ICValue { iValDef = e })) = do
+        (a, u) <- aEDefU i e []
+        return (a, a, u)
+aExprU e = do
+        e' <- aExpr e
+        return (e', e', Nothing)
 
 aExprArg :: VArgInfo -> IExpr a -> M AExpr
 aExprArg (Param _) = aExprNoCSE
@@ -481,21 +532,56 @@ aExprArg _         = aExpr
 aExprNoCSE :: IExpr a -> M AExpr
 aExprNoCSE e = withReaderT (const True) (aExpr e)
 
-aExpr :: IExpr a -> M AExpr
-aExpr exp@(IAps (ICon isel (ICPrim _ PrimSelect)) [ITNum i1, ITNum i2, ITNum i3] [e]) = do
-        e' <- aSExpr e
+-- The conversion of an extract or a concatenation (Nothing for another
+-- expression), with the unshared form of the result (see aSExprU).
+aWiring :: IExpr a -> Maybe (M (AExpr, Maybe AExpr))
+aWiring exp@(IAps (ICon isel (ICPrim _ PrimSelect)) [ITNum i1, ITNum i2, ITNum i3] [e]) = Just $ do
+        (e', u) <- aSExprU e
         if i2 < i3 && i3-i2 >= i1
            then
-            return $ APrim isel (ATBit i1) PrimExtract [e', aNat (i1+i2-1), aNat i2]
+            wiring (APrim isel (ATBit i1) PrimExtract [e', aNat (i1+i2-1), aNat i2]) [u]
            else
             internalError ("aExpr select: bad bit selection\n" ++
                            ppReadable (getIdPosition isel) ++ ppReadable exp)
 
-aExpr (IAps (ICon i (ICPrim _ PrimExtract)) [ITNum i1, _, ITNum i2] [e,h,l]) = do
+aWiring (IAps (ICon i (ICPrim _ PrimExtract)) [ITNum i1, _, ITNum i2] [e,h,l]) = Just $ do
         let n = log2 i1
         errh <- gets errHandle
-        es' <- mapM aSExpr [e, eTrunc errh n h, eTrunc errh n l]
-        return $ APrim i (ATBit i2) PrimExtract es'
+        (e', u) <- aSExprU e
+        ixs' <- mapM aSExpr [eTrunc errh n h, eTrunc errh n l]
+        wiring (APrim i (ATBit i2) PrimExtract (e' : ixs')) [u]
+aWiring (IAps (ICon i (ICPrim _ PrimConcat)) ts es) = Just $ do
+        (es', us) <- liftM unzip (mapM aSExprU (concatMap (joinOp PrimConcat) es))
+        wiring (APrim i (primType PrimConcat ts es') PrimConcat es') us
+aWiring _ = Nothing
+
+-- Wiring, and its unshared form, given those of its arguments.
+wiring :: AExpr -> [Maybe AExpr] -> M (AExpr, Maybe AExpr)
+wiring e us = do
+        flags <- getFlags
+        return (e, unsharedWiring flags e us)
+
+-- The conversion of an if-expression (Nothing for another expression).  It
+-- takes its arms in their unshared form (see aSExprU).  Before it, the same
+-- expression with the arms in their shared form: the key under which aSExprU
+-- shares it.
+aIf :: IExpr a -> Maybe (M (AExpr, AExpr))
+aIf (IAps (ICon i (ICPrim _ PrimIf)) ts [c, tt, ff]) = Just $ do
+        c' <- aSExpr c
+        (tt', ut) <- aSExprU tt
+        (ff', uf) <- aSExprU ff
+        let mk as = APrim i (primType PrimIf ts as) PrimIf as
+            k = mk [c', tt', ff']
+            e' = case (ut, uf) of
+                   (Nothing, Nothing) -> k
+                   _ -> mk [c', maybe tt' joinConcats ut,
+                                maybe ff' joinConcats uf]
+        return (k, e')
+aIf _ = Nothing
+
+aExpr :: IExpr a -> M AExpr
+aExpr e | Just m <- aWiring e = liftM fst m
+aExpr e | Just m <- aIf e = liftM snd m
 -- XXX we can remove PrimRange here, or keep it
 aExpr (IAps (ICon i (ICPrim _ PrimRange)) _ [_,_,e]) =
         aSExpr e
@@ -730,17 +816,23 @@ aSelExpr sels base = internalError
 
 
 aEDef :: Id -> IExpr a -> [DefProp] -> M AExpr
-aEDef i e ps = do
+aEDef i e ps = liftM fst (aEDefU i e ps)
+
+-- aEDef, and the unshared form of the result (see aSExprU)
+aEDefU :: Id -> IExpr a -> [DefProp] -> M (AExpr, Maybe AExpr)
+aEDefU i e ps = do
         da <- getDA
         -- traceM $ "aEDef " ++ ppReadable (i,e,ps)
         case M.lookup i da of
          Just (a, _) -> do
-           return a
+           us <- gets ieUnshared
+           return (a, M.lookup i us)
          Nothing -> do
             -- traceM $ "not found"
-            a <- aSExpr e
+            (a, u) <- aSExprU e
             addDA i a ps
-            return a
+            addUnshared i u
+            return (a, u)
 
 aTypeConv :: Id -> IType -> AType
 aTypeConv _ (ITAp (ITCon b _ _) (ITNum n)) | b == idBit = ATBit n
@@ -1017,14 +1109,17 @@ aAction1 s cond
 -- for deeper tracing
 aAction1 r cond e = internalError ("aAction1 end: " ++ ppReadable (r, cond, e) ++ "\n" ++ showTypeless e)
 
-find :: AExpr -> AType -> Position -> M (AId, AType, AExpr)
-find e t pos = do
+-- The def of an expression, made if there is none.  The key is the
+-- expression in its shared form (see aSExprU): defs are shared, numbered and
+-- named by it.
+find :: AExpr -> AExpr -> AType -> Position -> M (AId, AType, AExpr)
+find k e t pos = do
         m <- getMap
-        case M.lookup e m of
+        case M.lookup k m of
          Just ite -> return ite
          Nothing -> do
-                i <- newAIdFromAExpr pos e
-                addMap e i t
+                i <- newAIdFromAExpr pos k
+                addMap k e i t
                 return (i, t, e)
 
 -----

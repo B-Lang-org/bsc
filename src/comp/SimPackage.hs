@@ -86,6 +86,7 @@ data SimPackage =
              , sp_version :: String -- from ABin
              , sp_pps :: [PProp] -- from ABinModInfo
              -- whether the .ba was compiled with -split-undetermined-vals
+             -- in effect (ADropUndet.fillUndetBitsOn)
              , sp_split_undet_vals :: Bool -- from ABinModInfo flags
              , sp_size_params :: [AId] -- carryover
              , sp_inputs :: [AAbstractInput] -- carryover

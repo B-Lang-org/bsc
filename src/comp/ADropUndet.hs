@@ -1,7 +1,10 @@
 {-# LANGUAGE CPP #-}
-module ADropUndet(aDropUndet) where
+module ADropUndet(aDropUndet, fillUndetBitsOn,
+                  unsharedWiring, joinConcats) where
 
 import qualified Data.Map.Lazy as M
+import qualified Data.Map.Strict as MS
+import Control.Monad(foldM)
 import Data.Bits(testBit)
 import Data.Maybe(fromMaybe, isJust, isNothing)
 import Error(ErrMsg(..), ErrorHandle, bsErrorUnsafe, internalError)
@@ -167,8 +170,15 @@ hasNoActionValue avm (AMGate {}) = True
 -- Bluesim and Verilog can disagree on it, as they already can for a whole
 -- undetermined arm.
 --
--- A def that holds undetermined bits can feed several if-expressions; each
--- use is filled separately, by inlining the bits of the def into the mux.
+-- The undetermined bits of a def are filled only where the def has a single
+-- reference, by inlining the bits of the def into the mux.  A def with more
+-- references keeps one value at all of them (fixUndet picks it).  This pass
+-- runs after scheduling, and the scheduler's solver gives the undetermined
+-- bits of a def one value at every reference (AExpr2Yices and AExpr2STP
+-- convert a def once), so with a different fill at each reference, two rule
+-- conditions that it proved exclusive could hold together.  A padded
+-- value is still filled separately in each if-expression: AConv has written
+-- it out in each arm (unsharedWiring), and the scheduler has seen it so.
 -- Every def is rewritten once and viewed at most once (lazy maps), and an
 -- expression without undetermined bits under an if-expression is returned
 -- unchanged.
@@ -184,10 +194,12 @@ fillUndetBits flags apkg =
 
         -- the rewritten defs, and what is known about their bits
         newmap = M.mapWithKey (\i e -> fillWith (defPathCond i) e) defmap
-        undetmap = M.map (mayHaveUndetBits env) newmap
+        undetmap = M.mapWithKey (\i e -> not (isShared i) &&
+                                         mayHaveUndetBits env e) newmap
         viewmap = M.mapWithKey (viewDef env) newmap
 
         env = FillEnv { fe_canFill = canFixUndet flags avmap,
+                        fe_defShared = isShared,
                         fe_defExpr = \i -> M.lookup i newmap,
                         fe_defUndet = \i -> M.findWithDefault False i undetmap,
                         fe_defView = \i -> M.lookup i viewmap >>= id,
@@ -207,10 +219,12 @@ fillUndetBits flags apkg =
                   e <- [o, g] ] ++
             [ areset_wire r | (_, r) <- apkg_reset_list apkg ] ++
             concat [ poExprs po | (po, _) <- apkg_proof_obligations apkg ]
-        uses = M.fromListWith (+)
+        -- (a strict map: a count for each def, not a chain of additions)
+        uses = MS.fromListWith (+)
                    [ (i, 1 :: Int)
                    | i <- findAExprs defRefs apkg ++
                           concatMap defRefs otherExprs ]
+        isShared i = M.lookup i uses /= Just 1
         armOf = M.fromList [ (a, (p, isThen))
                            | ADef p _ (APrim _ _ PrimIf [_, tt, ff]) _ <- defs,
                              (ASDef _ a, isThen) <- [(tt, True), (ff, False)] ]
@@ -239,9 +253,42 @@ fillUndetBitsOn flags =
     splitUndetVals flags &&
     not (optUndet flags && (unSpecTo flags == "X" || unSpecTo flags == "Z"))
 
+-- The unshared form of wiring: what AConv writes in an if-arm in place of
+-- a reference to the wiring, under -split-undetermined-vals (see aSExprU
+-- there, which also gives the reason).  AConv passes the wiring as it
+-- converted it and the unshared forms of the arguments.  Wiring has an
+-- unshared form when it holds an undetermined value: as an argument, or in
+-- an argument that has an unshared form.
+unsharedWiring :: Flags -> AExpr -> [Maybe AExpr] -> Maybe AExpr
+unsharedWiring flags e@(APrim i t op es) us
+    | fillUndetBitsOn flags && isWiring e && or (zipWith holds es us') =
+        Just (APrim i t op (zipWith fromMaybe es us'))
+  where us' = us ++ repeat Nothing
+        holds (ASAny _ mv) _ = maybe True (\v -> holds v Nothing) mv
+        holds _ u = isJust u
+unsharedWiring _ _ _ = Nothing
+
+-- An unshared form with its nested concatenations joined, in one pass, so
+-- that viewBits does not merge the pieces again at each level.
+joinConcats :: AExpr -> AExpr
+joinConcats (APrim i t PrimConcat es) =
+    APrim i t PrimConcat (foldr join [] es)
+  where join (APrim _ _ PrimConcat xs) rest = foldr join rest xs
+        join x rest = joinConcats x : rest
+joinConcats e@(APrim i t PrimExtract (x : ixs))
+    | isWiring e = APrim i t PrimExtract (joinConcats x : ixs)
+joinConcats e = e
+
+-- A concatenation, or an extract that viewBits takes apart.
+isWiring :: AExpr -> Bool
+isWiring (APrim _ _ PrimConcat _) = True
+isWiring e = isJust (constExtract e)
+
 data FillEnv = FillEnv {
         -- whether the bits of an expression may fill undetermined bits
         fe_canFill :: AExpr -> Bool,
+        -- whether a def has more than one reference (or none)
+        fe_defShared :: AId -> Bool,
         -- the expression of a def, after filling
         fe_defExpr :: AId -> Maybe AExpr,
         -- whether a def may have undetermined bits (mayHaveUndetBits)
@@ -360,10 +407,8 @@ viewBits env e@(ASDef (ATBit w) i) =
     fromMaybe [BPSlice e (w - 1) 0] (fe_defView env i)
 viewBits env (APrim _ _ PrimConcat es) =
     mergePieces (concatMap (viewBits env) es)
-viewBits env (APrim _ (ATBit w) PrimExtract
-                  [e, ASInt _ _ hi, ASInt _ _ lo])
-    | ilValue hi - ilValue lo + 1 == w =
-    takeBits w (dropBits (aSize e - 1 - ilValue hi) (viewBits env e))
+viewBits env e | Just (x, hi, lo) <- constExtract e =
+    takeBits (hi - lo + 1) (dropBits (aSize x - 1 - hi) (viewBits env x))
 viewBits env (APrim i (ATBit _) PrimIf [c, tt, ff]) =
     case (tt, ff) of
       -- fixUndet will replace the if-expression by the other arm
@@ -383,18 +428,35 @@ viewBits _ e = [BPSlice e (aSize e - 1) 0]
 
 -- The view of a def of type Bit n (n > 0).  Bits of expressions other than
 -- variables are given as bits of the def, so that filling never copies logic.
+-- So are the undetermined bits of a def with more than one reference, which
+-- keep one value at all the references (see fillUndetBits).
 viewDef :: FillEnv -> AId -> AExpr -> Maybe [BitPiece]
 viewDef env i e =
     case aType e of
       t@(ATBit w) | w > 0 ->
           let ref = ASDef t i
+              shared = fe_defShared env i
               local hi p@(BPSlice x _ _) | not (isVarExpr x) =
+                  BPSlice ref hi (hi - pieceWidth p + 1)
+              local hi p@(BPUndet _) | shared =
                   BPSlice ref hi (hi - pieceWidth p + 1)
               local _ p = p
               ps = viewBits env e
               his = scanl (\hi p -> hi - pieceWidth p) (w - 1) ps
           in  Just (mergePieces (zipWith local his ps))
       _ -> Nothing
+
+-- A constant extract that viewBits takes apart: its operand and its range,
+-- which lies inside the operand and has the width of the result.  AConv
+-- cuts a dynamic index to log2 of the operand's width, so an index that
+-- becomes constant can be past the top bit when that width is not a power
+-- of 2; such an extract is not taken apart.
+constExtract :: AExpr -> Maybe (AExpr, Integer, Integer)
+constExtract (APrim _ (ATBit w) PrimExtract [e, ASInt _ _ hi, ASInt _ _ lo])
+    | l >= 0 && h < aSize e && h - l + 1 == w = Just (e, h, l)
+  where h = ilValue hi
+        l = ilValue lo
+constExtract _ = Nothing
 
 isVarExpr :: AExpr -> Bool
 isVarExpr (ASDef {}) = True
@@ -579,8 +641,8 @@ boolTerm env d e@(APrim _ (ATBit 1) PrimEQ [a, b])
   where iff x y = BTOr [BTAnd [x, y], BTAnd [BTNot x, BTNot y]]
 -- Only an extract that viewBits takes apart: it returns any other extract
 -- (such as a dynamic one) as itself, and boolTerm would not terminate.
-boolTerm env d e@(APrim _ (ATBit 1) PrimExtract [_, ASInt _ _ hi, ASInt _ _ lo])
-    | ilValue hi == ilValue lo, Just [x] <- termBits env d e = x
+boolTerm env d e@(APrim _ (ATBit 1) PrimExtract _)
+    | isJust (constExtract e), Just [x] <- termBits env d e = x
 boolTerm env _ e = varTerm env e 0
 
 -- Bit k of an expression that is not taken apart.
@@ -675,8 +737,8 @@ termVars (BTVar e k) vs
     | length vs >= maxTermVars = Nothing
     | otherwise = Just ((e, k) : vs)
 termVars (BTNot x) vs = termVars x vs
-termVars (BTAnd xs) vs = foldl (\mvs x -> mvs >>= termVars x) (Just vs) xs
-termVars (BTOr xs) vs = foldl (\mvs x -> mvs >>= termVars x) (Just vs) xs
+termVars (BTAnd xs) vs = foldM (flip termVars) vs xs
+termVars (BTOr xs) vs = foldM (flip termVars) vs xs
 
 -- Kleene's three-valued evaluation: Nothing when the value depends on a
 -- BTAny.

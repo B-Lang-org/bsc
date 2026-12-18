@@ -198,3 +198,81 @@ find_n_strings mkUndet_FillDynSelCond.v \
 }
 
 # -------------------------
+# A padded value that is an arm of several if-expressions is filled
+# separately in each of them, and is a separate undetermined value for the
+# scheduler too: the conditions of two rules that read the filled bits are
+# not found exclusive, and Bluesim and Verilog agree.  A def with more than
+# one reference that is not just a padded value keeps one value.
+
+test_c_veri_bsv_modules_options Undet_FillShared {mkUndet_FillSharedArm} \
+    {-split-undetermined-vals}
+
+if { $vtest == 1 } {
+# ra2 is blocked by ra1
+find_n_strings sysUndet_FillShared.v \
+    {assign xa$EN = WILL_FIRE_RL_ra1 || CAN_FIRE_RL_ra2 && !WILL_FIRE_RL_ra1 ;} 1
+# the if-expression with two references is not filled where it is used
+find_n_strings sysUndet_FillShared.v {: { 1'b0, e1 } ;} 1
+# a def with one reference takes the condition of the if-expression that
+# it is an arm of; a def with two references does not
+find_n_strings mkUndet_FillSharedArm.v \
+    {(one_x[4:3] == 2'b0) ? one_x : one_z ;} 1
+find_n_strings mkUndet_FillSharedArm.v \
+    {{ two_x[2] ? 3'b001 : two_x[4:2], two_x[1:0] } ;} 1
+}
+
+# Without the flag, the padded value is one constant and the rules are
+# exclusive
+
+touch Undet_FillShared.bsv
+test_c_veri_bsv_modules_options Undet_FillShared {mkUndet_FillSharedArm} {} \
+    sysUndet_FillShared-default.out.expected
+
+# Two writes of a register in one rule that are exclusive only if the padded
+# value has the same don't-care bit in both if-expressions
+
+compile_verilog_pass Undet_FillSharedCall.bsv sysUndet_FillSharedCall
+touch Undet_FillSharedCall.bsv
+compile_verilog_fail_error Undet_FillSharedCall.bsv G0004 1 \
+    sysUndet_FillSharedCall {-split-undetermined-vals}
+touch Undet_FillSharedCall.bsv
+compile_object_fail_error Undet_FillSharedCall.bsv G0004 1 \
+    sysUndet_FillSharedCall {-split-undetermined-vals}
+
+# -------------------------
+# A constant extract that is not inside its operand is not taken apart
+# (the fill took a wrong bit, or stopped with an internal error)
+
+compile_verilog_pass Undet_FillExtractRange.bsv {} {-split-undetermined-vals}
+if { $vtest == 1 } {
+find_n_strings mkUndet_FillExtractBit.v \
+    {assign out = { out_c ? 4'b0001 : 4'b0010, out_x[7] } ;} 1
+find_n_strings mkUndet_FillExtractRange.v {[3:2] : 2'b01,} 1
+}
+touch Undet_FillExtractRange.bsv
+compile_object_pass Undet_FillExtractRange.bsv {} {-split-undetermined-vals}
+
+# -------------------------
+# Values wider than 64 bits, a zero-width member and a tag from an
+# ActionValue method: the determined bits are the same with the flag,
+# without it, and with -opt-undetermined-vals
+
+test_c_veri_bsv_modules_options Undet_FillWide \
+    {mkUndet_FillWide mkUndet_FillWideSrc} {-split-undetermined-vals}
+
+if { $vtest == 1 } {
+# the tag that the condition implies is the method's result
+find_n_strings sysUndet_FillWide.v \
+    {assign r2$D_IN = { src$getTag, i, ~i, i, 8'hA5, ~i, i, 8'h3C, i, ~i, i } ;} 1
+}
+
+touch Undet_FillWide.bsv
+test_c_veri_bsv_modules_options Undet_FillWide \
+    {mkUndet_FillWide mkUndet_FillWideSrc} {}
+
+touch Undet_FillWide.bsv
+test_c_veri_bsv_modules_options Undet_FillWide \
+    {mkUndet_FillWide mkUndet_FillWideSrc} \
+    {-split-undetermined-vals -opt-undetermined-vals -unspecified-to 0}
+
+# -------------------------

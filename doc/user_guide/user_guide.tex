@@ -2210,6 +2210,14 @@ the multiplexer is no longer needed for those bits.  Where the condition
 implies that a constant field of one arm, such as a tag, is equal to the
 same bits of the other arm, those bits are taken from the other arm too, so
 a value that is decoded and encoded again need not be multiplexed.
+The don't-care bits of a padded value are chosen separately in each
+conditional expression that the value is an arm of, also when the source
+binds the value to one name, as they already are for an arm that is
+entirely don't-care.  This is done before scheduling, so the schedule is
+the one for the values that the hardware has: where the condition of a
+rule or of a method call reads such bits, the schedule can differ from the
+one without the flag, and two calls of a method in one rule that are
+exclusive only if those bits are equal are reported as a conflict.
 Don't-care bits that cannot be filled this way are set by
 {\bf\tt -unspecified-to}.  This flag is \emph{off} by default.  It can be
 used with or without {\bf\tt -opt-undetermined-vals}, but it has no effect
