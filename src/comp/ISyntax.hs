@@ -1414,6 +1414,8 @@ getITypePosition (ITStr _) = noPosition
 
 --------
 
+-- IExpand.mkAp builds what a fold of iAp and iAP builds, without calling them:
+-- a change to where an argument joins a node belongs in both places.
 iAP :: IExpr a -> IType -> IExpr a
 iAP (IAps f ts []) t = IAps f (ts ++ [t]) []
 iAP f t = IAps f [t] []
