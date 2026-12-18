@@ -6,6 +6,7 @@ module MakeSymTab(
                   cConvInst,
                   convCQType, convCQTypeWithAssumps,
                   convCType,
+                  resetSynonymMemos,
                   ) where
 
 #if defined(__GLASGOW_HASKELL__) && (__GLASGOW_HASKELL__ >= 804)
@@ -1211,6 +1212,15 @@ trCType' _ _ t@(TDefMonad _) = internalError "trCTypeN: TDefMonad"
 {-# NOINLINE chkSynSeen #-}
 chkSynSeen :: IORef (S.Set (FString, FString))
 chkSynSeen = unsafePerformIO $ newIORef S.empty
+
+-- Empty the two memos that are keyed by synonym name (this one and
+-- Pred's expansion memo).  Bluetcl calls this from "bpackage clear":
+-- the next load can bring a package of the same name in which a
+-- synonym has another body.
+resetSynonymMemos :: IO ()
+resetSynonymMemos = do
+    resetExpandSynMemo
+    atomicModifyIORef' chkSynSeen (const (S.empty, ()))
 
 chkTAp :: Type -> K.KI ()
 -- a canonical node is a ground normal form that contains no synonym,

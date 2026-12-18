@@ -6,6 +6,7 @@ module Pred(
             PredAncestor(..),
             getPredAncestors, mkPredAncestor, addPredAncestors,
             expandSyn, expandSynPred, predToType, qualToType, mkInst,
+            resetExpandSynMemo,
             Instantiate(..),
             predToCPred, qualTypeToCQType,
             pureInputPositions,
@@ -18,7 +19,8 @@ import Prelude hiding ((<>))
 import Data.List(union, genericSplitAt, genericLength)
 import Data.Maybe(fromMaybe, isNothing)
 import qualified Data.Map.Strict as M
-import Data.IORef(IORef, newIORef, readIORef, atomicModifyIORef')
+import Data.IORef(IORef, newIORef, readIORef, atomicModifyIORef',
+                  atomicWriteIORef)
 import System.IO.Unsafe(unsafePerformIO)
 import Control.Monad(when)
 import FStringCompat(FString)
@@ -333,6 +335,12 @@ instance PVPrint Inst where
 {-# NOINLINE expandSynNameMemo #-}
 expandSynNameMemo :: IORef (M.Map (FString, FString) Type)
 expandSynNameMemo = unsafePerformIO $ newIORef M.empty
+
+-- The key is a name, so the memo must be emptied before a package is
+-- loaded again under a name that it already held (Bluetcl's
+-- "bpackage clear").
+resetExpandSynMemo :: IO ()
+resetExpandSynMemo = atomicWriteIORef expandSynNameMemo M.empty
 
 -- The caller supplies the walk with its synonym stack intact, so
 -- ETypeSynRecursive still fires on a recursive synonym that slipped
