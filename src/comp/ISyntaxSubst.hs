@@ -222,12 +222,16 @@ tSubstWith tctx allIds t
     -- ctxAdd (to batch) or ctxRemove (to single or empty)
     sub :: TypeSubstCtx tctx' => tctx' -> S.Set Id -> IType -> Changed IType
     -- Pruning: if a subtree's cached free variables are disjoint from
-    -- the substitution domain, nothing under it can change; skip it.
-    -- The ITForAll case must ALSO check ctxContainsVar: when the
-    -- binder collides with the free variables of the substitution
-    -- payloads, the original code alpha-converts (renaming the binder)
-    -- even when the body contains no domain variable, and that rename
-    -- is observable.  Falling through preserves it exactly.
+    -- the substitution domain, no variable under it is replaced; skip
+    -- it.  The full walk does one more thing there: it renames every
+    -- quantifier whose binder is free in the substitution payloads,
+    -- even when the body contains no domain variable.  A skipped
+    -- subtree keeps those binder names, so the result is
+    -- alpha-equivalent to the full walk, not always identical.  The
+    -- ITForAll case also checks ctxContainsVar, which keeps the rename
+    -- of a quantifier that is itself the node visited (fewer names
+    -- differ from the full walk; quantifiers below a skipped node
+    -- still keep theirs).
     -- The pruning guards are gated on the flag itself, never on the
     -- cached sets: with the cache disabled the fields hold dummy empty
     -- sets, which would otherwise prune everything.

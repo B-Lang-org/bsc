@@ -424,8 +424,8 @@ aTVars (ITCon _ _ _) = S.empty
 aTVars (ITNum _) = S.empty
 aTVars (ITStr _) = S.empty
 
--- fTVars now lives in IType (answered from the free-variable sets
--- cached on interned nodes) and is re-exported here.
+-- fTVars is defined in IType (answered from the free-variable sets
+-- cached on interned nodes) and re-exported here.
 
 
 splitITAp :: IType -> (IType, [IType])

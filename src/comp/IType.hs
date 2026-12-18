@@ -423,7 +423,13 @@ internTable = unsafePerformIO $ newIORef (InternTable M.empty 0)
 -- alpha-conversion behavior).  Absent the flag they are enabled (the
 -- default).  The switch lets the optimization be measured A/B on any
 -- workload with a single binary, and doubles as a diagnostic chicken
--- switch.
+-- switch.  Limits of that comparison: the field is present in both
+-- states, so its own cost is not measured, and the pruned
+-- substitution keeps some quantifier binder names that the full walk
+-- renames (see tSubstWith), so .bo files of the two states can
+-- differ in those names.  The flag is read once per process: naming
+-- it in an options attribute or setting it from Bluetcl is accepted
+-- and has no effect.
 {-# NOINLINE ftvCacheEnabled #-}
 ftvCacheEnabled :: Bool
 ftvCacheEnabled = not ("-hack-no-itype-ftv-cache" `elem` progArgs)
