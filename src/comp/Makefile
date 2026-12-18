@@ -178,7 +178,7 @@ install-showrules: $(PKGINFO)
 .PHONY: install-bluehs
 install-bluehs:
 	GHC='$(GHC)' CABAL='$(CABAL)' GHCJOBS='$(GHCJOBS)' GHCRTSFLAGS='$(GHCRTSFLAGS)' BSC_BUILD='$(BSC_BUILD)' \
-		$(TOP)/util/bluehs/mk-dist.sh $(PREFIX)/bluehs $(BUILDDIR)/bluehs
+		$(TOP)/util/bluehs/mk-dist.sh '$(PREFIX)/bluehs' '$(BUILDDIR)/bluehs'
 
 # ----
 # Other targets

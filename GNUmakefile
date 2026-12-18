@@ -57,7 +57,8 @@ rem_inst:
 
 .PHONY: rem_build
 rem_build:
-	rm -fr $(BUILDDIR) $(TOP)/dist-newstyle $(TOP)/.ghc.environment.*
+	$(call refuse-source-tree,BUILDDIR)
+	rm -fr "$(BUILDDIR)" "$(TOP)/dist-newstyle" "$(TOP)"/.ghc.environment.*
 
 # -------------------------
 
