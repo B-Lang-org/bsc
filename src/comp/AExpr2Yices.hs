@@ -5,6 +5,9 @@ module AExpr2Yices(
 
        checkDisjointExpr,
        checkDisjointRulePair,
+       convertRulePair,
+       decideRulePairs,
+       YTerm,
 
        checkBiImplication,
        isConstExpr,
@@ -12,7 +15,7 @@ module AExpr2Yices(
        checkNotEq
 ) where
 
-import Control.Monad(when)
+import Control.Monad(foldM, when)
 import Control.Monad.State(StateT, runStateT, liftIO,
                            gets, get, put, modify)
 import qualified Data.Map as M
@@ -28,7 +31,7 @@ import ASyntax
 import ASyntaxUtil(aAnds, aSize)
 import VModInfo(VModInfo)
 import PFPrint
-import Util(itos, map_insertMany, makePairs)
+import Util(itos, map_insertMany, makePairs, ordPair, stableOrdNub)
 import TopUtils(withElapsed)
 import AExpr2Util(getSingleMethodOutputPort, getMethodOutputPortAt,
                   singleCondition)
@@ -41,6 +44,9 @@ traceTest = "-trace-smt-test" `elem` progArgs
 
 traceConv :: Bool
 traceConv = "-trace-smt-conv" `elem` progArgs
+
+traceWitness :: Bool
+traceWitness = "-trace-smt-witness" `elem` progArgs
 
 -- -------------------------
 
@@ -61,6 +67,8 @@ initYState str flags doHardFail ds avis rs = do
                    ruleMap = M.fromList [(i,r) | r@(i,_,_) <- rs],
                    stateMap = M.fromList [(avi_vname avi, avi_vmi avi)
                                             | avi <- avis],
+                   pendingPairs = [],
+                   notSatPairs = M.empty,
                    proofMap = M.empty,
                    satMap = M.empty,
 
@@ -114,7 +122,6 @@ checkDisjointExprM single e1 e2 = withTraceTest $ do
         --when traceTest $ traceM("conv1 done")
         (ye2, _) <- convAExpr2YExpr_Force True e2
         --when traceTest $ traceM("conv2 done")
-        ctx <- gets context
         sat_memo <- gets satMap
         -- The memo is read after the conversions, which are made even when
         -- the result is reused: they create the solver's variables, so
@@ -128,38 +135,42 @@ checkDisjointExprM single e1 e2 = withTraceTest $ do
                     then do ectx <- getExprContext
                             liftIO $ Y.ctxStatusAssuming ectx [ye1, ye2]
                     else return Y.Unknown
-            res <- if isDecided res0 then return res0 else do
-              -- push a new ctx so that we can cleanly retract some assertions
-              -- (this is more efficient than retracting them individually)
-              liftIO $ Y.ctxPush ctx
-              liftIO $ Y.assert ctx ye1
-              --when traceTest $ traceM("assert1 done")
-              liftIO $ Y.assert ctx ye2
-              --when traceTest $ traceM("assert2 done")
-
-              r <- liftIO $ Y.ctxStatus ctx
-
-              -- retract the assertions
-              liftIO $ Y.ctxPop ctx
-              return r
+            res <- if isDecided res0 then return res0 else checkPushPop ye1 ye2
             case mcond of
               Just c | isDecided res ->
                 modify (\s -> s { satMap = M.insert c res (satMap s) })
               _ -> return ()
             return res
         -- memoize the result
-        addToProofMap e1 e2 sat_res
+        addToProofMap e1 e2 (Proved sat_res)
         return sat_res
 
   memRes <- lookupProofMap e1 e2
   sat_res <- case memRes of
-    Just r  -> return r
+    Just (Proved r) -> return r
+    Just (Unchecked ye1 ye2) -> do
+      s <- get
+      if null (pendingPairs s)
+        then return (decidedStatus (notSatPairs s) (ye1, ye2))
+        else do
+          -- asked before decideRulePairs has run: this pair is decided now
+          when traceWitness $ traceM
+              "checkDisjointExpr: rule pair not decided by decideRulePairs"
+          r <- checkPushPop ye1 ye2
+          addToProofMap e1 e2 (Proved r)
+          return r
     Nothing -> doProof
 
   -- if the conditions can both be satisfied, then they are not ME
   return $ case (cvtStatus sat_res) of
               Just b -> Just (not b)
               Nothing -> Nothing
+
+-- The satisfiability of two converted conditions, in the main context.
+checkPushPop :: Y.Expr -> Y.Expr -> YM Y.Status
+checkPushPop ye1 ye2 = do
+  ctx <- gets context
+  liftIO $ checkAssertions ctx [ye1, ye2]
 
 checkDisjointRulePair :: YState -> (ARuleId, ARuleId) -> IO (Maybe Bool, YState)
 checkDisjointRulePair s rp = runStateT (checkDisjointRulePairM rp) s
@@ -170,6 +181,107 @@ checkDisjointRulePairM (r1, r2) = do
   c1 <- getRuleCond r1
   c2 <- getRuleCond r2
   checkDisjointExprM False c1 c2
+
+-- A converted rule condition (for the signatures in DisjointTest)
+type YTerm = Y.Expr
+
+-- Convert a rule pair's conditions without running the solver yet, leaving
+-- them Unchecked in proofMap for decideRulePairs unless already proved.
+convertRulePair :: YState -> (ARuleId, ARuleId) ->
+                   IO (Either (Maybe Bool) (Y.Expr, Y.Expr), YState)
+convertRulePair s rp = runStateT (convertRulePairM rp) s
+
+convertRulePairM :: (ARuleId, ARuleId) ->
+                    YM (Either (Maybe Bool) (Y.Expr, Y.Expr))
+convertRulePairM (r1, r2) = do
+  when traceTest $ traceM("comparing rules: " ++ ppString (r1,r2))
+  c1 <- getRuleCond r1
+  c2 <- getRuleCond r2
+  when traceTest $ traceM("comparing exprs: " ++ ppString (c1, c2))
+  memRes <- lookupProofMap c1 c2
+  case memRes of
+    Just (Proved r) -> return (Left (fmap not (cvtStatus r)))
+    Just (Unchecked ye1 ye2) -> return (Right (ye1, ye2))
+    Nothing -> do
+      (ye1, _) <- convAExpr2YExpr_Force True c1
+      (ye2, _) <- convAExpr2YExpr_Force True c2
+      addToProofMap c1 c2 (Unchecked ye1 ye2)
+      s <- get
+      let p = (ye1, ye2)
+          pend = pendingPairs s
+      -- the state monad is lazy: without this, each state keeps the one before
+      pend `seq` put (s { pendingPairs = p : pend })
+      return (Right p)
+
+-- Decide the pairs that convertRulePair left Unchecked, each pair of
+-- conditions once, in the order first met.  When there are many pairs per
+-- condition and the first pairs are all satisfiable, every condition is
+-- checked at once: if they can all hold together, no pair is disjoint.
+-- The results are kept for later queries without a pass over proofMap: the
+-- entries stay Unchecked, and notSatPairs gets the results other than
+-- Satisfiable (see decidedStatus).  The argument has one entry per rule
+-- pair, as convertRulePair returned them, and the result has the same order.
+decideRulePairs :: YState -> [(Y.Expr, Y.Expr)] -> IO ([Maybe Bool], YState)
+decideRulePairs s ps = do
+  let ctx = context s
+      dps = reverse (pendingPairs s)
+      terms = stableOrdNub [ t | (y1, y2) <- dps, t <- [y1, y2] ]
+      nterms = length terms
+      npairs = length dps
+      tryAll = npairs >= allAtOnceRatio * nterms
+      (pre, rest) = if tryAll then splitAt allAtOncePreChecks dps else (dps, [])
+      -- ns: the results other than Satisfiable.  The fold runs in constant
+      -- stack (mapM in IO keeps a frame per pair).
+      checkPair ns p@(y1, y2) = do
+          r <- checkAssertions ctx [y1, y2]
+          return $! if r == Y.Satisfiable then ns
+                    else M.insert (ordPair p) r ns
+  ns1 <- foldM checkPair M.empty pre
+  let attempt = tryAll && not (null rest) && M.null ns1
+  allSat <- if attempt
+            then (== Y.Satisfiable) <$> checkAssertions ctx terms
+            else return False
+  ns2 <- if allSat then return ns1 else foldM checkPair ns1 rest
+  when traceWitness $
+      traceM ("decideRulePairs: pairs " ++ show npairs ++
+              ", conditions " ++ show nterms ++
+              ", all at once " ++ (if attempt then show allSat else "-") ++
+              ", pair checks " ++
+              show (if allSat then length pre else npairs))
+  let ns = M.union ns2 (notSatPairs s)
+      verdict p = fmap not (cvtStatus (decidedStatus ns p))
+  when traceTest $
+      mapM_ (\ (cs, e) -> case e of
+                            Unchecked y1 y2 ->
+                                traceM ("result for exprs: " ++ ppString cs ++
+                                        ": " ++ ppString (verdict (y1, y2)))
+                            _ -> return ())
+            (M.toList (proofMap s))
+  ns `seq` return (map verdict ps, s { notSatPairs = ns, pendingPairs = [] })
+
+-- The result of a pair that decideRulePairs has decided.  An Unchecked pair
+-- is such a pair once pendingPairs is empty.
+decidedStatus :: M.Map (Y.Expr, Y.Expr) Y.Status -> (Y.Expr, Y.Expr) -> Y.Status
+decidedStatus ns p = M.findWithDefault Y.Satisfiable (ordPair p) ns
+
+-- The check of all conditions at once is tried when there are at least
+-- allAtOnceRatio pairs per condition and the first allAtOncePreChecks pairs
+-- are all satisfiable.  When it succeeds it replaces the remaining pair
+-- checks; when it fails every pair is still checked, so it is extra work.
+-- Its cost has no bound: conditions that can hold two by two but not all
+-- together can take the solver far longer than all the pair checks.
+allAtOnceRatio, allAtOncePreChecks :: Int
+allAtOnceRatio = 32
+allAtOncePreChecks = 8
+
+-- The satisfiability of the conjunction, in the main context (push/pop)
+checkAssertions :: Y.Context -> [Y.Expr] -> IO Y.Status
+checkAssertions ctx es = do
+    Y.ctxPush ctx
+    mapM_ (Y.assert ctx) es
+    r <- Y.ctxStatus ctx
+    Y.ctxPop ctx
+    return r
 
 isDecided :: Y.Status -> Bool
 isDecided r = r == Y.Satisfiable || r == Y.Unsatisfiable
@@ -390,7 +502,13 @@ data YState =
                defMap        :: M.Map AId ADef,
                ruleMap       :: M.Map ARuleId RuleTriple,
                stateMap      :: M.Map AId VModInfo,
-               proofMap      :: M.Map (AExpr, AExpr) Y.Status,
+               -- the converted conditions of the rule pairs that
+               -- convertRulePair left Unchecked, latest first
+               pendingPairs  :: [(Y.Expr, Y.Expr)],
+               -- the results other than Satisfiable of the pairs that
+               -- decideRulePairs has decided, by ordPair of the conditions
+               notSatPairs   :: M.Map (Y.Expr, Y.Expr) Y.Status,
+               proofMap      :: M.Map (AExpr, AExpr) ProofEntry,
                -- satisfiability of single conditions (checkDisjointExprM)
                -- The key is the condition, compared as the converters'
                -- maps compare expressions (Ord).  Only decided results are
@@ -409,6 +527,8 @@ data YState =
               }
 
 type YM = StateT YState IO
+
+data ProofEntry = Proved Y.Status | Unchecked Y.Expr Y.Expr
 
 type RuleTriple = (ARuleId, [AExpr], Maybe ARuleId)
 
@@ -449,7 +569,7 @@ addToPortMap p res = do
         pmap' = M.insert p res pmap
     put (s { portYExprMap = pmap' })
 
-addToProofMap :: AExpr -> AExpr -> Y.Status -> YM()
+addToProofMap :: AExpr -> AExpr -> ProofEntry -> YM()
 addToProofMap e1 e2 res = do
   rmap <- gets proofMap
   -- insert both orderings for expressions
@@ -457,7 +577,7 @@ addToProofMap e1 e2 res = do
       rmapX = M.insert (e2,e1) res rmap1
   modify (\s -> s {proofMap = rmapX})
 
-lookupProofMap :: AExpr -> AExpr -> YM (Maybe Y.Status)
+lookupProofMap :: AExpr -> AExpr -> YM (Maybe ProofEntry)
 lookupProofMap e1 e2 = do
   rmap <- gets proofMap
   return $ M.lookup (e1,e2) rmap
