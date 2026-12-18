@@ -514,7 +514,7 @@ vDefMpd vco def@(ADef i t (APrim _ _ PrimMux es) _) _ =
              else foldr1 VEEOr (map (VEE . VEVar) sensitivityList)
 
 vDefMpd vco (ADef i t
-               (ANoInlineFunCall _ _
+               (ANoInlineFunCall _ fi
                   (ANoInlineFun n is (ips, ops) (Just inst_name)) es) _) _ =
         let
             -- connect the result and each argument to their (split) ports
@@ -541,7 +541,11 @@ vDefMpd vco (ADef i t
                   -- (Fork.v's iw/ow).  BSV noinline functions are
                   -- enforced monomorphic (T0111): no parameters.
                   -- (These are size params, so default width of 32 is fine.)
-                  vi_inst_params = [ (mkVId nm, Just (VEConst v))
+                  -- The names carry the position of the function, so that
+                  -- a message about a parameter name has a position.
+                  vi_inst_params = [ (VId nm (setIdBaseString (unQualId fi) nm)
+                                          Nothing,
+                                      Just (VEConst v))
                                    | (nm, v) <- is ],
                   vi_inst_ports  = iports ++ oports
                  }

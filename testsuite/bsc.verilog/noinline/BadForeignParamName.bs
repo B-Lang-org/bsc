@@ -1,0 +1,14 @@
+package BadForeignParamName(primed, keyword) where
+
+-- The numeric type variables of a foreign function bound to a module
+-- name the instance parameters of the module, so each must be usable as
+-- a Verilog identifier: no prime, and not a Verilog keyword.
+foreign vprimed :: Bit n' -> Bit m = "Mod",("i","o")
+
+foreign vkeyword :: Bit reg -> Bit m = "Mod",("i","o")
+
+primed :: Bit 4 -> Bit 8
+primed = vprimed
+
+keyword :: Bit 4 -> Bit 8
+keyword = vkeyword

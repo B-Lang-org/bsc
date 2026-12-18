@@ -707,6 +707,12 @@ decodeFlags (('-':s):ss) (sets,warnings, bad, flags) =
 -- We do this to prevent the helpful message from being confusing.
             Toggle doflag _ -> decodeFlags ss
                  (drop3s:sets, (getDeprecation drop3s warnings), bad, doflag flags False)
+            -- a removed flag is reported as removed in its negative form
+            -- too, not as a flag that has no negative form
+            NoArg dofunc _
+              | Right (pos, EObsolete what _ msg) <- dofunc flags ->
+                 let eObsolete = (pos, EObsolete what ('-':s) msg)
+                 in  decodeFlags ss (sets, warnings, eObsolete : bad, flags)
             _ -> let eNonToggle = (cmdPosition, ENotToggleFlag ('-':drop3s))
                  in  decodeFlags ss (sets,warnings, eNonToggle : bad, flags)
     else

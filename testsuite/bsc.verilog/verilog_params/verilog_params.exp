@@ -6,5 +6,7 @@ test_veri_only_bsv_modules_options ParamOrder "" "" ""
 
 test_veri_only_bsv_modules_options Signed "" ""
 
-
-
+## A Classic foreign function bound to a module passes its numeric type
+## arguments by name too (ForeignParamsMod.v declares its parameters in
+## another order)
+test_veri_only ForeignParams

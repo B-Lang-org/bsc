@@ -772,11 +772,11 @@ data IConInfo a =
                       fName :: String,
                       isC :: Bool,
                       foports :: Maybe ([[(String, Integer)]], [(String, Integer)]),
-                      -- the declaration's type variable names, in
-                      -- quantification order: the numeric type arguments
-                      -- at an application pair with these, and they name
-                      -- the Verilog instance parameters (only used when
-                      -- foports is set)
+                      -- the declaration's numeric type variable names,
+                      -- in quantification order: the numeric type
+                      -- arguments at an application pair with these, and
+                      -- they name the Verilog instance parameters (empty
+                      -- unless foports is set)
                       fTyVarNames :: [String],
                       fcallNo :: Maybe Integer }
           -- constructor
