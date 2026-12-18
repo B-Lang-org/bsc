@@ -21,6 +21,12 @@ GHC_PKGS=regex-compat syb old-time split strict-concurrency
 
 SUBMODS=vendor/yices/v2.6/yices2
 
+# The solver-only goal builds no Haskell, so it needs none of its tools.
+ifeq ($(MAKECMDGOALS),install-solvers)
+BSC_TOOLS=
+GHC_PKGS=
+endif
+
 # Check all the necessary build tools are present
 pathsearch=$(firstword $(wildcard $(addsuffix /$(1),$(subst :, ,$(PATH)))))
 checktool=$(if $(call pathsearch,$(1)),,$(error Tool $(1) could not be found))
