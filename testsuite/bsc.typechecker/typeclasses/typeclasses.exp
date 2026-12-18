@@ -72,6 +72,18 @@ compile_verilog_pass ClassKind3.bsv
 test_c_veri MutualRecContainer
 
 # --------------------------------------------------
+# Test a superclass written with its package qualifier in the class context
+
+compile_pass QualifiedSuperclass.bsv
+compile_pass QualifiedSuperclassImport.bs
+if { $vtest == 1 } {
+compile_verilog_pass QualifiedSuperclass.bsv
+find_n_strings mkQualifiedSuperclass.v {32'd103), $signed(32'd27)} 1
+compile_verilog_pass QualifiedSuperclassImport.bs
+find_n_strings mkQualifiedSuperclassImport.v {32'd103)} 1
+}
+
+# --------------------------------------------------
 # Test associated type families (ATF) in Classic syntax
 
 compile_pass ATFDecl.bs
