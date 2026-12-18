@@ -598,11 +598,12 @@ aPathsPreSched errh flags apkg = do
       -- Per-port output names for a method (one Id per hardware output port).
       methodOutputIds iface = mkNamedOutputs (aif_fieldinfo iface)
 
+      -- one entry per method, with the nodes of all its output ports
       method_outputs =
-          [(m, PNTopMethodRes m o) | iface@(AIDef { aif_name = m }) <- ifc,
-                                     o <- methodOutputIds iface ] ++
-          [(m, PNTopMethodRes m o) | iface@(AIActionValue { aif_name = m }) <- ifc,
-                                     o <- methodOutputIds iface ]
+          [(m, [PNTopMethodRes m o | o <- methodOutputIds iface])
+               | iface@(AIDef { aif_name = m }) <- ifc ] ++
+          [(m, [PNTopMethodRes m o | o <- methodOutputIds iface])
+               | iface@(AIActionValue { aif_name = m }) <- ifc ]
 
       method_enables =
           -- Name creation is safe, since it is based on VFieldInfo
@@ -640,7 +641,7 @@ aPathsPreSched errh flags apkg = do
       input_rstn_wires = filter (\(i,n) -> i `elem` rst_inputs) rstn_wires
 
       method_input_nodes = map snd method_inputs
-      method_output_nodes = map snd method_outputs
+      method_output_nodes = concatMap snd method_outputs
       method_enable_nodes = map snd method_enables
       module_arg_port_nodes = map snd module_arg_ports
       module_arg_param_nodes = map snd module_arg_params
@@ -683,9 +684,13 @@ aPathsPreSched errh flags apkg = do
 
   -- XXX could separate the ifc_env into maps for port/param?
   let def_map = M.fromList defs
-  let ifc_env = method_inputs ++ method_outputs ++ method_enables ++
-                module_arg_ports ++ module_arg_params ++
-                clk_wires ++ gate_wires ++ rstn_wires
+  let one_node (i, n) = (i, [n])
+      ifc_env = map one_node method_inputs ++
+                -- (a method without output ports has no entry)
+                filter (not . null . snd) method_outputs ++
+                map one_node (method_enables ++
+                              module_arg_ports ++ module_arg_params ++
+                              clk_wires ++ gate_wires ++ rstn_wires)
 
   -- internalError asserts that there is no name clash between ASDef and
   -- ASPort/ASParam
@@ -696,8 +701,7 @@ aPathsPreSched errh flags apkg = do
 
   -- add ifc_env elements one-by-one,
   -- bailing with an error if we ever need to combine
-  let env = foldr (uncurry (M.insertWith overlap_error)) def_map
-                  [ (i, [n]) | (i, n) <- ifc_env ]
+  let env = foldr (uncurry (M.insertWith overlap_error)) def_map ifc_env
 
   when trace_apaths $
     traceM ("env = " ++ ppReadable (M.toList env))

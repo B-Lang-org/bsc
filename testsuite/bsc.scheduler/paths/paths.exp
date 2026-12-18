@@ -64,6 +64,17 @@ find_regexp mkSplitAVPath.v {
 }
 find_regexp_fail mkSplitAVPath.v {-> upd_p2}
 
+# With -trace-apaths the name environment of the path graph is printed,
+# which evaluates every entry.  A method with several output ports has one
+# entry, with the nodes of all its ports (a value method, then an
+# ActionValue method).  The .bo files are erased so that -u recompiles.
+erase SplitOutputPath.bo
+compile_verilog_pass SplitOutputPath.bs {} {-trace-apaths}
+find_regexp SplitOutputPath.bs.bsc-vcomp-out {\(get,\s+\[Output get_p1 of top-level method `get',\s+Output get_p2 of top-level method `get'\]\)}
+erase SplitAVPath.bo
+compile_verilog_pass SplitAVPath.bs {} {-trace-apaths}
+find_regexp SplitAVPath.bs.bsc-vcomp-out {\(upd,\s+\[Output upd_p1 of top-level method `upd',\s+Output upd_p2 of top-level method `upd'\]\)}
+
 # A combinational loop through a submodule's split output port is detected.
 compile_verilog_fail_error SplitOutputLoop.bs G0032
 
