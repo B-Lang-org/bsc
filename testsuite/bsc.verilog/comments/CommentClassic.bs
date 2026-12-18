@@ -9,6 +9,7 @@ import FIFO
 {-# properties mkCommentClassic = { verilog,
                                     doc = "foo\nbar",
                                     doc = "quux" } #-}
+{-# properties mkCommentClassic = { doc = "glurph bloop" } #-}
 mkCommentClassic :: Module Empty
 mkCommentClassic =
   module

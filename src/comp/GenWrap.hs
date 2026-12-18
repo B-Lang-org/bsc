@@ -268,8 +268,16 @@ makePPropMap genNames cpragmas =
         -- "doc" attributes, which don't have to be unique, either.
         cmd_line_pragmas = makeCmdLineGenPragmas genNames
         all_pragmas = (cmd_line_pragmas \\ cpragmas) ++ cpragmas
-        pairs = [ (i, pps) | (Pproperties i pps) <- all_pragmas ]
-    in  M.fromListWith (++) pairs
+        pairs = [ (i, [pps]) | (Pproperties i pps) <- all_pragmas ]
+        -- "fromListWith (++)" puts the properties of a later pragma first.
+        -- The other properties keep that order; the "doc" attributes are
+        -- handed out in source order.
+        joinProps groups = refill docs (concat groups)
+          where docs = [ d | pps <- reverse groups, d@(PPdoc _) <- pps ]
+                refill (d:ds) (PPdoc _ : ps) = d : refill ds ps
+                refill ds     (p : ps)       = p : refill ds ps
+                refill _      []             = []
+    in  M.map joinProps (M.fromListWith (++) pairs)
 
 makeCmdLineGenPragmas :: [String] -> [Pragma]
 makeCmdLineGenPragmas genNames =

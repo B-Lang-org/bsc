@@ -442,11 +442,13 @@ if {$vtest == 1} {
 
 compile_verilog_pass CommentClassic.bs
 if {$vtest == 1} {
-    # module-level comments at the top of the file
+    # module-level comments at the top of the file, in source order
+    # across two properties pragmas
     find_regexp mkCommentClassic.v {
 // foo
 // bar
 // quux
+// glurph bloop
 //
 //
 
