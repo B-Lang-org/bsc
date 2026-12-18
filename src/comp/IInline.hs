@@ -1,5 +1,5 @@
 module IInline(iInline, iSortDs) where
-import Data.List(group, sort, nub)
+import Data.List(group, sort)
 import Util
 import qualified Data.Set as S
 import qualified Data.Map as M
@@ -115,7 +115,7 @@ iInlineUseLimit use_limit
                 else
                     let is = iValVars (get i)
                     in  -- trace ("add " ++ ppReadable (i, is)) $
-                        step (is ++ allIds) (S.insert i done) (nub is ++ pend)
+                        step (is ++ allIds) (S.insert i done) (is ++ pend)
         dis = step is S.empty (remOrdDup (sort is))
         ics = [ (i, length is) | is@(i:_) <- group (sort dis), i `S.member` defids ]
         onemap = M.fromList [ (i, iSubst onemap dmap (get i))
