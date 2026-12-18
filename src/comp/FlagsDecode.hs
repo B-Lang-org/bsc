@@ -1700,14 +1700,17 @@ externalFlags = [
 
         ("dump-formats",
          let valids = ["none", "vcd", "fst", "fsdb"]
+             bad_arg a = Right (cmdPosition, EBadArgFlag "-dump-formats" a valids)
              setFn f s =
-               let toks = filter (not . null) (splitWhen (== ',') s)
+               let toks = splitWhen (== ',') s
                in case filter (`notElem` valids) toks of
-                    (bad:_) -> Right (cmdPosition, EBadArgFlag "-dump-formats" bad valids)
-                    []      -> Left $ f { dumpFormats =
-                                           if "none" `elem` toks
-                                           then []
-                                           else nub (filter (/= "none") toks) }
+                    -- an empty element (as in "" or "vcd,,fst") is not a
+                    -- format; report the whole argument
+                    (bad:_) -> bad_arg (if null bad then s else bad)
+                    [] | nub toks == ["none"] -> Left $ f { dumpFormats = [] }
+                       -- "none" cannot be combined with a format
+                       | "none" `elem` toks   -> bad_arg s
+                       | otherwise            -> Left $ f { dumpFormats = nub toks }
              getFn = FRTString (\f -> case dumpFormats f of
                                         [] -> "none"
                                         fs -> intercalate "," fs)

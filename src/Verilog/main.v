@@ -82,8 +82,20 @@ module main();
       else if (do_fsdb)
 	fsdb_filename = "dump.fsdb";
 
-      // FSDB uses its own system tasks, available only when the Verdi PLI was
-      // linked (BSC_FSDB defined); it can coexist with a VCD/FST dump below.
+      // A dump trigger is compiled in only for a format that the simulation
+      // was built for (bsc -dump-formats); a request for another format is
+      // reported and nothing is dumped.
+      //  - VCD is compiled in unless BSC_NO_VCD or BSC_NO_DUMP is defined
+      //    (bsc defines them when vcd, or every format, is deselected), so a
+      //    harness built without these macros dumps VCD as it always has.
+      //  - FST is compiled in when BSC_FST is defined, and FSDB when BSC_FSDB
+      //    is defined.  A simulator build script defines these, and only for
+      //    a simulator that can write the format (FSDB needs the Verdi PLI).
+`ifdef BSC_NO_DUMP
+      if (do_vcd || do_fst || do_fsdb)
+	$display("ERROR: %m was built with -dump-formats none; no waveform dumping is available");
+`else
+
 `ifdef BSC_FSDB
       if (do_fsdb) begin
          $fsdbDumpfile(fsdb_filename);
@@ -91,27 +103,36 @@ module main();
       end
 `else
       if (do_fsdb)
-	$display("ERROR: %m was not built with FSDB support (rebuild with -dump-formats fsdb)");
+	$display("ERROR: %m was not built with FSDB support (rebuild with -dump-formats fsdb, on a simulator that can write FSDB)");
 `endif
 
-      // VCD and FST share $dumpfile/$dumpvars; the on-disk format for FST is
-      // selected by the simulator at run time (e.g. iverilog: vvp -fst), so a
-      // build runs at most one of them -- FST takes precedence if both are asked.
-      // With -dump-formats none the build script defines BSC_NO_DUMP: the dump
-      // trigger is compiled out and a request errors loudly instead of dumping.
-`ifdef BSC_NO_DUMP
-      if (do_fst || do_vcd)
-	$display("ERROR: %m was built with -dump-formats none; no waveform dumping is available");
-`else
+      // VCD and FST share $dumpfile/$dumpvars, so one run writes at most one
+      // of them: FST takes precedence if both are requested.
+`ifdef BSC_FST
       if (do_fst) begin
          $dumpfile(fst_filename);
          $dumpvars(`BSV_DUMP_LEVEL, `BSV_DUMP_TOP);
       end
+`else
+      if (do_fst) begin
+	 $display("ERROR: %m was not built with FST support (rebuild with -dump-formats fst, on a simulator that can write FST)");
+	 do_fst = 0;
+      end
+`endif
+
+`ifdef BSC_NO_VCD
+      if (do_vcd)
+	$display("ERROR: %m was not built with VCD support (rebuild with -dump-formats vcd)");
+`else
+      if (do_vcd && do_fst)
+	$display("ERROR: %m cannot dump VCD and FST in the same run; dumping FST only");
       else if (do_vcd) begin
          $dumpfile(filename);
          $dumpvars(`BSV_DUMP_LEVEL, `BSV_DUMP_TOP);
       end
 `endif
+
+`endif // !BSC_NO_DUMP
 
       #0
       RST = `BSV_RESET_VALUE;

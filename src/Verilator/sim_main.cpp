@@ -1,6 +1,7 @@
 // Top-level driver for "verilated" objects (Verilog compiled with verilator)
 
 #include <verilated.h>
+#include <cstring>
 
 #ifdef BSV_POSITIVE_RESET
 #define BSV_RESET_VALUE 1
@@ -41,6 +42,28 @@ typedef VerilatedVcdC BscTraceC;
 static BscTraceC* tfp = NULL;    // harness trace file (guarded by VM_TRACE)
 #endif
 
+// A dump request is the argument "+<name>" (dump into the default file) or
+// "+<name>=<file>".  Returns the file to write, or NULL when the arguments
+// hold no such request.  As in main.v, a file name given anywhere wins over
+// the default.  An argument that only starts with the name is not a request.
+static const char* dump_request (int argc, char** argv,
+                                 const char* name, const char* dflt)
+{
+    const size_t len = strlen(name);
+    const char* file = NULL;
+    for (int i = 1; i < argc; i++) {
+        const char* arg = argv[i];
+        if (arg[0] != '+' || strncmp(arg + 1, name, len) != 0)
+            continue;
+        const char* rest = arg + 1 + len;
+        if (rest[0] == '=' && rest[1] != '\0')
+            return rest + 1;
+        if (rest[0] == '\0' || rest[0] == '=')
+            file = dflt;
+    }
+    return file;
+}
+
 vluint64_t main_time = 0;    // Current simulation time
 
 double sc_time_stamp () {    // Called by $time in Verilog
@@ -64,29 +87,32 @@ int main (int argc, char **argv, char **env) {
     mkV(TOP)* TOP = new mkV(TOP)("main");    // create instance of model
 
 #if VM_TRACE
-    // +bscvcd / +bscfst: open the harness dump in whichever format this binary
-    // was built for (BSC_DUMP_ARG).  The format is fixed at build time
-    // (--trace vs --trace-fst), so passing the *other* format's plusarg errors.
-    const char* flag = Verilated::commandArgsPlusMatch(BSC_DUMP_ARG);
-    if (flag && 0==strcmp(flag, "+" BSC_DUMP_ARG)) {
+    // +bscvcd / +bscfst, each with an optional =<file>: open the harness dump
+    // in the one format this binary was built for (BSC_DUMP_ARG).  The format
+    // is fixed at build time (--trace or --trace-fst), so a request for
+    // another format is reported and not served.
+    const char* dumpfile = dump_request(argc, argv, BSC_DUMP_ARG, BSC_DUMP_FILE);
+    if (dumpfile) {
         Verilated::traceEverOn(true);  // Verilator must compute traced signals
-        VL_PRINTF("Enabling waves into %s...\n", BSC_DUMP_FILE);
+        VL_PRINTF("Enabling waves into %s...\n", dumpfile);
         tfp = new BscTraceC;
         TOP->trace(tfp, 99);  // Trace 99 levels of hierarchy
-        tfp->open(BSC_DUMP_FILE);  // Open the dump file
+        tfp->open(dumpfile);  // Open the dump file
     }
-    const char* other = Verilated::commandArgsPlusMatch(BSC_OTHER_ARG);
-    if (other && 0==strcmp(other, "+" BSC_OTHER_ARG)) {
+    if (dump_request(argc, argv, BSC_OTHER_ARG, "")) {
         VL_PRINTF("%%Error: this model was built for %s, not +%s "
                   "(rebuild with a different -dump-formats)\n",
                   BSC_DUMP_FILE, BSC_OTHER_ARG);
     }
+    if (dump_request(argc, argv, "bscfsdb", "")) {
+        VL_PRINTF("%%Error: +bscfsdb: Verilator cannot write FSDB\n");
+    }
 #else
     // Built with -dump-formats none (no --trace): no dumping is compiled in.
-    // Fail loudly if a dump was requested rather than silently doing nothing.
-    const char* nov = Verilated::commandArgsPlusMatch("bscvcd");
-    const char* nof = Verilated::commandArgsPlusMatch("bscfst");
-    if ((nov && 0==strcmp(nov, "+bscvcd")) || (nof && 0==strcmp(nof, "+bscfst"))) {
+    // Report a dump request instead of ignoring it.
+    if (dump_request(argc, argv, "bscvcd", "") ||
+        dump_request(argc, argv, "bscfst", "") ||
+        dump_request(argc, argv, "bscfsdb", "")) {
         VL_PRINTF("%%Error: this model was built with -dump-formats none; "
                   "no waveform dumping is available\n");
     }

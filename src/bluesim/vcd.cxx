@@ -33,9 +33,26 @@ static const unsigned int minor_rev = 1;
  * changes for that time are written to the VCD file.
  */ 
 
+// Called by generated model code to record which formats this model
+// was built with (-dump-formats).
+void vcd_set_allowed_formats(tSimStateHdl simHdl, unsigned int formats)
+{
+  tVCDState* s = &(simHdl->vcd);
+  s->allowed_formats = formats;
+}
+
 tStatus bk_set_VCD_file(tSimStateHdl simHdl, const char* name)
 {
   tVCDState* s = &(simHdl->vcd);
+
+  // a model built with -dump-formats none has no dump code: refuse the
+  // request before a file is created or truncated
+  if ((name != NULL) && (s->allowed_formats == 0u))
+  {
+    fprintf(stderr, "Error: this model was built with -dump-formats none; "
+                    "no waveform dumping is available\n");
+    return BK_ERROR;
+  }
 
   if (s->vcd_file != NULL)
     fclose(s->vcd_file);

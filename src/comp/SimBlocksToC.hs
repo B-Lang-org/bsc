@@ -425,10 +425,23 @@ convertSchedules flags creation_time top_id def_clk def_rst sb_map ff_map
                             (case def_rst of
                                (Just _) -> [ setup_reset ]
                                Nothing  -> [])
+        -- record which waveform formats (-dump-formats) this model was
+        -- built with, so that the kernel can reject requests for other
+        -- formats
+        set_wave_formats =
+            let mask = sum [ v | (f, v) <- [("vcd", 1)]
+                               , f `elem` dumpFormats flags ]
+                set_stmt = stmt $ (var "vcd_set_allowed_formats") `cCall`
+                                    [ var "simHdl", mkUInt32 mask ]
+            in [ comment "waveform formats selected with -dump-formats"
+                         set_stmt ]
+
         create_model_def =
           define create_model_decl
                  (block $ -- record the sim state handle
                           [ (mkVar "sim_hdl") `assign` (var "simHdl") ] ++
+                          -- record the available waveform dump formats
+                          set_wave_formats ++
                           -- clear reset counters
                           [ stmt $ (var "init_reset_request_counters") `cCall`
                                      [ var "sim_hdl" ] ] ++
@@ -516,7 +529,8 @@ convertSchedules flags creation_time top_id def_clk def_rst sb_map ff_map
         -- function for dumping VCDs
         -- with -dump-formats none the per-signal dump code was not generated,
         -- so instead of silently writing an empty VCD, report an error when
-        -- dumping is requested (dump_VCD_defs runs once, at VCD-header time)
+        -- dumping is requested (dump_VCD_defs runs once, at VCD-header time);
+        -- the kernel also rejects the request earlier, when it is made
         genVCD         = "vcd" `elem` dumpFormats flags
         no_vcd_msg     = "Error: this model was built with -dump-formats none; "
                          ++ "no waveform dumping is available\n"

@@ -21,6 +21,16 @@ typedef enum { VCD_DUMP_NONE
 	     , VCD_DUMP_RESTART
              } tVCDDumpType;
 
+/* Waveform dump formats that can be compiled into a model
+ * (a bit mask, recorded from the -dump-formats flag)
+ */
+#define BS_WAVE_FORMAT_VCD 1u
+
+/* used by generated model code to record the formats selected
+ * with -dump-formats when the model was built */
+extern void vcd_set_allowed_formats(tSimStateHdl simHdl,
+				    unsigned int formats);
+
 /* used by the kernel and schedule */
 
 extern void vcd_reset(tSimStateHdl simHdl);

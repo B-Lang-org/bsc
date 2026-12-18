@@ -1413,6 +1413,15 @@ simLink errh flags toplevel afilenames cfilenames = do
     tStart <- getNow
     let t = tStart
 
+    -- Bluesim can only dump waveforms in VCD format
+    let bad_fmts = filter (/= "vcd") (dumpFormats flags)
+    when (not (null bad_fmts)) $
+        bsError errh
+            [(cmdPosition,
+              EGeneric ("Bluesim does not support waveform dump format `" ++
+                        f ++ "' (supported: vcd)"))
+            | f <- bad_fmts]
+
     -- XXX (file, package, module) names for %-substitution in dump filenames
     let dumpnames = (Nothing, Nothing, Nothing)
 
@@ -2008,7 +2017,15 @@ vSimLink errh flags toplevel prefix vfiles ofiles = do
     let bsdir = bluespecDir flags
         libdirflags = map ("-L "++) (cLibPath flags)
         userlibs = map ("-l "++) (cLibs flags)
-        macrodefs = map ("-D " ++) (defines flags)
+        -- the main.v harness dumps VCD unless one of these macros is
+        -- defined; define them here, so that every simulator script
+        -- honors a build without VCD.  A script defines BSC_FST or
+        -- BSC_FSDB itself when its simulator can write that format.
+        dumpdefs = case dumpFormats flags of
+                     [] -> ["BSC_NO_DUMP"]
+                     fs | "vcd" `notElem` fs -> ["BSC_NO_VCD"]
+                        | otherwise          -> []
+        macrodefs = map ("-D " ++) (defines flags ++ dumpdefs)
         pathlibs = map ("-y "++) (vPath flags)
         outFile = oFile flags
         veriflags = map ("-Xv "++) (vFlags flags)
@@ -2030,7 +2047,8 @@ vSimLink errh flags toplevel prefix vfiles ofiles = do
                 (map vfnString vfiles) ++
                 ofiles)
         -- pass the requested waveform dump formats to the build script, which
-        -- translates them to the simulator's mechanism (or errors if unsupported)
+        -- rejects a format that its simulator cannot write and translates the
+        -- others to the simulator's mechanism
         dumpFmts = case dumpFormats flags of
                      [] -> "none"
                      fs -> intercalate "," fs

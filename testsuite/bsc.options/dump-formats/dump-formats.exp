@@ -1,0 +1,240 @@
+#
+# Tests for the -dump-formats flag, which selects the waveform dump
+# formats that are built into a simulation
+#
+
+set here [file join [absolute $srcdir] $subdir]
+
+# pass if a file does not exist
+proc file_absent { fname } {
+    global srcdir
+    global subdir
+
+    set afile [join [concat $subdir $fname] "/"]
+    if { [file exists $afile] } {
+        fail "file `$fname' should not exist"
+    } else {
+        pass "file `$fname' does not exist"
+    }
+}
+
+# pass if a file starts with the header block of an FST file
+# (a zero byte and the block length 329 in eight bytes)
+proc file_is_fst { fname } {
+    global srcdir
+    global subdir
+
+    set afile [join [concat $subdir $fname] "/"]
+    set start ""
+    if { [file exists $afile] } {
+        set fd [open $afile r]
+        fconfigure $fd -translation binary
+        set start [read $fd 9]
+        close $fd
+    }
+    if { [string equal $start "\x00\x00\x00\x00\x00\x00\x00\x01\x49"] } {
+        pass "file `$fname' is an FST file"
+    } else {
+        fail "file `$fname' is not an FST file"
+    }
+}
+
+# Run a Verilog simulation with just the given arguments.  (The standard
+# procedures add arguments of their own that turn dumping on or off.)
+proc sim_verilog_args { sim options } {
+    global srcdir
+    global subdir
+    global lasterr
+
+    set here [absolute $srcdir]
+    cd [file join $here $subdir]
+    set sim_exec [make_vexe_name [file join $here $subdir $sim]]
+    set status [exec_with_log_and_return "sim_verilog" \
+                    "$sim_exec $options >& $sim.out" lasterr 2]
+    cd $here
+    if { $status == 0 } then {
+        pass "Verilog simulation `$sim' executes with `$options'"
+    } else {
+        fail "Verilog simulation `$sim' should execute with `$options': $lasterr"
+    }
+}
+
+# run bsc on options only, and look for a string in its output
+proc options_pass_string { options output string } {
+    if [ gen_basic_output $options $output ] then {
+        string_occurs $output $string
+    } else {
+        fail "bsc should accept `$options'"
+    }
+}
+
+###########
+#
+# The argument is a comma-separated list of formats, or "none"
+#
+
+options_pass_string {-print-flags -dump-formats none} \
+    dump-formats-none.out {dump-formats   none}
+# a repeated format is harmless
+options_pass_string {-print-flags -dump-formats fst,vcd,fst} \
+    dump-formats-list.out {dump-formats   fst,vcd}
+
+compile_no_source_fail_error dump-formats-unknown {-dump-formats lxt} S0036
+compile_no_source_fail_error dump-formats-empty {-dump-formats ""} S0036
+compile_no_source_fail_error dump-formats-empty-elem {-dump-formats vcd,,fst} S0036
+compile_no_source_fail_error dump-formats-none-first {-dump-formats none,vcd} S0036
+compile_no_source_fail_error dump-formats-none-last {-dump-formats vcd,none} S0036
+
+###########
+#
+# Bluesim writes VCD
+#
+
+if { $ctest == 1 } {
+
+    compile_object_pass DumpFormats.bsv
+
+    # a format that Bluesim cannot write is rejected at link time
+    link_objects_fail_error sysDumpFormats sysDumpFormats S0015 1 {-dump-formats fst}
+    link_objects_fail_error sysDumpFormats sysDumpFormats S0015 1 {-dump-formats fsdb}
+    link_objects_fail_error sysDumpFormats sysDumpFormats S0015 1 {-dump-formats vcd,fst}
+
+    # a model with VCD support
+    link_objects_pass sysDumpFormats sysDumpFormats
+    string_occurs mkDumpFormatsSub.cxx "vcd_write_val"
+    sim_output sysDumpFormats {-V sysDumpFormats.vcd}
+    find_regexp sysDumpFormats.vcd {\$var reg 8 \S+ count \$end}
+
+    # Relinking without dump support must regenerate the module objects
+    # (and not reuse the ones built above).  Such a model reports a dump
+    # request and still runs.  It leaves an existing file alone and
+    # creates no new one.
+    link_objects_pass sysDumpFormats sysDumpFormats {-dump-formats none}
+    string_does_not_occur mkDumpFormatsSub.cxx "vcd_write_val"
+    sim_output sysDumpFormats {-V sysDumpFormats.vcd}
+    string_occurs sysDumpFormats.out "Error: this model was built with -dump-formats none; no waveform dumping is available"
+    string_occurs sysDumpFormats.out "count = 12"
+    find_regexp sysDumpFormats.vcd {\$var reg 8 \S+ count \$end}
+    sim_output sysDumpFormats {-V sysDumpFormatsNone.vcd}
+    file_absent sysDumpFormatsNone.vcd
+
+    # relinking with dump support must regenerate them again
+    link_objects_pass sysDumpFormats sysDumpFormats
+    string_occurs mkDumpFormatsSub.cxx "vcd_write_val"
+    erase sysDumpFormats.vcd
+    sim_output sysDumpFormats {-V sysDumpFormats.vcd}
+    find_regexp sysDumpFormats.vcd {\$var reg 8 \S+ count \$end}
+}
+
+###########
+#
+# Verilog simulators
+#
+
+if { $vtest == 1 } {
+
+    compile_verilog_pass DumpFormats.bsv
+
+    set link_out [make_bsc_vcomp_output_name sysDumpFormats]
+    set capture [make_vexe_name sysDumpFormats].capture
+
+    # What bsc passes to a simulator build script: the format list in
+    # the environment, and the macro that turns the VCD dump of the
+    # main.v harness off.  The macro is passed like any other, so every
+    # build script honors a build without VCD.
+    link_verilog_pass sysDumpFormats.v sysDumpFormats \
+        "-vsim $here/bsc_build_vsim_capture"
+    string_occurs $capture "formats: vcd"
+    string_does_not_occur $capture "BSC_NO_"
+    link_verilog_pass sysDumpFormats.v sysDumpFormats \
+        "-vsim $here/bsc_build_vsim_capture -dump-formats none"
+    string_occurs $capture "formats: none"
+    string_occurs $capture "D BSC_NO_DUMP"
+    link_verilog_pass sysDumpFormats.v sysDumpFormats \
+        "-vsim $here/bsc_build_vsim_capture -dump-formats fst"
+    string_occurs $capture "formats: fst"
+    string_occurs $capture "D BSC_NO_VCD"
+
+    # the build scripts of the simulators that write VCD only reject
+    # another format before they call the simulator
+    foreach sim {cvc cver isim modelsim ncverilog vcsi veriwell xsim} {
+        link_verilog_fail sysDumpFormats.v sysDumpFormats \
+            "-vsim $sim -dump-formats fst"
+        string_occurs $link_out \
+            "$sim does not support waveform dump format 'fst'"
+    }
+
+    # the messages of the simulator in use
+    if { $verilog_compiler == "verilator" } {
+        set no_vcd_msg "this model was built for dump.fst, not +bscvcd"
+        set no_fst_msg "this model was built for dump.vcd, not +bscfst"
+    } else {
+        set no_vcd_msg "was not built with VCD support"
+        set no_fst_msg "was not built with FST support"
+    }
+
+    # a simulation without dump support reports a dump request, still
+    # runs and writes no file
+    link_verilog_pass sysDumpFormats.v sysDumpFormats {-dump-formats none}
+    sim_verilog_args sysDumpFormats {+bscvcd}
+    string_occurs sysDumpFormats.out "built with -dump-formats none; no waveform dumping is available"
+    string_occurs sysDumpFormats.out "count = 12"
+    file_absent dump.vcd
+    sim_verilog_args sysDumpFormats {+bscvcd=sysDumpFormats.v.vcd}
+    string_occurs sysDumpFormats.out "built with -dump-formats none; no waveform dumping is available"
+    file_absent sysDumpFormats.v.vcd
+
+    # the default is VCD: the file can be named, and a request for a
+    # format that was not built in is reported
+    link_verilog_pass sysDumpFormats.v sysDumpFormats
+    sim_verilog_args sysDumpFormats {+bscvcd=sysDumpFormats.v.vcd}
+    find_regexp sysDumpFormats.v.vcd {\$var \S+ +8 \S+ count }
+    sim_verilog_args sysDumpFormats {+bscfst}
+    string_occurs sysDumpFormats.out $no_fst_msg
+    string_occurs sysDumpFormats.out "count = 12"
+    file_absent dump.fst
+
+    # FST
+    if { $verilog_compiler == "iverilog" || $verilog_compiler == "verilator" } {
+        link_verilog_pass sysDumpFormats.v sysDumpFormats {-dump-formats fst}
+        sim_verilog_args sysDumpFormats {+bscfst}
+        file_is_fst dump.fst
+        sim_verilog_args sysDumpFormats {+bscfst=sysDumpFormats.fst}
+        file_is_fst sysDumpFormats.fst
+        set fst2vcd [which fst2vcd]
+        if { $fst2vcd != 0 } {
+            set status [exec_with_log "fst2vcd" \
+                "$fst2vcd $here/sysDumpFormats.fst -o $here/sysDumpFormats.fst-vcd"]
+            find_regexp sysDumpFormats.fst-vcd {\$var \S+ +8 \S+ count }
+        }
+        # VCD was not built in
+        sim_verilog_args sysDumpFormats {+bscvcd}
+        string_occurs sysDumpFormats.out $no_vcd_msg
+        file_absent dump.vcd
+    } else {
+        link_verilog_fail sysDumpFormats.v sysDumpFormats {-dump-formats fst}
+    }
+
+    # an iverilog build can hold both formats; a run writes one of them
+    if { $verilog_compiler == "iverilog" } {
+        link_verilog_pass sysDumpFormats.v sysDumpFormats {-dump-formats vcd,fst}
+        erase sysDumpFormats.v.vcd
+        sim_verilog_args sysDumpFormats {+bscvcd=sysDumpFormats.v.vcd}
+        find_regexp sysDumpFormats.v.vcd {\$var \S+ +8 \S+ count }
+        erase dump.fst
+        sim_verilog_args sysDumpFormats {+bscvcd +bscfst}
+        string_occurs sysDumpFormats.out "cannot dump VCD and FST in the same run"
+        file_is_fst dump.fst
+        file_absent dump.vcd
+    }
+
+    # a Verilator build holds one format
+    if { $verilog_compiler == "verilator" } {
+        link_verilog_fail sysDumpFormats.v sysDumpFormats {-dump-formats vcd,fst}
+    }
+
+    # FSDB needs VCS
+    if { $verilog_compiler != "vcs" } {
+        link_verilog_fail sysDumpFormats.v sysDumpFormats {-dump-formats fsdb}
+    }
+}
