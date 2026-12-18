@@ -76,6 +76,12 @@ test_c_only_bsv DivMixedWidth sysDivMixedWidth.out.expected
 # division is computed at.  Bluesim only; Verilog produces x.
 test_c_only_bsv DivideByZeroMixedWidth sysDivideByZeroMixedWidth.out.expected
 
+# Mixed-width division in the argument of a submodule instantiation,
+# where it is emitted as a C++ expression: all four pairings of a wide
+# and a narrow operand, with non-zero and zero divisors.  Bluesim only,
+# for the same reasons as the tests above.
+test_c_only_bsv_modules DivMixedInstArg {mkDivMixedInstArgMid} sysDivMixedInstArg.out.expected
+
 # Test that compile-time divide-by-zero produces a compile-time failure
 compile_object_fail_error DivideByZeroStatic.bsv G0059 1 sysDivideByZeroStatic
 

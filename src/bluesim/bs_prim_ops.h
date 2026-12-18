@@ -243,6 +243,26 @@ inline TA safe_quot(TA a, const tUWide& b)
   return (TA)q.extract64(63, 0);
 }
 
+/* Division where one operand is wide and the result is wide as well:
+ * a wide dividend in a quotient, a wide divisor in a remainder.  With
+ * a named result these are emitted as wop_quot/wop_rem calls (see
+ * bs_wide_data.h).  In the argument of a submodule instantiation they
+ * are emitted as expressions and arrive here.  Promote the narrow side
+ * and use the wide operators.
+ */
+
+template<typename TB>
+inline tUWide safe_quot(const tUWide& a, TB b)
+{
+  return a / tUWide(a.size(), (tUInt64)b);
+}
+
+template<typename TA>
+inline tUWide safe_rem(TA a, const tUWide& b)
+{
+  return tUWide(b.size(), (tUInt64)a) % b;
+}
+
 } // namespace bs_prim
 
 /* Sign testing operations used for signed relational primitives */
