@@ -32,7 +32,8 @@ import PFPrint
 import Util(itos, map_insertMany, makePairs)
 import TopUtils(withElapsed)
 
-import AExpr2Util(getSingleMethodOutputPort, getMethodOutputPortAt)
+import AExpr2Util(getSingleMethodOutputPort, getMethodOutputPortAt,
+                  staticExtractInRange)
 
 import Debug.Trace(traceM)
 import IOUtil(progArgs)
@@ -808,7 +809,8 @@ convPrim2SExpr mty PrimSRA i w [e1,e2] =
 
 -- Bit argument, identical static Int arguments, Bool result
 convPrim2SExpr (Just SBool) PrimExtract _ _
-               [e, ub@(ASInt {}), lb@(ASInt {})] | (yub == ylb) = do
+               [e, ub@(ASInt {}), lb@(ASInt {})]
+    | (yub == ylb) && staticExtractInRange e ub lb = do
     (ye, _) <- convAExpr2SExpr_Force False e
     ctx <- gets context
     yext <- liftIO $ S.mkBVBoolExtract ctx ylb ye
@@ -816,7 +818,8 @@ convPrim2SExpr (Just SBool) PrimExtract _ _
   where yub = extractInt ub
         ylb = extractInt lb
 -- Bit argument, static Int arguments, Bit result
-convPrim2SExpr _ PrimExtract _ _ [e, ub@(ASInt {}), lb@(ASInt {})] = do
+convPrim2SExpr _ PrimExtract _ _ [e, ub@(ASInt {}), lb@(ASInt {})]
+    | staticExtractInRange e ub lb = do
     let yub = extractInt ub
         ylb = extractInt lb
         width = toInteger (yub - ylb + 1)
@@ -825,7 +828,8 @@ convPrim2SExpr _ PrimExtract _ _ [e, ub@(ASInt {}), lb@(ASInt {})] = do
     ctx <- gets context
     yext <- liftIO $ S.mkBVExtract ctx ylb yub ye
     return (yext, ty)
--- Don't handle dynamic extraction
+-- Don't handle dynamic extraction, or a static extract that is not inside
+-- its argument (see staticExtractInRange)
 -- XXX We could implement the logic for this?
 convPrim2SExpr mty PrimExtract i w args =
     -- XXX This could be an unevaluated function, applied to converted arguments

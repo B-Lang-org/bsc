@@ -1,0 +1,54 @@
+checking package dependencies
+compiling ExtractOutOfRangeTest_sat-stp.bsv
+code generation for sysExtractOutOfRangeTest starts
+Warning: "ExtractOutOfRangeTest_sat-stp.bsv", line 8, column 8: (G0010)
+  Rule "ba" was treated as more urgent than "bb". Conflicts:
+    "ba" cannot fire before "bb": calls to ud.write vs. ud.read
+    "bb" cannot fire before "ba": calls to ud.write vs. ud.read
+=== schedule (ExtractOutOfRangeTest_sat-stp sysExtractOutOfRangeTest):
+parallel: [esposito: [RL_aa -> [], RL_ab -> [], RL_ba -> [], RL_bb -> [RL_ba]]]
+order: [RL_aa, RL_ab, RL_ba, RL_bb]
+
+-----
+
+=== resources (ExtractOutOfRangeTest_sat-stp sysExtractOutOfRangeTest):
+[(ua.read, [(ua.read, 1)]),
+ (ub.read, [(ub.read, 1)]),
+ (uc.read, [(uc.read, 1)]),
+ (uc.write, [(uc.write uc_PLUS_1___d4, 1), (uc.write uc_PLUS_2___d6, 1)]),
+ (ud.read, [(ud.read, 1)]),
+ (ud.write, [(ud.write ud_0_PLUS_1___d11, 1), (ud.write ud_0_PLUS_2___d14, 1)])]
+
+-----
+
+=== vschedinfo (ExtractOutOfRangeTest_sat-stp sysExtractOutOfRangeTest):
+SchedInfo [] [] [] []
+
+-----
+
+Schedule dump file created: sysExtractOutOfRangeTest.sched
+=== Generated schedule for sysExtractOutOfRangeTest ===
+
+Rule schedule
+-------------
+Rule: aa
+Predicate: ua[3'b111]
+Blocking rules: (none)
+ 
+Rule: ab
+Predicate: ! ua[3'b111]
+Blocking rules: (none)
+ 
+Rule: ba
+Predicate: ub[3:2'b0] == 4'b101
+Blocking rules: (none)
+ 
+Rule: bb
+Predicate: ub[1:0] == 2'b1
+Blocking rules: ba
+ 
+Logical execution order: aa, ab, ba, bb
+
+========================================================
+Verilog file created: sysExtractOutOfRangeTest.v
+All packages are up to date.

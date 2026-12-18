@@ -12,7 +12,8 @@ set sources [list \
 		 ArraySelectShortIndexTest ArraySelectLongIndexTest \
 		 ArraySelectImplCondTest \
 		 ParamBoolTest ParamBitsTest \
-		 Word64Test SplitTupleMethodTest
+		 Word64Test SplitTupleMethodTest \
+		 ExtractOutOfRangeTest
                 ]
 
 set solvers [list yices stp]
