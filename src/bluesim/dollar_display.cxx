@@ -1266,24 +1266,36 @@ void dollar_writeh(tSimStateHdl /* unused */, Module* /* unused */)
 void copy_back(void* target, unsigned int bits, BufferTarget* dest)
 {
   unsigned int n = dest->length();
-  const char* s = dest->str();
+  // read the characters as unsigned, so that a character of 0x80 or
+  // above is not sign-extended over the characters before it
+  const unsigned char* s = (const unsigned char*) dest->str();
 
+  // The buffer holds whole characters.  When the width of the target
+  // is not a multiple of 8, the bits of the first character that do
+  // not fit are dropped, as in a Verilog assignment.
   if (bits <= 8)
   {
-    *((tUInt8*) target) = *s;
+    tUInt8 x = *s;
+    if (bits < 8)
+      x &= (1 << bits) - 1;
+    *((tUInt8*) target) = x;
   }
   else if (bits <= 32)
   {
     tUInt32 x = 0;
     while (n--)
-      x |= (*(s++) << (8*n));
+      x |= ((tUInt32) *(s++)) << (8*n);
+    if (bits < 32)
+      x &= (1u << bits) - 1;
     *((tUInt32*) target) = x;
   }
   else if (bits <= 64)
   {
     tUInt64 x = 0llu;
     while (n--)
-      x |= ((tUInt64)(*(s++)) << (8*n));
+      x |= ((tUInt64) *(s++)) << (8*n);
+    if (bits < 64)
+      x &= (1llu << bits) - 1;
     *((tUInt64*) target) = x;
   }
   else
@@ -1293,6 +1305,7 @@ void copy_back(void* target, unsigned int bits, BufferTarget* dest)
       x->clear(8*n);
     while (n--)
       x->setByte(n,*(s++));
+    x->clear(bits);
   }
 }
 
