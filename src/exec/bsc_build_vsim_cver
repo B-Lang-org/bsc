@@ -124,6 +124,21 @@ if [ -n "$BSC_OTHER_ARGUMENTS" ]; then
   exit 1
 fi
 
+# -dump-formats handling.  This simulator writes VCD only.  bsc itself turns
+# the main.v VCD dump off (macros BSC_NO_DUMP and BSC_NO_VCD), so "vcd" and
+# "none" need nothing here; reject a format that cannot be provided.
+if [ -n "$BSC_VSIM_TRACE_FORMATS" ]; then
+    OLDIFS=$IFS; IFS=','
+    for fmt in $BSC_VSIM_TRACE_FORMATS; do
+        case "$fmt" in
+            none|vcd) ;;
+            *) echo "ERROR: cver does not support waveform dump format '$fmt' (supported: vcd)" >&2
+               IFS=$OLDIFS; exit 1 ;;
+        esac
+    done
+    IFS=$OLDIFS
+fi
+
 # include VPI modules if supplied
 if [ -n "$BSC_VPI_FILES" ]; then
   if [ "$USEDPI" = "yes" ] ; then
