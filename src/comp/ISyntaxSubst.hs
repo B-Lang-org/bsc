@@ -69,6 +69,8 @@ class SubstContext ctx v | ctx -> v where
   -- substitution domain, i.e. substituting under a tree with these
   -- free variables cannot change it.  Only type contexts answer
   -- precisely; expression contexts conservatively say False.
+  -- Asked at every interior type node: an instance must not scan its
+  -- whole domain.
   ctxAvoids :: VarSet -> ctx -> Bool
 
 -- Constraint synonyms for clarity
@@ -183,7 +185,7 @@ instance SubstContext BatchType IType where
   ctxAdd i t (BatchType m fvs) =
     BatchTypeNorm (M.insert i t m) (fvs `vsUnion` fTVarSet t) (\ _ -> Unchanged)
   ctxNorm _ _ = Unchanged
-  ctxAvoids fvs (BatchType m _) = not (any (`vsMember` fvs) (M.keys m))
+  ctxAvoids fvs (BatchType m _) = not (any (`M.member` m) fvs)
 
 -- Batch type substitution with normalization
 data BatchTypeNorm = BatchTypeNorm !(M.Map Id IType) !VarSet !(IType -> Changed IType)
@@ -202,7 +204,7 @@ instance SubstContext BatchTypeNorm IType where
   ctxAdd i t (BatchTypeNorm m fvs norm) =
     BatchTypeNorm (M.insert i t m) (fvs `vsUnion` fTVarSet t) norm
   ctxNorm (BatchTypeNorm _ _ norm) = norm
-  ctxAvoids fvs (BatchTypeNorm m _ _) = not (any (`vsMember` fvs) (M.keys m))
+  ctxAvoids fvs (BatchTypeNorm m _ _) = not (any (`M.member` m) fvs)
 
 -- ============================================================
 -- Type substitution
