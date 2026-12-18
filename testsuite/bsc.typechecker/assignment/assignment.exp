@@ -58,4 +58,7 @@ compile_pass StructRegWrite.bsv
 compile_pass RegStructWrite.bsv
 compile_verilog_fail_error RegStructWrite.bsv G0004
 
-compile_fail StructUpdReg.bsv T0015
+# An interface is a struct, so a field of a register can be updated.
+# (This line used to expect a failure, but passed the error tag T0015
+# as a compiler option, so it could not notice that the file compiles.)
+compile_pass StructUpdReg.bsv

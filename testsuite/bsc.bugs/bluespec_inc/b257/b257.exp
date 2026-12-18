@@ -1,1 +1,1 @@
-compile_verilog_fail Bug257.bsv G0027
+compile_verilog_fail_error Bug257.bsv G0027

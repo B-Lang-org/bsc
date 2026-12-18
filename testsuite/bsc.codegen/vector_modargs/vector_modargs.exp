@@ -43,7 +43,8 @@ compile_verilog_fail NameCollision_Rename.bsv P0183
 # ==========
 # Test for invalid identifiers
 
-compile_verilog_fail InvalidPortName.bsv P0185
+# (one error for each element of the vector)
+compile_verilog_fail_error InvalidPortName.bsv P0185 2
 
 # ==========
 # Param attribute tests
@@ -120,11 +121,11 @@ compile_verilog_fail_error ClockedByClock.bsv P0181
 
 # Test that we gracefully fail if a user tries "clocked_by" a Vector
 # XXX It's not graceful, but it'll do
-compile_verilog_fail ClockedByPort_VecClock.bsv P0196
+compile_verilog_fail_error ClockedByPort_VecClock.bsv P0196
 
 # Test that we gracefully fail if a user tries "reset_by" a Vector
 # XXX It's not graceful, but it'll do
-compile_verilog_fail ClockedByPort_VecReset.bsv P0198
+compile_verilog_fail_error ClockedByPort_VecReset.bsv P0198
 
 # ==========
 # Size zero vectors
