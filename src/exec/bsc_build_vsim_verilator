@@ -68,6 +68,17 @@ VERBOSE="no"
 
 USEDPI="no"
 
+# Quote a word for the shell, so that a list of such words can be read
+# back with its word boundaries.  A plain word is returned unchanged.
+bsc_shell_quote () {
+  case "$1" in
+    *[!A-Za-z0-9_=+./:,@%-]*)
+      printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
+    *)
+      printf '%s' "$1" ;;
+  esac
+}
+
 while [ $# -gt 0 ]; do
   if [ "${1%%.v}" != "$1" ]; then
     BSC_VERILOG_FILES="$BSC_VERILOG_FILES $1"
@@ -95,7 +106,7 @@ while [ $# -gt 0 ]; do
     BSC_CLINK_OPTS="$BSC_CLINK_OPTS $1"
   elif [ "$1" = "-D" ]; then
     shift 1
-    BSC_VERILOG_DEFS="$BSC_VERILOG_DEFS -D$1"
+    BSC_VERILOG_DEFS="$BSC_VERILOG_DEFS $(bsc_shell_quote "-D$1")"
   elif [ "$1" = "-Xv" ]; then
     shift 1
     BSC_VERILOG_OPTS="$BSC_VERILOG_OPTS $1"
@@ -231,6 +242,9 @@ if [ -z "$TOP_VERFILE" ]; then
 fi
 
 
+# the macro definitions become the positional parameters, one word each
+eval "set -- $BSC_VERILOG_DEFS"
+
 # compile Verilog files
 if [ "$VERBOSE" = "yes" ]; then
   # XXX Verilator doesn't have a verbosity flag?
@@ -240,7 +254,7 @@ else
   VLT_VERBOSE=""
 fi
 
-verilator $VLT_VERBOSE --Mdir $OBJDIR $VLT_WARN --cc --exe sim_main.cpp -CFLAGS "-DTOP=$BSC_TOPLEVEL_MODULE $BSC_VERILOG_DEFS" $VLT_TOP $VLT_TOPINST $VLT_PREFIX $TRACEFLAGS $VSIM_PATH_FLAGS $BSC_VSIM_FLAGS -DTOP=$BSC_TOPLEVEL_MODULE $BSC_VERILOG_DEFS $VLT_TIMING $BSC_VERILOG_OPTS $TOP_VERFILE $VLT_CONFIG $BSC_VERILOG_FILES_NO_MAIN $VPI_FILES -LDFLAGS "$BSC_C_LIB_PATH $BSC_CLINK_OPTS $BSC_C_LIBS"
+verilator $VLT_VERBOSE --Mdir $OBJDIR $VLT_WARN --cc --exe sim_main.cpp -CFLAGS "-DTOP=$BSC_TOPLEVEL_MODULE $BSC_VERILOG_DEFS" $VLT_TOP $VLT_TOPINST $VLT_PREFIX $TRACEFLAGS $VSIM_PATH_FLAGS $BSC_VSIM_FLAGS -DTOP=$BSC_TOPLEVEL_MODULE "$@" $VLT_TIMING $BSC_VERILOG_OPTS $TOP_VERFILE $VLT_CONFIG $BSC_VERILOG_FILES_NO_MAIN $VPI_FILES -LDFLAGS "$BSC_C_LIB_PATH $BSC_CLINK_OPTS $BSC_C_LIBS"
 
 status=$?
 if [ "$status" != "0" ]; then
