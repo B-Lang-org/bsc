@@ -127,13 +127,15 @@ vsEmpty = S.empty
 -- interned nodes.  The node table is immortal, so it amplifies every
 -- duplicate set: canonicalizing by content keeps one copy of each
 -- distinct set (thousands of tiny sets like {e,m} otherwise pile up,
--- one per polymorphic node).  Same global-table posture as the node
--- intern table; keyed by the set itself (Set's Ord is by content).
--- Id's Ord (base name, then qualifier; positions and props ignored)
--- is the right granularity for that key: the sets never serialize,
--- and their consumers -- membership checks and alpha-conversion
--- avoid-lists (cloneId reads only base FStrings) -- never look at
--- the Id positions or props.
+-- one per polymorphic node).  Like the node intern table it lives as
+-- long as the process and is never emptied: an entry is a set held
+-- by an interned node, and those nodes are never dropped either.
+-- Keyed by the set itself (Set's Ord is by content), value equal to
+-- key.  Id's Ord (base name, then qualifier; positions and props
+-- ignored) is the right granularity for that key: the sets never
+-- serialize, and their consumers -- membership checks and
+-- alpha-conversion avoid-lists (cloneId reads the qualifier and the
+-- base name) -- never look at the Id positions or props.
 {-# NOINLINE vsCanonTable #-}
 vsCanonTable :: IORef (M.Map VarSet VarSet)
 vsCanonTable = unsafePerformIO $ newIORef M.empty
@@ -149,16 +151,25 @@ vsCanon x = unsafePerformIO $ do
                  Just c  -> (m, c)
                  Nothing -> (M.insert x x m, x)
 
--- Union and delete for sets about to be STORED on an interned node:
--- the arms that can only return an existing set (empty sides, absent
--- element) stay lookup-free -- those are the hot ground-type paths and
--- already yield canonical objects -- and only freshly built sets are
--- canonicalized.
+-- Union and delete for sets about to be STORED on an interned node.
+-- The arms that return one of the given sets stay lookup-free (an
+-- empty side, a union that adds nothing to one side, an absent
+-- element); those are the hot ground-type paths.  Only a set with
+-- new content goes through the table, so every stored set of two or
+-- more elements is the table's one object for its content.  A
+-- one-element set can be a private copy: the singleton of a variable
+-- leaf is built on demand and stored as it is, since sharing it would
+-- cost a lookup per node above a variable to save one small object.
 vsUnionCanon :: VarSet -> VarSet -> VarSet
 vsUnionCanon a b
     | S.null a = b
     | S.null b = a
-    | otherwise = vsCanon (S.union a b)
+    | otherwise =
+        let u = S.union a b
+            n = S.size u
+        in  if n == S.size a then a
+            else if n == S.size b then b
+            else vsCanon u
 
 vsDeleteCanon :: Id -> VarSet -> VarSet
 vsDeleteCanon i vs
