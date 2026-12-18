@@ -26,9 +26,21 @@ mkCommentClassic =
     {-# doc = "Foo\nBar" #-}
     f1 :: FIFO Bool <- mkFIFO
 
+    -- without a type, and on the line of the binding
+    {-# doc = "This binding has no type" #-} r3 <- mkReg False
+
+    -- before the declaration and between the declaration and the binding,
+    -- with an explicit semicolon
+    {-# doc = "Before the declaration" #-}
+    r4 :: Reg Bool
+    {-# doc = "After the declaration" #-};
+    r4 <- mkRegU
+
     rules
       "flip": when True ==>
         action
           the_r := not the_r
           r2 := not r2
+          r3 := not r3
+          r4 := not r4
           f1.enq the_r

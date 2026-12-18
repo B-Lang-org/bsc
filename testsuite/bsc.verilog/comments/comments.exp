@@ -473,6 +473,34 @@ if {$vtest == 1} {
   // Foo
   // Bar
   (FIFO|wire)}
+
+    # without a type, and with the pragma on the line of the binding
+    find_regexp mkCommentClassic.v {
+  // register r3
+  // This binding has no type
+  reg r3}
+
+    # before and after a separate declaration
+    find_regexp mkCommentClassic.v {
+  // register r4
+  // Before the declaration
+  // After the declaration
+  reg r4}
 }
+
+# A doc pragma needs the instance name of a variable binding
+compile_verilog_fail_error CommentClassicOnPattern.bs P0005
+if {$vtest == 1} {
+    find_n_strings CommentClassicOnPattern.bs.bsc-vcomp-out {Unexpected "_"} 1
+}
+
+# It is not accepted in an action block
+compile_verilog_fail_error CommentClassicInAction.bs P0005
+if {$vtest == 1} {
+    find_n_strings CommentClassicInAction.bs.bsc-vcomp-out {Unexpected "doc"} 1
+}
+
+# It is a type error in a "do" block which is not a module body
+compile_verilog_fail_error CommentClassicInDo.bs T0113
 
 # ----------

@@ -123,7 +123,7 @@ expX =      blockKwOf L_let pDeflM +.+ l L_in ..+ exp0                >>> Cletre
 -- blocks that can be regarded as atomic
 blkexp :: CParser CExpr
 blkexp =    l L_do ..+ blockOf noTrig pStmt                           >>- Cdo True
-        ||! l L_action `into` \pos -> blockOf noTrig pStmt            >>- Caction pos
+        ||! l L_action `into` \pos -> blockOf noTrig pActionStmt      >>- Caction pos
 
 pModule :: CParser CExpr
 pModule = l L_module `into` \ pos ->
@@ -193,26 +193,35 @@ pOParen p = lp ..+ p +.. rp
 pParen :: CParser a -> CParser a
 pParen p = lp ..+ p +.. rp
 
+-- A statement of a "do" block or of a module body.  A variable binding
+-- can have "doc" pragmas here; the type checker rejects them in a block
+-- that is not a module body.
 pStmt :: CParser CStmt
-pStmt = pBindStmt []
-        ||! (many1 (pDocPragma +.. sm) `into` pBindStmt)
-        ||! blockKwOf L_let pDeflM                >>- CSletrec
-        ||! blockKwOf L_letseq pDeflM             >>- CSletseq
-        ||! pExpr                                 >>- CSExpr Nothing
+pStmt = pStmtWith (many (pDocPragma +.. osm))
 
--- binding statements, with any preceding doc pragmas attached
--- as instantiation pragmas
-pBindStmt :: [(Position, PProp)] -> CParser CStmt
-pBindStmt pps = (pHVarId `into` \ i ->
+-- A statement of an "action" block, which is never a module body.
+pActionStmt :: CParser CStmt
+pActionStmt = pStmtWith (succeed [])
+
+-- "pDocs" parses the doc pragmas of a variable binding, which become its
+-- instantiation pragmas.  A pattern binding has no instance name for them:
+-- after a doc pragma only a plain name is accepted, so that a pattern is
+-- rejected at its first token.
+pStmtWith :: CParser [(Position, PProp)] -> CParser CStmt
+pStmtWith pDocs =
+        (pDocs `into` \ pps -> pHVarIdOf (if null pps then pVarId else var) `into` \ i ->
         dc ..+ (pQType `into` \ t ->
-                sm ..+ (piHEq i `into` \ j ->
-                            l L_larrow ..+ pExpr  >>- CSBindT (kCPVar j) Nothing pps t)
+                sm ..+ (pDocs `into` \ pps' -> piHEq i `into` \ j ->
+                            l L_larrow ..+ pExpr  >>- CSBindT (kCPVar j) Nothing (pps ++ pps') t)
             ||! l L_larrow ..+ pExpr              >>- CSBindT (kCPVar i) Nothing pps t)
             ||!  l L_larrow ..+ pExpr             >>- CSBind  (kCPVar i) Nothing pps)
 --        ||! pPat +.+ dc ..+ pQType +.+ l L_larrow ..+ pExpr    >>>> CSBindT
         ||! (pPat `into` \ p ->
-                        dc ..+ pQType +.+ l L_larrow ..+ pExpr   >>> CSBindT p Nothing pps
-                    ||! l L_larrow ..+ pExpr      >>- CSBind p Nothing pps)
+                        dc ..+ pQType +.+ l L_larrow ..+ pExpr   >>> CSBindT p Nothing []
+                    ||! l L_larrow ..+ pExpr      >>- CSBind p Nothing [])
+        ||! blockKwOf L_let pDeflM                >>- CSletrec
+        ||! blockKwOf L_letseq pDeflM             >>- CSletseq
+        ||! pExpr                                 >>- CSExpr Nothing
 
 kCPVar :: Id -> CPat
 kCPVar i = (CPVar (setKeepId i))
@@ -706,8 +715,11 @@ varSym :: CParser Id
 varSym = var ||! lp ..+ pAnySym +.. rp
 
 pHVarId :: CParser Id
-pHVarId = (pHidePragma ||! pHideAllPragma) ..+ sm ..+ pVarId     >>- (\ i -> (setHideId i))
-      ||! pVarId
+pHVarId = pHVarIdOf pVarId
+
+pHVarIdOf :: CParser Id -> CParser Id
+pHVarIdOf v = (pHidePragma ||! pHideAllPragma) ..+ sm ..+ v      >>- (\ i -> (setHideId i))
+          ||! v
 
 piHEq :: Id -> CParser Id
 piHEq i = testp (getIdString i) (\i'->i==i') pHVarId             >>- (\ j -> if (isHideId j) then (setHideId i) else i)

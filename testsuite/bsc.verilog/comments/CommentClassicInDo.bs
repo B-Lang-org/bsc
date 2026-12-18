@@ -1,0 +1,9 @@
+package CommentClassicInDo where
+
+-- A doc pragma in a "do" block which is not a module body is a type error
+
+f :: ActionValue Bool
+f = do
+    {-# doc = "This is not an instance" #-}
+    x :: Bool <- return True
+    return x
