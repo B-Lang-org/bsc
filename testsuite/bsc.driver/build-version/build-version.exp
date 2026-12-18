@@ -48,6 +48,8 @@ proc build_version::run {} {
         set stage "preserve a custom snapshot verbatim"
         set custom {module BuildVersion where
 
+import Warmup ()
+
 -- Preserve custom definitions and formatting.
 buildVersion = "custom-build"
 buildVersionNum = 0x1234567
@@ -89,11 +91,50 @@ buildVersionName = "release-local"
         }
         pass "build-version: $stage"
 
+        set stage "a kept snapshot without the Warmup import is refused"
+        set bare {module BuildVersion where
+buildVersionName = "bare"
+}
+        write_file $source $bare
+        if {![catch {exec {*}$frozen --module $autogen} refusal]} { error "snapshot without the import was accepted" }
+        if {![string match "*does not import Warmup*" $refusal]} { error "unexpected refusal: $refusal" }
+        if {[read_file $source] ne $bare} { error "refused snapshot was modified" }
+        if {![catch {exec {*}$frozen --module} refusal] || ![string match "usage:*" $refusal]} {
+            error "--module without a directory was accepted"
+        }
+        pass "build-version: $stage"
+
         set stage "normal builds resume generated versions"
         exec {*}$normal --module $srcdir --module $autogen
         same_files $outputs $generated
         if {[exec {*}$normal --name] ne "no-git"} { error "custom name survived reset" }
         pass "build-version: $stage"
+
+        # An exported archive carries its version in the script (export-subst)
+        # and asks no repository, so the remaining stages need a checkout.
+        if {[string first {$Format:%%$} [read_file $script]] >= 0} {
+            set plain [list env NOGIT=0 NOUPDATEBUILDVERSION=0 GIT_DIR=/nonexistent GIT_WORK_TREE=/nonexistent bash $script]
+
+            set stage "a tree without Git metadata keeps the snapshot it has"
+            write_file $source $custom
+            exec {*}$plain --module $autogen
+            same_files $outputs $custom
+            file delete $source
+            set fallback [exec {*}$plain --name 2>@1]
+            if {![string match "No Git repository*\nno-git" $fallback]} { error "unexpected fallback: $fallback" }
+            pass "build-version: $stage"
+
+            set stage "the tree's own repository names the version, whatever the caller's Git environment"
+            set git [list git -C $fixture -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c tag.gpgsign=false]
+            exec {*}$git -c init.defaultBranch=main init -q 2>@1
+            exec {*}$git commit -q --allow-empty -m fixture 2>@1
+            exec {*}$git tag fixture-tag 2>@1
+            if {[exec {*}$plain --name] ne "fixture-tag"} { error "name not taken from the fixture repository" }
+            write_file $source $custom
+            exec {*}$plain --module $autogen
+            if {![regexp {buildVersionName = "fixture-tag"} [read_file $source]]} { error "snapshot not refreshed from the fixture repository" }
+            pass "build-version: $stage"
+        }
     } message]} {
         verbose -log $message
         fail "build-version: $stage"

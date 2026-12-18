@@ -48,12 +48,26 @@ buildVersionName = "$3"
 EOF
 }
 
-# Refresh one canonical snapshot per invocation; frozen files are kept verbatim.
+# True when this tree can name its own version: NOGIT=1 asks for the null
+# one, an exported archive carries substituted values, a repository is asked.
+haveVersionSource () {
+    [ "$NOGIT" = 1 ] || [[ '$Format:%%$' == "%" ]] || [ -e "$root/.git" ]
+}
+
+# Refresh one canonical snapshot per invocation. An existing file is kept
+# verbatim when it is frozen (NOUPDATEBUILDVERSION=1), and when the tree has
+# no version source: an unpacked source distribution keeps the file it has.
 updateVersion () {
     if [ "$versionUpdated" = 0 ]; then
-        if [ "$NOUPDATEBUILDVERSION" != 1 ] || [ ! -f "$versionFile" ]; then
+        if [ ! -f "$versionFile" ] || { [ "$NOUPDATEBUILDVERSION" != 1 ] && haveVersionSource; }; then
             getGITVersion
             genGITBuildVersion "$(dirname "$versionFile")" "$GITCOMMIT" "$GITDESCR"
+        elif ! grep -Eq '^import +(qualified +)?Warmup( |\(|$)' "$versionFile"; then
+            # A kept file is a root module of the library like the generated
+            # one, so it needs the same import (doc/cabal.md, section 4).
+            echo "$versionFile is kept but does not import Warmup." >&2
+            echo "Add this line after its module header:  import Warmup ()" >&2
+            exit 1
         fi
         versionUpdated=1
     fi
@@ -113,13 +127,14 @@ getGITVersion () {
 
 # -------------------------
 
-[ $# -gt 0 ] || { echo "usage: $0 [--module DIR] [--name]" >&2; exit 2; }
+usage () { echo "usage: $0 [--module DIR] [--name]" >&2; exit 2; }
+[ $# -gt 0 ] || usage
 versionUpdated=0
 while [ $# -gt 0 ]; do
     case "$1" in
-        --module) writeModule "$2"; shift 2 ;;
+        --module) [ $# -ge 2 ] || usage; writeModule "$2"; shift 2 ;;
         --name) printVersionName; shift ;;
-        *) echo "usage: $0 [--module DIR] [--name]" >&2; exit 2 ;;
+        *) usage ;;
     esac
 done
 
