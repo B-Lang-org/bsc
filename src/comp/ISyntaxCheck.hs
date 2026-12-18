@@ -199,7 +199,8 @@ instTypes r ec ft ts
     , let is = map fst bks
           argVs = S.unions (map fTVars ts)
     , S.size (S.fromList is) == length is
-    , not (any (`S.member` argVs) is || bindsAny argVs body) =
+    -- argVs is only computed if the search meets a binder
+    , not (any (bindsAny argVs) (body : ts)) =
         foldr checkKind (tSubstBatch (M.fromList (zip is ts)) body)
               (zip ts bks)
     | otherwise = foldl instOne ft ts
