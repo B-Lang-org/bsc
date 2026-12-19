@@ -3,7 +3,7 @@ module ISyntaxCheck(iGetKind,
                     tCheckIPackage,
                     tCheckIModule) where
 
-import Data.List (mapAccumL)
+import qualified Data.List as List
 import qualified Data.Map as M
 import qualified Data.Set as S
 import qualified EquivalenceClass as EC
@@ -19,7 +19,7 @@ import ISyntaxSubst(tSubst)
 import ISyntaxUtil
 import Changed(changedOrId)
 import IExpandUtils
-import SymTab(SymTab, mustFindClass, findSClass, getAllTypes, TypeInfo(..))
+import SymTab(SymTab, mustFindClass, findSClass)
 
 import Pred
 import CType
@@ -37,50 +37,77 @@ trace_icheck = tracep doTraceICheck
 
 -----
 
-eqType :: Flags -> SymTab -> Env -> IType -> IType -> Bool
-eqType flags symt r (ITForAll i k t) (ITForAll i' k' t') =
-    k == k' &&
-    eqType flags symt (addK i k r) t (tSubst i' (ITVar i) t')
-eqType flags symt r t t' = eqType0 flags symt r t t'
+hasITForAll :: IType -> Bool
+hasITForAll (ITForAll {}) = True
+hasITForAll (ITAp f a)    = hasITForAll f || hasITForAll a
+hasITForAll _             = False
 
-eqType0 :: Flags -> SymTab -> Env -> IType -> IType -> Bool
-eqType0 flags symt r@(E _ _ eqs _) t t' =
-    let r_direct = t == t'
-        r_ec = EC.isEqual eqs t t'
-        r_eq1 = eqType1 flags symt r t t'
-        result = r_direct || r_ec || r_eq1 ||
-                 eqTypeNum flags symt r t t'
+freshISkolem :: S.Set Id -> Id
+freshISkolem avoid = go (0 :: Int)
+  where
+    go !n =
+        let cand = enumId "isk#" noPosition n
+        in  if S.member cand avoid then go (n + 1) else cand
+
+eqForAll :: (Env -> IType -> IType -> Bool) -> Env
+         -> Id -> IKind -> IType -> Id -> IKind -> IType -> Bool
+eqForAll cont r@(E _ _ used _ _) i k t i' k' t'
+    | k /= k' = False
+    | i == i' && not (S.member i used) =
+        cont (addK i k r) t t'
+    | otherwise =
+        let avoid = S.insert i (S.insert i' (used `S.union` aTVars t `S.union` aTVars t'))
+            sk = freshISkolem avoid
+            vSk = ITVar sk
+            t1 = if i  == sk then t  else tSubst i  vSk t
+            t2 = if i' == sk then t' else tSubst i' vSk t'
+        in  cont (addK sk k r) t1 t2
+
+eqType :: Flags -> SymTab -> IATFCache -> Env -> IType -> IType -> Bool
+eqType flags symt cache r (ITForAll i k t) (ITForAll i' k' t') =
+    eqForAll (eqType flags symt cache) r i k t i' k' t'
+eqType flags symt cache r t t' = eqType0 flags symt cache r t t'
+
+eqType0 :: Flags -> SymTab -> IATFCache -> Env -> IType -> IType -> Bool
+eqType0 flags symt cache r@(E _ _ _ eqs _) t t' =
+    let r_eq1 = eqType1 flags symt cache r t t'
+        noForAll = not r_eq1 && not (hasITForAll t) && not (hasITForAll t')
+        r_ec = noForAll && EC.isEqual eqs t t'
+        r_num = noForAll && not r_ec && eqTypeNum flags symt r t t'
+        result = r_eq1 || r_ec || r_num
     in trace_icheck ("eqType0: " ++ ppReadable t ++ " =?= " ++ ppReadable t'
-                     ++ " direct=" ++ show r_direct
-                     ++ " ec=" ++ show r_ec
                      ++ " eq1=" ++ show r_eq1
+                     ++ " ec=" ++ show r_ec
                      ++ " result=" ++ show result) $
        result
 
-eqType1 :: Flags -> SymTab -> Env -> IType -> IType -> Bool
+eqType1 :: Flags -> SymTab -> IATFCache -> Env -> IType -> IType -> Bool
 
 -- hack to make commutative type constructors work
-eqType1 flags symt r (ITAp (ITAp (ITAp (ITCon i _ _) t1) t2) t3)
-                     (ITAp (ITAp (ITAp (ITCon i' _ _) t1') t2') t3')
+eqType1 flags symt cache r (ITAp (ITAp (ITAp (ITCon i _ _) t1) t2) t3)
+                           (ITAp (ITAp (ITAp (ITCon i' _ _) t1') t2') t3')
     | (i == i') && (hasIdProp i IdPCommutativeTCon) =
-    eqType0 flags symt r t3 t3' &&
-    (((eqType0 flags symt r t1 t1') && (eqType0 flags symt r t2 t2')) ||
-     ((eqType0 flags symt r t1 t2') && (eqType0 flags symt r t2 t1')))
+    eqType0 flags symt cache r t3 t3' &&
+    (((eqType0 flags symt cache r t1 t1') && (eqType0 flags symt cache r t2 t2')) ||
+     ((eqType0 flags symt cache r t1 t2') && (eqType0 flags symt cache r t2 t1')))
 
 -- look for arrows and add any dictionaries
-eqType1 flags symt r (ITAp (ITAp (ITCon tc _ _) tA) tB)
-                     (ITAp (ITAp (ITCon tc' _ _) tA') tB')
+eqType1 flags symt cache r (ITAp (ITAp (ITCon tc _ _) tA) tB)
+                           (ITAp (ITAp (ITCon tc' _ _) tA') tB')
     | (tc == idArrow noPosition) && (tc' == idArrow noPosition) =
     trace_icheck ("eqType1 arrow: adding dict from " ++ ppReadable tA) $
-    let r2 = addDict symt tA r
-    in  eqType0 flags symt r tA tA' && eqType0 flags symt r2 tB tB'
+    let r2 = addDict flags symt cache tA r
+    in  eqType0 flags symt cache r tA tA' && eqType0 flags symt cache r2 tB tB'
 
-eqType1 flags symt r (ITAp f a) (ITAp f' a') =
-    eqType0 flags symt r f f' && eqType0 flags symt r a a'
-eqType1 _ _ _ (ITVar i) (ITVar i') = i == i'
-eqType1 _ _ _ (ITCon i _ _) (ITCon i' _ _) = i == i'
-eqType1 _ _ _ (ITNum n) (ITNum n') = n == n'
-eqType1 _ _ _ _ _ = False
+eqType1 flags symt cache r (ITForAll i k t) (ITForAll i' k' t') =
+    eqForAll (eqType0 flags symt cache) r i k t i' k' t'
+eqType1 flags symt cache r (ITAp f a) (ITAp f' a') =
+    eqType0 flags symt cache r f f' && eqType0 flags symt cache r a a'
+eqType1 _ _ _ _ (ITVar i) (ITVar i') = i == i'
+eqType1 _ _ _ _ (ITCon i _ _) (ITCon i' _ _) = i == i'
+eqType1 _ _ _ _ (ITNum n) (ITNum n') = n == n'
+eqType1 _ _ _ _ (ITStr s) (ITStr s') = s == s'
+eqType1 _ _ _ _ _ _ = False
 
 -- Decide if two (numeric) types are equal by creating a NumEq proviso
 -- in CSyntax and applying "satisfy".  In addition to the explicit
@@ -92,29 +119,38 @@ eqType1 _ _ _ _ _ = False
 -- sa'` (when the env has two `Bits a _` dicts with different result
 -- vars) cannot be discharged even though the EC records `sa ≡ sa'`.
 eqTypeNum :: Flags -> SymTab -> Env -> IType -> IType -> Bool
-eqTypeNum flags symt r@(E _ _ ecRaw _) t1 t2
+eqTypeNum flags symt r@(E _ _ _ ecRaw _) t1 t2
     -- Attempt to save time by weeding out cases without TAdd, SizeOf, etc
     -- (since there's no use trying to equate "n" and "m", for instance)
-    -- XXX can we also weed out when the kind is not numeric?
-    | isITAp t1 || isITAp t2 =
+    | (isITAp t1 || isITAp t2)
+    , Just k <- kCheck r t1
+    , kCheck r t2 == Just k
+    , Just (r', t1') <- convType r t1
+    , Just (rWithT2@(E _ _ _ _ (PredEnv _ m s)), t2') <- convType r' t2 =
     let numEqCls = mustFindClass symt (CTypeclass idNumEq)
-        (r', t1') = convType r t1
-        (rWithT2@(E _ _ _ (PredEnv _ m s)), t2') = convType r' t2
         boundTVs = M.elems m
         -- For each numeric-kind EC class, emit a spanning tree of
         -- equalities (n-1 pairs, not all n*(n-1)/2) --- satisfy chases
         -- transitively via unification, so this is enough.
-        ecNumEqITypes =
-            [ (x, y)
-            | cls@(x:rest) <- EC.classes ecRaw
-            , kCheck r x == Just IKNum
-            , y <- rest
-            ]
-        (_, ecNumEqTypes) =
-            mapAccumL (\env (a, b) -> let (env1, ta) = convType env a
-                                          (env2, tb) = convType env1 b
-                                      in  (env2, (ta, tb)))
-                      rWithT2 ecNumEqITypes
+        -- Convert each numeric-kind EC class first, then emit spanning pairs
+        -- across the convertible members so an unconvertible member cannot
+        -- disconnect the class.
+        convClassMembers env [] = (env, [])
+        convClassMembers env (x : xs)
+            | kCheck r x == Just IKNum
+            , Just (env1, tx) <- convType env x =
+                let (env2, txs) = convClassMembers env1 xs
+                in  (env2, tx : txs)
+            | otherwise = convClassMembers env xs
+        convAllClasses env [] = (env, [])
+        convAllClasses env (cls : clss) =
+            let (env1, tcls) = convClassMembers env cls
+                pairs = case tcls of
+                          (t0 : rest) -> [(t0, ty) | ty <- rest]
+                          []          -> []
+                (env2, restPairs) = convAllClasses env1 clss
+            in  (env2, pairs ++ restPairs)
+        (_, ecNumEqTypes) = convAllClasses rWithT2 (EC.classes ecRaw)
         satisfyEq = do
           eqs <- mapM mkEPred (S.toList s)
           ecEqs <- mapM (\(a, b) -> mkEPred (IsIn numEqCls [a, b]))
@@ -151,7 +187,7 @@ tCheck :: Flags -> SymTab -> IATFCache -> Env -> EqTy -> IExpr a -> IType
 tCheck flags symt cache r eqTy ec@(ILam i t e) =
     -- assert (kCheckErr r t == IKStar) "ILam" (ec, kCheckErr r t) $
         trace_icheck ("tCheck ILam: " ++ ppReadable i ++ " :: " ++ ppReadable t) $
-        itFun t (tCheck flags symt cache (addT symt i t r) eqTy e)
+        itFun t (tCheck flags symt cache (addT flags symt cache i t r) eqTy e)
 tCheck flags symt cache r eqTy ec@(IAps f0 ts [a]) =
         let f = iAps f0 ts []
             norm = changedOrId $ fullTypeNormalizer flags symt cache
@@ -190,9 +226,7 @@ tCheck _ _ _ _ _ (IRefT t _ _ _) = t
 --tCheck _ _ _ _ e = internalError ("no match in tCheck: " ++ ppReadable e)
 
 kCheck :: Env -> IType -> Maybe IKind
-kCheck r (ITForAll i k t) = do
-  kr <- kCheck (addK i k r) t
-  return (IKFun k kr)
+kCheck r (ITForAll i k t) = kCheck (addK i k r) t
 kCheck r tc@(ITAp f a) = do
   kf <- kCheck r f
   case kf of
@@ -215,10 +249,11 @@ kCheckErr r t = fj $ kCheck r t
 tCheckIPackage :: Flags -> SymTab -> IPackage a -> Bool
 tCheckIPackage flags symt (IPackage pi _ _ ds atf_cache) =
     let r  = emptyEnv
+        eqTy = eqType flags symt atf_cache
         defOK (IDef i t e _) =
             trace_icheck ("=== tCheckIPackage defOK: " ++ ppReadable i ++ " :: " ++ ppReadable t) $
-            let t' = tCheck flags symt atf_cache r (eqType flags symt) e
-            in  assert (eqType flags symt r t' t) "defOK1"
+            let t' = tCheck flags symt atf_cache r eqTy e
+            in  assert (eqTy r t' t) "defOK1"
                     (i,e,(t,t')) (t, t') True
     in  all defOK ds
 
@@ -255,16 +290,23 @@ tCheckIModule flags symt (IModule { imod_type_args  = iks,
 
 -------
 
-data Env = E (M.Map Id IType) (M.Map Id IKind) (EC.EquivClasses IType) PredEnv
+data Env = E (M.Map Id IType) (M.Map Id IKind) (S.Set Id) (EC.EquivClasses IType) PredEnv
 
 emptyEnv :: Env
-emptyEnv = E M.empty M.empty EC.empty emptyPredEnv
+emptyEnv = E M.empty M.empty S.empty EC.empty emptyPredEnv
 
-addDict :: SymTab -> IType -> Env -> Env
-addDict symt t e@(E tm km eqs ps) =
+addDict :: Flags -> SymTab -> IATFCache -> IType -> Env -> Env
+addDict flags symt cache t e@(E tm km used eqs _) =
     trace_icheck ("addDict: " ++ ppReadable t ++ " -> eqs: " ++ ppReadable new_eqs) $
-    E tm km eqs' ps'
-  where new_eqs = case t of
+    E tm km used' eqs' ps'
+  where norm = changedOrId $ fullTypeNormalizer flags symt cache
+        expandNormPairs (x, y) =
+            let x' = norm x
+                y' = norm y
+            in  (x, y)
+                : [ (x, x') | x' /= x ]
+               ++ [ (y, y') | y' /= y ]
+        raw_eqs = case t of
                     (ITAp (ITAp (ITCon i _ _) t1) t2)
                          | i == idLog   -> [(ITAp iTLog t1, t2)]
                          | i == idNumEq -> [(t1, t2)]
@@ -278,10 +320,18 @@ addDict symt t e@(E tm km eqs ps) =
                     -- For classes with type functions: add ATF equivalences.
                     -- E.g., for Container f e with "type Elem f = e":
                     -- dict type "Container a Maybe" adds (Elem a, Maybe)
-                    otherwise -> atfEqsFromDict symt t
+                    otherwise -> concatMap expandNormPairs (atfEqsFromDict symt t)
+        -- EquivalenceClass keys on IType whose Ord ignores ITForAll binder kinds;
+        -- exclude quantified keys from insertion as well as queries.
+        new_eqs = [ (x, y) | (x, y) <- raw_eqs
+                           , not (hasITForAll x)
+                           , not (hasITForAll y) ]
         eqs' = let eqFn (x,y) ec = EC.equate x y ec
                in  foldr eqFn eqs new_eqs
-        ps' = addPred symt e t
+        (ps', predAdded) = addPred symt e t
+        eqVars = List.foldl' (\acc (x, y) -> acc `S.union` aTVars x `S.union` aTVars y)
+                             used new_eqs
+        used' = if predAdded then eqVars `S.union` aTVars t else eqVars
 
 -- Generate type function equivalences from a class dictionary type.
 -- For a class with "type Elem f = e", when dict type "Container a Maybe"
@@ -289,49 +339,46 @@ addDict symt t e@(E tm km eqs ps) =
 atfEqsFromDict :: SymTab -> IType -> [(IType, IType)]
 atfEqsFromDict symt dictType =
     let (hd, classArgs) = splitITAp dictType
-        allTypes = getAllTypes symt
-        -- Convert Kind to IKind
+        nthMaybe idx xs
+            | idx < 0   = Nothing
+            | otherwise = case drop idx xs of
+                            (x : _) -> Just x
+                            []      -> Nothing
         kToIK KStar = IKStar
         kToIK KNum  = IKNum
         kToIK KStr  = IKStr
         kToIK (Kfun a b) = IKFun (kToIK a) (kToIK b)
         kToIK (KVar _) = IKStar
     in case hd of
-         ITCon cid _ _ ->
-           [ (atfApp, targetArg)
-           | (atfId, TypeInfo _ atfK _ ti@(TIatf { atf_class_id = acId
-                                                 , atf_param_idxs = pIdxs
-                                                 , atf_target_idx = tIdx }) _)
-               <- allTypes
-           , acId == cid
-           , tIdx < length classArgs
-           , all (\idx -> idx >= 0 && idx < length classArgs) pIdxs
-           , let paramArgs = [ classArgs !! idx | idx <- pIdxs ]
-                 targetArg = classArgs !! tIdx
-                 atfTyCon = ITCon atfId (kToIK atfK) ti
-                 atfApp = foldl ITAp atfTyCon paramArgs
-           ]
+         ITCon cid _ _
+           | Just cls <- findSClass symt (CTypeclass cid) ->
+             [ (List.foldl' ITAp atfTyCon paramArgs, targetArg)
+             | (TyCon atfId (Just atfK) ti, pIdxs, tIdx) <- assocTypes cls
+             , Just targetArg <- [nthMaybe tIdx classArgs]
+             , Just paramArgs <- [mapM (`nthMaybe` classArgs) pIdxs]
+             , let atfTyCon = ITCon atfId (kToIK atfK) ti
+             ]
          _ -> []
 
-addT :: SymTab -> Id -> IType -> Env -> Env
-addT symt i t (E tm km eqs ps) =
+addT :: Flags -> SymTab -> IATFCache -> Id -> IType -> Env -> Env
+addT flags symt cache i t (E tm km used eqs ps) =
     trace_icheck ("addT: " ++ ppReadable i ++ " :: " ++ ppReadable t) $
-    addDict symt t $ E (M.insert i t tm) km eqs ps
+    addDict flags symt cache t $ E (M.insert i t tm) km used eqs ps
 
 addK :: Id -> IKind -> Env -> Env
-addK i k (E tm km eqs ps) = E tm (M.insert i k km) eqs ps
+addK i k (E tm km used eqs ps) = E tm (M.insert i k km) (S.insert i used) eqs ps
 
 findT :: Id -> Env -> IType
-findT i (E tm _ _ _) =
+findT i (E tm _ _ _ _) =
     case M.lookup i tm of
         Just t -> t
         Nothing -> internalError ("ISyntaxCheck.findT " ++ ppString i ++ "\n" ++ ppReadable (M.toList tm))
 
 findK :: Id -> Env -> Maybe IKind
-findK i (E _ km _ _) = M.lookup i km
+findK i (E _ km _ _ _) = M.lookup i km
 
 instance PPrint Env where
-    pPrint d _ (E tm km eqs ps) =
+    pPrint d _ (E tm km _ eqs _) =
         text "Env" <+>
         (pPrint d 0 (M.toList tm) $$
          pPrint d 0 (M.toList km) $$
@@ -345,43 +392,44 @@ data PredEnv = PredEnv Int (M.Map Id TyVar) (S.Set Pred.Pred)
 emptyPredEnv :: PredEnv
 emptyPredEnv = PredEnv 0 M.empty S.empty
 
-convType :: Env -> IType -> (Env, Type)
-convType _ (ITForAll i k t) = internalError ("convType: ITForAll " ++ ppReadable (i, k, t))
-convType r (ITAp t1 t2) =
-    let (r', t1') = convType r t1
-        (r'', t2') = convType r' t2
-    in  (r'', TAp t1' t2')
-convType r@(E tm km eqs (PredEnv n m s)) (ITVar i) =
+convType :: Env -> IType -> Maybe (Env, Type)
+convType _ (ITForAll {}) = Nothing
+convType r (ITAp t1 t2) = do
+    (r', t1') <- convType r t1
+    (r'', t2') <- convType r' t2
+    return (r'', TAp t1' t2')
+convType r@(E tm km used eqs (PredEnv n m s)) (ITVar i) =
     case (M.lookup i m) of
-      Just tyvar -> (r, TVar tyvar)
+      Just tyvar -> Just (r, TVar tyvar)
       Nothing ->
           let k = fromJustOrErr ("findK: " ++ ppReadable (r, i)) $ findK i r
               tyvar = TyVar i n (iToCK k)
-              r' = E tm km eqs (PredEnv (n+1) (M.insert i tyvar m) s)
-          in  (r', TVar tyvar)
-convType r (ITCon i k s) = (r, TCon (TyCon i (Just (iToCK k)) s))
-convType r (ITNum n) = (r, TCon (TyNum n noPosition))
-convType r (ITStr s) = (r, TCon (TyStr s noPosition))
+              r' = E tm km used eqs (PredEnv (n+1) (M.insert i tyvar m) s)
+          in  Just (r', TVar tyvar)
+convType r (ITCon i k s) = Just (r, TCon (TyCon i (Just (iToCK k)) s))
+convType r (ITNum n) = Just (r, TCon (TyNum n noPosition))
+convType r (ITStr s) = Just (r, TCon (TyStr s noPosition))
 
-convTypes :: Env -> [IType] -> (Env, [Type])
-convTypes r [] = (r, [])
-convTypes r (t:ts) = let (r', t') = convType r t
-                         (r'', ts') = convTypes r' ts
-                     in  (r'', t':ts')
+convTypes :: Env -> [IType] -> Maybe (Env, [Type])
+convTypes r [] = Just (r, [])
+convTypes r (t:ts) = do
+    (r', t') <- convType r t
+    (r'', ts') <- convTypes r' ts
+    return (r'', t':ts')
 
-addPred :: SymTab -> Env -> IType -> PredEnv
-addPred symt r@(E _ _ _ ps) t =
+addPred :: SymTab -> Env -> IType -> (PredEnv, Bool)
+addPred symt r@(E _ _ _ _ ps) t =
     let
         res =
             case (splitITAp t) of
               (ITCon i _ _, as) | (Just cls) <- findSClass symt (CTypeclass i)
-                -> let (r', as') = convTypes r as
-                   in  Just (r', IsIn cls as')
+                -> do (r', as') <- convTypes r as
+                      return (r', IsIn cls as')
               _ -> Nothing
     in
         case res of
-          Just (E _ _ _ (PredEnv n m s), new_pred) ->
-              PredEnv n m (S.insert new_pred s)
-          Nothing -> ps
+          Just (E _ _ _ _ (PredEnv n m s), new_pred) ->
+              (PredEnv n m (S.insert new_pred s), True)
+          Nothing -> (ps, False)
 
 ------
