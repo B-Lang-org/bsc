@@ -1,0 +1,12 @@
+package HRAliasReceiverLetSeqNeg where
+
+struct R t =
+    val :: t
+    ident :: a -> a
+
+type Fixed = R Bool
+
+bad :: R (Bit 8) -> Bool
+bad r =
+    letseq Fixed { ident = f } = r
+    in  f True

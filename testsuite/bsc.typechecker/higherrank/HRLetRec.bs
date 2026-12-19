@@ -1,0 +1,10 @@
+package HRLetRec where
+
+struct PolyId =
+    ident :: a -> a
+
+-- Recursive let keeps monomorphic instantiation when used at a single type.
+monoUse :: PolyId -> Bool
+monoUse p =
+    let PolyId { ident = f } = p
+    in  f True

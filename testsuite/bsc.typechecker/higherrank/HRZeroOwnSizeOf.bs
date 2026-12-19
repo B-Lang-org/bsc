@@ -1,0 +1,18 @@
+package HRZeroOwnSizeOf where
+
+struct (Packed :: * -> # -> *) a n =
+    enc :: (Bits a n) => a -> Bit (SizeOf a)
+
+-- Construction must not demand Bits a n outside the field's own context.
+makePacked :: Packed a n
+makePacked = Packed { enc = pack }
+
+sysHRZeroOwnSizeOf :: Module Empty
+sysHRZeroOwnSizeOf = module
+  rules
+    when True ==> do
+      let p :: Packed (UInt 8) 8
+          p = makePacked
+      let Packed { enc = e } = p
+      $display "e=%0h" (e 8'hA7)
+      $finish 0

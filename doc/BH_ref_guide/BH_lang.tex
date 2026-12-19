@@ -2608,6 +2608,12 @@ and binds the identifiers {\te{pc}} and {\te{regfile}} to the {\te{pc}}
 and {\te{rf}} field values, respectively.  The {\te{mem}} field is
 ignored.
 
+When a struct or constructor field has its own quantified type variables or
+contexts, matching it with a variable or as-pattern in {\te{case}} (or
+matching a struct field in sequential {\te{letseq}} or monadic bind) preserves
+its polymorphic type scheme; nested constructor, struct, or literal
+sub-patterns on such a field are rejected.
+
 Note that in the phrase {\mbox{\te{pc = pc}}}, the left-hand
 occurrence of {\te{pc}} is the fieldname, whereas the right-hand
 occurrence is a variable that happens to be spelt the same.  Using the

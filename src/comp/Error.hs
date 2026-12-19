@@ -779,6 +779,8 @@ data ErrMsg =
         | WFunDepCoverage String String [String]
         | EBoundTyVarEscape String [String]
             -- escaping type variable, enclosing bindings that capture it
+        | EPolyFieldPattern String
+            -- polymorphic or proviso-bearing field name matched with non-variable pattern
         | ECtxRedWrongBitSize String Integer Integer [Position]
         | ECtxRedBitwiseBool [Position]
         | ECtxRedBitwise String [Position]
@@ -2124,6 +2126,15 @@ getErrorText (EBoundTyVarEscape v capturers) =
             ".  A value whose type mentions a locally quantified " ++
             "variable cannot be used or bound outside the " ++
             "quantifier's scope."))
+
+getErrorText (EPolyFieldPattern f) =
+    (Type 172, empty,
+     s2par ("The field " ++ quote f ++ " has its own type variables or " ++
+            (if isClassic()
+             then "contexts.  A pattern for it must be a variable, as-pattern, or " ++ quote "_"
+             else "provisos.  A pattern for it must be a pattern variable (" ++ quote ".x" ++
+                  ") or wildcard (" ++ quote ".*" ++ ")") ++
+            ".  Bind a variable and match on its result in the body."))
 
 -- Type 32 was EContextReductionVar until it merged with EContextReduction
 -- sufficiently long ago that we can reuse the number now

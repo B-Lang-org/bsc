@@ -4,7 +4,7 @@ module IConv(
              lookupSelType
             ) where
 
-import Data.List(union, findIndex)
+import Data.List(union, findIndex, foldl')
 import Data.Maybe(catMaybes)
 import qualified Data.Map as M
 import qualified Data.Set as S
@@ -39,6 +39,7 @@ import TCMisc(expandSynN)
 import ISyntax
 import ISyntaxSubst
 import ISyntaxUtil
+import Changed(Changed(..), changed2)
 import Undefined
 import Prim
 import Pragma(CSchedulePragma, Pragma(..))
@@ -52,11 +53,60 @@ import IConvLet(docycles, reorderDs, unpoly)
 
 type Env a = M.Map Id (IExpr a)
 
+data CEnv a = CEnv (Env a) (M.Map IType IType)
+
+mkCEnv :: Env a -> CEnv a
+mkCEnv m = CEnv m M.empty
+
+addDictATFs :: SymTab -> IType -> CEnv a -> CEnv a
+addDictATFs symt dictTy (CEnv m atfs) =
+    let (hd, classArgs) = splitITAp dictTy
+        nthMaybe idx xs
+            | idx < 0   = Nothing
+            | otherwise = case drop idx xs of
+                            (x : _) -> Just x
+                            []      -> Nothing
+        newEqs = case hd of
+                   ITCon cid _ _
+                     | Just cls <- findSClass symt (CTypeclass cid) ->
+                       [ (foldl' ITAp (ITCon atfId (iConvK atfK) ti) paramArgs, targetArg)
+                       | (TyCon atfId (Just atfK) ti, pIdxs, tIdx) <- assocTypes cls
+                       , Just targetArg <- [nthMaybe tIdx classArgs]
+                       , Just paramArgs <- [mapM (`nthMaybe` classArgs) pIdxs]
+                       ]
+                   _ -> []
+        atfs' = foldl' (\acc (lhs, rhs) -> M.insert lhs rhs acc) atfs newEqs
+    in  CEnv m atfs'
+
+normCEnvType :: CEnv a -> IType -> IType
+normCEnvType (CEnv _ atfs) t0
+    | M.null atfs = t0
+    | otherwise   = go S.empty t0
+  where
+    stepC :: IType -> Changed IType
+    stepC t@(ITAp f a) =
+        case changed2 normITAp f a (stepC f) (stepC a) of
+          Changed t1 -> Changed (M.findWithDefault t1 t1 atfs)
+          Unchanged  ->
+              case M.lookup t atfs of
+                Just t1 | t1 /= t -> Changed t1
+                _                 -> Unchanged
+    stepC t =
+        case M.lookup t atfs of
+          Just t1 | t1 /= t -> Changed t1
+          _                 -> Unchanged
+    go visited t
+        | S.member t visited = t
+        | otherwise =
+            case stepC t of
+              Unchanged  -> t
+              Changed t' -> go (S.insert t visited) t'
+
 iConvPackage :: ErrorHandle -> Flags -> SymTab ->
                CATFCache -> CPackage -> IO (IPackage a)
 iConvPackage errh flags r ctypeATFCache (CPackage pi _ _ _ _ ds _) =
     return (IPackage pi [] ps ds' itypeATFCache)
-  where ds' = concatMap (iConvD errh flags pi r env pvs) ds
+  where ds' = concatMap (iConvD errh flags pi r (mkCEnv env) pvs) ds
         env = M.fromList ([(i, ICon i (ICDef t e)) | IDef i t e _ <- ds'])
         pvs = map IVar tmpVarIds
         ps = [ qualP p | CPragma p <- ds ]
@@ -69,14 +119,14 @@ iConvPackage errh flags r ctypeATFCache (CPackage pi _ _ _ _ ds _) =
 
 iConvDef :: ErrorHandle -> Flags -> SymTab -> IPackage a -> CDefn -> IDef a
 iConvDef errh flags r (IPackage pi _ _ ds _) def =
-    let env = M.fromList ([(i, ICon i (ICDef t e)) | IDef i t e _ <- ds])
+    let env = mkCEnv $ M.fromList ([(i, ICon i (ICDef t e)) | IDef i t e _ <- ds])
         pvs = map IVar tmpVarIds
     in  case iConvD errh flags pi r env pvs def of
         [d] -> d
         ds -> internalError ("iConvDef " ++ ppReadable ds ++ ppReadable def)
 
-iConvVar :: Flags -> SymTab -> Env a -> Id -> IExpr a
-iConvVar flags r env i =
+iConvVar :: Flags -> SymTab -> CEnv a -> Id -> IExpr a
+iConvVar flags r (CEnv env _) i =
         --trace ("lookup " ++ ppReadable i ++ show env) $
         case M.lookup i env of
         Just (IVar i') -> IVar (setIdPosition (getIdPosition i) i')
@@ -127,16 +177,16 @@ iConvTask r i it =
                             (show i) ++ " not found.\n" ++ ppReadable r )
 
 
-addVar :: Id -> IExpr a -> Env a -> Env a
-addVar i e t =
+addVar :: Id -> IExpr a -> CEnv a -> CEnv a
+addVar i e (CEnv t atfs) =
         --trace ("add " ++ ppReadable (i,e)) $
-        M.insert i e t
+        CEnv (M.insert i e t) atfs
 
 type IPVars a = [IExpr a]
 
 -----
 
-iConvD :: ErrorHandle -> Flags -> Id -> SymTab -> Env a -> IPVars a ->
+iConvD :: ErrorHandle -> Flags -> Id -> SymTab -> CEnv a -> IPVars a ->
           CDefn -> [IDef a]
 iConvD errh flags pi r env pvs (CValueSign (CDefT i vs qt cs)) =
     case iConvVS errh flags r env pvs i vs qt cs of
@@ -156,7 +206,7 @@ qualId' pi i = if tilde `elem` getIdString i then i else qualId pi i
 iConvVS :: ErrorHandle
            -> Flags
            -> SymTab
-           -> Env a
+           -> CEnv a
            -> IPVars a
            -> Id
            -> [TyVar]
@@ -201,13 +251,13 @@ iConvK (KVar _) = internalError "iConvK"
 -- * list of variable bindings from the pattern
 -- * the environment updated with the variable bindings
 --
-iConvPs :: Flags -> SymTab -> Env a -> [(IExpr a, IType, CPat)] ->
-           (IExpr a, [(Id, IType, IExpr a)], Env a)
+iConvPs :: Flags -> SymTab -> CEnv a -> [(IExpr a, IType, CPat)] ->
+           (IExpr a, [(Id, IType, IExpr a)], CEnv a)
 iConvPs flags r env vtps = iConvPs' flags r env id [] (length vtps) vtps
 
-iConvPs' :: Flags -> SymTab -> Env a ->
+iConvPs' :: Flags -> SymTab -> CEnv a ->
             (IExpr a -> IExpr a) -> [(Id, IType, IExpr a)] -> Int ->
-            [(IExpr a, IType, CPat)] -> (IExpr a, [(Id, IType, IExpr a)], Env a)
+            [(IExpr a, IType, CPat)] -> (IExpr a, [(Id, IType, IExpr a)], CEnv a)
 iConvPs' flags r env cond bs n [] = (cond iTrue, bs, env)
 
 iConvPs' flags r env cond bs n ((v, _, CPConTs ti i ots [pat]) : ps) =
@@ -232,7 +282,7 @@ iConvPs' flags r env cond bs n ((v, _, CPCon i _) : ps) =
 
 iConvPs' flags r env cond bs n ((v, t, CPstruct _ _ fs) : ps) =
     iConvPs' flags r env cond bs (n+length fs) (foldr addP ps fs)
-  where (ti, ts) = splitITApCon t
+  where (ti, ts) = splitITApCon (normCEnvType env t)
         addP (f, p) ps =
                 let sel = iConvField flags r ti f
                     selty = case sel of
@@ -252,10 +302,10 @@ iConvPs' flags r env cond bs n ((v, t, CPAny p) : ps) =
 -- and replaces them with a variable and a guard
 iConvPs' flags r env cond bs n _ = internalError ("iConvPs'")
 
-iConvCs :: ErrorHandle -> Flags -> SymTab -> Env a ->
+iConvCs :: ErrorHandle -> Flags -> SymTab -> CEnv a ->
            IPVars a -> IType -> [CClause] -> IExpr a
 iConvCs errh flags r env pvs t cs@(CClause ps _ _ : _) =
-    foldr (uncurry ILam) (iConvCs' errh flags r env pos pvs' (map (IVar . fst) vts) ts rt cs) vts
+    foldr (uncurry ILam) (iConvCs' errh flags r envWithDicts pos pvs' (map (IVar . fst) vts) ts rt cs) vts
   where getArgs (_:ps) (ITAp (ITAp arr a) r) | arr == itArrow = a : getArgs ps r
         getArgs (_:_) t = internalError ("getArgs: " ++ ppReadable t)
         getArgs [] rt = [rt]
@@ -266,11 +316,12 @@ iConvCs errh flags r env pvs t cs@(CClause ps _ _ : _) =
         pickVar _ (IVar v) = v
         pickVar p v = internalError ("iConvCs.pickVar: " ++ show (p, v))
         vts = zipWith3 (\ p iv t -> (pickVar p iv, t)) ps pvs ts
+        envWithDicts = foldl (\e (_, dt) -> addDictATFs r dt e) env vts
         pvs' = drop (length ps) pvs
         pos = getPosition ps
 iConvCs errh flags r env pvs t [] = internalError "IConv.iConvCs: []"
 
-iConvCs' :: ErrorHandle -> Flags -> SymTab -> Env a
+iConvCs' :: ErrorHandle -> Flags -> SymTab -> CEnv a
          -> Position -> IPVars a -> [IExpr a] -> [IType] -> IType -> [CClause]
          -> IExpr a
 iConvCs' errh flags r env pos pvs (v:vs) (t_v:t_vs) t [] =
@@ -283,7 +334,7 @@ iConvCs' errh flags r env pos pvs vs ts t (c:cs) =
     ieIf t cond rhs (iConvCs' errh flags r env pos pvs vs ts t cs)
   where (cond, rhs) = iConvC errh flags r env pvs vs ts c
 
-iConvC :: ErrorHandle -> Flags -> SymTab -> Env a ->
+iConvC :: ErrorHandle -> Flags -> SymTab -> CEnv a ->
           IPVars a -> [IExpr a] -> [IType] -> CClause -> (IExpr a, IExpr a)
 iConvC errh flags r env pvs vs ts (CClause ps qs e) =
     let (p1, _, env') = iConvPs flags r env (zip3 vs ts ps)
@@ -312,13 +363,13 @@ iConvC errh flags r env pvs vs ts (CClause ps qs e) =
 -- preserved if it's a name that has meaning to the user (but is there an
 -- efficiency trade-off?).
 --
-iConvQs :: ErrorHandle -> Flags -> SymTab -> Env a ->
-           IPVars a -> [CQual] -> (IExpr a, (IExpr a -> IExpr a), Env a)
+iConvQs :: ErrorHandle -> Flags -> SymTab -> CEnv a ->
+           IPVars a -> [CQual] -> (IExpr a, (IExpr a -> IExpr a), CEnv a)
 iConvQs errh flags r env pvs qs = iConvQs' errh flags r env pvs id [] qs
 
-iConvQs' :: ErrorHandle -> Flags -> SymTab -> Env a ->
+iConvQs' :: ErrorHandle -> Flags -> SymTab -> CEnv a ->
             IPVars a -> (IExpr a -> IExpr a) -> [(Id, IType, IExpr a)] ->
-            [CQual] -> (IExpr a, (IExpr a -> IExpr a), Env a)
+            [CQual] -> (IExpr a, (IExpr a -> IExpr a), CEnv a)
 iConvQs' errh flags r env pvs cond bs [] =
     let -- create let bindings
         -- (use iLetSimp, to inline names that we don't need to keep;
@@ -345,8 +396,8 @@ iConvQs' errh flags r env pvs cond bs (CQGen ct p e:qs) =
     in  iConvQs' errh flags r env' pvs new_cond new_bs qs
 
 -- convert definitions in a sequential let
-iConvLetSeq :: ErrorHandle -> Flags -> SymTab -> Env a ->
-               IPVars a -> [CDefl] -> (Env a, [(Id, IType, IExpr a)])
+iConvLetSeq :: ErrorHandle -> Flags -> SymTab -> CEnv a ->
+               IPVars a -> [CDefl] -> (CEnv a, [(Id, IType, IExpr a)])
 iConvLetSeq errh flags symtab env ipvars [] = (env, [])
 iConvLetSeq errh flags symtab env ipvars
         (CLValueSign (CDefT name genvars qualtype clauses) quals : rest_defs) =
@@ -361,8 +412,8 @@ iConvLetSeq _ _ _ _ _ _ = internalError "iConvLetSeq"
 
 -- convert definitions in a recursive let
 iConvLet :: forall a .
-            ErrorHandle -> Flags -> SymTab -> Env a -> IPVars a -> [CDefl] ->
-            (Env a, [(Id, IType, IExpr a)])
+            ErrorHandle -> Flags -> SymTab -> CEnv a -> IPVars a -> [CDefl] ->
+            (CEnv a, [(Id, IType, IExpr a)])
 iConvLet errh flags r env pvs ds = answer
   where answer = case loop_test of
                    Left cycles -> -- trace "inloop" $
@@ -423,8 +474,8 @@ iConvLet errh flags r env pvs ds = answer
             in iConvLet errh flags r env pvs
                    (non_cycle ++ (docycles errh ds cycle_nodes))
 
-iAddWhen :: ErrorHandle -> Flags -> SymTab -> Env a
-         -> IPVars a -> [CQual] -> (Env a -> IPVars a -> (Id, IType, IExpr a))
+iAddWhen :: ErrorHandle -> Flags -> SymTab -> CEnv a
+         -> IPVars a -> [CQual] -> (CEnv a -> IPVars a -> (Id, IType, IExpr a))
          -> (Id, IType, IExpr a)
 iAddWhen errh flags r env pvs [] ite = ite env pvs
 iAddWhen errh flags r env pvs qs ite =
@@ -436,9 +487,9 @@ iAddWhen errh flags r env pvs qs ite =
 
 -- external interface for converting expressions
 iConvExpr :: ErrorHandle -> Flags -> SymTab -> Env a -> CExpr -> IExpr a
-iConvExpr errh flags r env ce = iConvE errh flags r env (map IVar tmpVarIds) ce
+iConvExpr errh flags r env ce = iConvE errh flags r (mkCEnv env) (map IVar tmpVarIds) ce
 
-iConvE :: ErrorHandle -> Flags -> SymTab -> Env a -> IPVars a ->
+iConvE :: ErrorHandle -> Flags -> SymTab -> CEnv a -> IPVars a ->
           CExpr -> IExpr a
 -- CLam
 iConvE errh flags r env pvs (Cletrec ds e) =
@@ -463,9 +514,9 @@ iConvE errh flags r env pvs (CStructT ct []) = con
   where con = iAPs ict itvs
         ict = ICon ti (ICTuple tupty [])
         tupty = foldr (\tv t -> ITForAll (tv_name tv) (iConvK $ tv_kind tv) t) it tvs
-        it = iConvT flags r ct
+        it = normCEnvType env (iConvT flags r ct)
         tvs = tv ct
-        itvs = map (iConvT flags r. TVar) tvs
+        itvs = map (normCEnvType env . iConvT flags r . TVar) tvs
         ti = fst $ splitITApCon it
 iConvE errh flags r env pvs eee@(CStructT ct fs@((f,_):_)) =
  --trace (ppReadable (eee, map fst fs)) $
@@ -475,7 +526,7 @@ iConvE errh flags r env pvs eee@(CStructT ct fs@((f,_):_)) =
         ict = ICon ti (ICTuple tupty (map fst fs))
         tupty = foldr (\ (v, k) t -> ITForAll v k t) (foldr itFun st fts) (zip vs ks)
         fts = map (\ (f,_) -> resType (iInst (lookupSelType flags ti f r) tvs)) fs
-        (ti, ts) = splitITApCon (iConvT flags r ct)
+        (ti, ts) = splitITApCon (normCEnvType env (iConvT flags r ct))
         n = length ts
         vs = take n tmpTyVarIds
         tvs = map ITVar vs
@@ -600,7 +651,7 @@ getMethodType flags r ti ts m = iInst selty ts
                   (ICon _ (ICSel t _ _)) -> t
                   _ -> internalError "IConv.getMethodType: selty"
 
-iConvR :: ErrorHandle -> Flags -> SymTab -> Env a ->
+iConvR :: ErrorHandle -> Flags -> SymTab -> CEnv a ->
           IPVars a -> CRule -> IExpr a
 iConvR errh flags r env pvs rule@(CRule rps i qs a) =
     let (p, bindFn, env') = iConvQs errh flags r env pvs qs
@@ -794,14 +845,14 @@ iLetSimp i t e b = iLet i t e b
 
 ---
 
-buildUndef :: Flags -> SymTab -> Env a ->
+buildUndef :: Flags -> SymTab -> CEnv a ->
               Position -> UndefKind -> IType -> IExpr a
 buildUndef flags r env pos kind t =
     IAps p [t] [iMkPosition pos, iuKindToExpr kind]
   where p = iConvVar flags r env idBuildUndef
 
 -- use the scrutinee's position to build the undefined value on a no-match
-buildUndefNoMatchPos :: Flags -> SymTab -> Env a ->
+buildUndefNoMatchPos :: Flags -> SymTab -> CEnv a ->
                         (IExpr a, IType) -> IType -> IExpr a
 buildUndefNoMatchPos flags r env (e, t_e) t =
     IAps bu [t] [IAps gp [t_e] [e], iuNoMatchExpr]

@@ -1,0 +1,12 @@
+package HRAliasWildLetRecNeg where
+
+struct Outer t =
+    val :: t
+
+type Fixed = Outer Bool
+
+-- Recursive let wildcard pattern matching on a concrete struct alias must
+-- enforce Fixed = Outer Bool (T0020).
+bad :: Outer (Bit 8) -> Bool
+bad r = let Fixed { val = _ } = r
+        in True
