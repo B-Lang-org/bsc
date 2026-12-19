@@ -1,0 +1,18 @@
+package GenericHRInputIncompatibleNeg where
+
+-- A genuinely incompatible concrete width (2 vs 1) under a quantified Generic
+-- representation must remain unsolved and fail rather than passing through the
+-- conservative possibility checks.
+struct (WidthFn :: # -> *) x =
+    wf1 :: Bit (TAdd n x) -> Bit x
+
+class OnlyIn r where
+    onlyInVal :: r -> Integer
+
+bad :: (OnlyIn (Rep (WidthFn 1))) => Integer
+bad =
+    let wFree = WidthFn { wf1 = \ _ -> 0 }
+        ans = onlyInVal (from wFree)
+        force2 :: WidthFn 2
+        force2 = wFree
+    in  if force2.wf1 2'b00 == 0 then ans else 0

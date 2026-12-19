@@ -1,0 +1,5 @@
+s1_b=1 s1_p=be tag=42
+pos=1,ef named=0,a
+sshow=PolyS {ident=<polymorphic value>; packIt=<polymorphic value>; eqHdr=<polymorphic value>; tag=7}
+PolyS {ident=<polymorphic value>; packIt=<polymorphic value>; eqHdr=<polymorphic value>; tag=170}
+NamedP {runP=<polymorphic value>; lbl=0xa}

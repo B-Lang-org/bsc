@@ -150,6 +150,10 @@ kcCType as ct@(TAp f a) = do
     ak <- kcCType as a
     v <- unifyFunc f fk a ak
     return v
+kcCType as (TForall vs cqt) = do
+    let as' = foldr (\(TyVar i _ k) m -> M.insert i k m) as vs
+    kcCQTypeStar as' cqt
+    return KStar
 kcCType _ t@(TGen _ _) = internalError ("kcCType: TGen")
 kcCType _ t@(TDefMonad _) = internalError ("kcCType: TDefMonad")
 

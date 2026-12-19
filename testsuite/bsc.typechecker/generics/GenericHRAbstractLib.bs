@@ -1,0 +1,25 @@
+package GenericHRAbstractLib(AbsStruct, mkAbsStruct, runAbsStruct,
+                             AbsData, mkAbsData, runAbsData) where
+
+-- Export both a higher-rank struct and a higher-rank data type abstractly
+-- (omitting fields and constructors) while keeping their derived Generic
+-- instances usable across separate compilation.
+
+struct AbsStruct =
+    hiddenFn  :: (Bits a sa) => a -> Bit sa
+    hiddenTag :: UInt 8
+
+mkAbsStruct :: UInt 8 -> AbsStruct
+mkAbsStruct t = AbsStruct { hiddenFn = pack; hiddenTag = t }
+
+runAbsStruct :: AbsStruct -> (Bit 1, Bit 8, UInt 8)
+runAbsStruct s = (s.hiddenFn True, s.hiddenFn (8'hA5 :: UInt 8), s.hiddenTag)
+
+data AbsData
+    = HiddenCon { hiddenId :: a -> a; hiddenVal :: Bit 8 }
+
+mkAbsData :: Bit 8 -> AbsData
+mkAbsData v = HiddenCon { hiddenId = \ x -> x; hiddenVal = v }
+
+runAbsData :: AbsData -> (Bool, Bit 8)
+runAbsData (HiddenCon { hiddenId = f; hiddenVal = v }) = (f True, f v)

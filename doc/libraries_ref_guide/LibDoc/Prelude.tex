@@ -7497,23 +7497,23 @@ then the representation would contain \te{Conc (a -> a)}.
 The presence of a type variable in the representation means that it is not uniquely determined by the type \te{Foo},
 as required by the functional dependency.
 
-Instead, when deriving an instance for a higher-rank struct or data, a ``wrapper'' struct is generated
-for each higher-rank field.  This is wrapped in the \te{ConcPoly} constructor, to indicate that this
-is not the real type of the field:
+Instead, when deriving an instance for a struct or data type with a higher-rank
+or proviso-bearing field, that field is wrapped in the \te{ConcPoly} constructor
+applied to an internal quantified representation of the field's scheme:
 
 \begin{libverbatim}
-   struct Foo_x =
-     val :: a -> a
-
-   instance Generic Foo (ConcPoly Foo_x, Conc (Int 8))) where
-     from a = (ConcPoly (Foo_x { val = a.x; }), Conc a.y)
-     to (ConcPoly x, Conc y) = Foo { x = x.val; y = y; }
+   instance Generic Foo (ConcPoly (forall (t0 :: *) . t0 -> t0), Conc (Int 8)) where
+     from a = (ConcPoly a.x, Conc a.y)
+     to (ConcPoly x, Conc y) = Foo { x = x; y = y; }
 \end{libverbatim}
 
-Users can omit an instance for \te{ConcPoly} to not support higher-rank data,
-or define some useful default behavior.
-For example, the \te{CShow} library defines an instance for ConcPoly
-to return a placeholder string for higher-rank fields.
+A value inside \te{ConcPoly} is opaque when accessed through an abstract type
+variable \te{a} in \te{ConcPoly a}; it is opened as a polymorphic value only
+when \te{ConcPoly} is constructed or matched directly at a known quantified
+representation type.  Users can omit an instance for \te{ConcPoly} to not
+support higher-rank data, or define default behavior that treats \te{a}
+abstractly.  For example, the \te{CShow} library defines an instance for
+\te{ConcPoly} to return a placeholder string for higher-rank fields.
 
 \subsubsection{Metadata types}
 

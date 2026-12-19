@@ -10,7 +10,7 @@ module CType(
   isTNum, getTNum,
   isTStr, getTStr,
   isTVar, isTCon, isIfc, isInterface, isDictType, isDictFun, isUpdateable,
-  leftCon, leftTyCon, allTyCons, allTConNames, tyConArgs,
+  leftCon, leftTyCon, allTyCons, anyOpenTyCon, allTConNames, tyConArgs,
   splitTAp, normTAp,
   isATFAp,
   isTypeBit, isTypeString,
@@ -18,7 +18,9 @@ module CType(
   isTypeActionValue, isTypeActionValue_,
   isTypePolyBit, bitWidth,
   isTypeUnit,
-  noTyVarNo, isGeneratedTVar,
+  noTyVarNo, boundTyVarNo, mkTForall, freshForallSkolems, displayForall,
+  allTyVarIds, allTyVarIdsCQ, hasTForall, hasTGenCQ,
+  replaceTyVars, replaceTyVarsCQ, isGeneratedTVar,
   getArrows,  getRes,
   seqCType,
   -- if the above are not sufficient, use these:
@@ -59,6 +61,8 @@ import Prelude hiding ((<>))
 import Data.Char(isDigit, chr)
 import Data.List(union)
 import Data.Maybe
+import qualified Data.Map as M
+import qualified Data.Set as S
 import qualified Data.Generics as Generic
 
 import Eval
@@ -83,6 +87,8 @@ data Type = TVar TyVar         -- ^ type variable
           | TCon TyCon         -- ^ type constructor
           | TAp Type Type      -- ^ type-level application
           | TGen Position Int  -- ^ quantified type variable used in type schemes
+          | TForall [TyVar] CQType
+                               -- quantified type argument of ConcPoly in Generic reps
           | TDefMonad Position -- ^ not used after CVParserImperative
     deriving (Show, Generic.Data, Generic.Typeable)
 
@@ -138,10 +144,6 @@ data StructSubType
                    , sdatacon_named_fields :: Bool
                    }
         | SInterface [IfcPragma]
-        | SPolyWrap { spolywrap_id :: Id         -- ^ name of the type with the wrapped field
-                    , spolywrap_ctor :: Maybe Id -- ^ name of the data constructor
-                    , spolywrap_field :: Id      -- ^ name of the wrapped field
-                    }
         deriving (Eq, Ord, Show, Generic.Data, Generic.Typeable)
 
 type CType = Type
@@ -165,13 +167,13 @@ data PartialKind
 
 -- | A named typeclass
 newtype CTypeclass = CTypeclass Id
-    deriving (Eq, Ord, Show, PPrint, HasPosition, NFData)
+    deriving (Eq, Ord, Show, PPrint, HasPosition, NFData, Generic.Data)
 
 -- | Representation of the provisos and other class constraints
 data CPred = CPred { cpred_tc   :: CTypeclass  -- ^ constraint class, e.g., "Eq"
                    , cpred_args :: [CType]     -- ^ argument types
                    }
-        deriving (Eq, Ord, Show)
+        deriving (Eq, Ord, Show, Generic.Data)
 
 -- Eq instances
 
@@ -190,8 +192,13 @@ cmp (TVar _) (TAp _ _)  = GT
 cmp (TVar v1) (TVar v2) = compare v1 v2
 cmp (TVar _)  _         = LT
 cmp (TGen _ i1) (TGen _ i2) = compare i1 i2
+cmp (TGen _ _) (TForall _ _) = LT
 cmp (TGen _ _) (TDefMonad _) = LT
 cmp (TGen _ _) _        = GT
+cmp (TForall vs1 q1) (TForall vs2 q2) =
+    compare (map tv_kind vs1, vs1, q1) (map tv_kind vs2, vs2, q2)
+cmp (TForall _ _) (TDefMonad _) = LT
+cmp (TForall _ _) _     = GT
 cmp (TDefMonad _) (TDefMonad _) = EQ
 cmp (TDefMonad _) _  = GT
 
@@ -246,12 +253,22 @@ instance PPrint Type where
         sep [pPrint d 9 e, pPrint d 10 e']
     pPrint d p (TDefMonad _) = text ("TDefMonad")
     pPrint d p (TGen _ n) = pparen True (text "TGen" <+> pPrint d p n)
+    pPrint d p (TForall [] cqt@(CQType [] _)) = pPrint d p cqt
+    pPrint d p (TForall [] cqt) = pparen (p > 0) (pPrint d 0 cqt)
+    pPrint d p (TForall vs cqt) =
+        let (dvs, dcqt) = displayForall vs cqt
+        in  pparen (p > 0) $
+            sep [text "forall" <+>
+                 sep [pparen True (pPrint d 0 v <+> text "::" <+> pPrint d 0 (tv_kind v)) | v <- dvs] <+>
+                 text ".",
+                 pPrint d 0 dcqt]
 
 instance NFData Type where
     rnf (TVar v) = rnf v
     rnf (TCon c) = rnf c
     rnf (TAp t1 t2) = rnf2 t1 t2
     rnf (TGen p i) = rnf2 p i
+    rnf (TForall vs cqt) = rnf2 vs cqt
     rnf (TDefMonad _) = ()
 
 instance HasPosition Type where
@@ -259,6 +276,7 @@ instance HasPosition Type where
     getPosition (TCon con) = getPosition con
     getPosition (TAp f a) = getPosition f `bestPosition` getPosition a
     getPosition (TGen pos _) = pos
+    getPosition (TForall _ cqt) = getPosition cqt
     getPosition (TDefMonad pos) = pos
 
 instance NFData TyVar where
@@ -296,7 +314,7 @@ instance HasPosition CPred where
     getPosition (CPred c ts) = getPosition (c, ts)
 
 data CQType = CQType [CPred] CType
-    deriving (Eq, Ord, Show)
+    deriving (Eq, Ord, Show, Generic.Data)
 
 instance NFData CQType where
     rnf (CQType ps t) = rnf2 ps t
@@ -333,6 +351,126 @@ instance PPrint CPred where
 
 noTyVarNo :: Int
 noTyVarNo = -1
+
+boundTyVarNo :: Int
+boundTyVarNo = -2
+
+forallBindersAtLevel :: Int -> [Kind] -> [TyVar]
+forallBindersAtLevel lvl ks =
+    zipWith (\j k -> TyVar (setBadId (mkId noPosition (mkFString ("_t#" ++ itos lvl ++ "_" ++ itos j))))
+                           boundTyVarNo k)
+            [(0 :: Int)..] ks
+
+nestedForallDepth :: Type -> Int
+nestedForallDepth (TForall _ cqt) = 1 + nestedForallDepthCQ cqt
+nestedForallDepth (TAp l r)       = max (nestedForallDepth l) (nestedForallDepth r)
+nestedForallDepth _               = 0
+
+nestedForallDepthCQ :: CQType -> Int
+nestedForallDepthCQ (CQType ps body) =
+    foldr max (nestedForallDepth body) [nestedForallDepth arg | CPred _ ts <- ps, arg <- ts]
+
+-- Canonical constructor for AST TForall nodes: assigns internal `#`-namespaced
+-- binders indexed by bottom-up quantifier nesting level so bound names can
+-- never collide with user identifiers, generated metavariables, or inner
+-- quantifiers, and alpha-equivalent forms share identical structural Eq/Ord.
+mkTForall :: [TyVar] -> CQType -> Type
+mkTForall vs cqt =
+    let vsSet   = S.fromList [i | TyVar i _ _ <- vs]
+        freeIds = allTyVarIdsCQ cqt S.\\ vsSet
+        lvl0    = nestedForallDepthCQ cqt
+        pickLvl !lvl =
+            let cand = forallBindersAtLevel lvl (map tv_kind vs)
+            in  if any (\(TyVar bi _ _) -> S.member bi freeIds) cand
+                then pickLvl (lvl + 1)
+                else cand
+        bvs = pickLvl lvl0
+    in  TForall bvs (replaceTyVarsCQ (zip vs (map TVar bvs)) cqt)
+
+allTyVarIds :: Type -> S.Set Id
+allTyVarIds (TVar (TyVar i _ _)) = S.singleton i
+allTyVarIds (TAp l r)            = allTyVarIds l `S.union` allTyVarIds r
+allTyVarIds (TForall vs cqt)     =
+    S.fromList [i | TyVar i _ _ <- vs] `S.union` allTyVarIdsCQ cqt
+allTyVarIds _                    = S.empty
+
+allTyVarIdsCQ :: CQType -> S.Set Id
+allTyVarIdsCQ (CQType ps body) =
+    S.unions (allTyVarIds body : [allTyVarIds arg | CPred _ ts <- ps, arg <- ts])
+
+freshForallSkolems :: S.Set Id -> [Kind] -> [TyVar]
+freshForallSkolems avoidIds = go avoidIds (0 :: Int)
+  where
+    go _ _ [] = []
+    go used !j (k:ks) =
+        let i = setBadId (mkId noPosition (mkFString ("_fsk#" ++ itos j)))
+        in  if S.member i used
+            then go used (j + 1) (k:ks)
+            else TyVar i boundTyVarNo k : go (S.insert i used) (j + 1) ks
+
+-- Render internal `_t#<lvl>_<idx>` binders as friendly `t0`, `t1`, ... names
+-- disjoint from all free identifiers in the body.
+displayForall :: [TyVar] -> CQType -> ([TyVar], CQType)
+displayForall vs cqt =
+    let boundIds = S.fromList [i | TyVar i _ _ <- vs]
+        freeIds  = allTyVarIdsCQ cqt S.\\ boundIds
+        pickDisp _ _ [] = []
+        pickDisp used !j (k:ks) =
+            let i = mkId noPosition (mkFString ("t" ++ itos j))
+            in  if S.member i used
+                then pickDisp used (j + 1) (k:ks)
+                else TyVar i boundTyVarNo k : pickDisp (S.insert i used) (j + 1) ks
+        dvs = pickDisp freeIds (0 :: Int) (map tv_kind vs)
+    in  (dvs, replaceTyVarsCQ (zip vs (map TVar dvs)) cqt)
+
+hasTForall :: Type -> Bool
+hasTForall (TForall {}) = True
+hasTForall (TAp l r)    = hasTForall l || hasTForall r
+hasTForall _            = False
+
+hasTGen :: Type -> Bool
+hasTGen (TGen {})         = True
+hasTGen (TAp l r)         = hasTGen l || hasTGen r
+hasTGen (TForall _ cqt)   = hasTGenCQ cqt
+hasTGen _                 = False
+
+hasTGenCQ :: CQType -> Bool
+hasTGenCQ (CQType ps body) =
+    hasTGen body || any hasTGen [arg | CPred _ ts <- ps, arg <- ts]
+
+replaceTyVars :: [(TyVar, Type)] -> Type -> Type
+replaceTyVars [] t = t
+replaceTyVars pairs t0 = go (M.fromList pairs) t0
+  where
+    go m v@(TVar u) = M.findWithDefault v u m
+    go m (TAp l r)  = normTAp (go m l) (go m r)
+    go m tf@(TForall vs cqt) =
+        let m' = foldr M.delete m vs
+        in  if M.null m'
+            then tf
+            else
+              let rhsIds = S.unions (map allTyVarIds (M.elems m'))
+                  vsIds  = S.fromList [i | TyVar i _ _ <- vs]
+                  (vsOpen, CQType psOpen bodyOpen)
+                      | S.null (S.intersection vsIds rhsIds) && not (any hasTForall (M.elems m')) =
+                          (vs, cqt)
+                      | otherwise =
+                          let avoid = S.unions [allTyVarIds tf, rhsIds,
+                                                S.fromList (map getTyVarId (M.keys m'))]
+                              sks = freshForallSkolems avoid (map tv_kind vs)
+                          in  (sks, replaceTyVarsCQ (zip vs (map TVar sks)) cqt)
+                  cqt' = CQType [CPred c (map (go m') ts) | CPred c ts <- psOpen]
+                                (go m' bodyOpen)
+              in  if vsOpen == vs && not (any hasTForall (M.elems m'))
+                  then TForall vs cqt'
+                  else mkTForall vsOpen cqt'
+    go _ t = t
+
+replaceTyVarsCQ :: [(TyVar, Type)] -> CQType -> CQType
+replaceTyVarsCQ [] cqt = cqt
+replaceTyVarsCQ pairs (CQType ps body) =
+    CQType [CPred c (map (replaceTyVars pairs) ts) | CPred c ts <- ps]
+           (replaceTyVars pairs body)
 
 tVarKind :: Id -> Kind -> TyVar
 tVarKind i k = TyVar i noTyVarNo k
@@ -388,7 +526,7 @@ isTCon (TCon _) = True
 isTCon _ = False
 
 isGeneratedTVar :: TyVar -> Bool
-isGeneratedTVar (TyVar _ n _) = n /= noTyVarNo
+isGeneratedTVar (TyVar _ n _) = n >= 0
 
 isIfc :: StructSubType -> Bool
 isIfc SInterface {} = True
@@ -504,7 +642,16 @@ tyConArgs t = internalError("tyConArgs: " ++ show t)
 allTyCons :: CType -> [TyCon]
 allTyCons (TCon c) = [c]
 allTyCons (TAp f a) = allTyCons f `union` allTyCons a
+allTyCons (TForall _ (CQType ps body)) =
+    foldr union (allTyCons body) [allTyCons arg | CPred _ ts <- ps, arg <- ts]
 allTyCons _ = []
+
+-- Short-circuiting check for type constructors outside opaque TForall bodies
+-- (used where expTFun/expandSyn do not descend under TForall).
+anyOpenTyCon :: (TyCon -> Bool) -> CType -> Bool
+anyOpenTyCon p (TCon c)  = p c
+anyOpenTyCon p (TAp f a) = anyOpenTyCon p f || anyOpenTyCon p a
+anyOpenTyCon _ _         = False
 
 getTConName :: TyCon -> Maybe Id
 getTConName (TyCon i _ _) = Just i
@@ -554,6 +701,7 @@ getTypeKind (TCon (TyStr _ _)) = Just KStr
 getTypeKind (TAp t1 t2) = case (getTypeKind t1) of
                             Just (Kfun k1 k2) -> Just k2
                             _ -> Nothing -- don't know or isn't Kfun
+getTypeKind (TForall _ _) = Just KStar
 getTypeKind _ = Nothing
 
 ----
@@ -650,7 +798,6 @@ instance NFData StructSubType where
     rnf SClass = ()
     rnf (SDataCon i nm) = rnf2 i nm
     rnf (SInterface ps) = rnf ps
-    rnf (SPolyWrap i con field) = rnf3 i con field
 
 -- Force evaluation of a Ctype
 seqCType :: CType -> CType
@@ -658,6 +805,7 @@ seqCType t@(TVar v) = seq v t
 seqCType t@(TCon c) = t
 seqCType t@(TAp t1 t2) = seq (seqCType t1) (seq (seqCType t2) t)
 seqCType t@(TGen _ _) = t
+seqCType t@(TForall vs cqt) = seq (rnf2 vs cqt) t
 seqCType t@(TDefMonad _) = t
 
 ----
@@ -668,4 +816,7 @@ setTypePosition pos (TCon (TyNum n _)) = (TCon (TyNum n pos))
 setTypePosition pos (TCon (TyStr s _)) = (TCon (TyStr s pos))
 setTypePosition pos (TAp f a) = (TAp (setTypePosition pos f) (setTypePosition pos a))
 setTypePosition pos (TGen _ n)    = (TGen pos n)
+setTypePosition pos (TForall vs (CQType ps body)) =
+    TForall vs (CQType [CPred c (map (setTypePosition pos) ts) | CPred c ts <- ps]
+                       (setTypePosition pos body))
 setTypePosition pos (TDefMonad _) = (TDefMonad pos)

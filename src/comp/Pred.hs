@@ -16,6 +16,7 @@ import Prelude hiding ((<>))
 #endif
 
 import Data.List(union, genericSplitAt, genericLength)
+import qualified Data.Set as S
 import Eval
 import Error(ErrMsg(..), internalError, bsErrorReallyUnsafe)
 import Position
@@ -339,6 +340,15 @@ class Instantiate t where
 instance Instantiate Type where
     inst ts (TAp l r) = TAp (inst ts l) (inst ts r)
     inst ts (TGen _ n)  = ts !! n
+    inst ts tf@(TForall vs cqt)
+        | not (hasTGenCQ cqt) = tf
+        | otherwise =
+            let avoidIds = foldr (\t acc -> allTyVarIds t `S.union` acc) (allTyVarIds tf) ts
+                tmpVs = freshForallSkolems avoidIds (map tv_kind vs)
+                CQType ps' body' = replaceTyVarsCQ (zip vs (map TVar tmpVs)) cqt
+            in  mkTForall tmpVs
+                    (CQType [CPred c (map (inst ts) args) | CPred c args <- ps']
+                            (inst ts body'))
     inst ts t         = t
 
 instance Instantiate a => Instantiate [a] where

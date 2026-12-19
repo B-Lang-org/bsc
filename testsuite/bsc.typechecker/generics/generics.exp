@@ -7,3 +7,20 @@ compare_file GenericNegativeTests.bs.bsc-out
 
 test_c_veri CustomBits
 test_c_veri CPrintType
+
+# Higher-rank and proviso-bearing fields represented directly via ConcPoly
+test_c_veri GenericHR
+test_c_veri_bsv GenericHRBSV
+test_c_veri GenericHRReduce
+compile_pass GenericHRAbstractLib.bs
+test_c_veri GenericHRAbstractUse
+compile_fail_error GenericHRAbstractHiddenNeg.bs T0139
+test_c_veri GenericHRTypeOf
+test_c_veri GenericHRQuantifiedCases
+test_c_veri GenericHRGhcCases
+compile_fail_error GenericHRInputIncompatibleNeg.bs T0031
+compile_fail_error GenericHRMixedIncompatibleNeg.bs T0031
+compile_fail_error GenericHRMonoArgNeg.bs T0159
+compile_fail_error GenericHRKnownMonoNeg.bs T0020
+compile_fail_error GenericHRKindSwapNeg.bs T0159
+bluetcl_run_compare_pass GenericHRNoPolyWrap.tcl

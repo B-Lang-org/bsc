@@ -510,6 +510,7 @@ getFTyCons (TCon (TyNum _ _)) = S.empty
 getFTyCons (TCon (TyStr _ _)) = S.empty
 getFTyCons (TAp t t') = S.union (getFTyCons t) (getFTyCons t')
 getFTyCons (TGen _ _) = S.empty
+getFTyCons (TForall _ cqt) = getFQTyCons cqt
 getFTyCons (TDefMonad _) = S.empty  -- internalError "getFTyCons: TDefMonad"
 
 getFQTyVars :: CQType -> S.Set Id
@@ -525,6 +526,7 @@ getFTyVars (TCon (TyNum _ _)) = S.empty
 getFTyVars (TCon (TyStr _ _)) = S.empty
 getFTyVars (TAp t t') = S.union (getFTyVars t) (getFTyVars t')
 getFTyVars (TGen _ _) = S.empty
+getFTyVars (TForall vs cqt) = getFQTyVars cqt S.\\ S.fromList [i | TyVar i _ _ <- vs]
 getFTyVars (TDefMonad _) = S.empty  -- internalError "getFTyVars: TDefMonad"
 
 -- I'm not completely sure that Eq over TyVars does the right
@@ -545,6 +547,7 @@ getFTyVarsT (TCon (TyNum _ _)) = S.empty
 getFTyVarsT (TCon (TyStr _ _)) = S.empty
 getFTyVarsT (TAp t t') = S.union (getFTyVarsT t) (getFTyVarsT t')
 getFTyVarsT (TGen _ _) = S.empty
+getFTyVarsT (TForall vs cqt) = getFQTyVarsT cqt S.\\ S.fromList vs
 getFTyVarsT (TDefMonad _) = internalError "getFTyVars: TDefMonad"
 
 

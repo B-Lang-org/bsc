@@ -10,7 +10,8 @@ import Error(internalError, EMsg, ErrorHandle, bsWarning, bsError)
 import Flags(Flags)
 import CSyntax
 import Type
-import CType(getTyVarId, isGeneratedTVar, tVar, tVarKind)
+import CType(getTyVarId, isGeneratedTVar, tVar, tVarKind,
+             hasTForall, splitTAp, mkTForall, allTyVarIds, replaceTyVarsCQ)
 import Subst
 import Pred
 import TIMonad
@@ -18,7 +19,9 @@ import TCMisc
 import SymTab
 import MakeSymTab(convCQTypeWithAssumps)
 import VModInfo(VArgInfo(..))
-import Util(concatMapM)
+import Util(concatMapM, itos)
+import FStringCompat(mkFString)
+import Position(noPosition)
 
 import Debug.Trace(traceM)
 import IOUtil(progArgs)
@@ -370,7 +373,57 @@ instance CtxRed VArgInfo where
 -- (to avoid synonym-expansion and SizeOf issues without unduly
 -- disturbing non-instance types)
 ctxRedInstHead :: CQType -> TI (Subst, CQType)
-ctxRedInstHead = ctxRedCQType' True
+ctxRedInstHead cqt = do
+    prev_bound_tvs <- getBoundTVs
+    (s, cqt1@(CQType redPs redHeadTy)) <- ctxRedCQType' True cqt
+    if not (hasTForall redHeadTy)
+      then return (s, cqt1)
+      else do
+        popBoundTVs
+        let hdrVars = case splitTAp redHeadTy of
+                        (_, lhs:_) -> tv lhs
+                        _ -> []
+            prevSet = S.fromList prev_bound_tvs
+            hdrSet = S.fromList hdrVars `S.union` prevSet
+            newHdrBvs = [v | v <- hdrVars, not (S.member v prevSet)]
+        addBoundTVs newHdrBvs
+        redHeadTy' <- ctxRedForalls hdrSet redHeadTy
+        popBoundTVs
+        let bvs = [v | v <- tv (redPs, redHeadTy'), not (S.member v prevSet)]
+        addBoundTVs bvs
+        return (s, CQType redPs redHeadTy')
+
+ctxRedForalls :: S.Set TyVar -> Type -> TI Type
+ctxRedForalls hdrSet (TAp l r) = do
+    l' <- ctxRedForalls hdrSet l
+    r' <- ctxRedForalls hdrSet r
+    return (TAp l' r')
+ctxRedForalls hdrSet tf@(TForall vs cqt) = do
+    let avoidIds = S.fromList (map getTyVarId (S.toList hdrSet)) `S.union` allTyVarIds tf
+        pickOpen _ _ [] = []
+        pickOpen used !j (v:rest) =
+            let i = setBadId (mkId noPosition (mkFString ("_tfo#" ++ itos j)))
+            in  if S.member i used
+                then pickOpen used (j + 1) (v:rest)
+                else tVarKind i (kind v) : pickOpen (S.insert i used) (j + 1) rest
+        openVars = pickOpen avoidIds (0 :: Int) vs
+        openedCqt = replaceTyVarsCQ (zip vs (map TVar openVars)) cqt
+    (_, CQType rPs rBody) <- ctxRedCQType' False openedCqt
+    popBoundTVs
+    let innerHdrSet = hdrSet `S.union` S.fromList openVars
+        newOpenBvs = [v | v <- openVars, not (S.member v hdrSet)]
+    addBoundTVs newOpenBvs
+    rPs' <- mapM (\(CPred c ts) -> CPred c <$> mapM (ctxRedForalls innerHdrSet) ts) rPs
+    rBody' <- ctxRedForalls innerHdrSet rBody
+    popBoundTVs
+    let rawVars = concat [tv arg | CPred _ ts <- rPs', arg <- ts] ++ tv rBody'
+        dedup _ [] = []
+        dedup seen (u:us)
+          | S.member u seen || S.member u hdrSet = dedup seen us
+          | otherwise = u : dedup (S.insert u seen) us
+        newOwn = dedup S.empty rawVars
+    return (mkTForall newOwn (CQType rPs' rBody'))
+ctxRedForalls _ t = return t
 
 ctxRedCQType :: CQType -> TI (Subst, CQType)
 ctxRedCQType = ctxRedCQType' False

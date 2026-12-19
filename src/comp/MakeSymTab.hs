@@ -623,6 +623,11 @@ mkInstId mi t =
         flat (TCon (TyNum n _)) = [mkNumId n]
         flat (TCon (TyStr s _)) = [mkStrId s]
         flat (TAp t1 t2) = flat t1 ++ flat t2
+        flat (TForall vs (CQType ps body)) =
+            mk_homeless_id "forall" :
+            [i | TyVar i _ _ <- vs] ++
+            concat [c : concatMap flat ts | CPred (CTypeclass c) ts <- ps] ++
+            flat body
         flat _ = internalError "MakeSymTab.mkInstId flat"
 
 getCons :: Maybe Id -> Maybe Id -> SymTab -> CDefn -> [(Id, ConInfo)]
@@ -1183,6 +1188,23 @@ trCType' r as ct@(TAp f a) = do
     v <- K.unifyFunc f fk a ak
     let t' = TAp f' a'
     return $ (t', v)
+trCType' r as (TForall vs (CQType ps body)) = do
+    let as' = [(i, k) | TyVar i _ k <- vs] ++ as
+        trForallPred (CPred c ts) = do
+            c' <- findClass r c
+            let ks = map kind (csig c')
+            when (length ks /= length ts) $
+                K.err (getPosition c, EKindArg (pfpString $ typeclassId c))
+            ts' <- mapM (\(t, k_exp) -> do
+                            (t', k_inf) <- trCType r as' t
+                            K.unifyType t k_inf k_exp
+                            return t')
+                        (zip ts ks)
+            return (CPred (name c') ts')
+    ps' <- mapM trForallPred ps
+    (body', bk) <- trCType r as' body
+    K.unifyType body bk KStar
+    return (TForall vs (CQType ps' body'), KStar)
 trCType' _ _ t@(TGen _ _) = return (t, KStar)
 trCType' _ _ t@(TDefMonad _) = internalError "trCTypeN: TDefMonad"
 
@@ -1201,6 +1223,11 @@ chkTAp = uncurry (chkTAp' [])  . splitTAp
                             t' = setTypePosition (getIdPosition i) t
                             (f', as') = splitTAp $ inst as1 t'
                         in chkTAp' (i:syns) f' (as' ++ as2)
+        chkTAp' _ (TForall _ (CQType ps body)) as = do
+          _ <- mapM chkTAp [arg | CPred _ ts <- ps, arg <- ts]
+          chkTAp body
+          _ <- mapM chkTAp as
+          return ()
         chkTAp' _ f as = do
           -- f does not contain a TAp or a synonym TCon, so there is nothing to check there,
           -- but the arguments are unchecked.
@@ -1295,6 +1322,10 @@ groundT :: K.KSubst -> Type -> Type
 groundT s (TVar (TyVar i n k)) = TVar (TyVar i n (K.groundK (K.apKSu s k)))
 groundT s c@(TCon _) = c
 groundT s (TAp l r) = TAp (groundT s l) (groundT s r)
+groundT s (TForall vs (CQType ps body)) =
+    TForall [TyVar i n (K.groundK (K.apKSu s k)) | TyVar i n k <- vs]
+            (CQType [CPred c (map (groundT s) ts) | CPred c ts <- ps]
+                    (groundT s body))
 groundT _ _ = internalError "MakeSymTab.groundT"
 
 -----

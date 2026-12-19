@@ -1,0 +1,179 @@
+package GenericHRQuantifiedCases where
+
+-- Header variable named t0 at kind # and kind * must not collide with
+-- internal TForall binders.
+struct (Sample :: # -> *) t0 =
+    apply :: a -> Bit t0
+
+struct SampleStar t0 =
+    retHdr :: a -> t0
+
+-- Solved numeric residual under TForall in both argument orders.
+struct (WidthFn :: # -> *) x =
+    wf1 :: Bit (TAdd n x) -> Bit x
+
+struct (WidthFnRev :: # -> *) x =
+    wf2 :: Bit x -> Bit (TAdd n x)
+
+field1 :: Meta m (Meta n (Meta p q)) -> q
+field1 (Meta (Meta (Meta q))) = q
+
+same :: t -> t -> Bool
+same _ _ = True
+
+unifyWidthFwd :: WidthFn 1 -> Bool
+unifyWidthFwd w1 =
+    let wFree = WidthFn { wf1 = \ _ -> 0 }
+    in  same (field1 (from wFree)) (field1 (from w1))
+
+unifyWidthRev :: WidthFnRev 1 -> Bool
+unifyWidthRev w1 =
+    let wFree = WidthFnRev { wf2 = \ _ -> 0 }
+    in  same (field1 (from wFree)) (field1 (from w1))
+
+-- Proviso-only field (zero own binders) reflected while h is abstract.
+struct QualOnly h =
+    eqH :: (Eq h) => h -> Bool
+
+showQualOnlyType :: QualOnly h -> String
+showQualOnlyType q = printType (typeOf (from q))
+
+-- Quantified representation types with binder-mentioning numeric expressions
+-- must defer rather than false-conflict before x is known.
+class TagRep tag r | tag -> r where
+    getTagVal :: tag -> r -> Integer
+
+instance (Generic (WidthFn 1) r1) => TagRep Bool r1 where
+    getTagVal _ _ = 10
+
+checkWidthDefer :: (Generic (WidthFn x) rx, TagRep Bool rx) => WidthFn x -> Integer
+checkWidthDefer w = getTagVal True (from w)
+
+-- Reducibility on quantified Generic representations:
+-- 1. Calling `to` on a representation carrying `ConcPoly (forall n. Bit (TAdd n x) -> Bit x)`
+--    with flexible `x` before `x` unifies with 1 exercises `matchTopIsReducible`
+--    on both fundep rows of `Generic FixedWidthFn (Meta ... 1)`.
+-- 2. Calling `onlyInVal` under `(OnlyIn (Rep (WidthFn 1))) => ...` exercises
+--    `byExplPredIsReducible` / `matchExplPred` before `x` unifies with 1.
+struct FixedWidthFn =
+    fwf :: Bit (TAdd n 1) -> Bit 1
+
+mkFixedRep :: q -> Meta (MetaData "FixedWidthFn" "GenericHRQuantifiedCases" () 1)
+                        (Meta (MetaConsNamed "FixedWidthFn" 0 1)
+                              (Meta (MetaField "fwf" 0) q))
+mkFixedRep q = Meta (Meta (Meta q))
+
+checkInputReducible :: Integer
+checkInputReducible =
+    let wFree = WidthFn { wf1 = \ _ -> 0 }
+        fw = to (mkFixedRep (field1 (from wFree)))
+        force1 :: WidthFn 1
+        force1 = wFree
+    in  if fw.fwf 1'b0 == 0 && force1.wf1 1'b0 == 0 then 20 else 0
+
+-- Mixed quantified + outer numeric residual (`TAdd 1 1 ~ TAdd x 1` alongside
+-- `TAdd sk 1 ~ TAdd sk x`), with no direct `Bit x` occurrence to bind `x` first.
+struct (MixedWidthFn :: # -> *) x =
+    mwf :: Bit (TAdd n x) -> Bit (TAdd x 1)
+
+struct FixedMixedWidthFn =
+    fmwf :: Bit (TAdd n 1) -> Bit (TAdd 1 1)
+
+mkFixedMixedRep :: q -> Meta (MetaData "FixedMixedWidthFn" "GenericHRQuantifiedCases" () 1)
+                             (Meta (MetaConsNamed "FixedMixedWidthFn" 0 1)
+                                   (Meta (MetaField "fmwf" 0) q))
+mkFixedMixedRep q = Meta (Meta (Meta q))
+
+checkMixedInputReducible :: Integer
+checkMixedInputReducible =
+    let mFree = MixedWidthFn { mwf = \ _ -> 0 }
+        fmw = to (mkFixedMixedRep (field1 (from mFree)))
+        force1 :: MixedWidthFn 1
+        force1 = mFree
+    in  if fmw.fmwf 1'b0 == 0 && force1.mwf 1'b0 == 0 then 30 else 0
+
+class OnlyIn r where
+    onlyInVal :: r -> Integer
+
+checkExplReducible :: (OnlyIn (Rep (WidthFn 1))) => Integer
+checkExplReducible =
+    let wFree = WidthFn { wf1 = \ _ -> 0 }
+        ans = onlyInVal (from wFree)
+        force1 :: WidthFn 1
+        force1 = wFree
+    in  if force1.wf1 1'b0 == 0 then ans else 0
+
+-- Given-vs-partial-instance commitment: MissingHelper has no instances, so
+-- prematurely committing PartTarget to its blanket instance on flexible x
+-- would fail with T0030 even after x unifies with 1.
+class MissingHelper r where
+    missingHelper :: r -> Integer
+
+class PartTarget r where
+    partTargetVal :: r -> Integer
+
+instance (MissingHelper r) => PartTarget r where
+    partTargetVal x = missingHelper x
+
+checkGivenOverPartial :: (PartTarget (Rep (WidthFn 1))) => Integer
+checkGivenOverPartial =
+    let wFree = WidthFn { wf1 = \ _ -> 0 }
+        ans = partTargetVal (from wFree)
+        force1 :: WidthFn 1
+        force1 = wFree
+    in  if force1.wf1 1'b0 == 0 then ans else 0
+
+-- Nested quantifier depth indexing in IType.iToCT: NestedRepHR's field
+-- expands Rep (InnerHR a) inside TForall [a], creating nested ITForAll levels.
+struct InnerHR a =
+    innerFn :: b -> (a, b)
+
+struct NestedRepHR =
+    nestedFn :: a -> Rep (InnerHR a)
+
+-- Transparent type synonym inside quantified field body.
+type Alias a = a
+
+struct SynA =
+    fa :: a -> Alias a
+
+struct SynB =
+    fb :: b -> b
+
+checkSynEq :: SynA -> SynB -> Bool
+checkSynEq a b = same (field1 (from a)) (field1 (from b))
+
+{-# verilog sysGenericHRQuantifiedCases #-}
+sysGenericHRQuantifiedCases :: Module Empty
+sysGenericHRQuantifiedCases =
+    module
+        done :: Reg Bool <- mkReg False
+        runUndet :: Reg Bool <- mkReg False
+        rules
+            "check": when not done ==> action
+                let s8 :: Sample 8 = to (from (Sample { apply = \ _ -> 8'h42 }))
+                let ss :: SampleStar (Bit 4) = to (from (SampleStar { retHdr = \ _ -> 4'h7 }))
+                let w1 :: WidthFn 1 = WidthFn { wf1 = \ _ -> 1'b1 }
+                let uSample :: Sample 8 = _
+                let uQual :: QualOnly Bool = _
+                let forcedU1 :: Bit 8 = uSample.apply True
+                let forcedU2 :: Bit 8 = uSample.apply (16'h1234 :: Bit 16)
+                let forcedUQ :: Bool = uQual.eqH True
+                let okWidth = unifyWidthFwd w1 &&
+                              unifyWidthRev (WidthFnRev { wf2 = \ _ -> 0 }) &&
+                              (checkWidthDefer w1 == 10) &&
+                              (checkInputReducible == 20) &&
+                              (checkMixedInputReducible == 30)
+                let okSyn = checkSynEq (SynA { fa = \ x -> x }) (SynB { fb = \ y -> y })
+                let nestedVal = NestedRepHR { nestedFn = \ x -> from (InnerHR { innerFn = \ y -> (x, y) }) }
+                if runUndet
+                  then $display "undet=%0h,%0d" (forcedU1 ^ forcedU2) forcedUQ
+                  else noAction
+                $display "s8=%0h,%0h ss=%0h width=%0d syn=%0d"
+                         (s8.apply True) (s8.apply (4'hf :: Bit 4))
+                         (ss.retHdr True) okWidth okSyn
+                $display "sampleTy=%s" (printType (typeOf (from s8)))
+                $display "qualTy=%s" (showQualOnlyType (QualOnly { eqH = \ x -> x == True }))
+                $display "nestedTy=%s" (printType (typeOf (from nestedVal)))
+                done := True
+                $finish 0

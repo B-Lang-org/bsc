@@ -223,15 +223,21 @@ iConvVS errh flags r env pvs i vs (CQType _ t) cs =
 -- expandSynN resolves ATFs before conversion to IType, so the resulting
 -- IType contains no ATF applications and does not need the ATF cache.
 iConvT :: Flags -> SymTab -> Type -> IType
-iConvT flags s t = iConvT' (expandSynN flags s t)
+iConvT flags s t = iConvT' flags s (expandSynN flags s t)
 
-iConvT' :: Type -> IType
-iConvT' (TVar (TyVar i _ _)) = ITVar i
-iConvT' (TCon (TyCon i (Just k) s)) = ITCon i (iConvK k) s
-iConvT' (TCon (TyNum n _)) = ITNum n
-iConvT' (TCon (TyStr s _)) = ITStr s
-iConvT' (TAp t1 t2) = normITAp (iConvT' t1) (iConvT' t2)
-iConvT' t = internalError("iConvT': " ++ ppReadable t)
+iConvT' :: Flags -> SymTab -> Type -> IType
+iConvT' _ _ (TVar (TyVar i _ _)) = ITVar i
+iConvT' _ _ (TCon (TyCon i (Just k) s)) = ITCon i (iConvK k) s
+iConvT' _ _ (TCon (TyNum n _)) = ITNum n
+iConvT' _ _ (TCon (TyStr s _)) = ITStr s
+iConvT' flags s (TAp t1 t2) = normITAp (iConvT' flags s t1) (iConvT' flags s t2)
+iConvT' flags s (TForall vs (CQType ps body)) =
+    let dictTys = [ cTApplys (TCon (tyConOf (mustFindClass s c))) args
+                  | CPred c args <- ps ]
+        arrowTy = foldr fn body dictTys
+        bodyITy = iConvT flags s arrowTy
+    in  foldr (\(TyVar i _ k) acc -> ITForAll i (iConvK k) acc) bodyITy vs
+iConvT' _ _ t = internalError("iConvT': " ++ ppReadable t)
 
 iConvK :: Kind -> IKind
 iConvK KStar = IKStar
