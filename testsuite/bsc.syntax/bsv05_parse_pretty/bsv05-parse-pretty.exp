@@ -59,3 +59,6 @@ compile_ppp_pass Map.bsv
 
 # typeclass with associated type function
 compile_ppp_pass TypeclassATF.bsv
+
+# typedef struct with field provisos
+compile_ppp_pass StructFieldProvisos.bsv

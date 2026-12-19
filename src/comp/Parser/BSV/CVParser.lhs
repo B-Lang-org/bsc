@@ -614,8 +614,9 @@ A function type
 > pFunctionType =
 >     do pos <- getPos
 >        prototype <- pFunctionPrototype
->        let (CQType provisos typ) = cf_type prototype
->        when (not (null provisos))
+>        mProvisos <- option Nothing (fmap Just pProvisos)
+>        let (CQType provisos0 typ) = cf_type prototype
+>        when (not (null provisos0) || isJust mProvisos)
 >                 (failWithErr (pos, (EForbiddenProvisos "type")))
 >        return typ
 
@@ -910,13 +911,20 @@ if prefix is provided, sub-union and sub-struct constructors start with it
 >                                },
 >                         defns)
 >            return mkField
->     <|> do typ <- fmap (CQType []) pTypeExpr
+>     <|> try (do proto <- pFunctionPrototype
+>                 ps <- option [] pProvisos
+>                 pSemi
+>                 let CQType ps0 ftyp = cf_type proto
+>                     field = proto { cf_type = CQType (ps0 ++ ps) ftyp }
+>                 return (const $ const $ const (field, [])))
+>     <|> do typ <- pTypeExpr
 >            name <- pIdentifier
+>            ps <- option [] pProvisos
 >            pSemi
 >            let field = CField { cf_name = name,
 >                                 cf_pragmas = Nothing,
 >                                 cf_orig_type = Nothing,
->                                 cf_type = typ,
+>                                 cf_type = CQType ps typ,
 >                                 cf_default = []
 >                               }
 >            return (const $ const  $ const (field, []))

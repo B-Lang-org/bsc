@@ -4143,7 +4143,8 @@ union.''
 \grammore           { \hmm \many{ \nterm{unionMember} } } \\
 \grammore           { \term{\}} \nterm{typeDefType} \opt{ \nterm{derives} } \term{;} }
 
-\gram{structMember}{ \nterm{type} \nterm{identifier} \term{;} } \\
+\gram{structMember}{ \nterm{type} \nterm{identifier} \opt{\nterm{provisos}} \term{;} } \\
+\gramalt           { \nterm{functionProto} } \\
 %\gramalt           { \nterm{subStruct} \nterm{identifier} \term{;} } \\
 \gramalt           { \nterm{subUnion} \nterm{identifier} \term{;} }
 
@@ -4229,6 +4230,13 @@ Example. Ordinary, traditional record structures:
 \begin{verbatim}
  typedef struct { int x; int y; } Coord;
  typedef struct { Addr pc; RegFile rf; Memory mem; }  Proc;
+\end{verbatim}
+
+Example. A struct member with its own type variables and provisos (a higher-rank field):
+\begin{verbatim}
+ typedef struct {
+     function Bit#(sa) convert(a x) provisos (Bits#(a, sa));
+ } Converter;
 \end{verbatim}
 
 Example. Encoding instruction operands in a processor:
