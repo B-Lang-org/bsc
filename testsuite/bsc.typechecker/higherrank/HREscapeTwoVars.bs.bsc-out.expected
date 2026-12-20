@@ -1,0 +1,12 @@
+checking package dependencies
+compiling HREscapeTwoVars.bs
+Warning: "HREscapeTwoVars.bs", line 6, column 13: (P0223)
+  Definition of `h' is not used.
+Warning: "HREscapeTwoVars.bs", line 7, column 31: (P0223)
+  Definition of `x' is not used.
+Warning: "HREscapeTwoVars.bs", line 7, column 33: (P0223)
+  Definition of `y' is not used.
+Error: "HREscapeTwoVars.bs", line 6, column 29: (T0161)
+  The type variable `a', which is quantified at this definition, would escape
+  its scope into the type of `u'. A value whose type mentions a locally
+  quantified variable cannot be used or bound outside the quantifier's scope.

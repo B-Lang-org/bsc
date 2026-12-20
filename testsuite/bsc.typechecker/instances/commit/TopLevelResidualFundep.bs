@@ -1,0 +1,40 @@
+package TopLevelResidualFundep where
+
+-- Like TopLevelResidual, but the residual of the committed match for
+-- Foo (T l) is not ground when it becomes solvable: "Rev Bool l" fixes
+-- "l" only through its functional dependency.
+
+class Fwd l v | l -> v where
+  fwd :: l -> v
+
+class Rev v l | v -> l where
+  rev :: v -> l
+
+class Bar v where
+  bar :: v -> Bool
+
+class Foo a where
+  foo :: a
+
+data T l = T l
+
+unT :: T l -> l
+unT (T x) = x
+
+instance Fwd Integer Bool where
+  fwd _ = True
+
+instance Rev Bool Integer where
+  rev _ = 0
+
+instance Bar Bool where
+  bar x = x
+
+instance (Fwd l v, Rev v l, Bar v) => Foo (T l) where
+  foo = T _
+
+isTrue :: Bool -> Bool
+isTrue x = x
+
+top :: Bool
+top = isTrue (fwd (unT foo))

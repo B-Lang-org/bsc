@@ -1,0 +1,15 @@
+package IncoherentLaterInstance where
+
+class incoherent CI a b | a -> b where
+  ci :: a -> b
+
+instance CI Bool (Maybe Bool) where
+  ci x = Valid x
+
+instance CI a (Maybe b) where
+  ci _ = Invalid
+
+-- The first instance fits only if "r" is Bool, which the signature
+-- does not say; the second instance is used.
+h :: Bool -> Maybe r
+h x = ci x

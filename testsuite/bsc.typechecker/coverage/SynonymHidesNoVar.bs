@@ -1,0 +1,12 @@
+package SynonymHidesNoVar where
+
+-- The synonym drops its parameter, so the determined position is just
+-- Bool: "b" does not occur in it and there is nothing to warn about.
+
+type ConstBool b = Bool
+
+class C x y | x -> y where
+  c :: x -> y
+
+instance C (Maybe a) (ConstBool b) where
+  c _ = True

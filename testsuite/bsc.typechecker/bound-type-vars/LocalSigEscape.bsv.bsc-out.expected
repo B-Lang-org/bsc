@@ -1,0 +1,6 @@
+checking package dependencies
+compiling LocalSigEscape.bsv
+Error: "LocalSigEscape.bsv", line 5, column 20: (T0161)
+  The type variable `data_t', which is quantified at this definition, would
+  escape its scope into the type of `r'. A value whose type mentions a locally
+  quantified variable cannot be used or bound outside the quantifier's scope.

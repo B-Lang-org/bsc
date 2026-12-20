@@ -1,0 +1,70 @@
+# Tests for where the numeric provisos of a definition are sent to the
+# SAT solver: once per definition, at the binding that fixes their
+# type variables, and at once where a result is judged or dropped.
+#
+# Every proviso here can be proven ONLY by the SAT solver (mostly
+# 2a = b |- a + a = b, which no instance or given of Add supplies), so
+# each test must fail with the solver disabled (-no-use-proviso-sat)
+# and pass with it enabled.
+
+# a local function without numeric provisos passes its proviso up
+# (without a query); the enclosing definition's proviso proves it, in
+# that definition's batch
+erase DebtRidesUp.bo
+compile_pass DebtRidesUp.bsv
+erase DebtRidesUp.bo
+compile_fail_error DebtRidesUp.bsv T0030 1 {-no-use-proviso-sat}
+
+# a direct match in a class declared incoherent: the proviso of the
+# instance is proven in the batch of the definition
+erase IncoherentNumBatch.bo
+compile_pass IncoherentNumBatch.bsv
+erase IncoherentNumBatch.bo
+compile_fail_error IncoherentNumBatch.bsv T0030 1 {-no-use-proviso-sat}
+
+# an instance is skipped, so the next match is an incoherent one: it
+# is used only if its context is discharged at once, and the proviso
+# of the instance is proven at the match
+erase IncoherentSkippedInstance.bo
+compile_pass IncoherentSkippedInstance.bsv
+erase IncoherentSkippedInstance.bo
+compile_fail_error IncoherentSkippedInstance.bsv T0030 1 {-no-use-proviso-sat}
+
+# an implicitly typed local binding: its numeric provisos are decided
+# at the binding, with the provisos of the enclosing definitions as
+# givens (the first file needs no given)
+erase LocalLetNumTautology.bo
+compile_pass LocalLetNumTautology.bsv
+erase LocalLetNumTautology.bo
+compile_fail_error LocalLetNumTautology.bsv T0030 3 {-no-use-proviso-sat}
+erase LocalLetEnclosingGivens.bo
+compile_pass LocalLetEnclosingGivens.bsv
+erase LocalLetEnclosingGivens.bo
+compile_fail_error LocalLetEnclosingGivens.bsv T0030 1 {-no-use-proviso-sat}
+# a false numeric proviso of a local binding is still reported
+compile_fail_error LocalLetNumFalse.bsv T0030
+
+# an instance match that is not final (a given could still satisfy the
+# predicate): the provisos of the instance are decided at the match
+erase InstanceProvisoWithGiven.bo
+compile_pass InstanceProvisoWithGiven.bsv
+erase InstanceProvisoWithGiven.bo
+compile_fail_error InstanceProvisoWithGiven.bsv T0030 1 {-no-use-proviso-sat}
+erase VectorBitsWithGiven.bo
+compile_pass VectorBitsWithGiven.bsv
+erase VectorBitsWithGiven.bo
+compile_fail_error VectorBitsWithGiven.bsv T0030 1 {-no-use-proviso-sat}
+# with -legacy-defer-instances no instance match is final
+erase InstanceProvisoNoGiven.bo
+compile_pass InstanceProvisoNoGiven.bsv
+erase InstanceProvisoNoGiven.bo
+compile_pass InstanceProvisoNoGiven.bsv {-legacy-defer-instances}
+erase InstanceProvisoNoGiven.bo
+compile_fail_error InstanceProvisoNoGiven.bsv T0030 1 {-no-use-proviso-sat}
+
+# a given that satisfies the predicate up to a numeric equality, which
+# is decided at once
+erase GivenWithNumEquality.bo
+compile_pass GivenWithNumEquality.bsv
+erase GivenWithNumEquality.bo
+compile_fail_error GivenWithNumEquality.bsv T0030 1 {-no-use-proviso-sat}

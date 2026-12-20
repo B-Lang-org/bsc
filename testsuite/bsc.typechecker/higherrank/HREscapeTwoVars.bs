@@ -1,0 +1,9 @@
+package HREscapeTwoVars where
+
+-- "a" escapes into the type of "u" and "b" into the type of "v": the
+-- report names one variable with its own capturer.
+bad :: Bool
+bad = letseq h u v = (letseq g :: a -> b -> (a, b)
+                             g x y = (u, v)
+                      in  g)
+      in  True

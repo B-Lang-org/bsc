@@ -22,3 +22,50 @@ find_n_error [make_bsc_output_name BoundVarSubstitution.bsv] T0029 0
 
 # --------------------
 
+# --------------------
+# Bound type variables: a definition's rigid
+# (signature-quantified) variables are never substituted; fundep
+# improvements that meet one defer (satisfiable elsewhere) and
+# genuine structural clashes in determined positions are final.
+
+# `to' selects Bool's derived Generic instance, whose determined
+# representation cannot be proven equal to the rigid `r'; the report
+# names that instance
+compile_fail_error BVB.bs T0159
+compare_file BVB.bs.bsc-out
+
+# structural clash in the determined position: final conflict
+compile_fail_error BVC.bs T0159 2
+compare_file BVC.bs.bsc-out
+
+# rigid numeric result: reported as a provable equality hint
+compile_fail_error BVD.bs T0030
+compare_file BVD.bs.bsc-out
+
+# expression unifier refuses rigid-vs-concrete and rigid-vs-rigid
+compile_fail_error BoundToCon.bs T0020
+compile_fail_error BoundToBound.bs T0020
+
+# control: the goal's determined position IS the bound var (var-var,
+# protected by varUnify) -- compiles
+compile_pass Control1.bs
+
+# the subject of a type error is hidden only for a temporary of the
+# typechecker, not for a user's name that begins with "_tc"
+compile_fail_error TcPrefixName.bs T0020
+compare_file TcPrefixName.bs.bsc-out
+
+# a type variable of a local function's signature must not leak into
+# the type of a variable that is bound outside the function, also
+# when the function is used at one type only
+compile_fail_error LocalSigEscape.bsv T0161
+compare_file LocalSigEscape.bsv.bsc-out
+compile_fail_error LocalSigEscapeTwoUses.bsv T0161
+
+# the development check of the invariant (a bound variable is never in
+# the domain of a substitution) finds nothing in these
+compile_fail_error BoundToCon.bs T0020 1 {-check-subst-bound}
+compile_fail_error BoundToBound.bs T0020 1 {-check-subst-bound}
+compile_fail_error BVC.bs T0159 2 {-check-subst-bound}
+erase Control1.bo
+compile_pass Control1.bs {-check-subst-bound}
