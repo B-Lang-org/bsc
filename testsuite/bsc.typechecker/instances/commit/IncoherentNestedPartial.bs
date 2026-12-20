@@ -1,0 +1,54 @@
+package IncoherentNestedPartial where
+
+-- Parent (Box y) reduces to Child (Box y) while "y" is unknown.  Child
+-- is incoherent, so its match there is not final and must not be
+-- committed along with the Parent instance: once "y" is known to be
+-- Bool the first Child instance is the one that applies.
+
+data Box a = Box a
+
+class Q t where
+  q :: t -> Bool
+
+instance Q Bool where
+  q x = x
+
+class incoherent Child a where
+  child :: a -> Bit 8
+
+instance Child (Box Bool) where
+  child _ = 1
+
+instance (Q t) => Child (Box t) where
+  child _ = 2
+
+class Parent a where
+  parent :: a -> Bit 8
+
+instance (Child a) => Parent a where
+  parent x = child x
+
+class Fix k r | k -> r where
+  fixr :: k -> r -> Bool
+
+data K = K
+
+instance Fix K Bool where
+  fixr _ _ = True
+
+pickL :: Bit 8 -> Bool -> Bit 8
+pickL x _ = x
+
+val :: Bit 8
+val = (\ y -> let inner :: Bit 8
+                  inner = parent (Box y)
+              in  pickL inner (fixr K y)) (unpack 0)
+
+{-# verilog sysIncoherentNestedPartial #-}
+sysIncoherentNestedPartial :: Module Empty
+sysIncoherentNestedPartial =
+  module
+    rules
+      when True ==> do
+        $display "%d" val
+        $finish 0
