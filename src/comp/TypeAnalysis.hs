@@ -9,7 +9,9 @@ module TypeAnalysis (
                      kVector, vsVector, kList, vsList
                      ) where
 
-import Data.List(genericDrop, intercalate, (\\), nub, sortBy)
+import Data.List(genericDrop, intercalate, (\\), nub, mapAccumL)
+import qualified Data.Map as M
+import qualified Data.Set as S
 import Data.Maybe(fromMaybe)
 import Data.Char(isUpper)
 
@@ -250,7 +252,7 @@ analyzeType' flags symtab unqual_ty primpair_is_interface = doRight analyze (kin
                                   ppReadable as)
         else
           let conInfos = map (getConInfo symtab qi) constructors
-              getConType (ConInfo { ci_assump = (i :>: (Forall ks (ps :=> t))) }) = t
+              getConScheme (ConInfo { ci_assump = (_ :>: sc) }) = sc
               getConName (ConInfo { ci_assump = (i :>: _) }) = i
           in
               -- figure out if it's enum or tagged union
@@ -258,8 +260,9 @@ analyzeType' flags symtab unqual_ty primpair_is_interface = doRight analyze (kin
               then Right $ Enum qi (map getConName conInfos) (w t)
               else let -- we assume that 'ps' is empty (should we check?)
                        mkTuple ci =
-                           let (tagT, unionT) = getUnionTypes (getConType ci)
-                               new_as = reorderUnionTypeArgs unionT as
+                           let Forall ks (_ :=> conTy) = getConScheme ci
+                               (tagT, unionT) = getUnionTypes conTy
+                               new_as = fillUnionTypeArgs unionT as ks
                                tf = expandSynN flags symtab $ inst new_as tagT
                            in  (getConName ci, tf, w tf)
                    in  Right $
@@ -443,19 +446,26 @@ getUnionTypes unionT =
         ([argT], resT) -> (argT, resT)
         _ -> internalError ("getUnionTypes: wrong kind: " ++ ppReadable unionT)
 
--- reorder the type arguments to a polymorphic tagged union type,
--- to match the order in which they are generalized in the scheme for
--- one of the tags
-reorderUnionTypeArgs :: CType -> [CType] -> [CType]
-reorderUnionTypeArgs unionT as =
+-- Map supplied union header arguments to their TGen positions and fill any
+-- remaining existential TGen positions with fresh variables of the exact
+-- corresponding scheme kinds.
+fillUnionTypeArgs :: CType -> [CType] -> [Kind] -> [CType]
+fillUnionTypeArgs unionT as ks =
     let ts = tyConArgs unionT
         getGenIdx (TGen _ n) = n
-        getGenIdx t = internalError ("reorderUnionTypeArgs: not Gen: " ++
+        getGenIdx t = internalError ("fillUnionTypeArgs: not Gen: " ++
                                      ppReadable t)
-        nas = zip (map getGenIdx ts) as
-        cmpFn (n1,_) (n2,_) = compare n1 n2
-    in
-        map snd (sortBy cmpFn nas)
+        idxMap = M.fromList (zip (map getGenIdx ts) as)
+        givenSet = S.fromList (map (getIdBaseString . getTyVarId) (tv as))
+        freshStream = [ mk_homeless_id nm
+                      | nm <- inexhaustable_var_names
+                      , not (S.member nm givenSet) ]
+        step (fv : fvs) (j, k) =
+            case M.lookup j idxMap of
+              Just supplied -> (fv : fvs, supplied)
+              Nothing       -> (fvs, cTVarKind fv k)
+        step [] _ = internalError "TypeAnalysis.fillUnionTypeArgs: exhausted names"
+    in  snd (mapAccumL step freshStream (zip [0..] ks))
 
 
 -- ---------------

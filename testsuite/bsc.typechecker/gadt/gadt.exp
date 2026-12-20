@@ -48,3 +48,23 @@ compile_fail_error GadtScrutUnknown.bs T0177
 compile_fail_error GadtResultUnknown.bs T0175
 compile_fail_error GadtNever.bs T0174
 compile_verilog_fail_error GadtDynSel.bs G0139 1 sysGadtDynSel
+
+test_c_veri CmpNat
+test_c_veri_bsv CmpNatBSV
+test_c_veri EqStr
+test_c_veri_bsv EqStrBSV
+compile_fail_error EqStrUnconstrainedNeg.bs T0033
+test_c_veri MemBanks
+if { $vtest == 1 } {
+    compile_verilog_pass SizeZeroReg.bs mkZeroRegMod
+    find_n_strings mkZeroRegMod.v "posedge CLK" 0
+    compile_verilog_pass SizeZeroReg.bs mkEightRegMod
+    find_n_strings mkEightRegMod.v "posedge CLK" 1
+}
+test_c_veri SizeZeroReg
+
+compile_fail_error GadtScrutNatEqNeg.bs T0177
+compile_fail_error GadtContradictNumNeg.bs T0020
+
+compile_pass GadtMixedExBluetcl.bs
+bluetcl_run_compare_pass GadtBluetcl.tcl "" "" {-e /position.*%/s/\[0-9\]/N/g}

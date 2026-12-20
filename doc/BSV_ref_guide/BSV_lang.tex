@@ -7594,7 +7594,13 @@ digit.  For example, \te{'h12?4} will match any constant between
 \item
 A tagged union pattern succeeds if the value has the same tag and,
 recursively, if the nested pattern matches the member value of the
-tagged union.
+tagged union.  When matching a refining or existential constructor
+imported from a {\BH} {\te{data ... where}} declaration (such as the
+Standard Prelude {\te{NatCmp}} and {\te{StrEq}} witnesses returned by
+{\te{cmpNat}} and {\te{eqStr}}), multi-argument constructors can also be
+matched by positional field names ({\te{tagged K \{ \_1: .x, \_2: .y \}}}),
+bringing the constructor's type equalities and provisos into scope for
+that arm when the scrutinee is statically known during elaboration.
 
 \item
 A struct or tuple pattern succeeds if, recursively, each of the nested

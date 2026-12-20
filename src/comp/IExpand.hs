@@ -3647,6 +3647,32 @@ conAp' i (ICPrim _ PrimStringOf) _ [T (ITStr s), _] =
 -- errors here because we handle it in evalAp'
 conAp' i (ICPrim _ PrimStringOf) _ [T t, _] = internalError ("PrimStringOf unsimplified: " ++ ppReadable t)
 
+-- cmpNat, comparing two concrete numeric types and returning a NatCmp witness
+conAp' _ (ICPrim primTy PrimCmpNat) _ (T ta0 : T tb0 : rest) = do
+    norm <- getTypeNormalizerC
+    let ta = changedOrId norm ta0
+        tb = changedOrId norm tb0
+    case (ta, tb) of
+      (ITNum a, ITNum b) ->
+          let con = if a < b then idNatLt else if a == b then idNatEq else idNatGt
+              resIT = instPrim2 primTy ta tb
+          in  evalCExpr "PrimCmpNat" (CCon con []) resIT rest
+      _ -> internalError ("PrimCmpNat unsimplified: " ++ ppReadable (ta, tb))
+conAp' _ (ICPrim _ PrimCmpNat) fe as = bldAp' "PrimCmpNat" fe as
+
+-- eqStr, comparing two concrete string types and returning a StrEq witness
+conAp' _ (ICPrim primTy PrimEqStr) _ (T ta0 : T tb0 : rest) = do
+    norm <- getTypeNormalizerC
+    let ta = changedOrId norm ta0
+        tb = changedOrId norm tb0
+    case (ta, tb) of
+      (ITStr a, ITStr b) ->
+          let con = if a == b then idStrSame else idStrDiff
+              resIT = instPrim2 primTy ta tb
+          in  evalCExpr "PrimEqStr" (CCon con []) resIT rest
+      _ -> internalError ("PrimEqStr unsimplified: " ++ ppReadable (ta, tb))
+conAp' _ (ICPrim _ PrimEqStr) fe as = bldAp' "PrimEqStr" fe as
+
 -- typeOf needs to expand type operators like SizeOf that are implemented via
 -- synonym-expansion - no other synonyms should survive in the evaluator
 -- (iToCT also reconstructs quantified ConcPoly payloads via TForall).
@@ -5235,6 +5261,12 @@ isIntLit :: Arg -> Bool
 isIntLit (E (ICon _ (ICInt { }))) = True
 isIntLit (T (ITNum _)) = True
 isIntLit _ = False
+
+instPrim2 :: IType -> IType -> IType -> IType
+instPrim2 (ITForAll v1 _ (ITForAll v2 _ body)) ta tb =
+    tSubstBatch (M.fromList [(v1, ta), (v2, tb)]) body
+instPrim2 pt ta tb =
+    internalError ("IExpand.instPrim2: unexpected primitive type: " ++ ppReadable (pt, ta, tb))
 
 evalCExpr :: String -> CExpr -> IType -> [Arg] -> G PExpr
 evalCExpr tag ce it as = do
