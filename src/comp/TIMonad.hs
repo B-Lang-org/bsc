@@ -12,7 +12,7 @@ module TIMonad(
         VPred(..), getVPredPositions, expandSynVPred,
         EPred(..), Infer2, CheckT, TaskCheckT,
         getBoundTVs, getTopBoundTVs, addBoundTVs, popBoundTVs,
-        getExplPreds, getTopExplPreds, addExplPreds, popExplPreds, mkEPred,
+        getExplPreds, getTopExplPreds, hasActiveExplPreds, addExplPreds, popExplPreds, mkEPred,
         getNumProven, getNumRefuted, addNumDecided,
         errorAtId, findCons, findTyCon, findFields, findCls,
         bitCls,
@@ -85,6 +85,11 @@ data TStatePersistent = TStatePersistent {
    tsAllowIncoherent :: Bool,
    tsWarns :: [WMsg], -- accumulated warning messages
    tsUsedPackages :: S.Set Id, -- packages from which symbols were used
+   -- Package-wide cache of coherent, assumption-free ground associated-type
+   -- projections `(atfId, closedParams) -> closedTarget`.  Entries must contain
+   -- zero type variables (whose source names are not unique across definitions),
+   -- must be proven with zero local `EPred` assumptions active, and must come
+   -- from a closed proof subtree with no incoherent or open-recursive bindings.
    tsATFCache :: CATFCache
 }
 
@@ -354,6 +359,9 @@ getExplPreds = gets tsExplPreds >>= (return . concat)
 
 getTopExplPreds :: TI [EPred]
 getTopExplPreds = gets tsExplPreds >>= (return . headOrErr "getTopExplPreds")
+
+hasActiveExplPreds :: TI Bool
+hasActiveExplPreds = any (not . null) <$> gets tsExplPreds
 
 addExplPreds :: [EPred] -> TI ()
 addExplPreds ps = modify addPreds

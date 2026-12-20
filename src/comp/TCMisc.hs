@@ -438,13 +438,26 @@ sat dvs ps p =
     whole_stack <- getSatStack
     bound_tyvars <- getBoundTVs
     let IsIn p_cl p_tys = toPred p
-        recordATFs s_final =
-          let resolvedTys = apSub s_final p_tys
-          in sequence_
-               [ recordATFResult (tcon_name atfTC)
-                                 [resolvedTys !! i | i <- paramIdxs]
-                                 (resolvedTys !! targetIdx)
-               | (atfTC, paramIdxs, targetIdx) <- assocTypes p_cl ]
+        recordATFs s_final
+          | not (null ps) = return ()
+          | otherwise = do
+              hasLocalAssumps <- hasActiveExplPreds
+              if hasLocalAssumps
+                then return ()
+                else
+                  let resolvedTys = apSub s_final p_tys
+                      nth idx xs
+                          | idx < 0   = Nothing
+                          | otherwise = case drop idx xs of
+                                          (x : _) -> Just x
+                                          []      -> Nothing
+                  in sequence_
+                       [ recordATFResult atfId paramArgs targetArg
+                       | (TyCon atfId _ _, paramIdxs, targetIdx) <- assocTypes p_cl
+                       , Just targetArg <- [nth targetIdx resolvedTys]
+                       , Just paramArgs <- [mapM (`nth` resolvedTys) paramIdxs]
+                       , null (tv paramArgs)
+                       , null (tv targetArg) ]
     let lookfor_result :: Maybe (Bind, (Subst, [(Type,Type)]))
         -- I'm a little worried that matching against the whole_stack
         -- will have lexical scoping issues where p will match against
@@ -513,7 +526,8 @@ sat dvs ps p =
                 case result of
                   SolveResult [] sbs s_final -> do
                     recordPackageUse mpkg
-                    recordATFs s_final
+                    when (ctx_commit /= Incoherent && S.null (getIncoherentIds sbs) && null (recursiveBinds sbs)) $
+                      recordATFs s_final
                     return (SatResult [] sbs s_final (notCommittable ctx_commit))
                   SolveResult needed sbs s_final -> do
                     -- A coherent match whose context is not yet satisfied:
@@ -557,7 +571,8 @@ sat dvs ps p =
                             solveNumericResiduals ps result
                         when (null needed') $ do
                             recordPackageUse mpkg
-                            recordATFs s_final
+                            when (ctx_commit /= Incoherent && S.null (getIncoherentIds sbs') && null (recursiveBinds sbs')) $
+                              recordATFs s_final
                         return (SatResult needed' sbs' s_final commitment)
             Just (Reduction qs sb us (Just (h@(IsIn c _))) mpkg) | fromMaybe ai (allowIncoherent c) ->
               satTrace ("sat calls satMany (incoherent) ") $ do
