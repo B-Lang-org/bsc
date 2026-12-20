@@ -1,0 +1,10 @@
+package TypeEqSelfNestedATFNeg where
+
+-- Desugaring `IdATF a` introduces `SelfATF a v` (`IdATF a ~ v`), so
+-- `TypeEq (IdATF a) (Maybe (IdATF a))` reduces to `TypeEq v (Maybe v)` and
+-- terminates cleanly with T0174 rather than looping during saturation.
+class SelfATF a b | a -> b where
+  type IdATF a = b
+
+badSelfNestedATF :: (TypeEq (IdATF a) (Maybe (IdATF a))) => a -> Bool
+badSelfNestedATF _ = True

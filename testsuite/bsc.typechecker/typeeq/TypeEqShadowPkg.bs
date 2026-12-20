@@ -1,0 +1,17 @@
+package TypeEqShadowPkg where
+
+-- Local class TypeEq shadows Prelude.TypeEq cleanly with 3 parameters.
+class TypeEq a b c | a b -> c where
+  eqWitness :: a -> b -> c
+
+instance TypeEq Bool Bool (Bit 8) where
+  eqWitness x y = if x == y then 8'hFF else 8'h00
+
+sysTypeEqShadowPkg :: Module Empty
+sysTypeEqShadowPkg = module
+  rules
+    "run": when True ==> do
+      let v :: Bit 8
+          v = eqWitness True True
+      $display "v=%0h" v
+      $finish 0

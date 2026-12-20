@@ -1,0 +1,6 @@
+package TypeEqVarAppNeg where
+
+-- A higher-kinded variable head f is not guaranteed injective (it could be
+-- instantiated at a type function), so TypeEq (f x) (f y) must NOT equate x and y.
+bad :: (TypeEq (f x) (f y)) => f x -> x -> y
+bad _ x = x

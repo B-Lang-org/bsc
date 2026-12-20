@@ -1,0 +1,25 @@
+package TypeEqUncoveredTerm where
+
+-- Uncovered numeric output in a coherent class must not cause saturation to
+-- diverge when TypeEq substitutes a := Bool.
+class (Width :: * -> # -> *) a n | a -> n where {}
+instance Width Bool n where {}
+
+probe :: (TypeEq a Bool, Width a n) => a -> Bit n -> Bool
+probe _ _ = True
+
+-- Positive control: a covered instance determines the output cleanly.
+class (CoveredWidth :: * -> # -> *) a n | a -> n where {}
+instance (Add 4 4 n) => CoveredWidth Bool n where {}
+
+useCovered :: (TypeEq a Bool, CoveredWidth a n) => a -> Bit n -> Bit 8
+useCovered _ v = v + 1
+
+sysTypeEqUncoveredTerm :: Module Empty
+sysTypeEqUncoveredTerm = module
+  rules
+    "run": when True ==> do
+      let b = probe True (16'h1234 :: Bit 16)
+          v = useCovered True (8'h41)
+      $display "b=%0d v=%0h" b v
+      $finish 0

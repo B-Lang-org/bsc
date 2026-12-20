@@ -1,0 +1,17 @@
+package TypeEqPairwiseNoEqNeg where
+
+class D a b | a -> b where
+  type Proj a = b
+
+instance D Bool Bool where {}
+
+-- Nested scopes keep `D t x` and `D t y` in distinct signatures (preventing
+-- single-signature context reduction from merging them) with no `TypeEq`
+-- proviso in scope; open-world `D` must not equate `x` and `y`.
+outerPlain :: (D t x) => t -> x -> Bool
+outerPlain _ vx =
+  let cast :: (D t y) => x -> y
+      cast v = v
+      useY :: (D t y) => y -> Bool
+      useY _ = True
+  in useY (cast vx)

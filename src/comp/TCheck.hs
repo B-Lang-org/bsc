@@ -27,6 +27,7 @@ import Error(internalError, ErrMsg(..))
 import ContextErrors
 import Type
 import Subst
+import Unify(isUntouchable)
 import Pred hiding (name)
 import qualified Pred(name)
 import Scheme
@@ -971,7 +972,7 @@ tiExpr as td exp@(CForeignFuncC link_id wrap_cqt) = do
     -- for better error message reporting, check the "ctxs" here
 
     -- get the available epreds
-    epreds <- getExplPreds
+    epreds <- getAllSolvingExplPreds
 
     -- function to extract the type which is not bitifiable
     let extractType vp =
@@ -2355,6 +2356,7 @@ tiExpl_1 as (i, cqt, alts, me) = do
     -- Push the variables bound at this level onto the bound var stack
     addBoundTVs vs
     addExplPreds eqs
+    enterEqScope (getPosition i)
 
     -- Proceed to the next step
     tiExpl'' as i sc alts me (qt, map TVar vs)
@@ -2377,6 +2379,7 @@ tiExpl' as (i, sc, alts, me) = do
     -- the instantiated scheme creates bound type variables
     addBoundTVs (tv inst_types)
     addExplPreds eqs
+    enterEqScope (getPosition i)
 
     tiExpl'' as i sc alts me ii
 
@@ -2434,11 +2437,14 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     etrace ("tiExpl: " ++ ppReadable (i, getIdPosition i, length as0, sc)) $
         return ()
 
-    -- Typecheck the implicit condition (only for interfaces)
-    -- mps = introduced predicates (VPred)
-    -- as  = as0 plus new assumptions introduced
-    -- me' = the conditions after checking
-    (mps, as, me') <- tiQuals as0 [] [] me
+    -- Typecheck the implicit condition (only for interfaces) outside the
+    -- method's own bound type variables, explicit givens, and equality scope:
+    -- RDY_i sits outside i's method-local type and dictionary lambdas, so
+    -- neither direct nor nested definitions in the guard may use method givens.
+    (mps, as, me') <-
+        if null me
+        then tiQuals as0 [] [] me
+        else withParentExplFrame (tiQuals as0 [] [] me)
 
     -- Typecheck the definition clauses
     -- ps    = introduced predicates (VPred)
@@ -2454,7 +2460,8 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     -- Expand type synonyms and type functions in the declared type to generate
     -- implicit class predicates (e.g. SizeOf a generates Bits a n).
     s_ot <- getSubst
-    let ot_expanded = expandSyn (apSub s_ot ot)
+    es_ot <- getEqSubst
+    let ot_expanded = expandSyn (apEqSub es_ot (apSub s_ot ot))
     (ot_ps, _) <- expTFun ot_expanded
     let ps = ps1 ++ ot_ps
 
@@ -2465,6 +2472,12 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     -- locally bound tyvars and instances
     vs_bound_here <- getTopBoundTVs
     eqs0 <- getTopExplPreds
+    solving_eqs0 <- getExplPredsForTIExpl
+    top_scope <- getTopEqScope
+    parent_scope <- getParentEqScope
+    let es_here = es_canon top_scope
+        mMark_here = es_mark top_scope
+        mMark_parent = es_mark parent_scope
 
     -- drop local tyvars (but not instances)
     popBoundTVs
@@ -2478,16 +2491,17 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     addBoundTVs vs_bound_here
 
     let eqs = apSub s0 eqs0
+        solving_eqs = apEqSub es_here (apSub s0 solving_eqs0)
 
     ---- Begin: Section which Lennart marked with XXXX
 
     -- Try to solve as many of the constraints "ps" as possible,
-    -- from the given constraints "eqs"
+    -- from the given constraints "solving_eqs"
     -- ps' = the unsolved constraints
     -- sbs2 = new bindings (new dictionaries defined from given dictionaries)
     -- ("Stream" variant: the numeric residuals are decided once for
     -- this definition, below, not at the end of every satisfy pass)
-    (ps', sbs2)     <- satisfyStream eqs (apSub s0 ps)
+    (ps', sbs2)     <- satisfyStream solving_eqs (apEqSub es_here (apSub s0 ps))
 
     satTraceM ("tiExpl " ++ ppReadable i ++ " ps'(satisfy): " ++ ppReadable ps')
 
@@ -2528,7 +2542,9 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     -- for the tyvars "dvs".
     -- ps' = the remaining unsolved constraints
     -- sbs3 = new bindings for the solved constraints
-    (ps', sbs3)     <- satisfyFVStream dvs eqs (apSub s rs1)
+    (ps', sbs3)     <- satisfyFVStream dvs
+                           (apEqSub es_here (apSub s solving_eqs))
+                           (apEqSub es_here (apSub s rs1))
 
     satTraceM ("tiExpl " ++ ppReadable i ++ " ps'(satisfyFV) " ++ ppReadable ps')
 
@@ -2612,16 +2628,26 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     --     enclosing binding proves identically -- deferring loses
     --     nothing, and the desugared locals without givens are where
     --     most of the sessions came from.
-    let ds0' = apSub s_stl ds0
+    -- Canonicalizing ds0 under es_here is sound for outer rigid variables
+    -- (such as rewriting C a to C b under local TypeEq a b): any enclosing
+    -- explicit signature's givens are already in solving_eqs (so
+    -- satisfiable obligations discharge locally in sbs23), while any deferred
+    -- obligation over outer variables binds its dictionary outside this
+    -- definition using outer evidence alone and is consumed inside under this
+    -- definition's TypeEq parameter.  Any predicate that es_here rewrote to
+    -- mention a locally quantified variable (vs_bound_here) is held back in
+    -- rs_unamb_final below so local skolems never escape in deferred or ready preds.
+    let ds0' = apEqSub es_here (apSub s_stl ds0)
+        solving_eqs_stl = apEqSub es_here (apSub s_stl solving_eqs)
         (ds_ground, ds_open) = partition (null . tv) ds0'
-        has_num_givens = any (\ (EPred _ (IsIn c _)) -> isPreClass c) eqs
+        has_num_givens = any (\ (EPred _ (IsIn c _)) -> isPreClass c) solving_eqs_stl
         ds_here | has_num_givens = ds_ground ++ ds_open
                 | otherwise      = ds_ground
         ds_up   | has_num_givens = []
                 | otherwise      = ds_open
         dsh_ids = S.fromList [ w | VPred w _ <- ds_here ]
-    (stl_out, sbs_stl) <- batchSolveNumericPreds (apSub s_stl eqs)
-                              (apSub s_stl rs2 ++ ds_here)
+    (stl_out, sbs_stl) <- batchSolveNumericPreds solving_eqs_stl
+                              (apEqSub es_here (apSub s_stl rs2) ++ ds_here)
     let (ds_h', rs2') = partition (\ (VPred w _) -> w `S.member` dsh_ids) stl_out
         ds = ds_h' ++ ds_up
 
@@ -2633,7 +2659,7 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     (rs, sbs4, amb_vars)
         <- if (null rs2')  -- whether there are any unresolved contexts
            then return (rs2', emptySBs, [])  -- don't do work if not necessary
-           else defaultClasses avs eqs rs2'
+           else defaultClasses avs solving_eqs_stl rs2'
 
     -- defaulting extends the substitution
     s <- getSubst
@@ -2651,7 +2677,7 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
         -- list "ds".  These contexts were not solved, which means a
         -- context reduction failure (no instance was found for those
         -- types).  Report an error if this list "uds" is not empty.
-        uds        =  filter (null . tv) ds        -- no tyvars and not solvable
+        uds        =  filter (null . tv) ds -- no tyvars and not solvable
 
         -- Ambiguous predicates
         -- An expression is ill-formed if its most general type ps => t
@@ -2667,47 +2693,64 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     -- improvement fixes its variables.  Solve them with a final
     -- "satisfy" and report only the survivors.  The solved ones are
     -- bound here ("sbs_uds") rather than deferred: a top-level
-    -- definition has no enclosing binding that could solve them.
-    (uds_unsat, sbs_uds) <- if null uds
-                            then return ([], emptySBs)
-                            else satisfy eqs uds
+    -- definition has no enclosing binding that could solve them, and
+    -- local equality assumptions in es_here may not exist outside.
+    (uds_unsat, sbs_uds) <-
+        if null uds
+        then return ([], emptySBs)
+        else satisfy (apEqSub es_here (apSub s solving_eqs)) uds
+    s <- if null uds then return s else getSubst
+    let ds_non_ground = filter (not . null . tv) ds
+        vs_here_set = S.fromList vs_bound_here
+        mentionsLocalSkolem vp = any (`S.member` vs_here_set) (tv (apSub s vp))
+        (ds_local_skol, ds_deferrable) = partition mentionsLocalSkolem ds_non_ground
+        mps_local_skol = [ v | vp <- mps, v <- tv (apSub s vp), S.member v vs_here_set ]
+        rs_unamb_final = rs_unamb ++ ds_local_skol
+
+        -- Do not allow any deferred predicate (including interface ready
+        -- predicates in mps) mentioning an outer metavariable that was
+        -- frozen by this scope's untouchability mark to escape into a
+        -- parent scope where that metavariable becomes touchable.
+        crossesUntouchableBoundary u =
+            case mMark_here of
+              Nothing -> False
+              Just mHere ->
+                  isUntouchable (Just mHere) bvs u &&
+                  not (isUntouchable mMark_parent bvs u)
+        leaked_untouchable =
+            [ vp | vp <- mps ++ ds_deferrable
+                 , any crossesUntouchableBoundary (tv (apSub s vp)) ]
 
     -- Escape check: a type variable quantified at this definition
     -- must not leak into the type of anything bound outside it.
-    -- The unifier never substitutes such a variable, but an outer
-    -- type variable may be bound TO a type that mentions it.  If
-    -- such a binding survives to here, an enclosing binding would
-    -- generalize or instantiate this definition's quantified
-    -- variable, which is unsound.  The check comes after the last
-    -- solve of this definition and reads the substitution anew: a
-    -- defaulted type can complete the inputs of a functional
-    -- dependency, and the improvement can bind an outer variable;
-    -- the solve of the ground contexts above can extend the
-    -- substitution as well.
-    -- The assumptions include what the implicit condition binds
-    -- ("as", not "as0"): those variables are bound outside the
-    -- definition's type variables.  No type is traversed for a
-    -- definition that binds no type variable.
-    s_esc <- getSubst
+    -- The check comes after the last solve of this definition and
+    -- reads the substitution anew (s above).
     let escaped_vs
           | null vs_bound_here = []
           | otherwise =
-              let as_tvs = S.fromList (tv (apSub s_esc as))
+              let as_tvs = S.fromList (tv (apSub s as))
               in  filter (`S.member` as_tvs) vs_bound_here
     case escaped_vs of
       [] -> return ()
       (esc_v : _) ->
-        let -- a generated name means nothing to the user: the
-            -- quantified variable of a field or method is freshly
-            -- instantiated, and the typechecker names temporaries
-            esc_name  = if isNewTVar esc_v then "" else pfpString esc_v
-            -- a set: each name once, in a fixed order
+        let esc_name  = if isNewTVar esc_v then "" else pfpString esc_v
             capturers = S.toList $ S.fromList
                             [ pfpString ai
                             | (ai :>: asc) <- as
                             , not (isBadId ai)
-                            , S.member esc_v (S.fromList (tv (apSub s_esc asc))) ]
+                            , S.member esc_v (S.fromList (tv (apSub s asc))) ]
         in  err (getPosition i, EBoundTyVarEscape esc_name capturers)
+
+    case mps_local_skol of
+      [] -> return ()
+      (v0 : _) ->
+        let esc_name = if isNewTVar v0 then "" else pfpString v0
+        in  err (getPosition i, EBoundTyVarEscape esc_name [])
+
+    when (not (null leaked_untouchable)) $
+        let subj = pfpString i
+            subj' = if isBadId i then "" else subj
+        in  err (getPosition i, EOuterTyVarUntouchable subj')
 
     -- Apply the substitution to the code fragments
     let alts'' = apSub s alts'                  -- new alternatives
@@ -2784,12 +2827,11 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
              in  map getId eqs
 
     -- The predicates which will be returned, to be handled by the
-    -- enclosing binding.  It includes the deferred predicates "ds"
+    -- enclosing binding.  It includes the deferred predicates "ds_deferrable"
     -- and the predicates for the interface method ready expression
     -- "mps" (if this is in an interface).  The contexts with no vars
-    -- ("uds") are left out: on the success path below they were all
-    -- solved and bound above.
-    let rds = mps ++ filter (not . null . tv) ds
+    -- ("uds") and any local-skolem residuals are left out of ds_deferrable.
+    let rds = mps ++ ds_deferrable
 
     -- Does the expected type scheme match the given scheme?
     if xsc /= nsc then
@@ -2801,11 +2843,11 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
         in  err (getPosition i, ETooGeneral (pfpString xsc') (pfpString nsc'))
      else
      -- Are any of the retained predicates unsolved?
-     if not (null rs_unamb) then
+     if not (null rs_unamb_final) then
         -- Report errors for the contexts
         -- (later calls to "niceTypes" will replace generated tyvar names)
-        let rs' = map toPredWithPositions rs
-            ds' = map toPred ds
+        let rs' = map toPredWithPositions (rs ++ ds_local_skol)
+            ds' = map toPred ds_deferrable
         in  handleWeakContext (getPosition i) t' qs' ds' rs'
      else
      -- any ambiguous variables?
@@ -3013,7 +3055,7 @@ tiImpls recursive as ibs = do
     -- to reduce predicates more aggressively, so that we generate better
     -- provisos when we re-type-check with tiExpl
 
-    eqsFV <- getExplPreds
+    eqsFV <- getAllSolvingExplPreds
     -- Not the "Stream" variant: the numeric residuals must be decided
     -- here, with the enclosing givens.  The aggressive reduction below
     -- gets no givens, and it must not discharge a predicate that this

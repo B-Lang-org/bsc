@@ -1,0 +1,11 @@
+package TypeEqGroundUntouchableNeg where
+
+-- Even when the RHS unified inside a local equality scope is a ground type
+-- (`Bool`) not mentioning `a`, binding an outer unsolved metavariable (`sink`)
+-- inside an active equality scope is rejected with T0175.
+badGroundTouch :: (TypeEq a (Bit 8)) => a -> Bool
+badGroundTouch _ =
+  letseq sink = _
+         force :: (TypeEq b Bool) => b -> Bool
+         force _ = sink
+  in sink

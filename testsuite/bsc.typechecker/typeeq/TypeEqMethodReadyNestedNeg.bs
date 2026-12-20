@@ -1,0 +1,14 @@
+package TypeEqMethodReadyNestedNeg where
+
+-- A nested definition inside an interface method's `when` guard that enters
+-- its own local equality scope must NOT recover the method's own `TypeEq` given.
+interface GuardedEq a =
+  ping :: (TypeEq a Bool) => a -> Bool
+
+badIfc :: a -> GuardedEq a
+badIfc x =
+  interface GuardedEq
+    ping _ = True when
+      (let h :: (TypeEq t Bool) => t -> Bool
+           h _ = x
+       in  h True)

@@ -1,0 +1,31 @@
+package TypeEqSuperclass where
+
+class (TypeEq a Bool) => IsFlag a where
+  flagFlip :: a -> Bool
+
+instance IsFlag Bool where
+  flagFlip x = not x
+
+class (IsFlag a) => SubFlag a where {}
+instance SubFlag Bool where {}
+
+-- Generic superclass with zero concrete instances anywhere.
+class (TypeEq a (Bit 8)) => NoInstByte a where {}
+
+asFlag :: (IsFlag a) => a -> Bool
+asFlag x = x
+
+asSubFlag :: (SubFlag a) => a -> Bool
+asSubFlag x = not x
+
+bumpAbstractByte :: (NoInstByte a) => a -> Bit 8
+bumpAbstractByte x = x + 1
+
+sysTypeEqSuperclass :: Module Empty
+sysTypeEqSuperclass = module
+  rules
+    "run": when True ==> do
+      let b1 = asFlag True
+          b2 = asSubFlag True
+      $display "b1=%0d b2=%0d" b1 b2
+      $finish 0

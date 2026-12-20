@@ -1,0 +1,54 @@
+package TypeEqCoherentInstArrow where
+
+class Result a b | a -> b where {}
+instance Result Bool (Bool -> Bool) where {}
+
+class GroundRes a b | a -> b where {}
+instance GroundRes Bool (Bit 8) where {}
+
+-- Constrained coherent instance with sealed ground FD input (Maybe Bool),
+-- discharging Eq Bool during refinement and replay.
+class ConstrainedRes a b | a -> b where {}
+instance (Eq Bool) => ConstrainedRes (Maybe Bool) (Bool -> Bool) where {}
+
+-- Overlapping coherent instances in both declaration orders: ordered-clause
+-- lookup must select the more specific Maybe Bool instance in both orders.
+class OrderGenFirst a b | a -> b where {}
+instance OrderGenFirst (Maybe t) Integer where {}
+instance OrderGenFirst (Maybe Bool) (Bool -> Bool) where {}
+
+class OrderSpecFirst a b | a -> b where {}
+instance OrderSpecFirst (Maybe Bool) (Bool -> Bool) where {}
+instance OrderSpecFirst (Maybe t) Integer where {}
+
+make1 :: (TypeEq a Bool, Result a b) => a -> b
+make1 _ x = not x
+
+make2 :: (Result a b, TypeEq a Bool) => a -> b
+make2 _ x = not x
+
+ground1 :: (TypeEq a Bool, GroundRes a b) => a -> b
+ground1 _ = 8'h3A
+
+ground2 :: (GroundRes a b, TypeEq a Bool) => a -> b
+ground2 _ = 8'h3B
+
+makeConstrained :: (TypeEq a (Maybe Bool), ConstrainedRes a b) => a -> b
+makeConstrained _ x = not x
+
+makeOrderGenFirst :: (TypeEq a (Maybe Bool), OrderGenFirst a b) => a -> b
+makeOrderGenFirst _ x = not x
+
+makeOrderSpecFirst :: (TypeEq a (Maybe Bool), OrderSpecFirst a b) => a -> b
+makeOrderSpecFirst _ x = not x
+
+sysTypeEqCoherentInstArrow :: Module Empty
+sysTypeEqCoherentInstArrow = module
+  rules
+    "run": when True ==> do
+      let r1 = make1 True False && makeConstrained (Valid True) False
+          r2 = make2 True True || (not (makeOrderGenFirst (Valid True) False) || not (makeOrderSpecFirst (Valid True) False))
+          g1 = ground1 True
+          g2 = ground2 False
+      $display "r1=%0d r2=%0d g1=%0h g2=%0h" r1 r2 g1 g2
+      $finish 0

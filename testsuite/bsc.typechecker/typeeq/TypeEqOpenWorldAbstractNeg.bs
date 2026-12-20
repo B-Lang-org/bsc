@@ -1,0 +1,9 @@
+package TypeEqOpenWorldAbstractNeg where
+
+import TypeEqOpenWorldLib
+
+-- Even with covered `instance Rel Bool Bool` in scope, pairwise output
+-- equality on abstract `a`/`b` must be rejected because an importing package
+-- can add a disjoint uncovered instance such as `instance Rel Fresh z`.
+cast :: (TypeEq a b, Rel a x, Rel b y) => a -> b -> x -> y
+cast _ _ x = x

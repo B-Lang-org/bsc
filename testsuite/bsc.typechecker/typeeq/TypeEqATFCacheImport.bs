@@ -1,0 +1,26 @@
+package TypeEqATFCacheImport where
+
+import TypeEqATFCacheExport
+
+instance Rel LocalTag 4 where {}
+instance Rel EnclTag 4 where {}
+instance PickViaIncoh (Maybe Bool) 4 where
+  encodeViaIncoh _ = 0
+
+-- Elaborating sysTypeEqATFCacheImport inlines checkPickPair, checkPickList, and checkIncohVal:
+-- PickWidth (OkTag, OkTag) MUST hit TypeEqATFCacheExport's .bo cache;
+-- PickWidth (List LocalTag) and PickWidth (List EnclTag) MUST miss and evaluate to 4 (not 8 or 16);
+-- PickIncohWidth (Maybe Bool) MUST miss and evaluate coherently to 8 (not 16)!
+{-# verilog sysTypeEqATFCacheImport #-}
+sysTypeEqATFCacheImport :: Module Empty
+sysTypeEqATFCacheImport = module
+  r :: Reg (Maybe Bool) <- mkReg (Valid True)
+  rules
+    "run": when True ==> do
+      let bOk  = checkPickPair OkTag
+          wLoc = checkPickList LocalTag
+          wEnc = checkPickList EnclTag
+          wInc = checkIncohVal r
+          wVia = checkViaIncohVal r
+      $display "ok=%0d wLoc=%0d wEnc=%0d wInc=%0d wVia=%0d" bOk wLoc wEnc wInc wVia
+      $finish 0

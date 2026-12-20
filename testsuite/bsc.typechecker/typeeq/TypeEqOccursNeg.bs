@@ -1,0 +1,4 @@
+package TypeEqOccursNeg where
+
+bad :: (TypeEq a (Maybe a)) => a -> Bool
+bad _ = True

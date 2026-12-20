@@ -1,0 +1,4 @@
+package TypeEqImpossibleNeg where
+
+bad :: (TypeEq Bool Integer) => () -> Bool
+bad _ = True

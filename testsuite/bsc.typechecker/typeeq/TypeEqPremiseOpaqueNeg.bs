@@ -1,0 +1,8 @@
+package TypeEqPremiseOpaqueNeg where
+
+import TypeEqOpenSpecExport
+
+-- Without `TypeEq (OutTy KeyTag) Bool`, the premise `Need (OutTy KeyTag)` is
+-- not discharged so `b` is not improved to `Bool -> Bool`.
+bad :: (TypeEq a KeyTag, SealedPremise a b) => a -> b
+bad _ x = not x

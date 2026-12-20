@@ -1,0 +1,127 @@
+# Tests for poly-kinded TypeEq and local equality scopes
+
+test_c_veri TypeEqWanted
+test_c_veri_bsv TypeEqWantedBSV
+compile_fail_error TypeEqWantedNeg.bs T0173
+
+test_c_veri TypeEqKinds
+
+# Verify that CtxRed preserves declared TypeEq provisos and dictionary lambdas
+if { $vtest == 1 } {
+    compile_verilog_pass TypeEqCtxRedKeep.bs sysTypeEqCtxRedKeep "-dctxreduce -dinternal"
+    find_regexp [make_bsc_vcomp_output_name TypeEqCtxRedKeep.bs] {asBool :: \(Prelude\.TypeEq}
+    find_regexp [make_bsc_vcomp_output_name TypeEqCtxRedKeep.bs] {TypeEqCtxRedKeep\.asBool :: .*Prelude\.TypeEq}
+}
+test_c_veri TypeEqCtxRedKeep
+
+test_c_veri TypeEqSymmetry
+
+# Non-injective type functions and variable-headed applications:
+# whole-term equalities succeed (with symmetry and transitivity), while
+# argument projection and recursive self-proofs are rejected.
+test_c_veri TypeEqOpaquePositive
+compile_fail_error TypeEqStrCatNeg.bs T0020
+compile_fail_error TypeEqVarAppNeg.bs T0020
+compile_fail_error TypeEqStrRecFwdNeg.bs T0173
+compile_fail_error TypeEqStrRecRevNeg.bs T0173
+compile_fail_error TypeEqStrNumToStrNeg.bs T0173
+compile_fail_error TypeEqStrOccursRecNeg.bs T0173
+
+# Relational / incoherent / uncovered-FD / zero-multiplier provisos must not
+# manufacture output equalities; uncovered outputs must terminate cleanly.
+compile_fail_error TypeEqRelIncoherentNeg.bs T0020
+compile_fail_error TypeEqUncoveredFDNeg.bs T0020
+compile_fail_error TypeEqNoInstFDNeg.bs T0081
+compile_fail_error TypeEqMulZeroNeg.bs T0131
+compile_fail_error TypeEqMulZeroScopeNeg.bs T0131
+compile_pass TypeEqOpenWorldLib.bs
+test_c_veri TypeEqOpenWorldImport
+compile_fail_error TypeEqOpenWorldAbstractNeg.bs T0020
+compile_fail_error TypeEqUnsafeATF1Neg.bs T0020
+compile_fail_error TypeEqUnsafeATF2Neg.bs T0020
+compile_fail_error TypeEqUnsafeATFEq1Neg.bs T0020
+compile_fail_error TypeEqUnsafeATFEq2Neg.bs T0020
+test_c_veri TypeEqUncoveredTerm
+compile_fail_error TypeEqUncoveredValNeg.bs T0020
+
+# Outer unsolved metavariables are untouchable inside local equality scopes
+# (both arm orders, both residual orders, and deferred class obligations), while
+# FD-free classes (Eq) and annotated bindings succeed.
+compile_fail_error TypeEqOuterUntouchable.bs T0175 2
+compile_fail_error TypeEqOuterUntouchableRev.bs T0175 2
+compile_fail_error TypeEqOuterNumUntouchableNeg.bs T0175
+compile_fail_error TypeEqResidualOrder1Neg.bs T0175
+compile_fail_error TypeEqResidualOrder2Neg.bs T0175
+compile_fail_error TypeEqDeferredUntouchableNeg.bs T0175
+compile_fail_error TypeEqGroundUntouchableNeg.bs T0175
+test_c_veri TypeEqOuterAnnotated
+
+# Enclosing class givens, superclasses, coherent instance arrow/ground outputs,
+# associated types + TypeEq in both proviso orders, and binder shadowing
+test_c_veri TypeEqOuterGiven
+test_c_veri TypeEqSuperclass
+test_c_veri TypeEqCoherentInstArrow
+compile_object_pass TypeEqOpenSpecExport.bs
+compile_fail_error TypeEqOpenSpecNeg.bs T0020
+compile_fail_error TypeEqOpenSpecGroundNeg.bs T0020
+compile_fail_error TypeEqPremiseOpaqueNeg.bs T0081
+compile_fail_error TypeEqPairwiseAbstractATFNeg.bs T0020
+compile_fail_error TypeEqPairwiseAbstractATFNeg2.bs T0020
+compile_fail_error TypeEqPairwiseNoEqNeg.bs T0020
+compile_fail_error TypeEqMethodReadyNeg.bs T0020
+compile_fail_error TypeEqMethodReadyNestedNeg.bs T0020
+test_c_veri TypeEqOpenSpecClient
+test_c_veri TypeEqAssocOrder
+test_c_veri TypeEqGhcCases
+test_c_veri TypeEqRefinementCases
+compile_fail_error TypeEqRelUntouchableNeg.bs T0175
+compile_fail_error TypeEqShadowBinderNeg.bs T0131
+
+# Arrow-typed TypeEq refinement and direct clause decomposition
+test_c_veri TypeEqApplyArrow
+
+# Type synonyms (including parameter-dropping synonyms)
+test_c_veri TypeEqSynonym
+compile_fail_error TypeEqSynonymNeg.bs T0020
+
+# Impossible TypeEq givens (distinct injective constructors or rigid occurs check)
+compile_fail_error TypeEqImpossibleNeg.bs T0174
+compile_fail_error TypeEqOccursNeg.bs T0174
+
+# Sibling equality scopes do not leak across definitions
+test_c_veri TypeEqSiblings
+test_c_veri TypeEqNumSiblings
+test_c_veri_bsv TypeEqOuterLetHelperBSV
+
+# Separate compilation (.bo round-trip across kinds *, #, $, * -> *, and type-valued TypeEq)
+compile_pass TypeEqExport.bs
+test_c_veri TypeEqImport
+compile_pass TypeEqTypeValuedExport.bs
+test_c_veri TypeEqTypeValuedImport
+
+# User-declared TypeEq instances are forbidden; local TypeEq class shadowing still works
+compile_fail_error TypeEqUserInstNeg.bs T0176
+test_c_veri TypeEqShadowPkg
+
+# Provenance-clean tsATFCache publication: closed coherent OkTag hits the cache
+# across .bo import during elaboration; local, enclosing, and incoherent proofs
+# never hit the cache (and coherent width 8 is preserved over incoherent 16).
+compile_fail_error TypeEqATFCacheIso.bs T0032
+compile_pass TypeEqATFCacheExport.bs "-incoherent-instance-matches -suppress-warnings T0158"
+if { $vtest == 1 } {
+    compile_verilog_pass TypeEqATFCacheImport.bs sysTypeEqATFCacheImport "-trace-atf-cache -suppress-warnings T0127"
+    find_n_strings [make_bsc_vcomp_output_name TypeEqATFCacheImport.bs] "ATF cache hit:" 1
+    find_n_strings [make_bsc_vcomp_output_name TypeEqATFCacheImport.bs] "ATF cache hit: (TypeEqATFCacheExport.PickWidth," 1
+    find_n_strings [make_bsc_vcomp_output_name TypeEqATFCacheImport.bs] {[Prelude.PrimPair TypeEqATFCacheExport.OkTag TypeEqATFCacheExport.OkTag])} 1
+    find_n_strings [make_bsc_vcomp_output_name TypeEqATFCacheImport.bs] " -> 32" 1
+    find_n_strings [make_bsc_vcomp_output_name TypeEqATFCacheImport.bs] "ATF cache hit: (TypeEqATFCacheExport.PickIncohWidth" 0
+    find_n_strings [make_bsc_vcomp_output_name TypeEqATFCacheImport.bs] "ATF cache hit: (TypeEqATFCacheExport.PickViaIncohWidth" 0
+    find_regexp [make_bsc_vcomp_output_name TypeEqATFCacheImport.bs] {ATF cache miss: .*PickIncohWidth}
+    find_regexp [make_bsc_vcomp_output_name TypeEqATFCacheImport.bs] {ATF cache miss: .*PickViaIncohWidth}
+    find_regexp [make_bsc_vcomp_output_name TypeEqATFCacheImport.bs] {ATF cache miss: .*LocalTag}
+    find_regexp [make_bsc_vcomp_output_name TypeEqATFCacheImport.bs] {ATF cache miss: .*EnclTag}
+    erase TypeEqATFCacheImport.bo
+    erase sysTypeEqATFCacheImport.v
+}
+test_c_veri TypeEqATFCacheImport
+compile_fail_error TypeEqSelfNestedATFNeg.bs T0174

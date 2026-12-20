@@ -1,0 +1,6 @@
+package TypeEqStrRecFwdNeg where
+
+data (StrArg :: $ -> *) s = StrArg
+
+bad :: StrArg s -> StrArg (TStrCat a b)
+bad x = x

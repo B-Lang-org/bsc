@@ -1069,7 +1069,7 @@ getCls errh mi src_pkg iks r incoh ps ik vs fds ats ifs qts =
            " not found in class " ++ ppReadable qi)
           (M.lookup v vs_idx_map)
         mkClass genInsts' getInsts' =
-          Class {
+          let cls = Class {
             name = CTypeclass qi,
             csig = tvs,
             super = [ (c', fixTypeEqPred r (IsIn (mustFindClass r c') (map conv ts)))
@@ -1085,8 +1085,11 @@ getCls errh mi src_pkg iks r incoh ps ik vs fds ats ifs qts =
             allowIncoherent = incoh,
             isComm = False,
             pkg_src = src_pkg,
-            assocTypes = atf_infos
+            assocTypes = atf_infos,
+            cs_sound_fds_strict = computeSoundFDRows False cls,
+            cs_sound_fds_incoh  = computeSoundFDRows True cls
           }
+          in cls
     in if useLegacyInstIndex
        then let (qinsts, errs) = getQInstsLegacy qi bss qts
                 all_insts = map (doInst mi r c) qinsts

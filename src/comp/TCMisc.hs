@@ -13,6 +13,8 @@ module TCMisc(
         checkForAmbiguousPreds,
         propagateFunDeps, isReduciblePred, findFunDepConflict,
         warnTransitiveIncoherent,
+        hasRealFunDeps, soundFDRows, soundPreClassFDRows, isSoundATF,
+        probeCoherentGivenImprovement, enterEqScope,
         ownTyVars, polyFieldScheme, polyPatVars, instantiateStructType, forallScheme
               ) where
 
@@ -22,6 +24,7 @@ import Data.List
 import Control.Monad(foldM, when)
 import qualified Data.Map as M
 import qualified Data.Set as S
+import qualified EquivalenceClass as EC
 import System.IO.Unsafe(unsafePerformIO)
 
 import Util
@@ -198,12 +201,14 @@ satisfyX dvs es ps = do
         return (rs', nsbs <++ sbs)
 
 satisfyXStream :: DVS -> [EPred] -> [VPred] -> TI ([VPred], SolvedBinds)
-satisfyXStream _   es [] = return ([], emptySBs)
+satisfyXStream _   _  [] = return ([], emptySBs)
 satisfyXStream dvs es ps = do
         -- satTraceM ("satisfy enter: " ++ ppString (dvs, ps))
 -- it is not clear if applying the substitution here wins or not
         s0 <- getSubst
-        SolveResult rs sbs s <- satisfy' dvs (apSub s0 es) (apSub s0 ps)
+        eqSub <- getEqSubst
+        SolveResult rs sbs s <- satisfy' dvs (apEqSub eqSub (apSub s0 es))
+                                             (apEqSub eqSub (apSub s0 ps))
 --      SolveResult rs sbs s <- satisfy' dvs es ps
         -- satTraceM ("satisfy exit: " ++ ppString (rs,sbs,s) ++ "\n")
         extSubst "satisfyX" s
@@ -391,27 +396,35 @@ expTFun t = return ([], t)
 -- XXX For efficiency, we should "join in parallel",
 -- i.e. attempt to merge possible substitutions
 -- so that we can handle more than one duplicate pred at once
-joinCtxs :: [TyVar] -> [VPred] -> Maybe ([VPred], Subst, SolvedBind)
-joinCtxs bound_tyvars vps = listToMaybe (mapMaybe matchBlobs joined_blob_list)
-  where blob_list = [((tyConOf c, n, boolCompress (map not bs) ts), vp) |
+joinCtxs :: Maybe Int -> [TyVar] -> [VPred] -> Maybe ([VPred], Subst, SolvedBind)
+joinCtxs mMark bound_tyvars vps = listToMaybe (mapMaybe matchBlobs joined_blob_list)
+  where blob_list = [((tyConOf c, n, boolCompress (map not bs) ts), (bs, vp)) |
                      vp@(VPred _ (PredWithPositions (IsIn c ts) _ _)) <- vps,
-                     (n, bs) <- zip [0..] (funDeps c)]
+                     (n, bs) <- zip [0 :: Int ..] (funDeps c)]
         joined_blob_list = joinByFst blob_list
-        matchPreds n (VPred i pp@(PredWithPositions (IsIn c ts) pos anc))
-                     (VPred i' pp'@(PredWithPositions (IsIn _ ts') pos' anc')) = do
-          let bs = funDeps c !! n
-          -- we could try to capture and use numeric equalities here
-          -- but that would require being on the TI monad,
-          -- which doesn't seem worth it
-          (s, []) <- mgu bound_tyvars (boolCompress bs ts) (boolCompress bs ts')
-          let p'' = VPred i' (PredWithPositions (IsIn c ts') (pos' ++ pos) (anc' ++ anc))
-              rs  = p'':[ vp | vp@(VPred j _) <- vps, j /= i && j /= i']
-              pr = removePredPositions pp
-              b = (i, predToType (apSub s pr), CVar i')
-              sb = mkSolvedBind b False -- Joining equivalent predicates, not recursive
-          return (rs, s, sb)
+        matchPreds (bs, VPred i pp@(PredWithPositions (IsIn c ts) pos anc))
+                   (_,  VPred i' _pp'@(PredWithPositions (IsIn _ ts') pos' anc')) = do
+          let fds1 = boolCompress bs ts
+              fds2 = boolCompress bs ts'
+              allowJoin
+                | name c == CTypeclass idTypeEq =
+                    fds1 == fds2 || any isTVar fds1 || any isTVar fds2
+                | otherwise = True
+          if not allowJoin
+            then Nothing
+            else do
+              -- we could try to capture and use numeric equalities here
+              -- but that would require being on the TI monad,
+              -- which doesn't seem worth it
+              (s, []) <- mguScoped mMark bound_tyvars fds1 fds2
+              let p'' = VPred i' (PredWithPositions (IsIn c ts') (pos' ++ pos) (anc' ++ anc))
+                  rs  = p'':[ vp | vp@(VPred j _) <- vps, j /= i && j /= i']
+                  pr = removePredPositions pp
+                  b = (i, predToType (apSub s pr), CVar i')
+                  sb = mkSolvedBind b False -- Joining equivalent predicates, not recursive
+              return (rs, s, sb)
         -- uniquePairs because we need to try every possible pair of matching VPreds
-        matchBlobs ((_,n,_), vps) = listToMaybe $ mapMaybe (uncurry (matchPreds n)) $ uniquePairs vps
+        matchBlobs (_, bvps) = listToMaybe $ mapMaybe (uncurry matchPreds) $ uniquePairs bvps
 
 -- This function is successful if the list of VPred is empty, indicating
 -- that the pred was fully satisfied.  In which case, the bindings and subst
@@ -437,7 +450,10 @@ sat dvs ps p =
     satTrace ("sat: trying " ++ ppReadable p ++ " in " ++ ppReadable ps) $ do
     whole_stack <- getSatStack
     bound_tyvars <- getBoundTVs
+    mMark <- getEqMark
+    eqSub <- getEqSubst
     let IsIn p_cl p_tys = toPred p
+        p_canon = apEqSub eqSub p
         recordATFs s_final
           | not (null ps) = return ()
           | otherwise = do
@@ -455,17 +471,28 @@ sat dvs ps p =
                        [ recordATFResult atfId paramArgs targetArg
                        | (TyCon atfId _ _, paramIdxs, targetIdx) <- assocTypes p_cl
                        , Just targetArg <- [nth targetIdx resolvedTys]
+                       , null (tv targetArg)
                        , Just paramArgs <- [mapM (`nth` resolvedTys) paramIdxs]
                        , null (tv paramArgs)
-                       , null (tv targetArg) ]
-    let lookfor_result :: Maybe (Bind, (Subst, [(Type,Type)]))
+                       , isSoundATF False p_cl paramIdxs targetIdx ]
+    let canonStack = apEqSub eqSub whole_stack
+        IsIn _ canonTys = toPred p_canon
+        exactOnStack (EPred _ sp) =
+            sp == toPred p_canon ||
+            (isComm p_cl && sp == IsIn p_cl (commute canonTys))
+        alreadyActiveEqOrNum =
+            (isPreClass p_cl || name p_cl == CTypeclass idTypeEq) &&
+            any exactOnStack canonStack
+        lookfor_result :: Maybe (Bind, (Subst, [(Type,Type)]))
         -- I'm a little worried that matching against the whole_stack
         -- will have lexical scoping issues where p will match against
         -- something very "old", that it should not be able to "see"
         -- due to shadowing or something.  We are probably OK because
         -- the TIMonad is reset for each top-level definition.
-        lookfor_result = lookfor bound_tyvars p whole_stack
-    case lookfor_result of
+        lookfor_result = lookfor mMark bound_tyvars p_canon canonStack
+    if alreadyActiveEqOrNum
+      then return (SatResult [p] emptySBs nullSubst Unreduced)
+      else case lookfor_result of
       Just (b, (s, [])) ->
          -- tie the recursive knot!
          -- traces ("recursive knot: " ++ (ppString p) ++ " = " ++ (ppString lookfor_result))$
@@ -495,7 +522,8 @@ sat dvs ps p =
        let this_point :: TSSatElement
            this_point = (mkTSSatElement dvs ps p)
        incrementSatStack this_point
-       return_val <- case lookfor bound_tyvars p (concatMap bySuperE ps) of
+       let super_ps = apEqSub eqSub (concatMap bySuperE ps)
+       return_val <- case lookfor mMark bound_tyvars p_canon super_ps of
          Just (b, (s, [])) -> do
              satTrace ("sat in super: " ++ ppReadable (p, concatMap bySuperE ps)) $ return ()
              let sb = mkSolvedBind b False -- Satisfied via superclass from source, not recursive
@@ -509,12 +537,18 @@ sat dvs ps p =
                     satTrace ("sat in super (num eq): " ++ ppReadable (p, concatMap bySuperE ps, num_eqs)) $ return ()
                     let VPred _ p_pwp = p
                     eq_ps <- concatMapM (eqToVPred (getPredAncestors p_pwp) (getVPredPositions p)) num_eqs
-                    let sb = mkSolvedBind b False -- From superclass, not recursive
-                    (r0, eq_commit) <- satMany (dvsSub s dvs) (apSub s ps) [] (fromSB sb) s eq_ps
-                    -- the equalities are numeric goals, and this result
-                    -- is never committable: decide them here
-                    SolveResult rs sbs s' <- solveNumericResiduals ps r0
-                    return (SatResult rs sbs s' (notCommittable eq_commit))
+                    let isCyclicGoal pr =
+                            exactOnStack (EPred (mkNumInstBody (predToType pr)) pr) ||
+                            any (\(EPred _ sp) -> sp == pr) canonStack
+                    if isNullSubst s && any (isCyclicGoal . apEqSub eqSub . toPred) eq_ps
+                      then satTrace msg $ return (SatResult [p] emptySBs nullSubst Unreduced)
+                      else do
+                        let sb = mkSolvedBind b False -- From superclass, not recursive
+                        (r0, eq_commit) <- satMany (dvsSub s dvs) (apSub s ps) [] (fromSB sb) s eq_ps
+                        -- the equalities are numeric goals, and this result
+                        -- is never committable: decide them here
+                        SolveResult rs sbs s' <- solveNumericResiduals ps r0
+                        return (SatResult rs sbs s' (notCommittable eq_commit))
                   Nothing -> satTrace msg $ return (SatResult [p] emptySBs nullSubst Unreduced)
           ai <- getAllowIncoherent
           x  <- reducePred ps dvs p
@@ -542,9 +576,9 @@ sat dvs ps p =
                       if legacyDeferInstances || ctx_commit /= Committable
                       then return (notCommittable ctx_commit)
                       else do
-                        stack_eps <- getExplPreds
-                        let p_pred = apSub s_final (toPred p)
-                            givens = concatMap bySuperE (ps ++ stack_eps)
+                        stack_eps <- getAllSolvingExplPreds
+                        let p_pred = apEqSub eqSub (apSub s_final (toPred p))
+                            givens = apEqSub eqSub (concatMap bySuperE (ps ++ stack_eps))
                             -- Rigid variables of an in-scope given are fixed
                             -- until generalization, so unify against
                             -- bound_tyvars while allowing pending quantified
@@ -555,8 +589,8 @@ sat dvs ps p =
                             -- so a given that can never equal the predicate
                             -- (unguarded check fails) is excluded first.
                             unifiable (EPred _ gp) =
-                                predMayUnify [] p_pred gp &&
-                                predMayUnify bound_tyvars p_pred gp
+                                predMayUnify Nothing [] p_pred gp &&
+                                predMayUnify mMark bound_tyvars p_pred gp
                         return (if any unifiable givens
                                 then Provisional else Committable)
                     if commitment == Committable
@@ -627,7 +661,8 @@ makeERecursiveBitsErrorMessage poss tys cl =
 checkJoinCtxs :: String -> [VPred] -> Subst -> [VPred] -> TI ()
 checkJoinCtxs tag rs s rs' = do
   bound_tyvars <- getBoundTVs
-  when (isJust (joinCtxs bound_tyvars rs')) $
+  mMark <- getEqMark
+  when (isJust (joinCtxs mMark bound_tyvars rs')) $
     internalError ("incomplete join (" ++ tag ++ "): " ++ ppReadable (rs, rs', s))
 
 -- Batched proviso SAT solving over a whole list of numeric residuals,
@@ -765,7 +800,8 @@ joinNeededCtxs = joinNeededCtxs' nullSubst emptySBs
 joinNeededCtxs' :: Subst -> SolvedBinds -> [VPred] -> TI ([VPred], Subst, SolvedBinds)
 joinNeededCtxs' s sbs ps = do
   bvs <- getBoundTVs
-  case (joinCtxs bvs ps) of
+  mMark <- getEqMark
+  case (joinCtxs mMark bvs ps) of
     Nothing ->
         return (ps, s, sbs)
     Just (ps', s', sb) ->
@@ -1069,9 +1105,9 @@ reducePred _eps dvs (VPred w pp@(PredWithPositions pr@(IsIn c ts) pos anc)) = do
     -- whole residual set in one solver session (see there).
     return r
 
-predMayUnify :: [TyVar] -> Pred -> Pred -> Bool
-predMayUnify bound_tyvars (IsIn c1 ts1) (IsIn c2 ts2)
-    | c1 == c2 && tyConOf c1 == tyConOf c2 = mayUnify bound_tyvars ts1 ts2
+predMayUnify :: Maybe Int -> [TyVar] -> Pred -> Pred -> Bool
+predMayUnify mMark bound_tyvars (IsIn c1 ts1) (IsIn c2 ts2)
+    | c1 == c2 && tyConOf c1 == tyConOf c2 = mayUnifyScoped mMark bound_tyvars ts1 ts2
     | otherwise = False
 
 -- Check shared by the walk (reducePred) and the reducibility
@@ -1113,6 +1149,40 @@ inputsMaySelect (IsIn c1 ts1) (IsIn c2 ts2)
 outputFallThroughAllowed :: Bool -> Class -> Bool
 outputFallThroughAllowed ai c =
     legacyDeferInstances || fromMaybe ai (allowIncoherent c)
+
+-- True iff the class declares at least one functional dependency with a
+-- determined output position (excluding MakeSymTab's dummy all-False row).
+hasRealFunDeps :: Class -> Bool
+hasRealFunDeps c = any or (funDeps c)
+
+-- Functional-dependency rows that unconditionally guarantee output uniqueness
+-- in the active resolution mode: excludes incoherent/fall-through classes,
+-- inverse built-in numeric rows that are non-injective (such as Mul at 0),
+-- and classes with instances whose output variables are uncovered (T0160).
+-- Precomputed lazily per Class in Pred.computeSoundFDRows.
+soundFDRows :: Bool -> Class -> [[Bool]]
+soundFDRows ai c
+    | outputFallThroughAllowed ai c = []
+    | ai        = cs_sound_fds_incoh c
+    | otherwise = cs_sound_fds_strict c
+
+-- Functional-dependency rows of closed-world built-in numeric preclasses:
+-- only these rows justify pairwise output equality on abstract inputs without
+-- a matching instance, because user-defined classes are open-world across
+-- packages and allow disjoint uncovered instances (warning T0160).
+soundPreClassFDRows :: Bool -> Class -> [[Bool]]
+soundPreClassFDRows ai c
+    | isPreClass c = soundFDRows ai c
+    | otherwise    = []
+
+isSoundATF :: Bool -> Class -> [Int] -> Int -> Bool
+isSoundATF ai c paramIdxs targetIdx =
+    let paramSet = S.fromList paramIdxs
+        rowCovers bs =
+            let inpIdxs = [ i | (i, d) <- zip [0..] bs, not d ]
+                outIdxs = [ i | (i, d) <- zip [0..] bs, d ]
+            in  targetIdx `elem` outIdxs && all (`S.member` paramSet) inpIdxs
+    in  any rowCovers (soundFDRows ai c)
 
 -- One fundep row of an instance-head comparison: non-fundep positions
 -- via the caller's match function, then the determined positions via
@@ -1159,10 +1229,10 @@ firstMatch ms = case [ m | m@(Match _) <- ms ] of
 -- the evidence is the input-match substitution (which specializes
 -- the instance) paired with the fundep improvement (to apply to the
 -- monad) and any numeric equalities it requires.
-matchFDRow :: [TyVar] -> ([Type] -> [Type] -> Maybe Subst)
+matchFDRow :: Maybe Int -> [TyVar] -> ([Type] -> [Type] -> Maybe Subst)
            -> [Type] -> [Type] -> [Bool]
            -> Match (Subst, (Subst, [(Type, Type)]))
-matchFDRow bound_tyvars mtch ts1 ts2 bs =
+matchFDRow mMark bound_tyvars mtch ts1 ts2 bs =
     let nbs = map not bs
         v1 = boolCompress nbs ts1
         v2 = boolCompress nbs ts2
@@ -1171,17 +1241,16 @@ matchFDRow bound_tyvars mtch ts1 ts2 bs =
           Just ms ->
               let fd1 = apSub ms (boolCompress bs ts1)
                   fd2 = apSub ms (boolCompress bs ts2)
-              in  case mgu bound_tyvars fd1 fd2 of
+              in  case mguScoped mMark bound_tyvars fd1 fd2 of
                     Just us -> Match (ms, us)
                     Nothing ->
                         -- Distinguish a genuine structural clash in the
                         -- determined positions (final, under
                         -- ordered-clause fundep semantics) from a
-                        -- failure induced only by the bound-variable
-                        -- guard: if the unguarded unifier succeeds, the
-                        -- improvement would have to substitute a rigid
-                        -- variable, so defer rather than commit a false
-                        -- conflict.
+                        -- failure induced only by the bound-variable or
+                        -- untouchable-variable guard: if the unguarded
+                        -- unifier succeeds, defer rather than commit a
+                        -- false conflict.
                         case mguModal [] fd1 fd2 of
                           Nothing -> Conflict
                           Just _  -> Defer
@@ -1203,6 +1272,7 @@ findFunDepConflict (VPred _ (PredWithPositions (IsIn c ts) pos _)) = do
       then return Nothing
       else do
         bound_tyvars <- getBoundTVs
+        mMark <- getEqMark
         ts' <- mapM normT ts
         let pr' = IsIn c ts'
             -- probe with matchTop directly: this runs on the error
@@ -1212,14 +1282,14 @@ findFunDepConflict (VPred _ (PredWithPositions (IsIn c ts) pos _)) = do
             walk [] = return Nothing
             walk (i:is) = do
                 (_, Inst _ _ (_ :=> h) _) <- newInst i pos
-                case matchTop bound_tyvars matchList h pr' of
+                case matchTop mMark bound_tyvars matchList h pr' of
                   -- an earlier instance that the inputs may yet
                   -- select leaves the selection open: no conflict
                   NoMatch | inputsMaySelect pr' h -> return Nothing
                           | otherwise             -> walk is
                   -- the inputs select this instance, and its determined
-                  -- types differ from the predicate's at a type variable
-                  -- of the signature: report this instance, never a
+                  -- types differ from the predicate's at a rigid or
+                  -- untouchable variable: report this instance, never a
                   -- later one (instances are tried in order)
                   Defer     -> return (Just (pr', h))
                   Conflict  -> return (Just (pr', h))
@@ -1253,7 +1323,8 @@ byInst (VPred i p) (Inst e _ (ps :=> h) pkg) = do
     -- no longer necessary because reducePred now provides a fresh instance
     -- Inst e _ (ps :=> h) <- newInst ii (getPredPositions p)
     bound_tyvars <- getBoundTVs
-    let m = matchTop bound_tyvars matchList
+    mMark <- getEqMark
+    let m = matchTop mMark bound_tyvars matchList
                      h (removePredPositions p)
     -- rtrace ("byInst " ++ ppReadable (p, ps :=> h, m)) $ return ()
     case m of
@@ -1311,21 +1382,21 @@ newInst ii@(Inst _ vs _ _) poss = do
                 _ -> Nothing
     return (v, apSub (mkSubst (zip vs ts)) ii)
 
-lookfor :: [TyVar] -> VPred -> [EPred] -> Maybe (Bind, (Subst, [(Type, Type)]))
-lookfor bound_tyvars _ [] = Nothing
-lookfor bound_tyvars v@(VPred i pp) eps@(EPred e pr':ps) =
+lookfor :: Maybe Int -> [TyVar] -> VPred -> [EPred] -> Maybe (Bind, (Subst, [(Type, Type)]))
+lookfor _ _ _ [] = Nothing
+lookfor mMark bound_tyvars v@(VPred i pp) eps@(EPred e pr':ps) =
     let pr = removePredPositions pp
         meq x y = if x == y then Just nullSubst else Nothing
     in  -- traces ("lookfor " ++ ppReadable (pr, pr', ps)) $
         -- A given is not an instance clause, so Conflict here just means
         -- this given does not discharge the predicate; keep looking.
-        case matchTop bound_tyvars meq pr pr' of
+        case matchTop mMark bound_tyvars meq pr pr' of
         Match (inst_subst, fd_subst_and_eqs) | isNullSubst inst_subst ->
             Just ((i, predToType pr, e), fd_subst_and_eqs)
         Match (inst_subst, fd_subst) ->
             internalError ("lookfor bad: " ++
                            ppReadable (bound_tyvars, v, eps, inst_subst, fd_subst))
-        _ -> lookfor bound_tyvars v ps
+        _ -> lookfor mMark bound_tyvars v ps
 
 commute :: [Type] -> [Type]
 commute ts@[t1,t2] = [t2, t1]
@@ -1348,12 +1419,12 @@ bySuperE ep@(EPred e p@(IsIn c ts)) = ep : eps ++ comm
 -- function decides how non-fundep positions compare: byInst passes
 -- one-way list matching; lookfor passes equality.
 -- XXX the fundep lists are not used jointly?
-matchTop :: [TyVar] ->
+matchTop :: Maybe Int -> [TyVar] ->
             ([Type] -> [Type] -> Maybe Subst) ->
             Pred -> Pred -> Match (Subst, (Subst, [(Type, Type)]))
-matchTop bound_tyvars mtch (IsIn c1 ts1) (IsIn c2 ts2)
+matchTop mMark bound_tyvars mtch (IsIn c1 ts1) (IsIn c2 ts2)
     | c1 /= c2 || tyConOf c1 /= tyConOf c2 = NoMatch
-    | otherwise = firstMatch [ matchFDRow bound_tyvars mtch ts1 ts2 bs
+    | otherwise = firstMatch [ matchFDRow mMark bound_tyvars mtch ts1 ts2 bs
                              | bs <- funDeps c1 ]
 
 
@@ -1465,21 +1536,23 @@ expandSynN flags s t =
 
 normT :: Type -> TI Type
 normT t = do
-    let t' = expandSyn t
+    s0 <- getSubst
+    es <- getEqSubst
+    let t' = expandSyn (apEqSub es (apSub s0 t))
     (ps, t'') <- expTFun t'
     -- traceM ("normT: " ++ ppReadable (t,t',(ps,t'')))
     if null ps then
         return t''
      else do
         -- A type function can expand to a pred that is satisfied locally by an explicit pred.
-        eps <- getExplPreds
+        eps <- getAllSolvingExplPreds
         (ps', _) <- satisfy eps ps
         --unless (null ps') (internalError ("expandSynN " ++ ppReadable (t, ps')))
         if not (null ps') then
             return t'                -- XXX could expand some
          else do
             s <- getSubst
-            let t''' = expandSyn (apSub s t'')
+            let t''' = expandSyn (apEqSub es (apSub s t''))
             --traces ("normT " ++ ppReadable (ps', t''', s)) $ return ()
             return t'''
 
@@ -1489,9 +1562,383 @@ normT t = do
 expandFullType :: Type -> TI (Type)
 expandFullType t = do
                       s <- getSubst
-                      tunexp  <- normT t
-                      let t' = expandSyn (apSub s tunexp)
+                      es <- getEqSubst
+                      tunexp <- normT t
+                      let t' = expandSyn (apEqSub es (apSub s tunexp))
                       return (t')
+
+-- True when v occurs strictly inside t0 along a path of non-empty
+-- generative-injective TyCon applications (e.g. a in Maybe a or a -> b),
+-- establishing that TypeEq (TVar v) t0 is uninhabited.
+occursUnderInjective :: TyVar -> Type -> Bool
+occursUnderInjective v t0 =
+    case splitTAp t0 of
+      (TCon tc, args@(_:_)) | isInjectiveTyCon tc ->
+          any (occursInArg v) args
+      _ -> False
+  where
+    occursInArg u (TVar u') = u == u'
+    occursInArg u t = occursUnderInjective u t
+
+-- Probe whether a normalized non-TypeEq given predicate uniquely selects a
+-- covered coherent instance (with no earlier unifiable instance and all
+-- instance premises discharged) and return the resulting output equalities.
+-- Shared by TCheck (enterEqScope), IConv, and ISyntaxCheck so all three
+-- phases use identical ordered lookup, premise solving, and overlap checks.
+probeCoherentGivenImprovement
+    :: Position -> Bool -> [TyVar] -> S.Set TyVar
+    -> [EPred] -> EqCanon -> [EPred] -> Maybe Int -> Pred
+    -> TI [(Type, Type)]
+probeCoherentGivenImprovement pos ai allBound allBoundSet allExpl curCanon curDer mMark pGiven@(IsIn c ts)
+    | isPreClass c = return []
+    | let rows = soundFDRows ai c, null rows = return []
+    | otherwise = do
+        let rows = soundFDRows ai c
+            walk _ [] = return []
+            walk earlierMay (inst0 : restInsts)
+                | earlierMay = return []
+                | otherwise = do
+                    mProbe <- runSpeculativeTI $ do
+                        (_, Inst _ _ (inst_qs :=> inst_h@(IsIn _ inst_ts)) _) <- newInst inst0 [pos]
+                        -- A downstream client package can introduce a more specific
+                        -- overlapping instance with a different FD output whenever the
+                        -- selected instance's FD-determining inputs still contain type
+                        -- variables (such as `instance Rel (Maybe Bool) Integer`
+                        -- specializing `instance Rel (Maybe t) Bool`), or whenever a
+                        -- non-preclass premise computes an output variable.  Only fire
+                        -- when the selected instance's FD-determining inputs (and the
+                        -- given's inputs) are ground, or for primitive `Bits (Bit n) n`
+                        -- (whose representation is fixed by Prelude and cannot be
+                        -- validly overridden by a narrower `Bits (Bit k) m` instance
+                        -- without changing Bit k's hardware width), and when the
+                        -- output is ground after matching or depends only on closed
+                        -- built-in preclasses.
+                        let hasTFunCon (TyCon _ _ (TIatf {})) = True
+                            hasTFunCon (TyCon i _ _)          = isPrimTFunName i || i == idId
+                            hasTFunCon _                      = False
+                            isGroundTypes tys =
+                                let tys' = map expandSyn tys
+                                in  null (tv tys') && not (any (any hasTFunCon . allTyCons) tys')
+                            isBitPrimHead [tArg, TVar vSz]
+                                | TAp (TCon (TyCon bc _ _)) (TVar vN) <- expandSyn tArg =
+                                    bc == idBit && vN == vSz && null inst_qs
+                            isBitPrimHead _ = False
+                            isPreClassPWP pwp =
+                                let IsIn pcl _ = removePredPositions pwp
+                                in  isPreClass pcl
+                            isSealedRow bs ms =
+                                let gInps = boolCompress (map not bs) ts
+                                    iInps = boolCompress (map not bs) inst_ts
+                                    iOuts = boolCompress bs (apSub ms inst_ts)
+                                    inpsSealed =
+                                        (name c == CTypeclass idBits && isBitPrimHead inst_ts && isGroundTypes gInps)
+                                        || (isGroundTypes iInps && isGroundTypes gInps)
+                                    outsSealed = isGroundTypes iOuts || all isPreClassPWP inst_qs
+                                in  inpsSealed && outsSealed
+                            matchedRows =
+                              [ (ms, bs)
+                              | bs <- rows
+                              , Just ms <- [matchList (boolCompress (map not bs) inst_ts)
+                                                      (boolCompress (map not bs) ts)]
+                              , isSealedRow bs ms ]
+                        case matchedRows of
+                          ((ms, bs) : _) -> do
+                            (ctxOk, s_ctx) <-
+                              if null inst_qs
+                              then return (True, nullSubst)
+                              else do
+                                setTopEqScope (EqScope curCanon curDer mMark True)
+                                vq_list <- concatMapM mkVPredNoNewPos (apSub ms inst_qs)
+                                (unsat, _) <- maskAllowIncoherent $
+                                                satisfy (apEqSub curCanon (allExpl ++ curDer)) vq_list
+                                s_after <- getSubst
+                                return (null unsat, s_after)
+                            if not ctxOk
+                              then return (Right Nothing)
+                              else do
+                                setTopEqScope (EqScope curCanon curDer mMark True)
+                                outInstNorm <- mapM normT
+                                                 (map (apEqSub curCanon . apSub s_ctx . apSub ms)
+                                                      (boolCompress bs inst_ts))
+                                let outFinal = map (apEqSub curCanon) outInstNorm
+                                    givenOuts = boolCompress bs ts
+                                    onlyScopeVars = all (`S.member` allBoundSet) (tv outFinal)
+                                if onlyScopeVars
+                                  then return (Right (Just (zip outFinal givenOuts)))
+                                  else return (Right Nothing)
+                          [] ->
+                            return (Left (earlierInstanceMayCapture pGiven inst_h))
+                    case mProbe of
+                      Just (Right (Just outPairs)) -> return outPairs
+                      Just (Right Nothing)         -> return []
+                      Just (Left mayCap)           -> walk (earlierMay || mayCap) restInsts
+                      Nothing                      -> return []
+        walk False (genInsts c allBound Nothing pGiven)
+
+-- Saturate local TypeEq assumptions (and any enclosing TypeEq assumptions
+-- unlocked by new associated-type givens) to an idempotent rigid substitution
+-- plus derived numeric equalities, setting the untouchability boundary when
+-- local equality or refinement assumptions on outer variables are present.
+enterEqScope :: Position -> TI ()
+enterEqScope pos = do
+    topEps <- getTopExplPreds
+    topBound <- getTopBoundTVs
+    parentScope <- getParentEqScope
+    ai <- getAllowIncoherent
+    let topBoundSet = S.fromList topBound
+        topSuperEps = concatMap bySuperE topEps
+        hasExplicitEq =
+            any (\(EPred _ (IsIn c _)) ->
+                   name c == CTypeclass idTypeEq || name c == CTypeclass idNumEq)
+                topSuperEps
+        refEps =
+            [ p
+            | EPred _ p@(IsIn c _) <- topSuperEps
+            , name c /= CTypeclass idTypeEq
+            , name c /= CTypeclass idNumEq
+            , isPreClass c || hasRealFunDeps c ]
+        hasGroundSoundFD (IsIn c ts) =
+            not (isPreClass c) &&
+            any (\bs -> null (tv (map expandSyn (boolCompress (map not bs) ts))))
+                (soundFDRows ai c)
+        predCountMap =
+            foldl' (\mp p ->
+                      foldl' (\m v -> if S.member v topBoundSet
+                                      then M.insertWith (+) v (1 :: Int) m
+                                      else m)
+                             mp (tv p))
+                   M.empty refEps
+        tvOccInType :: TyVar -> Type -> Int
+        tvOccInType v (TVar u) = if u == v then 1 else 0
+        tvOccInType v (TAp f a) = tvOccInType v f + tvOccInType v a
+        tvOccInType v (TForall bvs (CQType ps b))
+            | v `elem` bvs = 0
+            | otherwise =
+                sum [ sum (map (tvOccInType v) pts) | CPred _ pts <- ps ] + tvOccInType v b
+        tvOccInType _ _ = 0
+        allPurelyInner =
+            all (\p -> let vs = tv p
+                       in  not (null vs) && all (`S.member` topBoundSet) vs)
+                refEps
+        isDefinitionalLocalPred (IsIn c ts) =
+            let rowDefines bs =
+                    or bs &&
+                    let outs = boolCompress bs ts
+                        outVars = [ v | TVar v <- outs ]
+                    in  not (null outs) &&
+                        length outVars == length outs &&
+                        length (S.fromList outVars) == length outVars &&
+                        all (\v -> S.member v topBoundSet &&
+                                   M.findWithDefault 0 v predCountMap == 1 &&
+                                   sum (map (tvOccInType v) ts) == 1)
+                            outVars
+            in  any rowDefines (funDeps c)
+        hasRefiningFD =
+            any hasGroundSoundFD refEps ||
+            (not (null refEps) &&
+             not allPurelyInner &&
+             any (not . isDefinitionalLocalPred) refEps)
+        hasTopRefinement = hasExplicitEq || hasRefiningFD
+    if null topEps || (not hasTopRefinement && not (es_has_local parentScope))
+      then return ()
+      else do
+        mark0 <- peekTyVarNum
+        (norm_trim, _) <- newTVarId "enterEqScope" KStar pos
+        allBound <- getBoundTVs
+        allExpl <- getExplPreds
+        clsNum <- numEqCls
+        let allBoundSet = S.fromList allBound
+            allSuperExpl = concatMap bySuperE allExpl
+            parentCanon = es_canon parentScope
+            parentSubst = ec_subst parentCanon
+            parentOpaque = ec_opaque parentCanon
+            parentDerived = es_derived parentScope
+            parentMark = es_mark parentScope
+            rawEqPairs = [ (t1, t2)
+                         | EPred _ (IsIn c [t1, t2]) <- allSuperExpl
+                         , name c == CTypeclass idTypeEq ]
+
+            reportImpossible origL origR =
+                let (nl, nr) = niceTypes (origL, origR)
+                in  err (pos, ETypeEqImpossible (pfpString nl) (pfpString nr))
+
+            addRigidSub u rhs domSet curCanon =
+                let th = ec_subst curCanon
+                    th' = (u +-> rhs) @@ th
+                in  if apSub th' rhs == rhs
+                    then (buildEqCanon th' (ec_opaque_ec curCanon), S.insert u domSet)
+                    else internalError ("TCMisc.enterEqScope: non-idempotent ec_subst: " ++
+                                        ppReadable (u, rhs, th, th'))
+
+            addOpaqueEq l' r' curCanon
+                | kind l' == kind r'
+                , not (isUnSatSyn l')
+                , not (isUnSatSyn r')
+                , all (`S.member` allBoundSet) (tv l')
+                , all (`S.member` allBoundSet) (tv r') =
+                    buildEqCanon (ec_subst curCanon)
+                                 (EC.equate l' r' (ec_opaque_ec curCanon))
+                | otherwise = curCanon
+
+            decomposePair origL origR visPairs st@(curCanon, domSet, derList, derSet) (rawL, rawR) = do
+                setTopEqScope (EqScope curCanon (reverse derList) (Just mark0) True)
+                nl <- normT rawL
+                nr <- normT rawR
+                let l' = apEqSub curCanon nl
+                    r' = apEqSub curCanon nr
+                if l' == r' || S.member (l', r') visPairs
+                  then return st
+                  else if kind l' == KNum && kind r' == KNum
+                  then case (l', r') of
+                         (TCon (TyNum n1 _), TCon (TyNum n2 _)) | n1 /= n2 ->
+                             reportImpossible origL origR
+                         _ | all (`S.member` allBoundSet) (tv l')
+                           , all (`S.member` allBoundSet) (tv r') ->
+                             let pNum = IsIn clsNum [l', r']
+                                 epNum = EPred (mkNumInstBody (predToType pNum)) pNum
+                             in  if S.member pNum derSet
+                                 then return st
+                                 else return (curCanon, domSet, epNum : derList, S.insert pNum derSet)
+                           | otherwise -> return st
+                  else case (splitTAp l', splitTAp r') of
+                         ((TCon tc1, as1), (TCon tc2, as2))
+                           | isInjectiveTyCon tc1 && isInjectiveTyCon tc2 ->
+                             if tc1 == tc2 && length as1 == length as2 &&
+                                and (zipWith (\a b -> kind a == kind b) as1 as2)
+                             then let visPairs' = S.insert (l', r') visPairs
+                                  in  foldM (decomposePair origL origR visPairs') st (zip as1 as2)
+                             else reportImpossible origL origR
+                         _ ->
+                             let canBindVar u rhs =
+                                     S.member u allBoundSet &&
+                                     not (S.member u domSet) &&
+                                     kind u == kind rhs &&
+                                     kind u /= KNum &&
+                                     not (isUnSatSyn rhs) &&
+                                     u `notElem` tv rhs &&
+                                     all (`S.member` allBoundSet) (tv rhs) &&
+                                     all (`S.notMember` domSet) (tv rhs)
+                             in  case (l', r') of
+                                   (TVar u, TVar v)
+                                     | u == v -> return st
+                                     | canBindVar u r' && canBindVar v l' ->
+                                         -- Prefer eliminating an inner (topBound) skolem
+                                         -- in favor of an enclosing skolem so expressions
+                                         -- stay in outer terms without spurious T0161.
+                                         let bindU = S.member u topBoundSet || not (S.member v topBoundSet)
+                                             (canon', domSet') =
+                                               if bindU
+                                               then addRigidSub u r' domSet curCanon
+                                               else addRigidSub v l' domSet curCanon
+                                         in  return (canon', domSet', derList, derSet)
+                                   (TVar u, _)
+                                     | occursUnderInjective u r' -> reportImpossible origL origR
+                                     | canBindVar u r' ->
+                                         let (canon', domSet') = addRigidSub u r' domSet curCanon
+                                         in  return (canon', domSet', derList, derSet)
+                                   (_, TVar v)
+                                     | occursUnderInjective v l' -> reportImpossible origL origR
+                                     | canBindVar v l' ->
+                                         let (canon', domSet') = addRigidSub v l' domSet curCanon
+                                         in  return (canon', domSet', derList, derSet)
+                                   _ ->
+                                     return (addOpaqueEq l' r' curCanon, domSet, derList, derSet)
+
+            nonEqExpl = [ p
+                        | EPred _ p@(IsIn c _) <- allSuperExpl
+                        , name c /= CTypeclass idTypeEq ]
+
+            improveByGivenFDs st0@(curCanon0, _, derList0, _) = do
+                setTopEqScope (EqScope curCanon0 (reverse derList0) (Just mark0) True)
+                normGivens <- mapM (\(IsIn c ts) -> do
+                                      ts' <- mapM normT ts
+                                      return (IsIn c (map (apEqSub curCanon0) ts')))
+                                   nonEqExpl
+                let stepFD (mp, pairs) (IsIn c ts) =
+                        foldl'
+                          (\(m, acc) (rowIdx, bs) ->
+                             let key = (tyConOf c, rowIdx, boolCompress (map not bs) ts)
+                                 outs = boolCompress bs ts
+                             in  case M.lookup key m of
+                                   Nothing -> (M.insert key outs m, acc)
+                                   Just prevOuts -> (m, zip prevOuts outs ++ acc))
+                          (mp, pairs)
+                          (zip [0 :: Int ..] (soundPreClassFDRows ai c))
+                    (_, fdPairs) = foldl' stepFD (M.empty, []) normGivens
+                st1 <- foldM (\acc pr@(t1, t2) -> decomposePair t1 t2 S.empty acc pr)
+                             st0 (reverse fdPairs)
+                foldM improveOneCoherentGiven st1 normGivens
+
+            improveOneCoherentGiven curSt@(curCanon, _, curDerRev, _) pGiven = do
+                outPairs <- probeCoherentGivenImprovement
+                              pos ai allBound allBoundSet allExpl
+                              curCanon (reverse curDerRev) (Just mark0) pGiven
+                foldM (\acc pr@(t1, t2) -> decomposePair t1 t2 S.empty acc pr) curSt outPairs
+
+            ecPairs ecVal =
+                [ (m0, m)
+                | (m0 : ms) <- EC.classes ecVal
+                , m <- ms ]
+
+            -- Each non-final round must strictly grow ec_subst's rigid domain
+            -- (bounded by |allBoundSet|), merge/add non-self-expanding opaque
+            -- equivalence classes, or add a distinct numeric equality over
+            -- bound variables.  If mutually expanding open-ATF assumptions
+            -- ever exceed maxRounds, report ETypeStackOverflow at pos.
+            maxRounds = 2 * max (S.size allBoundSet) 8 + 32
+            saturate !roundNo st@(curCanon, _, derList, derSet)
+                | roundNo >= maxRounds = err (pos, ETypeStackOverflow)
+                | otherwise = do
+                    let sz0 = (sizeSubst (ec_subst curCanon),
+                               length (ecPairs (ec_opaque_ec curCanon)),
+                               S.size derSet)
+                    st1@(curCanon1, _, _, _) <-
+                        foldM (\acc pr@(t1, t2) -> decomposePair t1 t2 S.empty acc pr)
+                              st
+                              (rawEqPairs ++ ecPairs (ec_opaque_ec curCanon))
+                    st2 <-
+                        foldM (\acc pr@(t1, t2) -> decomposePair t1 t2 S.empty acc pr)
+                              st1
+                              (ecPairs (ec_opaque_ec curCanon1))
+                    st3@(curCanon3, _, derList3, derSet3) <- improveByGivenFDs st2
+                    let sz3 = (sizeSubst (ec_subst curCanon3),
+                               length (ecPairs (ec_opaque_ec curCanon3)),
+                               S.size derSet3)
+                    if sz3 == sz0
+                      then return (curCanon3, reverse derList3)
+                      else saturate (roundNo + 1) st3
+
+            initDomSet = S.fromList (getSubstDomain parentSubst)
+            initDerSet = S.fromList [ p | EPred _ p <- parentDerived ]
+
+        (finalCanon, finalDerived0) <-
+            saturate 0 (parentCanon, initDomSet, reverse parentDerived, initDerSet)
+        let normDerivedEP (EPred e (IsIn c ts)) = do
+                setTopEqScope (EqScope finalCanon finalDerived0 (Just mark0) True)
+                ts' <- mapM normT (apEqSub finalCanon ts)
+                let p' = IsIn c (map (apEqSub finalCanon) ts')
+                return (EPred (if e == mkNumInstBody (predToType (IsIn c ts))
+                               then mkNumInstBody (predToType p')
+                               else e)
+                              p')
+        finalDerived <- mapM normDerivedEP finalDerived0
+        updSubst (trimSubst norm_trim)
+        let newAnySubst = sizeSubst (ec_subst finalCanon) > sizeSubst parentSubst
+            newAnyOpaque = M.size (ec_opaque finalCanon) > M.size parentOpaque
+            parentDerSet = S.fromList [ p | EPred _ p <- parentDerived ]
+            newOuterDerived =
+                any (\(EPred _ p@(IsIn _ pts)) ->
+                       S.notMember p parentDerSet &&
+                       all (`S.notMember` topBoundSet) (tv pts))
+                    finalDerived
+            thisIntroduced =
+                hasTopRefinement || newAnySubst || newAnyOpaque || newOuterDerived
+            finalMark = if thisIntroduced then Just mark0 else parentMark
+            finalHasLocal =
+                es_has_local parentScope ||
+                thisIntroduced ||
+                length finalDerived /= length parentDerived
+        setTopEqScope (EqScope finalCanon finalDerived finalMark finalHasLocal)
 
 ----
 -- a::x is only used for error reporting
@@ -1501,22 +1948,34 @@ unify x t1 t2 = do
     let pos = getPosition x
     -- traceM("unify 1: " ++ ppReadable(t1, t2))
     s <- getSubst
+    es <- getEqSubst
+    mMark <- getEqMark
     bound_vars <- getBoundTVs
-    let t1' = apSub s t1
-        t2' = apSub s t2
+    let t1' = apEqSub es (apSub s t1)
+        t2' = apEqSub es (apSub s t2)
     -- traceM("unify 2: " ++ ppReadable(t1', t2'))
-    case mgu bound_vars t1' t2' of
+    case mguScoped mMark bound_vars t1' t2' of
      Just (u,[])  -> do extSubst "unify" u; return []
-     otherwise -> do
+     _ -> do
         t1'' <- normT t1'
         t2'' <- normT t2'
-        -- traceM ("unify 3:\n" ++ ppReadable (t1'', t2''))
-        case mgu bound_vars t1'' t2'' of
+        s2 <- getSubst
+        let t1''' = apEqSub es (apSub s2 t1'')
+            t2''' = apEqSub es (apSub s2 t2'')
+        -- traceM ("unify 3:\n" ++ ppReadable (t1''', t2'''))
+        case mguScoped mMark bound_vars t1''' t2''' of
           Just (u,eqs)  ->
               do extSubst "unify" u
                  concatMapM (eqToVPred [] [pos]) eqs
-          Nothing -> let (t1'', t2'') = niceTypes (t1', t2')
-                     in reportUnifyError bound_vars x t1'' t2''
+          Nothing
+            | isJust mMark
+            , isJust (mgu bound_vars t1''' t2''') ->
+                let subj = pfpString x
+                    subj' = if "_tc" `isPrefixOf` subj then "" else subj
+                in  err (pos, EOuterTyVarUntouchable subj')
+            | otherwise ->
+                let (nt1, nt2) = niceTypes (t1', t2')
+                in  reportUnifyError bound_vars x nt1 nt2
 
 eqToPred :: [Position] -> (Type, Type) -> TI Pred
 eqToPred poss (t1, t2) = do
@@ -1937,8 +2396,15 @@ getForceDefaults fvs (VPred i (PredWithPositions (IsIn (Class {name=(CTypeclass 
 --
 defaultClasses :: [TyVar] -> [EPred] -> [VPred] ->
                   TI ([VPred], SolvedBinds, [TyVar])
-defaultClasses fixedVars givenPreds unsatisfiedPreds =
-   let
+defaultClasses fixedVars0 givenPreds unsatisfiedPreds = do
+   mMark <- getEqMark
+   boundVars <- getBoundTVs
+   let untouchableSet = S.fromList [ v | v <- concatMap tv unsatisfiedPreds
+                                       , isUntouchable mMark boundVars v ]
+       fixedVars = if S.null untouchableSet
+                   then fixedVars0
+                   else fixedVars0 ++ [ v | v <- S.toList untouchableSet
+                                          , v `notElem` fixedVars0 ]
        -- all variables which are not ambiguous
        fixedVars_closed = closeFD unsatisfiedPreds fixedVars
 
@@ -2034,8 +2500,7 @@ defaultClasses fixedVars givenPreds unsatisfiedPreds =
 
          return (remaining_ps, new_bindings, remaining_amb_set)
 
-   in
-       if (S.null ambVarsSet) then
+   if (S.null ambVarsSet) then
            -- no defaulting to do
            return (unsatisfiedPreds, emptySBs, [])
        else do
@@ -2199,9 +2664,10 @@ propagateFunDeps :: [VPred] -> TI ([VPred], [VPred])
 propagateFunDeps ps0 =
   do
     s <- getSubst
-    eps <- getExplPreds
+    eqSub <- getEqSubst
+    eps <- getAllSolvingExplPreds
 
-    let ps = apSub s ps0
+    let ps = apEqSub eqSub (apSub s ps0)
     satTraceM("propagateFunDeps satisfy: " ++ ppReadable ps)
 
     -- SAT solving of numeric provisos isn't needed for propagating fundeps,
@@ -2260,7 +2726,7 @@ isReduciblePred (VPred i pp@(PredWithPositions p@(IsIn c ts) pos anc)) = do
         -- classes (and the legacy flag) retain fall-through, so a
         -- conflict is never conclusive for them.
         conflict_stops = not (outputFallThroughAllowed ai c)
-        f _ [] = getExplPreds >>= g
+        f _ [] = getAllSolvingExplPreds >>= g
         f unifiable_seen (i:is) = do
             (isReducible, may_capture) <- byInstIsReducible v' i
             -- if we discover that it could match or definitely
@@ -2321,7 +2787,8 @@ matchTopIsReducible :: [TyVar] -> Pred -> Pred -> TI (Match ())
 matchTopIsReducible bound_tyvars p1@(IsIn c1 ts1) p2@(IsIn c2 ts2) =
   if c1 /= c2 || tyConOf c1 /= tyConOf c2 then
       return NoMatch
-  else
+  else do
+      mMark <- getEqMark
       let
           try_match :: [Bool] -> TI (Match ())
           try_match bs =
@@ -2388,30 +2855,31 @@ matchTopIsReducible bound_tyvars p1@(IsIn c1 ts1) p2@(IsIn c2 ts2) =
                         -- pending the caller's earlier-unifiable check;
                         -- a pending quantified residual on flexible vars
                         -- remains reducible after refinement)
-                        case matchFDRow bound_tyvars matchList ts1 ts2 bs of
+                        case matchFDRow mMark bound_tyvars matchList ts1 ts2 bs of
                           Match _  -> return (Match ())
                           Defer    -> do
                               fd1 <- mapM normT (apSub s (boolCompress bs ts1))
                               fd2 <- mapM normT (apSub s (boolCompress bs ts2))
                               let hasQuant = any hasTForall (fd1 ++ fd2)
-                              return $ if hasQuant && mayUnify bound_tyvars fd1 fd2
+                              return $ if hasQuant && mayUnifyScoped mMark bound_tyvars fd1 fd2
                                        then Match ()
                                        else NoMatch
                           Conflict -> return Conflict
                           NoMatch  -> return NoMatch
-      in
           -- the rows join as in firstMatch; stop at the first row that
           -- matches, since the remaining rows cannot change the answer
-          let rows conflict [] =
-                  return (if conflict then Conflict else NoMatch)
-              rows conflict (bs:bss) = do
-                  m <- try_match bs
-                  case m of
-                    Match () -> return (Match ())
-                    Conflict -> rows True bss
-                    Defer    -> rows conflict bss
-                    NoMatch  -> rows conflict bss
-          in  rows False (funDeps c1)
+          -- the rows join as in firstMatch; stop at the first row that
+          -- matches, since the remaining rows cannot change the answer
+          rows conflict [] =
+              return (if conflict then Conflict else NoMatch)
+          rows conflict (bs:bss) = do
+              m <- try_match bs
+              case m of
+                Match () -> return (Match ())
+                Conflict -> rows True bss
+                Defer    -> rows conflict bss
+                NoMatch  -> rows conflict bss
+      rows False (funDeps c1)
 
 
 byExplPredIsReducible :: VPred -> EPred -> TI (Match ())

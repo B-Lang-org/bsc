@@ -1,0 +1,17 @@
+package TypeEqCtxRedKeep(asBool, castId, sysTypeEqCtxRedKeep) where
+
+asBool :: (TypeEq a Bool) => a -> Bool
+asBool x = not x
+
+castId :: (TypeEq a b) => a -> b
+castId x = x
+
+sysTypeEqCtxRedKeep :: Module Empty
+sysTypeEqCtxRedKeep = module
+  rules
+    "run": when True ==> do
+      let b = asBool False
+          v :: Bit 8
+          v = castId (8'h5A)
+      $display "b=%0d v=%0h" b v
+      $finish 0

@@ -1,0 +1,53 @@
+package TypeEqAssocOrder where
+
+class ElemC a e | a -> e where
+  type Elem a = e
+  elemWitness :: a -> Bool
+
+instance ElemC (Bit 8) (Maybe Bool) where
+  elemWitness _ = True
+
+struct NestedRunner a b =
+  runNested :: (TypeEq a (Bit 8)) => b -> Bool
+
+-- Order 1: ElemC before TypeEq
+cast1 :: (ElemC a (Maybe b), TypeEq (Elem a) (Maybe Bool)) => a -> b -> Bool
+cast1 _ x = not x
+
+-- Order 2: TypeEq before ElemC
+cast2 :: (TypeEq (Elem a) (Maybe Bool), ElemC a (Maybe b)) => a -> b -> Bool
+cast2 _ x = not x
+
+-- Nested: outer stuck ElemC unlocked by inner TypeEq via coherent instance
+castNested :: (ElemC a (Maybe b)) => a -> NestedRunner a b
+castNested _ =
+  let inner :: (TypeEq a (Bit 8)) => b -> Bool
+      inner x = not x
+  in NestedRunner { runNested = inner }
+
+-- Bits + TypeEq interaction in both orders
+castBits1 :: (Bits a sz, TypeEq a (Bit 8)) => Bit sz -> Bit 8
+castBits1 x = x + 1
+
+castBits2 :: (TypeEq a (Bit 8), Bits a sz) => Bit sz -> Bit 8
+castBits2 x = x + 2
+
+-- Inner polymorphic struct field shadowing binder names under TypeEq
+struct PolyId =
+  runId :: a -> a
+
+useShadow :: (TypeEq a Bool) => PolyId -> a -> Bool
+useShadow p x = not (p.runId x) && ((p.runId (8'hAA)) == 8'hAA)
+
+sysTypeEqAssocOrder :: Module Empty
+sysTypeEqAssocOrder = module
+  rules
+    "run": when True ==> do
+      let b1 = cast1 (8'h00) False
+          b2 = cast2 (8'h00) False
+          b3 = (castNested (8'h00)).runNested False
+          v1 = castBits1 (8'h10)
+          v2 = castBits2 (8'h10)
+          b4 = useShadow (PolyId { runId = \ z -> z }) False
+      $display "b1=%0d b2=%0d b3=%0d v1=%0h v2=%0h b4=%0d" b1 b2 b3 v1 v2 b4
+      $finish 0

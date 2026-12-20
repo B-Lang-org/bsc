@@ -1,0 +1,17 @@
+package TypeEqATFCacheIso where
+
+class Gate a where
+  gateOk :: a -> Bool
+
+class Mapped k v | k -> v where
+  type Out k = v
+
+instance (Gate Bool) => Mapped Integer (Bit 8) where {}
+
+-- Solves Mapped Integer (Bit 8) only because of the local Gate Bool proviso.
+underAssump :: (Gate Bool, TypeEq a Integer) => a -> Out Integer -> Bit 8
+underAssump _ x = x
+
+-- Without Gate Bool, Out Integer must still require Gate Bool and fail (T0031).
+noLeak :: Out Integer -> Bit 8
+noLeak x = x
