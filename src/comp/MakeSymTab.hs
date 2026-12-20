@@ -42,6 +42,7 @@ import Scheme
 import Pragma
 import Assump
 import Subst
+import Changed(Changed(..), changed2, changed3, changedOr, changedOrId)
 import qualified KIMisc as K
 import Data.Maybe
 import Unify
@@ -137,7 +138,8 @@ mkSymTab' warn errh (CPackage mi _ imps impsigs _ ds _) =
         -- multiple definitions for the same Id
         dis = filter ((> 1) . length) . group . sort . concatMap getVDefIds $ ds
         -- undefined type references
-        uids = S.toList (S.unions (map getFTCDn ds) `S.difference` dids)
+        uids = filter (not . isTypeEqDictId)
+                      (S.toList (S.unions (map getFTCDn ds) `S.difference` dids))
 
         -- check for recursive type synonyms
         type_syn_map = [ (iKName i, S.toList $ getFTyCons t)
@@ -238,7 +240,16 @@ mkSymTab' warn errh (CPackage mi _ imps impsigs _ ds _) =
             , not (null uncovered)
             ]
 
-        allClsErrs = instHeadCheck `seq` (impClsErrs ++ clsErrs)
+        localTDefIds = S.unions (map (getVD mi) tdefs)
+        builtInInstErrs =
+            [ (getPosition t, ECannotDeclareTypeEqInstance)
+            | Cinstance (CQType _ t) _ <- ds
+            , Just c <- [leftCon t]
+            , not (S.member c localTDefIds)
+            , Just cls <- [findSClass simp (CTypeclass c)]
+            , name cls == CTypeclass idTypeEq ]
+
+        allClsErrs = builtInInstErrs ++ (instHeadCheck `seq` (impClsErrs ++ clsErrs))
 
         -- finally, add constructors, fields, and variables
         -- XXX and something about top vars?
@@ -588,12 +599,9 @@ convInst errh mi r di@(Cinstance qt@(CQType _ t) ds) =
           where sups = super cls
                 -- keep the position of the subclass contexts around
                 (s_ids, s_preds) = unzip sups
-                s_poss = map getPosition s_ids
                 ats = tyConArgs t
                 s_preds' = map mkinst s_preds
-                -- once the predicates are made, zip them with the positions
-                -- to be used for the position of the field in the CStruct
-                supsi = map bnd (zip s_poss s_preds')
+                supsi = map bnd (zip s_ids s_preds')
                 vs = csig cls
                 mkinst p =
                     -- This definition doesn't work because "quantify" throws
@@ -602,11 +610,14 @@ convInst errh mi r di@(Cinstance qt@(CQType _ t) ds) =
                     --   in  inst ats gen
                     let s = mkSubst (zip vs ats)
                     in  apSub s (predToType p)
-                bnd (pos, t) =
-                        let tc = fromJustOrErr "convInst bnd: leftCon" (leftCon t)
+                bnd (s_cls, t) =
+                        let fid = typeclassId s_cls
+                            pos = getPosition fid
+                            tc0 = fromJustOrErr "convInst bnd: leftCon" (leftCon t)
+                            tc  = if isTypeEqDictId tc0 then setIdPosition (getPosition tc0) idTypeEq else tc0
                             ts = tyConArgs t
                             cqt = CQType [CPred (CTypeclass tc) ts] noType
-                        in  (setIdPosition pos (unQualId tc),
+                        in  (setIdPosition pos (unQualId fid),
                              -- XXX Lennart's comment: hacky encoding of dict
                              -- XXX "tiExpr" looks for this construction
                              CHasType (anyExprAt (getPosition di)) cqt)
@@ -1061,7 +1072,8 @@ getCls errh mi src_pkg iks r incoh ps ik vs fds ats ifs qts =
           Class {
             name = CTypeclass qi,
             csig = tvs,
-            super = [ (c', IsIn (mustFindClass r c') (map conv ts)) | CPred c' ts <- ps ],
+            super = [ (c', fixTypeEqPred r (IsIn (mustFindClass r c') (map conv ts)))
+                    | CPred c' ts <- ps ],
             genInsts  = genInsts',
             getInsts  = getInsts',
             tyConOf = TyCon qi (Just k)
@@ -1174,9 +1186,20 @@ trCType' r as (TVar (TyVar i n _)) =
 
 trCType' r as t@(TCon (TyNum _ _)) = return (t, KNum)
 trCType' r as t@(TCon (TyStr _ _)) = return (t, KStr)
+trCType' r as (TCon (TyCon i mk _))
+    | isTypeEqDictId i = do
+        let pos = getPosition i
+        k <- case mk of
+               Just k0 -> return k0
+               Nothing -> do kv <- K.newKVar Nothing; return (Kfun kv (Kfun kv KStar))
+        return (TCon (TyCon (setIdPosition pos idTypeEq) (Just k) (TIstruct SClass [])), k)
 trCType' r as (TCon (TyCon i _ _)) =
     let pos = getPosition i in
     case findType r i of
+    Just (TypeInfo (Just i') _ _ ti _) | i' == idTypeEq -> do
+        kv <- K.newKVar Nothing
+        let k = Kfun kv (Kfun kv KStar)
+        return (TCon (TyCon (setIdPosition pos i') (Just k) ti), k)
     -- Disable check if it really is a type for now (was | isTypish ti).
     Just (TypeInfo (Just i') k _ ti _) -> return $ (TCon (TyCon (setIdPosition pos i') (Just k) ti), k)
     Just (TypeInfo Nothing k _ ti _) ->
@@ -1192,7 +1215,10 @@ trCType' r as (TForall vs (CQType ps body)) = do
     let as' = [(i, k) | TyVar i _ k <- vs] ++ as
         trForallPred (CPred c ts) = do
             c' <- findClass r c
-            let ks = map kind (csig c')
+            ks <- if name c' == CTypeclass idTypeEq
+                  then do kv <- K.newKVar Nothing
+                          return [kv, kv]
+                  else return (map kind (csig c'))
             when (length ks /= length ts) $
                 K.err (getPosition c, EKindArg (pfpString $ typeclassId c))
             ts' <- mapM (\(t, k_exp) -> do
@@ -1260,7 +1286,10 @@ convCQTypeVars r tvs (CQType ps ct) = K.run $ do
         trPred (CPred c ts) = do
             -- Lookup the kinds of the predicate's arguments
             c' <- findClass r c
-            let ks = map kind (csig c')
+            ks <- if name c' == CTypeclass idTypeEq
+                  then do kv <- K.newKVar Nothing
+                          return [kv, kv]
+                  else return (map kind (csig c'))
             when (length ks /= length ts) $
                 K.err (getPosition c, EKindArg (pfpString $ typeclassId c))
             -- given an argument and it's expected type, convert the type
@@ -1278,9 +1307,10 @@ convCQTypeVars r tvs (CQType ps ct) = K.run $ do
     K.unifyType ct k KStar
     -- now put it all together
     s <- K.getKSubst
-    let ps'' = map (\ (c, ts) -> IsIn c (map (groundT s) ts)) ps'
+    let ps'' = [ fixTypeEqPred r (IsIn c (map (fixTypeEqType r . groundT s) ts))
+               | (c, ts) <- ps' ]
 --    trace ("conv: " ++ show (vs, ground s t)) $ return ()
-    return (map (mkPredWithPositions []) ps'' :=> groundT s ct')
+    return (map (mkPredWithPositions []) ps'' :=> fixTypeEqType r (groundT s ct'))
 
 -- -----
 
@@ -1291,12 +1321,14 @@ convCTypeVars :: SymTab -> [TyVar] -> CType -> Either EMsg Type
 convCTypeVars r tvs ct = K.run $ do
     as <- mkTyVarAssumps tvs
     (ct', _) <- trCType r as ct
-    return ct'
+    s <- K.getKSubst
+    return (fixTypeEqType r (groundT s ct'))
 
 convCTypeAssumps :: SymTab -> [(Id, Kind)] -> CType -> Either EMsg Type
 convCTypeAssumps r as ct = K.run $ do
     (ct', _) <- trCType r as ct
-    return ct'
+    s <- K.getKSubst
+    return (fixTypeEqType r (groundT s ct'))
 
 -- -----
 
@@ -1317,16 +1349,93 @@ findClass r i = do
      Just cl -> return cl
      Nothing -> K.err (getPosition i, EUnboundClCon (pfpString $ typeclassId i))
 
--- Turn free kind variables into *
+mapListC :: (a -> Changed a) -> [a] -> Changed [a]
+mapListC _ [] = Unchanged
+mapListC f (x : xs) = changed2 (:) x xs (f x) (mapListC f xs)
+
+-- Turn free kind variables into *, preserving sharing when kinds are unchanged.
 groundT :: K.KSubst -> Type -> Type
-groundT s (TVar (TyVar i n k)) = TVar (TyVar i n (K.groundK (K.apKSu s k)))
-groundT s c@(TCon _) = c
-groundT s (TAp l r) = TAp (groundT s l) (groundT s r)
-groundT s (TForall vs (CQType ps body)) =
-    TForall [TyVar i n (K.groundK (K.apKSu s k)) | TyVar i n k <- vs]
-            (CQType [CPred c (map (groundT s) ts) | CPred c ts <- ps]
-                    (groundT s body))
-groundT _ _ = internalError "MakeSymTab.groundT"
+groundT s = changedOrId (groundTC s)
+
+groundTC :: K.KSubst -> Type -> Changed Type
+groundTC s (TVar (TyVar i n k)) =
+    let k' = K.groundK (K.apKSu s k)
+    in  if k' == k then Unchanged else Changed (TVar (TyVar i n k'))
+groundTC s (TCon (TyCon i (Just k) ti)) =
+    let k' = K.groundK (K.apKSu s k)
+    in  if k' == k then Unchanged else Changed (TCon (TyCon i (Just k') ti))
+groundTC _ (TCon _) = Unchanged
+groundTC s (TAp l r) = changed2 TAp l r (groundTC s l) (groundTC s r)
+groundTC s (TForall vs (CQType ps body)) =
+    let groundTV (TyVar i n k) =
+            let k' = K.groundK (K.apKSu s k)
+            in  if k' == k then Unchanged else Changed (TyVar i n k')
+        groundCP (CPred c ts) =
+            case mapListC (groundTC s) ts of
+              Unchanged -> Unchanged
+              Changed ts' -> Changed (CPred c ts')
+        vsC   = mapListC groundTV vs
+        psC   = mapListC groundCP ps
+        bodyC = groundTC s body
+    in  changed3 (\vs' ps' body' -> TForall vs' (CQType ps' body'))
+                 vs ps body vsC psC bodyC
+groundTC _ _ = internalError "MakeSymTab.groundT"
+
+-- Specialize grounded Prelude.TypeEq predicates to NumEq at kind # and to the
+-- kind-indexed TypeEq class at all other kinds.
+fixTypeEqPred :: SymTab -> Pred -> Pred
+fixTypeEqPred r (IsIn c ts@[t1, _])
+    | name c == CTypeclass idTypeEq =
+        case kind t1 of
+          KNum -> IsIn (mustFindClass r (CTypeclass idNumEq)) ts
+          k    -> IsIn (clsTypeEq r k) ts
+fixTypeEqPred _ p = p
+
+fixTypeEqType :: SymTab -> Type -> Type
+fixTypeEqType r = changedOrId (fixTypeEqTypeC r)
+
+fixTypeEqTypeC :: SymTab -> Type -> Changed Type
+fixTypeEqTypeC r (TAp (TAp (TCon (TyCon i _ _)) t1) t2)
+    | i == idTypeEq =
+        let t1' = changedOr t1 (fixTypeEqTypeC r t1)
+            t2' = changedOr t2 (fixTypeEqTypeC r t2)
+            pos = getPosition i
+            setPos (TyCon d mk s) = TyCon (setIdPosition pos d) mk s
+            setPos tc = tc
+            tc' = case kind t1' of
+                    KNum -> setPos (tyConOf (mustFindClass r (CTypeclass idNumEq)))
+                    k    -> setPos (tyConOf (clsTypeEq r k))
+        in  Changed (TAp (TAp (TCon tc') t1') t2')
+fixTypeEqTypeC r (TCon (TyCon i (Just (Kfun k1 (Kfun _ KStar))) _))
+    | i == idTypeEq =
+        let pos = getPosition i
+            setPos (TyCon d mk s) = TyCon (setIdPosition pos d) mk s
+            setPos tc = tc
+            tc' = case k1 of
+                    KNum -> setPos (tyConOf (mustFindClass r (CTypeclass idNumEq)))
+                    k    -> setPos (tyConOf (clsTypeEq r k))
+        in  Changed (TCon tc')
+fixTypeEqTypeC r (TAp l a) =
+    changed2 TAp l a (fixTypeEqTypeC r l) (fixTypeEqTypeC r a)
+fixTypeEqTypeC r (TForall vs (CQType ps body)) =
+    let fixCP p@(CPred c ts) =
+            let tsC = mapListC (fixTypeEqTypeC r) ts
+                ts' = changedOr ts tsC
+                c'  = case (c, ts') of
+                        (CTypeclass ci, t1' : _)
+                          | ci == idTypeEq, kind t1' == KNum ->
+                              CTypeclass (setIdPosition (getPosition ci) idNumEq)
+                        _ -> c
+            in  if c' == c
+                then case tsC of
+                       Unchanged -> Unchanged
+                       Changed _ -> Changed (CPred c ts')
+                else Changed (CPred c' ts')
+        psC   = mapListC fixCP ps
+        bodyC = fixTypeEqTypeC r body
+    in  changed2 (\ps' body' -> TForall vs (CQType ps' body'))
+                 ps body psC bodyC
+fixTypeEqTypeC _ _ = Unchanged
 
 -----
 

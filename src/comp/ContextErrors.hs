@@ -205,6 +205,11 @@ handleContextReduction' mid pos
           [t1, t2] -> return $ handleNotNumEq pos (getVPredPositions (fst p)) t1 t2
           _ -> internalError ("handleContextReduction': " ++
                               "NumEq instance contains wrong number of types")
+    | cid == idTypeEq =
+        case ts of
+          [t1, t2] -> return $ handleNotTypeEq pos (getVPredPositions (fst p)) t1 t2
+          _ -> internalError ("handleContextReduction': " ++
+                              "TypeEq instance contains wrong number of types")
     | cid == idPrimParam =
         case ts of
             [t, tsz] -> return $ handleCtxRedPrimParam pos p t
@@ -515,6 +520,12 @@ handleNotNumEq pos poss t1 t2 = (pos, ENotNumEq t1_str t2_str poss')
         t1_str = pfpString t1
         t2_str = pfpString t2
 
+handleNotTypeEq :: Position -> [Position] -> Type -> Type -> EMsg
+handleNotTypeEq pos poss t1 t2 = (pos, ENotTypeEq t1_str t2_str poss')
+  where poss' = filterPositions pos poss
+        t1_str = pfpString t1
+        t2_str = pfpString t2
+
 
 -- --------------------
 
@@ -616,6 +627,11 @@ handleWeakContext' pos t qs
           [t1, t2] ->
               return $ Left (handleNotNumEq pos (getPredPositions (fst pwp)) t1 t2)
           _ -> internalError ("handleWeakContext' NumEq: " ++ ppReadable (t,qs,pwp))
+    | cid == idTypeEq =
+        case ts of
+          [t1, t2] ->
+              return $ Left (handleNotTypeEq pos (getPredPositions (fst pwp)) t1 t2)
+          _ -> internalError ("handleWeakContext' TypeEq: " ++ ppReadable (t,qs,pwp))
 --  | cid == idPrimIndex = handleWeakCtxPrimIndex pos t qs pwp
 --  | cid == ...
 handleWeakContext' pos _ _ p = return (Right p)
@@ -1136,6 +1152,12 @@ predToDescr p@(IsIn (Class { name = CTypeclass cid }) ts)
                       quote (pfpString t2) ++ " are equal"
           _ -> internalError ("predToDescr: " ++
                               "NumEq instance contains wrong number of types")
+   | cid == idTypeEq =
+       case ts of
+          [t1, t2] -> "type " ++ quote (pfpString t1) ++ " and type " ++
+                      quote (pfpString t2) ++ " are equal"
+          _ -> internalError ("predToDescr: " ++
+                              "TypeEq instance contains wrong number of types")
    | cid == idPrimSelectable =
        case ts of
           [arr, val] -> "Selection with [] from a value of type " ++

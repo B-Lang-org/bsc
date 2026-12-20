@@ -21,6 +21,7 @@ import Eval
 import Error(ErrMsg(..), internalError, bsErrorReallyUnsafe)
 import Position
 import Id
+import PreIds(idTypeEq, isTypeEqDictId)
 import IdPrint
 import Type
 import TypeOps
@@ -61,7 +62,7 @@ instance (NFData a) => NFData (Qual a) where
     rnf (ps :=> t) = rnf2 ps t
 
 qualTypeToCQType :: Qual Type -> CQType
-qualTypeToCQType (pwps :=> t) = CQType ps t
+qualTypeToCQType (pwps :=> t) = CQType ps (restoreTypeEqId t)
   where ps = map (predToCPred . removePredPositions) pwps
 
 -----
@@ -175,7 +176,13 @@ instance NFData Pred where
     rnf (IsIn c ts) = rnf2 c ts
 
 predToCPred :: Pred -> CPred
-predToCPred (IsIn c ts) = CPred (name c) ts
+predToCPred (IsIn c ts) = CPred (name c) (map restoreTypeEqId ts)
+
+restoreTypeEqId :: Type -> Type
+restoreTypeEqId (TCon (TyCon i mk s))
+    | isTypeEqDictId i = TCon (TyCon (setIdPosition (getPosition i) idTypeEq) mk s)
+restoreTypeEqId (TAp l r) = TAp (restoreTypeEqId l) (restoreTypeEqId r)
+restoreTypeEqId t = t
 
 -----------------------------------------------------------------------------
 

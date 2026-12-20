@@ -25,6 +25,7 @@ import CFreeVars(getFVDl)
 import Id
 import PreStrings(fsTilde)
 import PreIds
+import StdPrel(clsTypeEq)
 
 import Scheme
 import Assump
@@ -232,7 +233,17 @@ iConvT' _ _ (TCon (TyNum n _)) = ITNum n
 iConvT' _ _ (TCon (TyStr s _)) = ITStr s
 iConvT' flags s (TAp t1 t2) = normITAp (iConvT' flags s t1) (iConvT' flags s t2)
 iConvT' flags s (TForall vs (CQType ps body)) =
-    let dictTys = [ cTApplys (TCon (tyConOf (mustFindClass s c))) args
+    let predTyCon c args =
+            let cid = typeclassId c
+            in  if cid == idTypeEq || isTypeEqDictId cid
+                then case args of
+                       (t1 : _) ->
+                         case kind t1 of
+                           KNum -> tyConOf (mustFindClass s (CTypeclass idNumEq))
+                           k    -> tyConOf (clsTypeEq s k)
+                       [] -> internalError ("IConv.iConvT': empty TypeEq args")
+                else tyConOf (mustFindClass s c)
+        dictTys = [ cTApplys (TCon (predTyCon c args)) args
                   | CPred c args <- ps ]
         arrowTy = foldr fn body dictTys
         bodyITy = iConvT flags s arrowTy

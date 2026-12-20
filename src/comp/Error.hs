@@ -781,6 +781,10 @@ data ErrMsg =
             -- escaping type variable, enclosing bindings that capture it
         | EPolyFieldPattern String
             -- polymorphic or proviso-bearing field name matched with non-variable pattern
+        | ENotTypeEq String String [Position]
+        | ETypeEqImpossible String String
+        | EOuterTyVarUntouchable String
+        | ECannotDeclareTypeEqInstance
         | ECtxRedWrongBitSize String Integer Integer [Position]
         | ECtxRedBitwiseBool [Position]
         | ECtxRedBitwise String [Position]
@@ -2135,6 +2139,36 @@ getErrorText (EPolyFieldPattern f) =
              else "provisos.  A pattern for it must be a pattern variable (" ++ quote ".x" ++
                   ") or wildcard (" ++ quote ".*" ++ ")") ++
             ".  Bind a variable and match on its result in the body."))
+
+getErrorText (ENotTypeEq t1 t2 poss) =
+    (Type 173, empty,
+     let msg = s2par ("The types " ++ ishow t1 ++ " and " ++ ishow t2 ++
+                      " could not be shown to be equal.")
+         unique_poss = stableOrdNub poss
+         pos_str = if length unique_poss == 1 then "position" else "positions"
+         msg_extra = s2par ("This equality was required at the following " ++
+                            pos_str ++ ":") $$
+                     nest 2 (vcat (map (text . prPosition) unique_poss))
+     in  if null unique_poss then msg else msg $$ msg_extra)
+
+getErrorText (ETypeEqImpossible t1 t2) =
+    (Type 174, empty,
+     s2par ("The given type equality between " ++ ishow t1 ++ " and " ++
+            ishow t2 ++ " cannot hold because the two types are incompatible."))
+
+getErrorText (EOuterTyVarUntouchable subj) =
+    (Type 175, empty,
+     s2par ((if null subj
+             then "An expression"
+             else "The expression " ++ quote subj) ++
+            " inside a local type-refinement scope would constrain an " ++
+            "unannotated outer type variable.  Add an explicit type signature " ++
+            "to the enclosing binding or expression."))
+
+getErrorText ECannotDeclareTypeEqInstance =
+    (Type 176, empty,
+     s2par ("Instances of built-in class " ++ quote "TypeEq" ++
+            " cannot be declared by users."))
 
 -- Type 32 was EContextReductionVar until it merged with EContextReduction
 -- sufficiently long ago that we can reuse the number now

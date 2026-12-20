@@ -1,10 +1,11 @@
 module PreIds where
 
+import Data.List(isPrefixOf)
 import Util(headOrErr, take2OrErr, take3OrErr)
 import Position
 import PreStrings
 import Id
-import FStringCompat(FString)
+import FStringCompat(FString, mkFString)
 
 -- | Identifier without a position
 mk_no :: FString -> Id
@@ -195,6 +196,19 @@ idLog = prelude_id_no fsLog
 idMul = prop_prelude_id_no fsMul [IdPCommutativeTCon]
 idDiv = prelude_id_no fsDiv
 idNumEq = prop_prelude_id_no fsNumEq [IdPCommutativeTCon]
+idTypeEq :: Id
+idTypeEq = prop_prelude_id_no fsTypeEq [IdPCommutativeTCon]
+
+mkTypeEqDictId :: String -> Id
+mkTypeEqDictId kstr =
+    prop_prelude_id_no (mkFString ("TypeEq_" ++ kstr)) [IdPCommutativeTCon, IdPInternal]
+
+isTypeEqDictId :: Id -> Bool
+isTypeEqDictId i =
+    i == idTypeEq ||
+    (getIdQual i == fsPrelude &&
+     hasIdProp i IdPInternal &&
+     "TypeEq_" `isPrefixOf` getIdBaseString i)
 idAnd = prelude_id_no fsAnd
 idNot = prelude_id_no fsNot
 idPrimSplit = prelude_id_no fsPrimSplit

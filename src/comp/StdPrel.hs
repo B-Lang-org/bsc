@@ -1,6 +1,7 @@
 {-# LANGUAGE PatternGuards #-}
 module StdPrel(
     preTypes, preClasses, isPreClass, preValues,
+    clsTypeEq, isInjectiveTyCon,
     tiArrow,
     tiUnit, tiPair, tiMaybe, tiList,
     tiBit, tiBool,
@@ -24,6 +25,7 @@ import Id
 import SymTab
 import CType
 import Type
+import TypeOps(isPrimTFunName)
 import Pred
 import PreIds
 import CSyntax
@@ -51,12 +53,30 @@ mkNumInstBody t = CStructT t []
 -- that will introduce unnecessary (and sometimes harmful)
 -- fresh type variables
 mkImpliedInst :: Pred -> Pred -> Inst
-mkImpliedInst p' p = Inst r [] ([pp'] :=> p) (Just idPrelude)
-  where pp' = mkPredWithPositions [] p'
+mkImpliedInst p' p = mkMultiImpliedInst [p'] p
+
+mkMultiImpliedInst :: [Pred] -> Pred -> Inst
+mkMultiImpliedInst ps' p = Inst r [] (pps' :=> p) (Just idPrelude)
+  where pps' = map (mkPredWithPositions []) ps'
         instTy = predToType p
-        ty = predToType p' `fn` instTy
-        def = CDefT id_fun [] (CQType [] ty) [CClause [CPAny noPosition] [] (mkNumInstBody instTy)]
+        ty = foldr fn instTy (map predToType ps')
+        pats = replicate (length ps') (CPAny noPosition)
+        def = CDefT id_fun [] (CQType [] ty) [CClause pats [] (mkNumInstBody instTy)]
         r = Cletseq [CLValueSign def []] (CVar id_fun)
+
+-- Generative and injective type constructors safe to decompose under TypeEq.
+-- Excludes type synonyms (TItype), associated type functions (TIatf),
+-- class dictionaries (SClass), identity (Id__), and primitive type functions
+-- such as TStrCat and TAdd.
+isInjectiveTyCon :: TyCon -> Bool
+isInjectiveTyCon (TyNum {})                   = True
+isInjectiveTyCon (TyStr {})                   = True
+isInjectiveTyCon (TyCon _ _ (TItype {}))      = False
+isInjectiveTyCon (TyCon _ _ (TIatf {}))       = False
+isInjectiveTyCon (TyCon _ _ (TIstruct SClass _)) = False
+isInjectiveTyCon (TyCon i _ _)
+    | isPrimTFunName i || i == idId           = False
+    | otherwise                               = True
 
 -- the DVS are the type variables in the concrete type of a type signature
 -- (i.e.  without provisos)
@@ -1040,6 +1060,82 @@ genNumEqInsts _ _ _ _ = []
 
 -- -------------------------
 
+clsTypeEq :: SymTab -> Kind -> Class
+clsTypeEq symT k =
+       Class {
+            name = CTypeclass idTypeEq,
+            csig = vs,
+            super = [],
+            genInsts = genTypeEqInsts symT,
+            getInsts = [],
+            tyConOf = TyCon (typeEqDictId k) (Just (Kfun k (Kfun k KStar))) (TIstruct SClass []),
+            funDeps  = bss,
+            funDeps2 = [[Just False, Just True], [Just True, Just False]],
+            inputPositions = pureInputPositions bss (length vs),
+            allowIncoherent = Just False,
+            isComm = True,
+            pkg_src = Just idPrelude,
+            assocTypes = []
+            }
+  where vs  = [tVarKind v1 k, tVarKind v2 k]
+        bss = [[False, True], [True, False]]
+
+-- Wanted TypeEq obligations whose head is an unresolved higher-kinded variable
+-- (such as TypeEq (m a) (Maybe Bool)) intentionally get no decomposition
+-- instance until m is determined; decomposing f x ~ g y before f is known to
+-- be injective would be unsound when f instantiates to a type synonym.
+genTypeEqInsts :: SymTab -> [TyVar] -> Maybe [TyVar] -> Pred -> [Inst]
+genTypeEqInsts symT bvs mdvs p@(IsIn c [t1, t2])
+    | kind t1 /= kind t2 = []
+    -- Syntactic reflexivity
+    | t1 == t2 =
+        let p0 = IsIn c [t1, t1]
+        in  [ mkInst (mkNumInstBody (predToType p0)) ([] :=> p0) (Just idPrelude) ]
+    -- Generative-injective constructor decomposition
+    | (TCon tc1, as1) <- splitTAp t1
+    , (TCon tc2, as2) <- splitTAp t2
+    , isInjectiveTyCon tc1
+    , isInjectiveTyCon tc2 =
+        if tc1 == tc2 && length as1 == length as2 &&
+           and (zipWith (\a b -> kind a == kind b) as1 as2)
+        then let mkSubPred a b
+                   | kind a == KNum = IsIn clsNumEq' [a, b]
+                   | otherwise      = IsIn (clsTypeEq symT (kind a)) [a, b]
+             in  [ mkMultiImpliedInst (zipWith mkSubPred as1 as2) p ]
+        else []
+    -- Under Just dvs (CtxRed, satisfyFV, defaultClasses): eliminate only
+    -- temporary variables outside bvs and dvs, preserving user signature
+    -- provisos such as (TypeEq a Bool) => a -> Bool.
+    | Just dvs <- mdvs =
+        case (t1, t2) of
+          (TVar u, _)
+            | u `notElem` bvs && u `notElem` dvs && checkDVS dvs t2 && mgu bvs t1 t2 /= Nothing ->
+                let p2 = IsIn c [t2, t2]
+                in  [ mkInst (mkNumInstBody (predToType p2)) ([] :=> p2) (Just idPrelude) ]
+          (_, TVar u)
+            | u `notElem` bvs && u `notElem` dvs && checkDVS dvs t1 && mgu bvs t2 t1 /= Nothing ->
+                let p1 = IsIn c [t1, t1]
+                in  [ mkInst (mkNumInstBody (predToType p1)) ([] :=> p1) (Just idPrelude) ]
+          _ -> []
+    -- Under Nothing (wanted solving): offer the reflexive instance only when at
+    -- least one side is a flexible variable not occurring in the other side,
+    -- avoiding non-injective TAp decomposition, residual TGen dictionaries, and
+    -- self-reproducing residuals on rigid variables (e.g. TypeEq s (TStrCat a b)).
+    | canBindFlex t1 t2 || canBindFlex t2 t1 =
+        let k = kind t1
+            v = tVarKind v1 k
+            pVar = IsIn c [TVar v, TVar v]
+        in  [ Inst (mkNumInstBody (predToType pVar)) [v]
+                   ([] :=> pVar)
+                   (Just idPrelude) ]
+    | otherwise = []
+  where clsNumEq' = mustFindClass symT (CTypeclass idNumEq)
+        canBindFlex (TVar u) other = u `notElem` bvs && u `notElem` tv other
+        canBindFlex _ _ = False
+genTypeEqInsts _ _ _ _ = []
+
+-- -------------------------
+
 tiArrow, tiBit, tiInteger, tiReal :: TISort
 tiArrow   = TIabstract
 tiBit     = TIabstract
@@ -1099,21 +1195,26 @@ preTypes = [
         TypeInfo (Just idMul) (Kfun KNum (Kfun KNum (Kfun KNum KStar))) [v1, v2, v3] (TIstruct SClass []) (Just idPrelude),
         TypeInfo (Just idDiv) (Kfun KNum (Kfun KNum (Kfun KNum KStar))) [v1, v2, v3] (TIstruct SClass []) (Just idPrelude),
         TypeInfo (Just idLog) (Kfun KNum (Kfun KNum KStar)) [v1, v2] (TIstruct SClass []) (Just idPrelude),
-        TypeInfo (Just idNumEq) (Kfun KNum (Kfun KNum KStar)) [v1, v2] (TIstruct SClass []) (Just idPrelude)
+        TypeInfo (Just idNumEq) (Kfun KNum (Kfun KNum KStar)) [v1, v2] (TIstruct SClass []) (Just idPrelude),
+        TypeInfo (Just idTypeEq) (Kfun KStar (Kfun KStar KStar)) [v1, v2] (TIstruct SClass []) (Just idPrelude)
         ]
 
+preNumericClasses :: SymTab -> [Class]
+preNumericClasses symT =
+    [clsNumEq symT,
+     clsAdd symT,
+     clsMax,
+     clsMin,
+     clsLog,
+     clsMul symT,
+     clsDiv ]
+
 preClasses :: SymTab -> [Class]
-preClasses symT = [clsNumEq symT,
-                   clsAdd symT,
-                   clsMax,
-                   clsMin,
-                   clsLog,
-                   clsMul symT,
-                   clsDiv ]
+preClasses symT = clsTypeEq symT KStar : preNumericClasses symT
 
 isPreClass :: Class -> Bool
 isPreClass cl =
-    let preClassNames = map name (preClasses (internalError "isPreClass"))
+    let preClassNames = map name (preNumericClasses (internalError "isPreClass"))
     in  (name cl) `elem` preClassNames
 
 preValues :: [(Id, VarInfo)]

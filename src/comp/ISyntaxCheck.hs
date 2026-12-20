@@ -84,6 +84,11 @@ eqType0 flags symt cache r@(E _ _ _ eqs _) t t' =
 eqType1 :: Flags -> SymTab -> IATFCache -> Env -> IType -> IType -> Bool
 
 -- hack to make commutative type constructors work
+eqType1 flags symt cache r (ITAp (ITAp (ITCon i _ _) t1) t2)
+                           (ITAp (ITAp (ITCon i' _ _) t1') t2')
+    | (i == i') && (hasIdProp i IdPCommutativeTCon) =
+    ((eqType0 flags symt cache r t1 t1') && (eqType0 flags symt cache r t2 t2')) ||
+    ((eqType0 flags symt cache r t1 t2') && (eqType0 flags symt cache r t2 t1'))
 eqType1 flags symt cache r (ITAp (ITAp (ITAp (ITCon i _ _) t1) t2) t3)
                            (ITAp (ITAp (ITAp (ITCon i' _ _) t1') t2') t3')
     | (i == i') && (hasIdProp i IdPCommutativeTCon) =
