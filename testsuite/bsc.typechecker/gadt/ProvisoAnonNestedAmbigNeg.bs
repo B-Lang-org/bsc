@@ -1,0 +1,6 @@
+package ProvisoAnonNestedAmbigNeg where
+
+-- A nested underscore inside a compound type argument remains subject to T0079
+-- when it is not determined by any functional dependency.
+bad :: (Bits (Maybe _) n) => Bit n -> Bool
+bad _ = True

@@ -59,7 +59,7 @@ import Prelude hiding ((<>))
 #endif
 
 import Data.Char(isDigit, chr)
-import Data.List(union)
+import Data.List(union, isPrefixOf)
 import Data.Maybe
 import qualified Data.Map as M
 import qualified Data.Set as S
@@ -289,7 +289,9 @@ getTyVarId :: TyVar -> Id
 getTyVarId = tv_name
 
 instance PPrint TyVar where
-    pPrint d _ (TyVar i _ _) = ppVarId d i
+    pPrint d _ (TyVar i _ _)
+        | isBadId i && "_wild#" `isPrefixOf` getIdBaseString i = text "_"
+        | otherwise = ppVarId d i
 
 instance PPrint TyCon where
     pPrint d _ (TyCon i _ _) = ppConId d i

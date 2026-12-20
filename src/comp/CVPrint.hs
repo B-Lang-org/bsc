@@ -51,7 +51,7 @@ import Prelude hiding ((<>))
 #endif
 
 import Data.Char(toLower)
-import Data.List(genericReplicate)
+import Data.List(genericReplicate, isPrefixOf)
 import Lex(isIdChar)
 import PPrint
 import PVPrint
@@ -1252,7 +1252,10 @@ instance PVPrint Type where
     pvPrint d p (TDefMonad _) = text "default_module_type"
 
 instance PVPrint TyVar where
-    pvPrint d _ (TyVar i _ _) = pvpId d i
+    pvPrint d _ (TyVar i _ _)
+        | isBadId i, let s = getIdBaseString i, "_wild#" `isPrefixOf` s =
+            text ("_wild_" ++ drop 6 s)
+        | otherwise = pvpId d i
 
 instance PVPrint TyCon where
     pvPrint d _ (TyCon i _ _) = pvpId d i
