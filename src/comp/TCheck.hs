@@ -35,6 +35,7 @@ import Assump
 import TIMonad
 import TCPat
 import TCMisc
+import StdPrel(isPreClass)
 import CtxRed
 import CSyntax
 import CSyntaxUtil
@@ -504,7 +505,7 @@ tiExpr as td (CBinOp e1 op e2) = tiExpr as td (cVApply op [e1, e2])
 tiExpr as td (CHasType (CAny {}) qt@(CQType [_] nt)) | nt == noType = do
     qual_type <- mkQualType qt
     case qual_type of
-      [PredWithPositions p poss] :=> _ -> do
+      [PredWithPositions p poss _] :=> _ -> do
           -- poss is probably a list of only one position
           VPred i pwp <- mkVPredFromPred poss p
           let pwp' = addPredPositions pwp poss
@@ -2447,7 +2448,9 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     -- from the given constraints "eqs"
     -- ps' = the unsolved constraints
     -- sbs2 = new bindings (new dictionaries defined from given dictionaries)
-    (ps', sbs2)     <- satisfy eqs (apSub s0 ps)
+    -- ("Stream" variant: the numeric residuals are decided once for
+    -- this definition, below, not at the end of every satisfy pass)
+    (ps', sbs2)     <- satisfyStream eqs (apSub s0 ps)
 
     satTraceM ("tiExpl " ++ ppReadable i ++ " ps'(satisfy): " ++ ppReadable ps')
 
@@ -2488,7 +2491,7 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     -- for the tyvars "dvs".
     -- ps' = the remaining unsolved constraints
     -- sbs3 = new bindings for the solved constraints
-    (ps', sbs3)     <- satisfyFV dvs eqs (apSub s rs1)
+    (ps', sbs3)     <- satisfyFVStream dvs eqs (apSub s rs1)
 
     satTraceM ("tiExpl " ++ ppReadable i ++ " ps'(satisfyFV) " ++ ppReadable ps')
 
@@ -2530,9 +2533,60 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
         -- from an enclosing binding will be deferred, to be solved by
         -- the enclosing binding.  Contexts which have no vars at all
         -- may also appear in this list and are handled below as "uds".
-        ds  = ds2 ++ ds3
+        ds0 = ds2 ++ ds3
 
     ---- End: Section which Lennart marked with XXXX
+
+    -- ORDER of the remaining stages: the solver batch below only
+    -- discharges predicates (the solver decides, it does not bind type
+    -- variables), and the final "uds" solve reduces only ground
+    -- predicates.  Defaulting, between the two, does extend the
+    -- substitution; the numeric residuals of its candidates are
+    -- decided inside "defaultClasses".  If the solver ever binds
+    -- variables, or the final solve is given non-ground predicates,
+    -- these stages have to be repeated until nothing changes.
+
+    -- The one solver batch of this definition: the satisfy passes
+    -- above leave their numeric residuals unsolved (see the
+    -- satisfy/satisfyStream contract in TCMisc); prove them now, in
+    -- one batch, before defaulting sees them.  Retained preds (rs2)
+    -- and deferred preds (ds0) are both included: a deferred pred
+    -- that is only provable at an enclosing binding comes back from
+    -- the batch unchanged and is deferred as before, while a ground
+    -- one must be proven here or it is misreported as unsatisfiable
+    -- (uds).
+    s_stl <- getSubst
+    -- A non-ground deferred pred (its variables are fixed by an
+    -- enclosing binding) is passed up without a query and is decided
+    -- once, at the binding that fixes its variables -- otherwise
+    -- every nesting level asks again about the preds it inherits
+    -- (measured: the desugared _theResult__ locals dominated the
+    -- session count).  Two kinds of deferred pred are decided here:
+    --   * ground preds -- no enclosing binding asks about them; the
+    --     uds check would misreport them as unsatisfiable instances;
+    --     and
+    --   * when this binding HAS givens -- a deferred pred may be
+    --     SAT-entailed by this signature's provisos (e.g. Add b a c
+    --     from a given Add a b c), a proof the parent cannot redo
+    --     because here the proviso is a given and there it is a
+    --     sibling wanted.  Only NUMERIC-class givens count: they are
+    --     the only assumptions the solver can assert, so without one
+    --     SAT-provability here is plain validity, which the
+    --     enclosing binding proves identically -- deferring loses
+    --     nothing, and the desugared locals without givens are where
+    --     most of the sessions came from.
+    let ds0' = apSub s_stl ds0
+        (ds_ground, ds_open) = partition (null . tv) ds0'
+        has_num_givens = any (\ (EPred _ (IsIn c _)) -> isPreClass c) eqs
+        ds_here | has_num_givens = ds_ground ++ ds_open
+                | otherwise      = ds_ground
+        ds_up   | has_num_givens = []
+                | otherwise      = ds_open
+        dsh_ids = S.fromList [ w | VPred w _ <- ds_here ]
+    (stl_out, sbs_stl) <- batchSolveNumericPreds (apSub s_stl eqs)
+                              (apSub s_stl rs2 ++ ds_here)
+    let (ds_h', rs2') = partition (\ (VPred w _) -> w `S.member` dsh_ids) stl_out
+        ds = ds_h' ++ ds_up
 
     ---- Begin: Added for defaulting
 
@@ -2540,15 +2594,15 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     -- rs  = remaining unsolved constraints
     -- sbs4 = bindings for any constraints solved by defaulting
     (rs, sbs4, amb_vars)
-        <- if (null rs2)  -- whether there are any unresolved contexts
-           then return (rs2, emptySBs, [])  -- don't do work if not necessary
-           else defaultClasses avs eqs rs2
+        <- if (null rs2')  -- whether there are any unresolved contexts
+           then return (rs2', emptySBs, [])  -- don't do work if not necessary
+           else defaultClasses avs eqs rs2'
 
     -- defaulting extends the substitution
     s <- getSubst
 
     -- Consolidate the bindings under one final name
-    let sbs1 = sbs4 <++ sbs23
+    let sbs1 = sbs4 <++ sbs_stl <++ sbs23
 
     -- The final remaining constraints are now named "rs"
     --trace ("tiExpl''': rs, rs2: " ++ ppReadable (rs,rs2)) $ return ()
@@ -2570,10 +2624,25 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
         -- The intermediate type is ambiguous.
         (rs_amb, rs_unamb) = partition (any (`elem` amb_vars) . tv) rs
 
+    -- A ground context may have become satisfiable only after the
+    -- last satisfy pass: the residual of a committed instance
+    -- reduction is grounded by whatever later unification or fundep
+    -- improvement fixes its variables.  Solve them with a final
+    -- "satisfy" and report only the survivors.  The solved ones are
+    -- bound here ("sbs_uds") rather than deferred: a top-level
+    -- definition has no enclosing binding that could solve them.
+    (uds_unsat, sbs_uds) <- if null uds
+                            then return ([], emptySBs)
+                            else satisfy eqs uds
+
     -- Apply the substitution to the code fragments
     let alts'' = apSub s alts'                  -- new alternatives
         me''   = apSub s me'                    -- update guards
-    asbs <- warnTransitiveIncoherent (apSub s sbs1)  -- new dict bindings
+    -- new dict bindings (the earlier bindings may refer to "sbs_uds").
+    -- If a context is left unsatisfied, an error is reported below and
+    -- the bindings of the final solve are not needed, so not built.
+    let sbs_new = if null uds_unsat then sbs_uds <++ sbs1 else sbs1
+    asbs <- warnTransitiveIncoherent (apSub s sbs_new)
 
     -- Determine the generic variables and produce the inferred type scheme
     let
@@ -2643,8 +2712,10 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     -- The predicates which will be returned, to be handled by the
     -- enclosing binding.  It includes the deferred predicates "ds"
     -- and the predicates for the interface method ready expression
-    -- "mps" (if this is in an interface).
-    let rds = mps ++ ds
+    -- "mps" (if this is in an interface).  The contexts with no vars
+    -- ("uds") are left out: on the success path below they were all
+    -- solved and bound above.
+    let rds = mps ++ filter (not . null . tv) ds
 
     -- Does the expected type scheme match the given scheme?
     if xsc /= nsc then
@@ -2668,9 +2739,9 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
         handleAmbiguousContext (getPosition i) amb_vars rs_amb
      else
      -- Were any contexts without variables left unsatisfied?
-     if not (null uds) then
+     if not (null uds_unsat) then
         -- Report reduction errors
-        handleContextReduction Nothing (getPosition i) uds
+        handleContextReduction Nothing (getPosition i) uds_unsat
      else
         -- No ambiguous variables, so...
         -- Produce the return values (deferred preds, CDefl)
@@ -2869,6 +2940,10 @@ tiImpls recursive as ibs = do
     -- provisos when we re-type-check with tiExpl
 
     eqsFV <- getExplPreds
+    -- Not the "Stream" variant: the numeric residuals must be decided
+    -- here, with the enclosing givens.  The aggressive reduction below
+    -- gets no givens, and it must not discharge a predicate that this
+    -- call left (see the internalError below).
     (ps', sbs1) <- satisfyFV bvs eqsFV ps
 
     when (not . null $ ps) $ do
@@ -2884,7 +2959,7 @@ tiImpls recursive as ibs = do
     -- be resolved).  so we do that reduction here.
 
     let eqs = []
-    (ps'', sbs2, s_agg) <- reducePredsAggressive Nothing eqs ps'
+    SolveResult ps'' sbs2 s_agg <- reducePredsAggressive Nothing eqs ps'
 
     when (not . null $ ps') $ do
       if (not . null $ ps'') then

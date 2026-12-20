@@ -1,0 +1,32 @@
+package GivenBlocksNestedCommit where
+
+-- Hop (Maybe y) reduces to Sober (Maybe y), which a given of "outer"
+-- (through the superclass of Wrap) discharges once "y" is known to be
+-- "t".  Committing the Hop instance must not also commit the Sober
+-- instance, which would leave Bits t sa with nothing to discharge it.
+
+class Sober t where
+  sober :: t -> Bit 8
+
+instance (Bits a sa) => Sober (Maybe a) where
+  sober _ = 7
+
+class (Sober t) => Wrap t where
+  wrap :: t -> Bit 8
+
+class Hop t where
+  hop :: t -> Bit 8
+
+instance (Sober a) => Hop a where
+  hop x = sober x
+
+same :: a -> a -> Bool
+same _ _ = True
+
+pickL :: Bit 8 -> Bool -> Bit 8
+pickL x _ = x
+
+outer :: (Wrap (Maybe t)) => t -> Bit 8
+outer x = (\ y -> let inner :: Bit 8
+                      inner = hop (Just y)
+                  in  pickL inner (same y x)) _
