@@ -1880,20 +1880,34 @@ noDesugar td base_expr orig_expr = do
 
 tryReadDesugar :: TI (Type, [VPred], CExpr) -> ImplReadTag -> CheckT CExpr
 tryReadDesugar base_expr NoRead _ td orig_expr = noDesugar td base_expr orig_expr
-tryReadDesugar base_expr (ImplRead msel) as td orig_expr = do
+tryReadDesugar base_expr (ImplRead msel) _ td orig_expr = do
    (t, ps, e) <- base_expr
-   let def_res = noDesugar td base_expr orig_expr
+   let def_res = noDesugar td (return (t, ps, e)) orig_expr
 
    r <- getSymTab
    s <- getSubst
+   let t_sub = apSub s t
 
-   case (isReadType r (apSub s t), isReadType r (apSub s td)) of
+   case (isReadType r t_sub, isReadType r (apSub s td)) of
      (Just ti, Nothing) -> do
        let unqual_id_read = id_read (getPosition e)
        -- qualify by the package of the type constructor
        -- so that the desugaring works even if the _read field is not in scope
        let qual_id_read   = setIdQual unqual_id_read (getIdQual ti)
-       let read_res = tiExpr as td (CSelectTT ti orig_expr qual_id_read)
+           read_res = do
+             let struct_ty = TCon (TyCon ti (Just KStar) TIabstract)
+             (i' :>: sc, ti_sel, n) <- findFields struct_ty qual_id_read
+             (qs :=> fnTy, ts) <- freshInstT "F" qual_id_read sc (t_sub `fn` td)
+             case fnTy of
+               TAp (TAp (TCon arr) te0) td0 | isTConArrow arr -> do
+                 eq_ps <- unify orig_expr t_sub te0
+                 qs' <- concatMapM (mkVPred (getPosition orig_expr)) qs
+                 let (tts, fts) = splitAt n ts
+                     readBase = (td0, eq_ps ++ ps ++ qs',
+                                 iAPs (CApply (cTApply (CSelectT ti_sel i') tts) [e]) fts qs')
+                 noDesugar td (return readBase) (CSelect orig_expr qual_id_read)
+               _ -> internalError ("tryReadDesugar non-function _read type: " ++
+                                   ppReadable (t_sub, qual_id_read, fnTy))
        case (msel, getIfcFields ti r) of
          -- compare unqualified because we just care that there is
          -- a matching field - scope is taken care of elsewhere
