@@ -20,6 +20,7 @@
 > import Id
 > import CSyntax
 > import CSyntaxUtil
+> import CType(firstDefMonadPos)
 > import qualified VModInfo as V
 > import SchedInfo
 > import PreStrings
@@ -528,9 +529,18 @@ EXPRESSIONS
 >     i <- pQualIdentifier <?> "variable"
 >     return $ cVar i
 
+> pHashLParenNoTypeKw :: SV_Parser ()
+> pHashLParenNoTypeKw =
+>     try (do pSymbol SV_SYM_hash
+>             pSymbol SV_SYM_lparen
+>             isTyKw <- option False (try (lookAhead (pKeyword SV_KW_type >> return True)))
+>             when isTyKw (fail "visible type application"))
+
 > pParameters :: SV_Parser [CExpr]
-> pParameters = option [] (pSymbol SV_SYM_hash >>
->                          pInParens (pCommaSep1 pExpression)) <?> "parameters"
+> pParameters = option [] (do pHashLParenNoTypeKw
+>                             es <- pCommaSep1 pExpression
+>                             pSymbol SV_SYM_rparen
+>                             return es) <?> "parameters"
 
 > pTypeConstructor :: SV_Parser CType
 > pTypeConstructor =
@@ -634,8 +644,10 @@ Type parameters: #(type1, type2, ...)
 > pTypeParameters = option [] pTypeParametersNonOptional
 
 > pTypeParametersNonOptional :: SV_Parser [CType]
-> pTypeParametersNonOptional = do pSymbol SV_SYM_hash
->                                 pInParens (pCommaSep1 pTypeExpr)
+> pTypeParametersNonOptional = do pHashLParenNoTypeKw
+>                                 tys <- pCommaSep1 pTypeExpr
+>                                 pSymbol SV_SYM_rparen
+>                                 return tys
 
 Types
 
@@ -1769,12 +1781,32 @@ EXPRESSIONS
 >       (do name <- pQualConstructor
 >           pConstructorPrimaryWith name False))
 
+> pVTAArg :: SV_Parser CType
+> pVTAArg = do pKeyword SV_KW_type
+>              ty <- pTypeExpr
+>              case firstDefMonadPos ty of
+>                Just dmPos -> failWithErr (dmPos, ESyntax (quote "module") ["type"])
+>                Nothing    -> return ty
+
+> pVTAArgs :: SV_Parser [CType]
+> pVTAArgs = do try (do pToken acceptHash
+>                       pSymbol SV_SYM_lparen
+>                       lookAhead (pKeyword SV_KW_type))
+>               tys <- pCommaSep1 pVTAArg
+>               pSymbol SV_SYM_rparen
+>               return tys
+>   where acceptHash (SV_Token_Symbol { symbol = SV_SYM_hash }) = Just ()
+>         acceptHash _ = Nothing
+
 > pConstructorPrimaryWith :: Id -> Bool -> SV_Parser CExpr
 > pConstructorPrimaryWith name tagged =
->         do namedArgs <- pInBraces (pCommaSep pFieldInit)
->            return $ CStruct (Just (not tagged)) name namedArgs
->     <|> do positionalArgs <- option [] (pConstructorPrimaryPositionalArgs tagged)
->            return $ CCon name positionalArgs
+>     do tyArgs <- concat <$> many pVTAArgs
+>        let wrap e = mkCTyApp e tyArgs
+>        (do namedArgs <- pInBraces (pCommaSep pFieldInit)
+>            return $ wrap (CStruct (Just (not tagged)) name namedArgs)
+>         <|>
+>         do positionalArgs <- option [] (pConstructorPrimaryPositionalArgs tagged)
+>            return $ wrap (CCon name positionalArgs))
 
 > pConstructorPrimaryPositionalArgs :: Bool -> SV_Parser [CExpr]
 > pConstructorPrimaryPositionalArgs tagged =
@@ -1815,7 +1847,8 @@ primary with arguments, e.g. prim(a,b,c)
 >                                          e''])
 >        (when (not ok)
 >              (failWithErr (pos, EBadSpecialArgs)))
->        (pPrimaryWithFields e'
+>        (pPrimaryWithTyArgs e'
+>         <|> pPrimaryWithFields e'
 >         <|> pPrimaryWithBitSel e'
 >         <|> return e')
 
@@ -1837,7 +1870,7 @@ parse suffix .method1 .method2 .Tag1 etc
 >                                    cca_consequent = cVar result }]
 >        selects <- many1 (pSymbol SV_SYM_dot >> pIdentifierOrTag)
 >        let e' = foldl mkSelect e selects
->        pPrimaryWithArgs e' <|> pPrimaryWithBitSel e' <|> return e'
+>        pPrimaryWithTyArgs e' <|> pPrimaryWithArgs e' <|> pPrimaryWithBitSel e' <|> return e'
 
 parse suffix for bit selection [N:M] (where N >= M) or [N]
 
@@ -1848,7 +1881,7 @@ parse suffix for bit selection [N:M] (where N >= M) or [N]
 >        let mkSel object (Left subscr) = CSub pos object subscr
 >            mkSel object (Right (high, low)) = CSub2 object high low
 >            e' = (foldl mkSel expr es)
->        pPrimaryWithFields e' <|> pPrimaryWithArgs e' <|> return e'
+>        pPrimaryWithTyArgs e' <|> pPrimaryWithFields e' <|> pPrimaryWithArgs e' <|> return e'
 
 > pBitSelSubscript :: SV_Parser (Either CExpr (CExpr, CExpr))
 > pBitSelSubscript = pExpression >>= pBitSelSubscriptWith
@@ -1875,8 +1908,18 @@ task call
 
 parse suffix: function call or select or combination thereof
 
+> pPrimaryWithTyArgs :: CExpr -> SV_Parser CExpr
+> pPrimaryWithTyArgs e =
+>     do tyArgLists <- many1 pVTAArgs
+>        let e' = mkCTyApp e (concat tyArgLists)
+>        (pPrimaryWithArgs e'
+>         <|> pPrimaryWithFields e'
+>         <|> pPrimaryWithBitSel e'
+>         <|> return e')
+
 > pPrimaryWithSuffix :: CExpr -> SV_Parser CExpr
-> pPrimaryWithSuffix e =  pPrimaryWithFields e
+> pPrimaryWithSuffix e =  pPrimaryWithTyArgs e
+>                     <|> pPrimaryWithFields e
 >                     <|> pPrimaryWithArgs e
 >                     <|> pPrimaryWithBitSel e
 >                     <|> return e
@@ -3710,7 +3753,9 @@ The same, but reads an output port name instead of a type
 >        when (not (allowInst flags))
 >                 (failWithErr (pos, EForbiddenInstantiation
 >                               (pvpString (stmtContext flags))))
->        var <- pVariable
+>        var0 <- pVariable
+>        tyArgs <- concat <$> many pVTAArgs
+>        let var = mkCTyApp var0 tyArgs
 >        params <- pParameters
 >        statestring <- pWord
 >        let instName = mkId pos (mkFString statestring)

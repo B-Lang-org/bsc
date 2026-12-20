@@ -1,11 +1,17 @@
-# Tests for scheme-directed visible type applications (@T in BH)
+# Tests for scheme-directed visible type applications (@T in BH, #(type T) in BSV)
 
 # Positive execution tests (Bluesim and Verilog)
 test_c_veri TyAppVar
+test_c_veri_bsv TyAppVarBSV
+test_c_veri_bsv TyAppStmtBSV
 test_c_veri TyAppFieldMethod
+test_c_veri_bsv TyAppFieldMethodBSV
 test_c_veri TyAppProvisoOrder
+test_c_veri_bsv TyAppProvisoOrderBSV
 test_c_veri TyAppConStruct
+test_c_veri_bsv TyAppConStructBSV
 test_c_veri TyAppWildPhantom
+test_c_veri_bsv TyAppWildPhantomBSV
 test_c_veri TyAppDefaultScoping
 test_c_veri TyAppPrimOrder
 
@@ -15,12 +21,14 @@ compile_object_pass TyAppDefaultExport.bs
 test_c_veri TyAppDefaultImport
 test_c_veri TyAppEdgeCases
 test_c_veri TyAppGadtCon
+test_c_veri_bsv TyAppGadtConBSV
 compile_pass TyAppLetGen.bs "-let-gen"
 
 # Negative tests: arity (T0179), non-scheme head (T0180), kind, scope, T0079
 compile_fail_error TyAppTooManyVarNeg.bs T0179
 compare_file TyAppTooManyVarNeg.bs.bsc-out
 compile_fail_error TyAppTooManySynthNeg.bs T0179
+compile_fail_error TyAppTooManyBSVModNeg.bsv T0179
 compile_fail_error TyAppTooManyFieldNeg.bs T0179
 compile_fail_error TyAppTooManyConNeg.bs T0179
 compile_fail_error TyAppBoundFieldTooManyNeg.bs T0179
@@ -32,11 +40,15 @@ compile_fail_error TyAppLetNoSigNeg.bs T0179
 compile_fail_error TyAppBadHeadApplyNeg.bs T0180
 compare_file TyAppBadHeadApplyNeg.bs.bsc-out
 compile_fail_error TyAppBadHeadLamNeg.bs T0180
+compile_fail_error TyAppBadHeadBSVNeg.bsv T0180
 compile_fail_error TyAppKindMismatchNeg.bs T0027
 compile_fail_error TyAppKindFunMismatchNeg.bs T0025
 compile_fail_error TyAppUnboundVarNeg.bs T0008
 compile_fail_error TyAppAmbigDeclNeg.bs T0079
 compile_fail_error TyAppDefaultHdrReuseNeg.bs T0080
+compile_fail_error TyAppDefMonadBareNeg.bsv P0005
+compile_fail_error TyAppDefMonadNestedNeg.bsv P0005
+compile_fail_error TyAppSecondArgBadSyntaxNeg.bsv P0005
 compile_fail_error TyAppUnconstrainedStrHoleNeg.bs T0033
 compile_fail_error TyAppUnconstrainedStrSuffixNeg.bs T0033
 compile_fail_error TyAppUnconstrainedHigherKindNeg.bs T0033
