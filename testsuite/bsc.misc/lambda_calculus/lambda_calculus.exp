@@ -189,5 +189,13 @@ compile_verilog_pass Extract.bsv {} $opts
 compare_file_filter_ids lc-sysExtract.out
 }
 
+# Test void method argument and ShallowSplit with Bit#(0) + single non-zero field
+
+if { $vtest == 1 } {
+compile_verilog_pass VoidAndZeroSplit.bsv {} $opts
+compare_file_filter_ids lc-mkVoidAndZeroSplitLeaf.out
+compare_file_filter_ids lc-sysVoidAndZeroSplit.out
+}
+
 # -----
 

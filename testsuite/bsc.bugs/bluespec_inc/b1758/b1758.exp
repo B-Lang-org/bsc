@@ -24,7 +24,7 @@ if { $vtest == 1 } {
     find_regexp_fail ZeroBitActionValueMethod.bsv.bsc-vcomp-out \
 	{\= \.Prelude\.avValue_ ·0 \(\.ZeroBitActionValueMethod\.get g\)}
     find_regexp ZeroBitActionValueMethod.bsv.bsc-vcomp-out \
-	{g\.get\; p\.put\;}
+	{g\.get\; p\.put 0\'d0\;}
 }
 
 # -----

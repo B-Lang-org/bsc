@@ -2,4 +2,6 @@
 
 CONFDIR = $(realpath ../..)
 
+KEEPFILES = VZeroSchedLeaf.v
+
 include $(CONFDIR)/clean.mk

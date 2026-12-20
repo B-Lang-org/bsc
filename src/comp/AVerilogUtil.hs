@@ -530,7 +530,8 @@ vDefMpd vco (ADef i t
             resultDecls = case t of
                             ATTuple ts -> [ VMDecl $ VVDecl VDWire (vSize tk)
                                                           [VVar (tupleElemVId i k)]
-                                          | (k, tk) <- zip [1..] ts ]
+                                          | (k, tk) <- zip [1..] ts
+                                          , isNotZeroSized tk ]
                             _ -> [VMDecl $ VVDecl VDWire (vSize t) [VVar (vId i)]]
         in
         iwires ++
@@ -622,7 +623,8 @@ vDefMpd vco adef@(ADef i_t t_t@(ATString _) e_t _) _ =
 -- A literal tuple uses its element expressions directly:
 vDefMpd vco (ADef i (ATTuple ts) (ATuple _ es) _) _ =
     [ VMDecl $ VVDWire (vSize t) (VVar (tupleElemVId i k)) (vExpr vco e)
-    | (k, t, e) <- zip3 [1..] ts es ]
+    | (k, t, e) <- zip3 [1..] ts es
+    , isNotZeroSized t ]
 -- Any other tuple-typed def is an invariant violation: tuples reach codegen
 -- only as literals (above) or as noinline results (the ANoInlineFunCall clause,
 -- which declares per-element wires the instance drives directly).
@@ -645,18 +647,18 @@ connectTuplePorts vco val pts =
     [ (mkVId o, Just (vExpr vco (tupleSelPath val path)))
     | (path, (o, _)) <- portFrontier (ae_type val) pts ]
 
--- Match the flat port list to the tuple structure.  A single port takes the
--- whole value (its recorded width may be a placeholder, e.g. 0 for a polymorphic
--- foreign function); otherwise split the ports among the tuple's elements by
--- width, so a shallow split stops at the top level and a deep split reaches the
--- leaves.
+-- Match the flat port list to the tuple structure.  Always split an ATTuple
+-- first so zero-width elements consume no ports (even when only one non-zero
+-- port remains, e.g. ATTuple [ATBit 0, ATBit 5] with [("b", 5)]); a non-tuple
+-- single port takes the whole value (its recorded width may be a placeholder,
+-- e.g. 0 for a polymorphic foreign function).
 portFrontier :: AType -> [(String, Integer)] -> [([Integer], (String, Integer))]
 portFrontier _  []   = []
-portFrontier _  [p]  = [([], p)]
 portFrontier (ATTuple ts) pts =
     concat $ zipWith (\ idx (t', ps) -> [ (idx:path, p)
                                         | (path, p) <- portFrontier t' ps ])
                      [1 ..] (splitByTupleWidth ts pts)
+portFrontier _  [p]  = [([], p)]
 portFrontier ty pts =
     internalError ("AVerilogUtil.portFrontier: " ++ ppReadable (ty, pts))
 
@@ -1138,9 +1140,7 @@ updateArgPosition pos arg = arg
 
 
 isNotZeroSized :: AType -> Bool
-isNotZeroSized atb@(ATBit {}) = 0 /= atb_size atb
-isNotZeroSized atb@(ATAbstract { ata_sizes = [n]}) = 0 /= n
-isNotZeroSized _                  = True
+isNotZeroSized = isNonZeroSizedAType
 
 vSize :: AType -> Maybe VRange
 vSize (ATBit 1) = Nothing

@@ -254,19 +254,21 @@ aState' flags pps schedule_info apkg = do
             -- module arguments declared as parameters
             param_args
 
-        -- input wires
+        -- input wires (drop concrete zero-width ports, which emit no hardware
+        -- port and must not collide with non-zero port names)
         inputIds :: [AInput]
         inputIds =
-            port_args ++
-            concatMap aIfaceArgs ifc ++
-                    [ (mkNamedEnable fi, aTBool) |
-                          (AIAction { aif_name = i,
-                                      aif_fieldinfo = fi }) <- ifc,
-                          not (isAlwaysEn pps i)] ++
-                    [ (mkNamedEnable fi, aTBool) |
-                          (AIActionValue {aif_name = i,
-                                          aif_fieldinfo = fi }) <- ifc,
-                          not (isAlwaysEn pps i)]
+            filter (isNonZeroSizedAType . snd) $
+              port_args ++
+              concatMap aIfaceArgs ifc ++
+                      [ (mkNamedEnable fi, aTBool) |
+                            (AIAction { aif_name = i,
+                                        aif_fieldinfo = fi }) <- ifc,
+                            not (isAlwaysEn pps i)] ++
+                      [ (mkNamedEnable fi, aTBool) |
+                            (AIActionValue {aif_name = i,
+                                            aif_fieldinfo = fi }) <- ifc,
+                            not (isAlwaysEn pps i)]
 
         -- inout wires
         inoutIds :: [AInput]
@@ -677,18 +679,20 @@ genModVars vs omMultMap = allmvars
                 -- and a boolean if it is the enable part (of an action meth)
                 --
                 (meth_part, portType, isEnable) <-
-                    -- argument triples — one per (argN, portM) input port,
+                    -- argument triples — one per non-zero (argN, portM) input port,
                     -- preserving the source-language grouping of argTypes
                     [ (MethodArg argN portM, argType, True)
                           | (argN, typeGroup) <- zip [1..] argTypes
-                          , (portM, argType) <- zip (splitPortNums typeGroup) typeGroup ] ++
+                          , (portM, argType) <- zip (splitPortNums typeGroup) typeGroup
+                          , isNonZeroSizedAType argType ] ++
                     -- enable triple
                     (case (en_type) of
                          Nothing -> []
                          (Just t) -> [(MethodEnable, t, True)]) ++
                     -- value triple
                     [(MethodResult mn, t, False)
-                        | (mn, t) <- zip (splitPortNums val_types) val_types ],
+                        | (mn, t) <- zip (splitPortNums val_types) val_types
+                        , isNonZeroSizedAType t ],
                 -- uniquifiers for multiple ports
                 -- (if only one copy, then the list just contains 0)
                 ino <- map (toMaybe (mult > 1)) [ 0 .. (getMultUse (modId, methId) - 1) `max` 0 ],
@@ -739,18 +743,31 @@ outputDefToADefs _ _ a@(AIReset{})        = []
 outputDefToADefs _ _ a@(AIInout{})        = []
 
 outputADefToADefs :: ADef -> [Id] -> [ADef]
-outputADefToADefs (ADef { adef_type = ATTuple ts, adef_expr = ATuple _ es }) resNames =
-    zipWith3 (\t e resName -> ADef { adef_objid = resName,
-                                      adef_type  = t,
-                                      adef_expr  = e,
-                                      adef_props = [] })
-            ts es resNames
-outputADefToADefs (ADef { adef_type = t, adef_expr = e }) [resName] =
-    [ADef { adef_objid = resName,
-            adef_type  = t,
-            adef_expr  = e,
-            adef_props = [] }]
-outputADefToADefs (ADef { adef_type = ATBit 0}) [] = []
+outputADefToADefs (ADef { adef_type = ATTuple ts, adef_expr = ATuple _ es }) resNames
+    | length ts == length resNames =
+        [ ADef { adef_objid = resName,
+                 adef_type  = t,
+                 adef_expr  = e,
+                 adef_props = [] }
+        | (t, e, resName) <- zip3 ts es resNames
+        , isNonZeroSizedAType t ]
+outputADefToADefs (ADef { adef_type = ATTuple ts, adef_expr = e }) resNames
+    | length ts == length resNames =
+        [ ADef { adef_objid = resName,
+                 adef_type  = t,
+                 adef_expr  = ATupleSel t e idx,
+                 adef_props = [] }
+        | (idx, t, resName) <- zip3 [1..] ts resNames
+        , isNonZeroSizedAType t ]
+outputADefToADefs (ADef { adef_type = t, adef_expr = e }) [resName]
+    | isZeroSizedAType t = []
+    | otherwise =
+        [ADef { adef_objid = resName,
+                adef_type  = t,
+                adef_expr  = e,
+                adef_props = [] }]
+outputADefToADefs (ADef { adef_type = t }) []
+    | isZeroSizedAType t = []
 outputADefToADefs def resNames =
     internalError $ "outputADefToADefs: unexpected ADef resNames: " ++ ppReadable (def, resNames)
 
@@ -773,8 +790,9 @@ mkSIClockTuple (clk:gates, _) = (clk, gates)
 mkSIClockTuple x = internalError ("aState mkClockIds: " ++ ppReadable x)
 
 mkSIMethodTuple :: AIFace -> [ASPMethodInfo]
-mkSIMethodTuple iface@(AIDef name _ _ pred _ vfi _) =
-   let  (res, rdy, _) = extractNames vfi
+mkSIMethodTuple iface@(AIDef name _ _ pred def vfi _) =
+   let  (res0, rdy, _) = extractNames vfi
+        res = filterNonZeroRes (adef_type def) res0
    in
     -- assume that method name is the return value Id
    [ASPMethodInfo{ aspm_name       = name,
@@ -782,7 +800,7 @@ mkSIMethodTuple iface@(AIDef name _ _ pred _ vfi _) =
                    aspm_mrdyid     = Just rdy,
                    aspm_menableid  = Nothing,
                    aspm_resultids  = res,
-                   aspm_inputs     = map fst (aIfaceArgs iface),
+                   aspm_inputs     = [ i | (i, t) <- aIfaceArgs iface, isNonZeroSizedAType t ],
                    aspm_assocrules = [] }
    ]
 mkSIMethodTuple iface@(AIAction _ _ pred name rs vfi) =
@@ -793,23 +811,31 @@ mkSIMethodTuple iface@(AIAction _ _ pred name rs vfi) =
                    aspm_mrdyid     = Just rdy,
                    aspm_menableid  = Just ena,
                    aspm_resultids  = [],
-                   aspm_inputs     = map fst (aIfaceArgs iface),
+                   aspm_inputs     = [ i | (i, t) <- aIfaceArgs iface, isNonZeroSizedAType t ],
                    aspm_assocrules = map aRuleName rs }
    ]
-mkSIMethodTuple iface@(AIActionValue _ _ pred name rs _ vfi) =
-   let  (res, rdy, ena) = extractNames vfi
+mkSIMethodTuple iface@(AIActionValue _ _ pred name rs def vfi) =
+   let  (res0, rdy, ena) = extractNames vfi
+        res = filterNonZeroRes (adef_type def) res0
    in
    [ASPMethodInfo{ aspm_name       = name,
                    aspm_type       = "actionvalue",
                    aspm_mrdyid     = Just rdy,
                    aspm_menableid  = Just ena,
                    aspm_resultids  = res,
-                   aspm_inputs     = map fst (aIfaceArgs iface),
+                   aspm_inputs     = [ i | (i, t) <- aIfaceArgs iface, isNonZeroSizedAType t ],
                    aspm_assocrules = map aRuleName rs }
    ]
 mkSIMethodTuple (AIClock {}) = []
 mkSIMethodTuple (AIReset {}) = []
 mkSIMethodTuple (AIInout {}) = []
+
+filterNonZeroRes :: AType -> [Id] -> [Id]
+filterNonZeroRes (ATTuple ts) res
+    | length ts == length res = [ r | (t, r) <- zip ts res, isNonZeroSizedAType t ]
+filterNonZeroRes t res
+    | isZeroSizedAType t = []
+    | otherwise          = res
 
 
 -- Most of this function is a hack to clean up the ready signals so they can be
@@ -1106,6 +1132,9 @@ mkEmuxs tl cnd rdb value_method_ids om o m ino emrs =
 mkEmux :: ExclusiveRulesDB -> [AId] -> OrderMap ->
           Maybe Integer -> AId -> AId -> Integer -> Maybe Integer ->
           [(AExpr, AExpr, Maybe [ARuleId])] -> ([ADef], [ADef], [ADef])
+mkEmux _ _ _ _ _ _ _ _ ((e, _, _):_) | isZeroSizedAType (aType e) =
+    -- Zero-width port: no hardware wire is emitted
+    ([], [], [])
 mkEmux exclusive_rules_db value_method_ids om ino o m argN portM [(e, _, _)] =
     -- Only one input to the mux
     ([], [], [ ADef (argId ino o m argN portM) (aType e) e [] ])

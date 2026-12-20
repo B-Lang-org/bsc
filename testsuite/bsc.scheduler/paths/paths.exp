@@ -233,6 +233,8 @@ find_regexp mkAVSubmodInPath.v {
 }
 find_regexp_fail mkAVSubmodInPath.v {upd_1_p2 ->}
 find_regexp_fail mkAVSubmodInPath.v {-> upd_p2}
+find_regexp mkAVSubmodInPath.v {// upd_1_p1 +I +1$}
+find_regexp mkAVSubmodInPath.v {// upd_1_p2 +I +1 reg$}
 
 # An ActionValue method whose split input port indexes a single-ported
 # combinational submodule read, with a rule using the same read port (so the
@@ -718,5 +720,11 @@ find_regexp LoopConfinedArg2.bs.bsc-vcomp-out {Return value 1 of method `op'}
 find_regexp_fail LoopConfinedArg2.bs.bsc-vcomp-out {Argument 1 port 1 of method `op'}
 find_regexp_fail LoopConfinedArg2.bs.bsc-vcomp-out {Argument 1 port 2 of method `op'}
 find_regexp_fail LoopConfinedArg2.bs.bsc-vcomp-out {Return value 2 of method `op'}
+
+# VIOProps through ATuple / ATupleSel: put_x reaches only the registered field
+# put_s_a of mkSplitPortPropsLeaf, so its port table entry must carry `reg`
+# (and not `unused`).
+compile_verilog_pass SplitPortProps.bsv
+find_regexp mkSplitPortPropsMid.v {// put_x +I +8 reg$}
 
 }

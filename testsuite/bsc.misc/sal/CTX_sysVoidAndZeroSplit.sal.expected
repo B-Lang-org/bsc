@@ -1,0 +1,59 @@
+=== dumpSAL (VoidAndZeroSplit sysVoidAndZeroSplit):
+CTX_sysVoidAndZeroSplit : CONTEXT =
+BEGIN
+  
+  STATE : TYPE =
+    [# inst_leaf : CTX_mkVoidAndZeroSplitLeaf!STATE
+     , inst_r : CTX_RegN{4}!STATE
+     , inst_s : CTX_RegN{2}!STATE
+     #] ;
+  
+  ctor : STATE =
+    (# inst_leaf := CTX_mkVoidAndZeroSplitLeaf!ctor
+     , inst_r := CTX_RegN{4}!ctor(Bit{4}!mkConst(0))
+     , inst_s := CTX_RegN{2}!ctor(Bit{2}!mkConst(0))
+     #) ;
+  
+  rule_RL_r0 (state0 : STATE) : [ BOOLEAN, STATE ] =
+    LET def_s___d1 : Bit{2}!T = CTX_RegN{2}!meth_read(state0.inst_s)
+    IN LET def_s_EQ_0___d2 : BOOLEAN = Prim1{2}!primEQ(def_s___d1, Bit{2}!mkConst(0))
+    IN LET act1 : [ CTX_mkVoidAndZeroSplitLeaf!STATE, Unit!T ] =
+	     CTX_mkVoidAndZeroSplitLeaf!meth_poke(state0.inst_leaf)
+    IN LET state1 : STATE = state0 WITH .inst_leaf := act1.1
+    IN LET act2 : [ CTX_RegN{2}!STATE, Unit!T ] =
+	     CTX_RegN{2}!meth_write(Bit{2}!mkConst(1), state1.inst_s)
+    IN LET state2 : STATE = state1 WITH .inst_s := act2.1
+    IN ( def_s_EQ_0___d2, state2 ) ;
+  
+  rule_RL_r1 (state0 : STATE) : [ BOOLEAN, STATE ] =
+    LET def_d__h740 : Bit{4}!T = CTX_mkVoidAndZeroSplitLeaf!meth_get(state0.inst_leaf)
+    IN LET def_s___d1 : Bit{2}!T = CTX_RegN{2}!meth_read(state0.inst_s)
+    IN LET def_s_EQ_1___d3 : BOOLEAN = Prim1{2}!primEQ(def_s___d1, Bit{2}!mkConst(1))
+    IN LET act1 : [ CTX_mkVoidAndZeroSplitLeaf!STATE, Bit{4}!T ] =
+	     CTX_mkVoidAndZeroSplitLeaf!meth_take(state0.inst_leaf)
+    IN LET state1 : STATE = state0 WITH .inst_leaf := act1.1
+    IN LET def_d__h786 : Bit{4}!T = act1.2
+    IN LET def_leaf_get__SEL_2_PLUS_leaf_take_SEL_2___d6 : Bit{4}!T =
+	     Prim1{4}!primAdd(def_d__h740, def_d__h786)
+    IN LET act2 : [ CTX_RegN{4}!STATE, Unit!T ] =
+	     CTX_RegN{4}!meth_write(def_leaf_get__SEL_2_PLUS_leaf_take_SEL_2___d6, state1.inst_r)
+    IN LET state2 : STATE = state1 WITH .inst_r := act2.1
+    IN LET act3 : [ CTX_RegN{2}!STATE, Unit!T ] =
+	     CTX_RegN{2}!meth_write(Bit{2}!mkConst(2), state2.inst_s)
+    IN LET state3 : STATE = state2 WITH .inst_s := act3.1
+    IN ( def_s_EQ_1___d3, state3 ) ;
+  
+  rule_RL_r2 (state0 : STATE) : [ BOOLEAN, STATE ] =
+    LET def_s___d1 : Bit{2}!T = CTX_RegN{2}!meth_read(state0.inst_s)
+    IN LET def_s_EQ_2___d7 : BOOLEAN = Prim1{2}!primEQ(def_s___d1, Bit{2}!mkConst(2))
+    IN LET act1 : [ CTX_mkVoidAndZeroSplitLeaf!STATE, Bit{4}!T ] =
+	     CTX_mkVoidAndZeroSplitLeaf!meth_takeUnused(state0.inst_leaf)
+    IN LET state1 : STATE = state0 WITH .inst_leaf := act1.1
+    IN LET act2 : [ CTX_RegN{2}!STATE, Unit!T ] =
+	     CTX_RegN{2}!meth_write(Bit{2}!mkConst(0), state1.inst_s)
+    IN LET state2 : STATE = state1 WITH .inst_s := act2.1
+    IN ( def_s_EQ_2___d7, state2 ) ;
+  
+END
+
+-----

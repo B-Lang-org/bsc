@@ -1,6 +1,6 @@
 module VIOProps (VIOProps, getIOProps) where
 
-import Data.List(intersect)
+import Data.List(intersect, genericIndex, genericLength)
 import Data.Maybe(catMaybes, isNothing)
 import qualified Data.Map as M
 import qualified Data.Set as S
@@ -15,7 +15,7 @@ import VModInfo(vArgs, vFields, VName(..), VeriPortProp(..),
                 VArgInfo(..), VFieldInfo(..), VPort)
 import Prim
 import ASyntax
-import ASyntaxUtil( AVars(..) )
+import ASyntaxUtil( AVars(..), isNonZeroSizedAType )
 import BackendNamingConventions(createVerilogNameMapForAVInst,
                                 xLateIdUsingFStringMap)
 
@@ -152,11 +152,14 @@ getIOProps flags ppp@(ASPackage _ _ _ os is ios vs _ ds io_ds fs _ _ _) =
                          let nmap = M.fromList $
                                     createVerilogNameMapForAVInst flags v,
                          -- for each method (not clocks or resets)
-                         vfi@(Method {}) <- vFields (avi_vmi v),
-                         -- for each method output port
-                         (methpart, (vname, pprops))
-                             <- zip (map MethodResult (splitPortNums (vf_outputs vfi)))
-                                    (vf_outputs vfi),
+                         (vfi@(Method {}), (_, _, val_types))
+                             <- zip (vFields (avi_vmi v)) (avi_meth_types v),
+                         -- for each non-zero method output port
+                         (methpart, (vname, pprops), val_ty)
+                             <- zip3 (map MethodResult (splitPortNums (vf_outputs vfi)))
+                                     (vf_outputs vfi)
+                                     val_types,
+                         isNonZeroSizedAType val_ty,
 
                          -- for each port copy
                          ino <- if (vf_mult vfi > 1) then
@@ -242,13 +245,15 @@ getIOProps flags ppp@(ASPackage _ _ _ os is ios vs _ ds io_ds fs _ _ _) =
                          let nmap = M.fromList $
                                     createVerilogNameMapForAVInst flags v,
                          -- for each method (not clocks or resets)
-                         vfi@(Method {}) <- vFields (avi_vmi v),
-                         -- for each method input part (args and enables);
+                         (vfi@(Method {}), (arg_types, _, _))
+                             <- zip (vFields (avi_vmi v)) (avi_meth_types v),
+                         -- for each non-zero method input part (args and enables);
                          -- args carry (source-arg #, port-within-arg #)
                          (methpart, (vname, pprops))
                              <- [ (MethodArg argN portM, port)
-                                | (argN, ports) <- zip [1..] (vf_inputs vfi)
-                                , (portM, port) <- zip (splitPortNums ports) ports
+                                | (argN, ports, tys) <- zip3 [1..] (vf_inputs vfi) arg_types
+                                , (portM, port, ty) <- zip3 (splitPortNums ports) ports tys
+                                , isNonZeroSizedAType ty
                                 ] ++
                                 case (vf_enable vfi) of
                                     Nothing -> []
@@ -379,10 +384,23 @@ getDefUses defs = foldl addDef M.empty defs
         addUses m use_id = M.insertWith S.union use_id (S.singleton def_id) m
 
 
+projTupleSel :: AExpr -> AExpr
+projTupleSel (ATupleSel t e idx) =
+  case projTupleSel e of
+    ATuple _ es | idx >= 1, idx <= genericLength es ->
+      projTupleSel (es `genericIndex` (idx - 1))
+    e' -> ATupleSel t e' idx
+projTupleSel e = e
+
 okUse :: AId -> AExpr -> Bool
 okUse i (APrim _ _ PrimConcat es)         = and (map (okUse i) es)
 okUse i (APrim _ _ PrimExtract [e, _, _]) = okUse i e
 okUse i (APrim _ _ _ es)                  = and (map (noUse i) es)
+okUse i (ATuple _ es)                     = and (map (okUse i) es)
+okUse i e@(ATupleSel {})                  =
+  case projTupleSel e of
+    ATupleSel _ e' _ -> okUse i e'
+    e'               -> okUse i e'
 okUse i (ANoInlineFunCall _ _ _ es)       = and (map (noUse i) es)
 okUse i (AFunCall _ _ _ _ es)             = and (map (noUse i) es)
 okUse i (ASInt _ _ _)                     = True
@@ -396,6 +414,11 @@ okUse i e                                 = internalError ("getIOProps.okUse " +
 
 noUse :: AId -> AExpr -> Bool
 noUse i (APrim _ _ _ es)     = and (map (noUse i) es)
+noUse i (ATuple _ es)        = and (map (noUse i) es)
+noUse i e@(ATupleSel {})     =
+  case projTupleSel e of
+    ATupleSel _ e' _ -> noUse i e'
+    e'               -> noUse i e'
 noUse i (ANoInlineFunCall _ _ _ es) = and (map (noUse i) es)
 noUse i (AFunCall _ _ _ _ es) = and (map (noUse i) es)
 noUse i (AMethCall _ _ _ es) = and (map (noUse i) es)
@@ -407,6 +430,7 @@ noUse _ _                    = True
 -- compute the size of a port
 size :: AType -> Integer
 size (ATBit n) = n
+size (ATTuple ts) = sum (map size ts)
 size (ATAbstract a _) | a == idPrimAction = 1
 size (ATAbstract a [n]) | a == idInout_ = n
 size (ATAbstract a _) | a == idPrimUnit = 0

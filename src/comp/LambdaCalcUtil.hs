@@ -46,7 +46,7 @@ import VModInfo(vName, vArgs, vFields, vSched,
                 getVArgInfoName, getVNameString)
 import SchedInfo
 import ASyntax
-import ASyntaxUtil(aMethCalls, aMethValues, aTaskValues, aSubst, mapAExprs, exprMap)
+import ASyntaxUtil(aMethCalls, aMethValues, aTaskValues, aSubst, mapAExprs, exprMap, isNonZeroSizedAType)
 import AOpt(aOptAPackageLite)
 import Params(isConstAExpr)
 
@@ -219,6 +219,8 @@ getAExprDefs def_map known ((AFunCall _ _ _ _ args):es) =
   getAExprDefs def_map known (args ++ es)
 getAExprDefs def_map known ((ATuple _ elems):es) =
   getAExprDefs def_map known (elems ++ es)
+getAExprDefs def_map known ((ATupleSel _ e _):es) =
+  getAExprDefs def_map known (e:es)
 getAExprDefs def_map known ((ASDef _ i):es) =
   case (M.lookup i known) of
     Just _ -> getAExprDefs def_map known es
@@ -476,9 +478,17 @@ mkAVMethEdges ds method_calls =
         isMethValueOf _ _ _ = False
 
         -- find the AMethValue references
-        -- (assume that they are lifted to their own def)
-        av_meth_refs = [ (i, obj, meth, ty)
-                         | ADef i _ (AMethValue ty obj meth) _ <- ds ]
+        -- (assume that they are lifted to their own def, possibly wrapped in
+        -- a single-non-zero-field ATupleSel from a SplitPorts result)
+        av_meth_refs =
+            [ (i, obj, meth, ty)
+            | ADef i _ e _ <- ds
+            , (obj, meth, ty) <- case e of
+                AMethValue ty obj meth -> [(obj, meth, ty)]
+                ATupleSel ty (AMethValue (ATTuple ts) obj meth) _
+                  | length (filter isNonZeroSizedAType ts) == 1 -> [(obj, meth, ty)]
+                _ -> []
+            ]
 
         -- the value reference from an ActionValue needs to come after
         -- the action method call.
@@ -519,6 +529,14 @@ makeMethodTemps apkg =
               in  cvt (seqNo + 1) (d:defs) (aif':iface) aifs
           -- This is lifted for LC, which expects an id to bind to
           (ADef i ty e@(AMethValue {}) props) ->
+              let (d, new_def) = makeTmp seqNo (aif_name aif) i ty e props
+                  aif' = aif { aif_value = new_def }
+              in  cvt (seqNo + 1) (d:defs) (aif':iface) aifs
+          (ADef i ty e@(ATupleSel _ (AMethCall {}) _) props) ->
+              let (d, new_def) = makeTmp seqNo (aif_name aif) i ty e props
+                  aif' = aif { aif_value = new_def }
+              in  cvt (seqNo + 1) (d:defs) (aif':iface) aifs
+          (ADef i ty e@(ATupleSel _ (AMethValue {}) _) props) ->
               let (d, new_def) = makeTmp seqNo (aif_name aif) i ty e props
                   aif' = aif { aif_value = new_def }
               in  cvt (seqNo + 1) (d:defs) (aif':iface) aifs
@@ -904,6 +922,7 @@ toBitsRealOrString e =
 
 isBitType :: AType -> Bool
 isBitType (ATBit _) = True
+isBitType (ATTuple ts) = all isBitType ts
 isBitType _ = False
 
 isBoolType :: AType -> Bool
@@ -1039,8 +1058,12 @@ updateAExprTypes _ (AMethCall t obj meth as) = do
 -- method return values are Bit type
 updateAExprTypes _ e@(AMethValue t obj meth) = return e
 
-updateAExprTypes _ (ATupleSel _ _ _) = error "updateAExprTypes: multi-output methods not yet supported"
-updateAExprTypes _ (ATuple _ _) = error "updateAExprTypes: multi-output methods not yet supported"
+updateAExprTypes mty (ATupleSel t e idx) = do
+  e' <- updateAExprTypes Nothing e
+  return $ castType mty (ATupleSel t e' idx)
+updateAExprTypes _ (ATuple t es) = do
+  es' <- mapM updateAExprTypes_Bits es
+  return (ATuple t es')
 
 -- noinline function arguments and return values are Bit type
 updateAExprTypes _ (ANoInlineFunCall t i f as) = do

@@ -32,6 +32,7 @@ module SimCCBlock( SBId
                  , isPrimBlock
                  , primBlocks
                  , isWideDef
+                 , wideDataType
                  , adjustInstQuals
                  , pfxModel
                  , pfxMod
@@ -656,7 +657,10 @@ mkUndetVal ty = do
                    internalError $
                      "SimCCBlock.mkUndetVal: unexpected undet type: "
                      ++ show tgt
-  aExprToCExpr noRet $ ASInt dummy_id (ATBit n) (ilSizedHex n v)
+  if wideDataType ty
+    then do addLit (n, v)
+            return $ var (mkLiteralName n v)
+    else aExprToCExpr noRet $ ASInt dummy_id (ATBit n) (ilSizedHex n v)
 
 -- ----------------------
 -- Support for primitives
@@ -838,6 +842,7 @@ wideConcatPrim ret out_width args =
                (Just (False,aid)) -> ([aDefIdToC aid], (wdata_test aid))
                (Just (True,aid))  -> ([aPortIdToC aid], (wdata_test aid))
            add_concat_part :: CCExpr -> (CCExpr,Integer,Integer) -> CCExpr
+           add_concat_part base (_,_,0) = base
            add_concat_part base (e,sh,w) =
              if (((sh `rem` 32) == 0) && (w == 32))
              then (base `cDot` "set_whole_word") `cCall` [e, mkUInt32 (sh `quot` 32)]
@@ -1078,8 +1083,9 @@ aExprToCExpr ret e@(ATuple _ exprs) =
 -- NB: idx is 1-based (see AConv and AState), so 'genericDrop idx' yields the
 -- elements strictly below the selected one; sizeAfter is therefore the low bit
 -- of element idx, and [aSize t + sizeAfter - 1 : sizeAfter] is its bit range.
-aExprToCExpr ret (ATupleSel t e idx) =
-  wideExtractPrim ret (aSize t) e hi lo
+aExprToCExpr ret (ATupleSel t e idx)
+  | aSize t == 0 = return (mkUInt8 0)
+  | otherwise = wideExtractPrim ret (aSize t) e hi lo
   where (hi, lo) = tupleElemRange (ae_type e) idx
 aExprToCExpr _ e@(AMGate _ id clkid) =
   do gmap <- gets gate_map
@@ -1432,7 +1438,9 @@ mkPortInit ((ATBit n),_,vn) | n > 32 =
   [ assign (aPortIdToCLval (vName_to_id vn)) (mkUInt64 0) ]
 mkPortInit ((ATBit n),_,vn) =
   [ assign (aPortIdToCLval (vName_to_id vn)) (mkUInt32 0) ]
-mkPortInit (t@(ATTuple _),_,vn) =
+mkPortInit (t@(ATTuple _),_,vn)
+  | aSize t == 0 = []
+  | otherwise =
   let p = aPortIdToC (vName_to_id vn)
   in [ stmt $ p `cDot` "setSize" `cCall` [ mkUInt32 $ aSize t ]
      , stmt $ p `cDot` "clear" `cCall` []
@@ -1455,22 +1463,22 @@ mkOutputResetInit rstId =
   let def_name = mkResetFnDefName rstId
   in  (mkVar def_name) `assign` mkNULL
 
--- These should match the tSymTag definitions in src/sim/bluesim_types.h
+-- These should match the tSymTag definitions in src/bluesim/bs_symbol.h
 data Symbol = SymModule AId
-            | SymDef AId Integer
+            | SymDef AId Integer Bool
             | SymParam AId Integer
-            | SymPort  AId Integer
+            | SymPort  AId Integer Bool
             | SymRule
             | SymUnknown
   deriving (Eq,Ord,Show)
 
 instance PPrint Symbol where
-  pPrint d _ (SymModule i)  = (text "Module") <+> (pPrint d 0 i)
-  pPrint d _ (SymDef i _)   = (text "Def") <+> (pPrint d 0 i)
-  pPrint d _ (SymParam i _) = (text "Param") <+> (pPrint d 0 i)
-  pPrint d _ (SymPort i _)  = (text "Port") <+> (pPrint d 0 i)
-  pPrint _ _ SymRule        = (text "Rule")
-  pPrint _ _ SymUnknown     = (text "Unknown")
+  pPrint d _ (SymModule i)   = (text "Module") <+> (pPrint d 0 i)
+  pPrint d _ (SymDef i _ _)  = (text "Def") <+> (pPrint d 0 i)
+  pPrint d _ (SymParam i _)  = (text "Param") <+> (pPrint d 0 i)
+  pPrint d _ (SymPort i _ _) = (text "Port") <+> (pPrint d 0 i)
+  pPrint _ _ SymRule         = (text "Rule")
+  pPrint _ _ SymUnknown      = (text "Unknown")
 
 -- Setup for symbol data
 mkSymbolHdr :: Int -> [CCFragment]
@@ -1490,11 +1498,11 @@ mkSymbolInit (num, (name, sym)) =
   let sym_ptr = cAddr ((var "symbols") `cIndex` (mkUInt32 (toInteger num)))
       args = [ sym_ptr, mkStr name ] ++ (getSymArgs sym)
   in [ stmt $ (var "init_symbol") `cCall` args ]
-  where getSymArgs (SymModule i)   = [ var "SYM_MODULE", cAddr (aInstIdToC i) ]
-        getSymArgs (SymDef i sz)   = [ var "SYM_DEF", cAddr (aDefIdToC i), mkUInt32 sz ]
-        getSymArgs (SymParam i sz) = [ var "SYM_PARAM", cCast (ptrType voidType) $ cAddr (aParamIdToC i), mkUInt32 sz ]
-        getSymArgs (SymPort i sz)  = [ var "SYM_PORT", cAddr (aPortIdToC i), mkUInt32 sz ]
-        getSymArgs SymRule         = [ var "SYM_RULE" ]
+  where getSymArgs (SymModule i)          = [ var "SYM_MODULE", cAddr (aInstIdToC i) ]
+        getSymArgs (SymDef i sz isWide)   = [ var (if isWide then "SYM_WIDE_DEF" else "SYM_DEF"), cAddr (aDefIdToC i), mkUInt32 sz ]
+        getSymArgs (SymParam i sz)        = [ var "SYM_PARAM", cCast (ptrType voidType) $ cAddr (aParamIdToC i), mkUInt32 sz ]
+        getSymArgs (SymPort i sz isWide)  = [ var (if isWide then "SYM_WIDE_PORT" else "SYM_PORT"), cAddr (aPortIdToC i), mkUInt32 sz ]
+        getSymArgs SymRule                = [ var "SYM_RULE" ]
         getSymArgs s = internalError $ "mkSymbolInit: unknown symbol type '" ++
                                        (ppReadable s) ++ "'"
 
@@ -1776,12 +1784,12 @@ simCCBlockToClassDefinition sb_map sch_map sb =
                                    -- i.e. real & string
                                    | (ATBit sz, i, False) <- sb_parameters sb
                                    ] ++
-                                   [ (getIdString i, SymPort i (aSize t))
+                                   [ (getIdString i, SymPort i (aSize t) (wideDataType t))
                                    | (t, i, True) <- sb_parameters sb ] ++
-                                   [ (getIdString i, SymPort i (aSize t))
+                                   [ (getIdString i, SymPort i (aSize t) (wideDataType t))
                                    | (t, _, vn) <- sb_methodPorts sb
                                    , let i = vName_to_id vn ] ++
-                                   [ (getIdString i, SymDef i (aSize t))
+                                   [ (getIdString i, SymDef i (aSize t) (wideDataType t))
                                    | (t, i) <- sb_publicDefs sb
                                    , isOkId i ] ++
                                    [ (getIdString i, SymModule i)
@@ -1938,10 +1946,12 @@ simCCBlockToClassDefinition sb_map sch_map sb =
                           | (t,i) <- ((sb_privateDefs sb) ++
                                       (sb_publicDefs sb))
                           , not (is_string_type t)
+                          , not (isZeroSizedAType t)
                           ]
          ports = sortBy cmp_def
                         [ (t,vName_to_id vn,True)
-                        | (t,_,vn) <- sb_methodPorts sb ]
+                        | (t,_,vn) <- sb_methodPorts sb
+                        , not (isZeroSizedAType t) ]
          num_ids = (length members) + (length ports) + (length prims)
 
          -- vcd definitions function

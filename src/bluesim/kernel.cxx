@@ -1715,6 +1715,8 @@ const unsigned int* bk_peek_symbol_value(tSymbol sym)
     {
       unsigned int sz = bk_get_size(sym);
       void* ptr = bk_get_ptr(sym);
+      if (is_wide_symbol(sym))
+        return wide_symbol_value(ptr);
       return (symbol_value(ptr,sz));
     }
     default:

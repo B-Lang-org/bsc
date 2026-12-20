@@ -7,15 +7,15 @@ import Id(getIdBaseString, getIdString, isRdyId, dropReadyPrefixId)
 import Pragma(isAlwaysRdy, isEnWhenRdy)
 import FileNameUtil(mkCxxName, mkHName)
 import ASyntax(AAbstractInput(..), AIFace(..),
-               AExpr(..), AClock(..),
-               aIfaceArgs, aif_name, aIfaceProps)
+               AExpr(..), AClock(..), AType(..),
+               aIfaceArgs, aIfaceResType, aif_name, aIfaceProps)
 import ASyntaxUtil
 import VModInfo(vName_to_id, VPathInfo(..))
 import Wires
 import AScheduleInfo(AScheduleInfo(..))
 import SchedInfo(SchedInfo(..))
 import SimPackage(SimSystem(..), SimPackage(..), findPkg, getPortInfo)
-import SimCCBlock(pfxPort, pfxMeth, pfxMod)
+import SimCCBlock(pfxPort, pfxMeth, pfxMod, wideDataType)
 import CCSyntax
 import TopUtils(putStrLnF)
 import Control.Monad(when)
@@ -34,10 +34,16 @@ checkSystemCIfc errh flags sim_system = do
         path_desc = ppReadable pathinfo
         path_err = (noPosition,ESystemCWrapperComboPaths path_desc)
     when (not (null paths)) $ bsError errh [path_err]
-    let isBad m@(AIDef {})         = not (null (aIfaceArgs m))
+    let hasNonZeroArgs m           = any (isNonZeroSizedAType . snd) (aIfaceArgs m)
+        hasMultiOutPorts m         = case aIfaceResType m of
+                                       ATTuple ts -> length (filter isNonZeroSizedAType ts) > 1
+                                       _          -> False
+        isBad m@(AIDef {})         = hasNonZeroArgs m || hasMultiOutPorts m
         isBad m@(AIActionValue {}) = -- we allow ActionValue methods only
-                                     -- if they have no arguments and no enable
-                                     not ((null (aIfaceArgs m)) &&
+                                     -- if they have no arguments, no enable,
+                                     -- and at most one non-zero output port
+                                     not ((not (hasNonZeroArgs m)) &&
+                                          (not (hasMultiOutPorts m)) &&
                                           (isEnWhenRdy pps (aif_name m)))
         isBad _                    = False
         bad_methods = [ getIdBaseString (aif_name m)
@@ -88,26 +94,28 @@ wrapSystemC flags sim_system = do
         -- utility fns
         obj_ref o m = (var o) `cArrow` m
         obj_call o m args = (obj_ref o m) `cCall` args
-        cvt_wide n x =
-            let sc_type = if (n == 1)
+        cvt_wide t x =
+            let n = aSize t
+                sc_type = if (n == 1)
                           then boolType
                           else classType "sc_bv" `templatedT` [ numType n ]
                 conv = (var "bs_convert_wide_to_sysc") `templated` [sc_type]
-            in if (n > 64)
+            in if wideDataType t
                then conv `cCall` [x]
                else x
         read_port i = obj_call (getIdBaseString i) "read" []
-        write_port (_,i,n,True) =
+        write_port (_,i,t,True) =
             let nm = getIdBaseString i
-                arg = cvt_wide n $ obj_ref "_model_inst" (pfxPort ++ nm)
+                arg = cvt_wide t $ obj_ref "_model_inst" (pfxPort ++ nm)
             in obj_call nm "write" [ arg ]
-        write_port (mid,i,n,False) =
+        write_port (mid,i,t,False) =
             let nm = getIdBaseString i
                 meth = pfxMeth ++ (getIdBaseString mid)
-                arg = cvt_wide n $ obj_call "_model_inst" meth []
+                arg = cvt_wide t $ obj_call "_model_inst" meth []
             in obj_call nm "write" [ arg ]
-        sample_port (n,i) =
-            let nm = getIdBaseString i
+        sample_port (t,i) =
+            let n = aSize t
+                nm = getIdBaseString i
                 sc_type = if (n == 1)
                           then boolType
                           else classType "sc_bv" `templatedT` [ numType n ]
@@ -129,10 +137,10 @@ wrapSystemC flags sim_system = do
         -- module ports
         method_info = mapMaybe (getPortInfo pps) (sp_interface top_pkg)
         mk_port_map_entry (mid, (en, ins, ri, act, _)) =
-            let en_list  = maybe [] (\vn -> [(1,vName_to_id vn,True,False)]) en
-                in_list  = [ (aSize t,i,True,False) | (t,i,_) <- ins ]
-                ret_list = maybe [] (\(t,vn) -> [(aSize t,vName_to_id vn,False,act)]) ri
-                ports = filter (\(n,_,_,_) -> n>0)
+            let en_list  = maybe [] (\vn -> [(ATBit 1,vName_to_id vn,True,False)]) en
+                in_list  = [ (t,i,True,False) | (t,i,_) <- ins ]
+                ret_list = maybe [] (\(t,vn) -> [(t,vName_to_id vn,False,act)]) ri
+                ports = filter (\(t,_,_,_) -> aSize t > 0)
                                (en_list ++ in_list ++ ret_list)
                 always_rdy = (isRdyId mid) && (isAlwaysRdy pps mid)
             in if ((null ports) || always_rdy) then Nothing else Just (mid, ports)
@@ -143,8 +151,9 @@ wrapSystemC flags sim_system = do
               non_rdy_map = M.fromList nrs
               rdy_map     = M.fromList [ (dropReadyPrefixId mid, ps) | (mid,ps) <- rs ]
           in M.unionWith (++) non_rdy_map rdy_map
-        mk_port_decl (n,i,is_input,_) =
-            let t = if (n == 1)
+        mk_port_decl (ty,i,is_input,_) =
+            let n = aSize ty
+                t = if (n == 1)
                     then boolType
                     else classType "sc_bv" `templatedT` [numType n]
                 pt = if is_input

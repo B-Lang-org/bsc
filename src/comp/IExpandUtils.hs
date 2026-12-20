@@ -2089,10 +2089,29 @@ chkIfcPortNames errh args ifcs (ClockInfo ci co _ _) (ResetInfo ri ro) =
       arg_port_names ++ arg_inout_names ++ arg_clock_names ++ arg_reset_names ++
       default_clock_names ++ default_reset_names
 
+    -- Drop concrete zero-width (Bit 0) method argument and result ports before
+    -- checking for name clashes or invalid Verilog identifiers, since no
+    -- hardware ports are emitted for them (matching void arguments).
     ifc_port_names =
       [ (n, i)
-      | IEFace {ief_fieldinfo = Method i _ _ _ ins outs en} <- ifcs,
-        (VName n, _) <- concat ins ++ outs ++ maybeToList en ]
+      | IEFace { ief_args = arg_groups
+               , ief_value = mval
+               , ief_fieldinfo = Method i _ _ _ ins outs en } <- ifcs
+      , let in_types = map snd (concat arg_groups)
+            flat_ins = concat ins
+            ins' = if length flat_ins == length in_types
+                   then [ vp | (vp, pt) <- zip flat_ins in_types, pt /= itBit0 ]
+                   else flat_ins
+            out_types = case mval of
+                          Nothing -> []
+                          Just (_, res_t)
+                            | isitAction res_t   -> []
+                            | isActionType res_t -> itTupleElems (getAV_Type res_t)
+                            | otherwise          -> itTupleElems res_t
+            outs' = if length outs == length out_types
+                    then [ vp | (vp, pt) <- zip outs out_types, pt /= itBit0 ]
+                    else outs
+      , (VName n, _) <- ins' ++ outs' ++ maybeToList en ]
     ifc_inout_names =
       [ (n, i) | IEFace {ief_fieldinfo = Inout i (VName n) _ _} <- ifcs ]
     ifc_clock_names =

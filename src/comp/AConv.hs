@@ -447,13 +447,17 @@ aClock c = do
                              aclock_gate = gate_aexpr })
     _ -> internalError ("AConv.ASClock: " ++ (show c))
 
--- A wrapped method has () for arguments that have no non-empty ports,
--- we drop them when converting to ASyntax.
-dropPrimUnitArgs :: [IExpr a] -> [IExpr a]
-dropPrimUnitArgs = filter (not . isPrimUnitArg)
-  where
-    isPrimUnitArg (ICon i _) = i == idPrimUnit
-    isPrimUnitArg _          = False
+-- Preserve every source method argument in its positional slot.
+-- A zero-port argument (PrimUnit, e.g. void or an empty SplitPorts struct)
+-- maps to an empty tuple ATuple (ATTuple []) [], which carries 0 hardware
+-- ports while keeping subsequent argument positions aligned with VFieldInfo.
+aMethodArgExpr :: IExpr a -> M AExpr
+aMethodArgExpr e | iGetType e == itPrimUnit = return $ ATuple (ATTuple []) []
+aMethodArgExpr e = aSExpr e
+
+aZeroExpr :: Id -> AType -> AExpr
+aZeroExpr i t@(ATTuple ts) = ATuple t (map (aZeroExpr i) ts)
+aZeroExpr i t              = ASInt i t (ilDec 0)
 
 aSExpr :: IExpr a -> M AExpr
 aSExpr e = do
@@ -545,7 +549,7 @@ aExpr e@(IAps (ICon i (ICForeign { fName = name, isC = isC, foports = Nothing}))
         --traceM("AFunCall1: " ++ name)
         return $ AFunCall (aTypeConvE e (iGetType e)) i name isC es'
 aExpr e@(IAps (ICon i (ICForeign { fName = name, isC = False, foports = (Just ops)})) ts es) = do
-        es' <- mapM aSExpr es
+        es' <- mapM aMethodArgExpr es
         let ns = [ n | ITNum n <- ts ]
         let t = aTypeConvE e (iGetType e)
             -- because Classic allows foreign functions to be declared,
@@ -554,8 +558,10 @@ aExpr e@(IAps (ICon i (ICForeign { fName = name, isC = False, foports = (Just op
                  then dropGenSuffixId i
                  else i
         --traceM("AFunCall2: " ++ name)
-        return $ ANoInlineFunCall t i'
-                   (ANoInlineFun name ns ops Nothing) es'
+        if isZeroSizedAType t
+          then return $ aZeroExpr i' t
+          else return $ ANoInlineFunCall t i'
+                          (ANoInlineFun name ns ops Nothing) es'
 
 aExpr e@(IAps (ICon i _) _ _) | i == idPrimPair = do
         let at = aTypeConvE e (iGetType e)
@@ -582,12 +588,15 @@ aExpr e@(ICon i (ICForeign { iConType = t, fName = name, isC = isC, foports = No
         --trace("AFunCall3: " ++ name) $
         return $ AFunCall (aTypeConvE e t) i name isC []
 aExpr e@(ICon i (ICForeign { iConType = t, fName = name, isC = False, foports = (Just ops)})) = do
-        let i' = if isGenId i
+        let at = aTypeConvE e t
+            i' = if isGenId i
                  then dropGenSuffixId i
                  else i
         --traceM("AFunCall4: " ++ name)
-        return $ ANoInlineFunCall (aTypeConvE e t) i'
-                   (ANoInlineFun name [] ops Nothing) []
+        if isZeroSizedAType at
+          then return $ aZeroExpr i' at
+          else return $ ANoInlineFunCall at i'
+                          (ANoInlineFun name [] ops Nothing) []
 aExpr e@(IAps (ICon _ (ICUndet { })) _ _) =
     internalError ("AConv.ICUndet application " ++ ppReadable e)
 
@@ -663,9 +672,11 @@ aSelExpr [(m, t)] [(IAps (ICon i (ICForeign {fName = name,
 aSelExpr sels (ICon i (ICStateVar { }) : es)
     | (pfx@((_, atype) : _), [(m, atypeTup)]) <- span (isTupleSelector . fst) sels = do
   i' <- transId i
-  es' <- mapM aSExpr (dropPrimUnitArgs es)
+  es' <- mapM aMethodArgExpr es
   let idx = toInteger $ length (filter ((== idPrimSnd) . fst) pfx)
-  return $ ATupleSel atype (AMethCall atypeTup i' m es') (idx + 1)
+  if isZeroSizedAType atype
+    then return $ aZeroExpr i atype
+    else return $ ATupleSel atype (AMethCall atypeTup i' m es') (idx + 1)
 
 -- The value part of an ActionValue method, either bare or with a port selected
 -- (via PrimFst/PrimSnd) from a tuple-returning method.  The arguments were
@@ -682,22 +693,25 @@ aSelExpr sels base@(ICon i (ICStateVar { }) : es)
   let meth = AMethValue atypeTup i' m
   case pfx of
     -- bare ActionValue output.
-    -- IExpand is failing to optimize away bit-zero results from methods
-    -- and foreign functions, so catch that here for ActionValue methods.
-    [] -> return $ if (atypeTup == aTZero)
-                   then ASInt i (ATBit 0) (ilDec 0)
+    -- Defensively fold zero-width results (including all-zero tuples).
+    [] -> return $ if isZeroSizedAType atypeTup
+                   then aZeroExpr i atypeTup
                    else meth
     -- a port selected from a tuple-returning ActionValue method
     ((_, atype) : _) -> do
       let idx = toInteger $ length (filter ((== idPrimSnd) . fst) pfx)
-      return $ ATupleSel atype meth (idx + 1)
+      return $ if isZeroSizedAType atype
+               then aZeroExpr i atype
+               else ATupleSel atype meth (idx + 1)
 
 -- value method
 aSelExpr [(m, atype)] (ICon i (ICStateVar { }) : es) = do
   i' <- transId i
   -- one AExpr per source argument; SplitPorts args are ATuple AExprs
-  args <- mapM aSExpr (dropPrimUnitArgs es)
-  return $ AMethCall atype i' m args
+  args <- mapM aMethodArgExpr es
+  if isZeroSizedAType atype
+    then return $ aZeroExpr i atype
+    else return $ AMethCall atype i' m args
 
 aSelExpr [(m, _)] [ICon i (ICClock { iClock = c })] | m == idClockGate = do
         ac <- aClock c
@@ -716,10 +730,13 @@ aSelExpr [(m, _)] [ICon i (ICClock { iClock = c })] | m == idClockOsc = do
 aSelExpr sels@(_:_) [fcall]
     | all ((\ s -> s == idPrimFst || s == idPrimSnd) . fst) sels
     , isForeignFunCall fcall = do
-  fcall' <- aExpr fcall
-  let atype = snd (headOrErr "AConv.aSelExpr: foreign sel" sels)
-      idx = genericLength (filter ((== idPrimSnd) . fst) sels)
-  return $ ATupleSel atype fcall' (idx + 1)
+  let (selId, atype) = headOrErr "AConv.aSelExpr: foreign sel" sels
+  if isZeroSizedAType atype
+    then return $ aZeroExpr selId atype
+    else do
+      fcall' <- aExpr fcall
+      let idx = genericLength (filter ((== idPrimSnd) . fst) sels)
+      return $ ATupleSel atype fcall' (idx + 1)
   where isForeignFunCall (ICon _ (ICForeign { foports = Just _ })) = True
         isForeignFunCall (IAps (ICon _ (ICForeign { foports = Just _ })) _ _) = True
         isForeignFunCall _ = False
@@ -958,7 +975,7 @@ aAction1 _ cond (IAps (ICon m (ICSel { })) _ (ICon i (ICStateVar { }) : es)) = d
         -- for a SplitPorts argument whose IExpr is a PrimPair; consumers
         -- that walk individual hardware ports match on ATuple to split
         -- those tuples back into per-port AExprs.
-        es' <- mapM aSExpr (dropPrimUnitArgs es)
+        es' <- mapM aMethodArgExpr es
         i' <- transId i
         return [ACall i' m (cond' : es')]
 

@@ -1,0 +1,3 @@
+cycle 0: data=42 flag=1
+cycle 1: data=55 flag=0 av=52
+cycle 2: data=99 flag=1 av=65
