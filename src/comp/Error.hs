@@ -694,6 +694,7 @@ data ErrMsg =
         | ESVPNoClosingParen String
         | ESVPNoId String
         | ENotUTF8
+        | EBadConSig String String Int
 
         -- Type checker and static elaboration errors
 
@@ -785,6 +786,8 @@ data ErrMsg =
         | ETypeEqImpossible String String
         | EOuterTyVarUntouchable String
         | ECannotDeclareTypeEqInstance
+        | ERefinedScrutinee String String
+        | ERefinedPatContext String
         | ECtxRedWrongBitSize String Integer Integer [Position]
         | ECtxRedBitwiseBool [Position]
         | ECtxRedBitwise String [Position]
@@ -1014,6 +1017,7 @@ data ErrMsg =
         | WRuleAlwaysFalse String Bool
         | WRuleNoActions String Bool
         | WRuleUndetPred Bool String [Position]
+        | EDynamicRefinedMatch String
         | WMethodNeverReady String
         | WNoScheduleDump String [String]
 
@@ -1904,6 +1908,12 @@ getErrorText (WUnusedDef i) =
      s2par ("Definition of " ++ quote i ++ " is not used."))
 getErrorText ENotUTF8 =
     (Parse 224, empty, s2par "File encoding is not UTF-8")
+getErrorText (EBadConSig con ty n) =
+    (Parse 229, empty,
+     s2par ("Constructor " ++ quote con ++ " in " ++ quote "data ... where" ++
+            " declaration of " ++ quote ty ++ " must have return type " ++
+            quote ty ++ " applied to " ++ show n ++ " type " ++
+            (if n == 1 then "argument." else "arguments.")))
 
 -- Type check and elaboration errors
 
@@ -2169,6 +2179,19 @@ getErrorText ECannotDeclareTypeEqInstance =
     (Type 176, empty,
      s2par ("Instances of built-in class " ++ quote "TypeEq" ++
             " cannot be declared by users."))
+
+getErrorText (ERefinedScrutinee con scrutTy) =
+    (Type 177, empty,
+     s2par ("Pattern match on refining constructor " ++ quote con ++
+            " requires the constrained type index(es) of scrutinee type " ++
+            quote scrutTy ++ " to be fully determined.  Add an explicit " ++
+            "type signature to fix the scrutinee type."))
+
+getErrorText (ERefinedPatContext con) =
+    (Type 178, empty,
+     s2par ("Refining or existential constructor " ++ quote con ++
+            " cannot be matched in this context.  Use a " ++ quote "case" ++
+            " expression or a function clause instead."))
 
 -- Type 32 was EContextReductionVar until it merged with EContextReduction
 -- sufficiently long ago that we can reuse the number now
@@ -4115,6 +4138,12 @@ getErrorText (WRuleUndetPred is_meth rule poss) =
               s2par ("Don't-care values were introduced at the following positions:") $$
               nest 4 (vcat (map (text . prPosition) poss))
     )
+
+getErrorText (EDynamicRefinedMatch con) =
+    (Generate 139, empty,
+     s2par ("Pattern match on refining or existential constructor " ++
+            quote con ++ " cannot be elaborated for a dynamic scrutinee " ++
+            "whose constructor tag is not statically resolved."))
 
 
 ---------------------------------------------------------------------------

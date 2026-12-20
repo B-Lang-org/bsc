@@ -1,0 +1,45 @@
+package GadtEval where
+
+-- Typed GADT expression evaluator (polymorphic recursion across Int 32, Bool, and tuples)
+data Term a where
+    IntLit :: Int 32 -> Term (Int 32)
+    BoolLit :: Bool -> Term Bool
+    AddTerm :: Term (Int 32) -> Term (Int 32) -> Term (Int 32)
+    IsZero :: Term (Int 32) -> Term Bool
+    IfTerm :: (Term Bool, Term x, Term x) -> Term x
+    PairTerm :: Term x -> Term y -> Term (x, y)
+    FstTerm :: Term (x, y) -> Term x
+
+eval :: Term a -> a
+eval (IntLit n) = n
+eval (BoolLit b) = b
+eval (AddTerm x y) = eval x + eval y
+eval (IsZero x) = eval x == 0
+eval (IfTerm (c, t, f)) = if eval c then eval t else eval f
+eval (PairTerm x y) = (eval x, eval y)
+eval (FstTerm p) = tpl_1 (eval p)
+
+-- Dependent second argument refined by first argument's GADT index, including a literal pattern
+eqDefault :: Term a -> a -> Bool
+eqDefault (IntLit n) 0 = n == 0
+eqDefault (IntLit n) m = n == m
+eqDefault (BoolLit b) c = b == c
+eqDefault _ _ = False
+
+{-# verilog sysGadtEval #-}
+sysGadtEval :: Module Empty
+sysGadtEval = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            let t1 :: Term (Int 32)
+                t1 = IfTerm (IsZero (AddTerm (IntLit 5) (IntLit (negate 5))),
+                             FstTerm (PairTerm (IntLit 42) (BoolLit True)),
+                             IntLit 7)
+            $display "eval=%0d z0=%0d z9=%0d b1=%0d"
+                (eval t1)
+                (pack (eqDefault (IntLit 0) 0))
+                (pack (eqDefault (IntLit 9) 9))
+                (pack (eqDefault (BoolLit True) True))
+            done := True
+            $finish 0

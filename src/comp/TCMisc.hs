@@ -15,7 +15,8 @@ module TCMisc(
         warnTransitiveIncoherent,
         hasRealFunDeps, soundFDRows, soundPreClassFDRows, isSoundATF,
         probeCoherentGivenImprovement, enterEqScope,
-        ownTyVars, polyFieldScheme, polyPatVars, instantiateStructType, forallScheme
+        ownTyVars, polyFieldScheme, polyPatVars, instantiateStructType,
+        forallScheme, dictTypeToPred
               ) where
 
 import Data.Char(isDigit, isSpace)
@@ -2976,5 +2977,27 @@ forallScheme vs (CQType cps body) = do
             return (mkPredWithPositions [] (IsIn cls args))
     qs <- mapM convCP cps
     return (quantifyInOrder vs (qs :=> body))
+
+-- Convert a grounded dictionary field type (TypeEq, NumEq, or a user/Prelude
+-- class application) into the corresponding Pred.
+dictTypeToPred :: Type -> TI Pred
+dictTypeToPred ty0 = do
+    let ty = expandSyn ty0
+        (headTy, argTys) = splitTAp ty
+    case headTy of
+      TCon (TyCon tcId _ _)
+        | tcId == idTypeEq || isTypeEqDictId tcId ->
+            case argTys of
+              [t1, t2] ->
+                case kind t1 of
+                  KNum -> do cls <- numEqCls
+                             return (IsIn cls [t1, t2])
+                  k    -> do symt <- getSymTab
+                             return (IsIn (clsTypeEq symt k) [t1, t2])
+              _ -> internalError ("TCMisc.dictTypeToPred: bad TypeEq arity: " ++ ppReadable ty)
+        | otherwise -> do
+            cls <- findCls (CTypeclass tcId)
+            return (IsIn cls argTys)
+      _ -> internalError ("TCMisc.dictTypeToPred: unexpected dictionary type: " ++ ppReadable ty)
 
 -------

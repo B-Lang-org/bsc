@@ -103,7 +103,11 @@ doDer flags r packageid xs struct_decl@(Cstruct _ s i ty_var_names fields derivs
         ty_var_kinds = getArgKinds kind
         ty_vars = zipWith cTVarKind ty_var_names ty_var_kinds
         derivs' = addAutoDerivs flags r qual_name ty_vars derivs
-    in Right [struct_decl] : map (doStructDer r packageid xs qual_name ty_vars fields) derivs'
+    in  case s of
+          SDataCon _ _ (Just _) ->
+              Right [struct_decl] : map (doPrimTypeDer qual_name ty_vars) derivs'
+          _ ->
+              Right [struct_decl] : map (doStructDer r packageid xs qual_name ty_vars fields) derivs'
 doDer flags r packageid xs prim_decl@(CprimType (IdKind i kind))
     -- "special" typeclasses only need to be derived for ordinary types
     | res_kind /= KStar = [Right [prim_decl]]
@@ -149,8 +153,21 @@ doPrimTypeGeneric i vs = Cinstance (CQType [] (TAp (TAp (cTCon idGeneric) ty) re
 --  cs  =  internal summands of the data type
 --         (an id and one type -- the list became a struct)
 --  di  =  the class to be derived
+isRefiningData :: SymTab -> CSummands -> Bool
+isRefiningData r = any isRefSummand
+  where
+    isRefSummand cis =
+        case leftCon (cis_arg_type cis) >>= findType r of
+          Just (TypeInfo _ _ _ (TIstruct (SDataCon _ _ (Just _)) _) _) -> True
+          _ -> False
+
 doDataDer :: SymTab -> Id -> [(Id, CDefn)] -> Id -> [Type] -> COSummands -> CSummands ->
              CTypeclass -> Either EMsg [CDefn]
+doDataDer r _ _ i vs _ cs (CTypeclass di)
+  | isRefiningData r cs =
+      if qualEq di idGeneric
+      then Right [doPrimTypeGeneric i vs]
+      else Left (getPosition di, ECannotDerive (pfpString di ++ " for GADT or existential type " ++ pfpString i))
 doDataDer _ _ _ i vs ocs cs (CTypeclass di) | qualEq di idEq =
   Right [doDEq (getPosition di) i vs ocs cs]
 doDataDer _ _ _ i vs ocs cs (CTypeclass di) | qualEq di idBits =

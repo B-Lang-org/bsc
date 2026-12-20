@@ -364,14 +364,16 @@ genDefSign s look currentPkg d@(Cdata { cd_visible = vis,
                           cd_derivings = [] }, [])]
                  where qual_original_summand summand =
                            summand { cos_names = map (qualId currentPkg)
-                                                  (cos_names summand) }
+                                                  (cos_names summand)
+                                   , cos_con_type = fmap (qualCQType s)
+                                                         (cos_con_type summand) }
                        qual_internal_summand summand =
                            summand { cis_names = map (qualId currentPkg)
                                                   (cis_names summand),
                                      cis_arg_type = (qualType s
                                                      (cis_arg_type summand)) }
 
-genDefSign s look currentPkg d@(Cstruct vis ss@(SDataCon i _) ik vs fs _) =
+genDefSign s look currentPkg d@(Cstruct vis ss@(SDataCon i _ _) ik vs fs _) =
   let qi = qualId currentPkg i
   in
     case look qi of
@@ -410,7 +412,7 @@ genDefSign s look currentPkg d@(Cinstance qt@(CQType ps t) _) =
         addQual i = if (getIdQual i == fsEmpty)
                     then qualId currentPkg i
                     else i
-        exported (TyCon _ _ (TIstruct (SDataCon i _) _)) =
+        exported (TyCon _ _ (TIstruct (SDataCon i _ _) _)) =
             look (addQual i) == Just True
         -- there's a special case since we can't export -> from the Prelude
         exported c@(TyCon i _ _) =

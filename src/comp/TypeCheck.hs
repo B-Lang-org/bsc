@@ -242,6 +242,7 @@ getFreeE :: [TyVar] -> CExpr -> [TyVar]
 getFreeE vs (Cletseq ds e) = concatMap (getFreeD vs) ds ++ getFreeE vs e
 getFreeE vs (Cletrec ds e) = concatMap (getFreeD vs) ds ++ getFreeE vs e
 getFreeE vs (CSelectT ti i) = []
+getFreeE vs (CConOutT ti i) = []
 getFreeE vs (CConT t i es) = concatMap (getFreeE vs) es
 --getFreeE vs (Ccase _ _ _) =
 getFreeE vs (CStructT t fs) = getFreeT vs t ++ concatMap (getFreeE vs . snd) fs

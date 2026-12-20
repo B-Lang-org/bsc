@@ -1342,7 +1342,7 @@ instance Bin TISort where
 instance Bin StructSubType where
     writeBytes SStruct           = putI 0
     writeBytes SClass            = putI 1
-    writeBytes (SDataCon i nm)   = do putI 2 ; toBin i; toBin nm
+    writeBytes (SDataCon i nm mrev) = do putI 2 ; toBin i; toBin nm; toBin mrev
     writeBytes (SInterface ps)   = do putI 3 ; toBin ps
     -- Tag 4 was SPolyWrap (retired without reuse)
     readBytes = do
@@ -1350,7 +1350,7 @@ instance Bin StructSubType where
         case i of
           0 -> return SStruct
           1 -> return SClass
-          2 -> do i  <- fromBin ; nm <- fromBin; return (SDataCon i nm)
+          2 -> do i <- fromBin; nm <- fromBin; mrev <- fromBin; return (SDataCon i nm mrev)
           3 -> do ps <- fromBin ; return (SInterface ps)
           n -> internalError $ "BinData.Bin(StructSubType).readBytes: " ++ show n
 

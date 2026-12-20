@@ -1,0 +1,5 @@
+package GadtShadowPlainLib where
+
+data Indexed a where
+    K :: Bool -> Indexed Bool
+    OtherIx :: Indexed a

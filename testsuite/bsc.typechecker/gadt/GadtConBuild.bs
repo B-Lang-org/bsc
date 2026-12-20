@@ -1,0 +1,99 @@
+package GadtConBuild where
+
+-- Classic data ... where declarations covering index refinement,
+-- simultaneous parameter permutation, existential variables, stored provisos,
+-- and kind-annotated headers.
+
+data Expr a where
+    LitBool :: Bool -> Expr Bool
+    LitBits :: (Bits x 8) => x -> Expr (Bit 8)
+    AddUInt :: Expr (UInt 8) -> Expr (UInt 8) -> Expr (UInt 8)
+    Plain   :: a -> Expr a
+
+data PairIx a b where
+    Swap :: b -> a -> PairIx b a
+    Same :: x -> PairIx x x
+    Both :: x -> PairIx (Maybe x) x
+
+data Phantom a where
+    Shadow :: a -> Phantom Bool
+
+data Nested a where
+    Only :: Nested (Maybe x)
+
+data (StrTag :: $ -> $ -> *) a b where
+    SameStr :: StrTag s s
+    AnyStr  :: StrTag s1 s2
+
+data AnyBits where
+    MkAnyBits :: (Bits x _) => x -> AnyBits
+
+-- Plain where-declarations with renamed/permuted header variables must derive
+-- Generic (and Eq/Bits) using the remapped argument types.
+data Box a where
+    MkBox :: x -> GadtConBuild.Box x
+  deriving (Eq, Bits)
+
+data Flip a b where
+    MkFlip :: b -> a -> Flip a b
+  deriving (Eq, Bits)
+
+data Perm a b where
+    MkPerm :: a -> b -> Perm b a
+  deriving (Eq, Bits)
+
+data Aliased a where
+    (MainCon, AliasCon) :: Bool -> Aliased Bool
+
+data MultiAliased a where
+    (MkMulti, AliasMulti) :: a -> Bool -> MultiAliased a
+
+eBool :: Expr Bool
+eBool = LitBool True
+
+boxRound :: Box (UInt 8)
+boxRound = to (from (MkBox 8'h5A))
+
+flipRound :: Flip (Bit 8) Bool
+flipRound = to (from (MkFlip True 8'hC3))
+
+permRound :: Perm Bool (Bit 8)
+permRound = to (from (MkPerm 8'hA5 False))
+
+aliasBuilt :: (Aliased Bool, Aliased Bool)
+aliasBuilt = (MainCon True, AliasCon False)
+
+multiAliasRound :: (Bool, Bool)
+multiAliasRound =
+    let m1 = MkMulti (8'h11 :: Bit 8) True
+        m2 = AliasMulti (8'h22 :: Bit 8) False
+        pick1 (MkMulti _ b) = b
+        pick2 (AliasMulti _ b) = b
+    in  (pick1 m1, pick2 m2)
+
+eBits :: Expr (Bit 8)
+eBits = LitBits (42 :: UInt 8)
+
+ePlain :: Expr (Bit 4)
+ePlain = Plain 4'hA
+
+pairSwap :: PairIx Bool (UInt 8)
+pairSwap = Swap True 7
+
+pairSame :: PairIx Bool Bool
+pairSame = Same False
+
+pairBoth :: PairIx (Maybe (UInt 8)) (UInt 8)
+pairBoth = Both 9
+
+phan :: Phantom Bool
+phan = Shadow (12 :: UInt 8)
+
+nestedOnly :: Nested (Maybe Bool)
+nestedOnly = Only
+
+strSame :: StrTag "abc" "abc"
+strSame = SameStr
+
+anyB :: AnyBits
+anyB = MkAnyBits (19 :: UInt 8)

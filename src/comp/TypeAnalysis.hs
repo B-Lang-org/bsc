@@ -10,6 +10,7 @@ module TypeAnalysis (
                      ) where
 
 import Data.List(genericDrop, intercalate, (\\), nub, sortBy)
+import Data.Maybe(fromMaybe)
 import Data.Char(isUpper)
 
 import Util(doRight, itos)
@@ -268,9 +269,9 @@ analyzeType' flags symtab unqual_ty primpair_is_interface = doRight analyze (kin
         -- XXX if (k == KNum), should we return Numeric?
         -- XXX such as for TAdd etc?  Should TAdd#(1,2) return 3?
         Right $ Primary qi k vs isC (w t)
-    -- anonymous struct in Classic tagged union
-    analyzeNonNumTCon t qi k vs as isC (TIstruct (SDataCon _ _) fields) =
-        analyzeStructCon t qi k vs as isC fields
+    -- anonymous struct in Classic tagged union (hide leading _ev evidence fields)
+    analyzeNonNumTCon t qi k vs as isC (TIstruct (SDataCon _ _ mrev) fields) =
+        analyzeStructCon t qi k vs as isC (drop (fromMaybe 0 mrev) fields)
     -- type class
     analyzeNonNumTCon t qi k vs as isC (TIstruct SClass fields) =
         let

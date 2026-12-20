@@ -1,7 +1,7 @@
 {-# LANGUAGE CPP #-}
 module TIMonad(
         TI,
-        apSubTI, apEqSub, apEqSubTI,
+        apSubTI, apEqSubTI,
         CATFCache, mergeCATFCaches,
         TIResult(..), runTI, err, errs, twarn, handle,
         getAllowIncoherent, maskAllowIncoherent,
@@ -56,7 +56,8 @@ import Control.Monad(when)
 import Control.Monad.Except(ExceptT, runExceptT, throwError, catchError)
 import Control.Monad.State(State, StateT, runState, runStateT,
                            lift, gets, get, put, modify)
-import Data.List(foldl', minimumBy)
+import Data.List(isPrefixOf, minimumBy)
+import qualified Data.List as List
 import Data.Ord(comparing)
 import qualified Data.Map as M
 import qualified Data.Set as S
@@ -128,9 +129,9 @@ buildEqCanon th ecRaw =
     let normMember t = expandSyn (if isNullSubst th then t else apSub th t)
         reEquateCls acc cls =
             case map normMember cls of
-              (m0 : ms) -> foldl' (\e m -> if m == m0 then e else EC.equate m0 m e) acc ms
+              (m0 : ms) -> List.foldl' (\e m -> if m == m0 then e else EC.equate m0 m e) acc ms
               []        -> acc
-        ecNorm = foldl' reEquateCls EC.empty (EC.classes ecRaw)
+        ecNorm = List.foldl' reEquateCls EC.empty (EC.classes ecRaw)
         isATFRoot t =
             case splitTAp t of
               (TCon (TyCon _ _ (TIatf {})), _) -> True
@@ -212,12 +213,12 @@ buildEqCanon th ecRaw =
             case cls of
               (_ : _ : _) ->
                   let rep = minimumBy (cmpRep cls) cls
-                  in  foldl' (\m x -> if x == rep || hasInjHead x || occursProperSubterm x rep
+                  in  List.foldl' (\m x -> if x == rep || hasInjHead x || occursProperSubterm x rep
                                       then m
                                       else M.insert x rep m)
                              mp cls
               _ -> mp
-        opaqueMap = foldl' addCls M.empty (EC.classes ecNorm)
+        opaqueMap = List.foldl' addCls M.empty (EC.classes ecNorm)
     in  EqCanon th opaqueMap ecNorm
 
 -- One frame of local equality assumptions, pushed and popped in lockstep
@@ -954,6 +955,17 @@ findFields struct_ty0 field_id = do
     --    isVis = whether the internals of the type were exported
     --    fs    = struct fields
     --
+    -- internally generated code is allowed to refer to invisible fields
+    let ext = not (isInternal field_id)
+              -- XXX some internal code is qualified but not marked
+              -- XXX so for now allow this (Bug 1858)
+              && isUnqualId field_id
+        mayBeEvName = "_ev" `isPrefixOf` getIdBaseString field_id
+        isHiddenEvField qtc =
+            case findType symt qtc of
+              Just (TypeInfo _ _ _ (TIstruct (SDataCon _ _ (Just n)) qfs) _) ->
+                  any (\qf -> unQualId qf == unQualId field_id) (take n qfs)
+              _ -> False
     let getTInfo t =
             case (leftTyCon (expandSyn t)) of
               Nothing -> Nothing
@@ -998,28 +1010,28 @@ findFields struct_ty0 field_id = do
                     [(_, v)] -> (v, Nothing)
                     _ -> internalError ("getSortInfo findCon2: " ++
                                         ppReadable (qtc, c, cis))
-        getSortInfo qtc (TIstruct _ []) =
-            -- XXX we can't tell if its fields are visible
-            (True, Just [])
-        getSortInfo qtc (TIstruct _ fs@(f:_)) =
-            case (findField symt f) of
-              Nothing -> internalError ("getSortInfo findField: " ++
-                                        ppReadable (qtc, f))
-              Just fis ->
-                  case [ (i, v) | (FieldInfo { fi_id = i,
-                                               fi_visible = v }) <- fis,
-                                   i == qtc ] of
-                    [(_, v)] -> (v, Just fs)
-                    _ -> internalError ("getSortInfo findField2: " ++
-                                        ppReadable (qtc, f, fis))
+        getSortInfo qtc (TIstruct sst fs) =
+            let visFs = case sst of
+                          SDataCon _ _ (Just n) | ext -> drop n fs
+                          _ -> fs
+            in  case fs of
+                  [] ->
+                      -- XXX we can't tell if its fields are visible
+                      (True, Just [])
+                  (f:_) ->
+                      case (findField symt f) of
+                        Nothing -> internalError ("getSortInfo findField: " ++
+                                                  ppReadable (qtc, f))
+                        Just fis ->
+                            case [ (i, v) | (FieldInfo { fi_id = i,
+                                                         fi_visible = v }) <- fis,
+                                             i == qtc ] of
+                              [(_, v)] -> (v, Just visFs)
+                              _ -> internalError ("getSortInfo findField2: " ++
+                                                  ppReadable (qtc, f, fis))
 
     s <- getSubst
     let struct_ty = apSub s struct_ty0
-    -- internally generated code is allowed to refer to invisible fields
-    let ext = not (isInternal field_id)
-              -- XXX some internal code is qualified but not marked
-              -- XXX so for now allow this (Bug 1858)
-              && isUnqualId field_id
 
     -- now report the error or the info
     case (getTInfo struct_ty) of
@@ -1031,36 +1043,45 @@ findFields struct_ty0 field_id = do
       Just (qtc, _, _, Nothing) ->
           -- report the full type, not just the left constructor
           errorAtId (ENotStruct (pfpString struct_ty)) field_id
-      Just (qtc, _, _, Just fs) ->
-          case (findField symt field_id) of
-            Nothing -> errorAtId (ENotField (pfpString qtc)) field_id
-            Just fs ->
-                case [ (i, a, n, pkg) | (FieldInfo { fi_id = i,
-                                                      fi_arity = n,
-                                                      fi_assump = a,
-                                                      fi_pkg = pkg }) <- fs,
-                                        i == qtc ] of
-                  [(_, a, n, pkg)] -> do
-                      recordPackageUse pkg
-                      return (updAssumpPos field_id a, qtc, n)
-                  [] -> errorAtId (ENotField (pfpString qtc)) field_id
-                  xs -> internalError ("findFields ambig: " ++
-                                       ppReadable (struct_ty, field_id, xs))
+      Just (qtc, _, _, Just allowedFs) ->
+          if ext && not (any (\qf -> unQualId qf == unQualId field_id) allowedFs)
+          then errorAtId (ENotField (pfpString qtc)) field_id
+          else
+            case (findField symt field_id) of
+              Nothing -> errorAtId (ENotField (pfpString qtc)) field_id
+              Just fs ->
+                  case [ (i, a, n, pkg) | (FieldInfo { fi_id = i,
+                                                        fi_arity = n,
+                                                        fi_assump = a,
+                                                        fi_pkg = pkg }) <- fs,
+                                          i == qtc ] of
+                    [(_, a, n, pkg)] -> do
+                        recordPackageUse pkg
+                        return (updAssumpPos field_id a, qtc, n)
+                    [] -> errorAtId (ENotField (pfpString qtc)) field_id
+                    xs -> internalError ("findFields ambig: " ++
+                                         ppReadable (struct_ty, field_id, xs))
       Nothing ->
           -- not a concrete type, so we have no type to go on
           case (if ext then findFieldVis else findField) symt field_id of
             Nothing ->
                 -- there are no structs with this field
                 errorAtId EUnboundField field_id
-            Just [FieldInfo {fi_id = qtc, fi_arity = n, fi_assump = a, fi_pkg = pkg }] -> do
-                -- there is only one struct with this field
-                -- if the expression is not that type, the user will get a
-                -- mismatch error later
-                recordPackageUse pkg
-                return (updAssumpPos field_id a, qtc, n)
-            Just fs ->
-                let tis = map (pfpString . fi_id) fs
-                in  errorAtId (EFieldAmb tis) field_id
+            Just fs0 ->
+                let fs = if ext && mayBeEvName
+                         then filter (not . isHiddenEvField . fi_id) fs0
+                         else fs0
+                in  case fs of
+                      [] -> errorAtId EUnboundField field_id
+                      [FieldInfo {fi_id = qtc, fi_arity = n, fi_assump = a, fi_pkg = pkg }] -> do
+                          -- there is only one struct with this field
+                          -- if the expression is not that type, the user will get a
+                          -- mismatch error later
+                          recordPackageUse pkg
+                          return (updAssumpPos field_id a, qtc, n)
+                      _ ->
+                          let tis = map (pfpString . fi_id) fs
+                          in  errorAtId (EFieldAmb tis) field_id
 
 updAssumpPos :: Id -> Assump -> Assump
 updAssumpPos i (i' :>: s) = setIdPosition (getIdPosition i) i' :>: s
@@ -1121,7 +1142,7 @@ disambiguateStruct :: Maybe Bool -> Type -> Id -> [Id] ->
 disambiguateStruct mb td c is =
     case mb of
       Just True -> maybeFindTyCon c >>= handleStruct
-      Just False -> findCons td c >>= \ (_, ti) -> handleCons (Right ti)
+      Just False -> findCons td c >>= \ (_ :>: sc, ti) -> handleCons (Right (sc, ti))
       Nothing -> do
         -- Determine if there is a constructor by this name
         mcons <- maybeFindCons c
@@ -1134,24 +1155,29 @@ disambiguateStruct mb td c is =
           (Just (Left _), Just _) ->
             -- XXX we could do more checking, or possibly warn?
             handleStruct mtype
-          (Just (Right ti), Just _) -> do
+          (Just (Right (sc, ti)), Just _) -> do
             -- Confirm that the constructor has an SDataCon argument with named fields
-            arg_is_cons <- isSDataConNamedM (mkTCId ti c)
+            arg_is_cons <- isSDataConNamedM (conPayloadId sc ti c)
             if arg_is_cons
               then -- XXX further check that some of the names match?
-                   handleCons (Right ti)
+                   handleCons (Right (sc, ti))
               else handleStruct mtype
  where
+   conPayloadId (Forall _ (_ :=> conTy)) dataId conId =
+      case fst (getArrows conTy) of
+        [argTy] | Just (TyCon pid _ (TIstruct (SDataCon {}) _)) <- leftTyCon argTy -> pid
+        _ -> mkTCId dataId conId
+
    -- Whether a constructor with this name and expected return type exists,
-   -- and then either its type or ambiguity errors (if multiple exist)
-   maybeFindCons :: Id -> TI (Maybe (Either [EMsg] Id))
+   -- and then either its scheme+type or ambiguity errors (if multiple exist)
+   maybeFindCons :: Id -> TI (Maybe (Either [EMsg] (Scheme, Id)))
    maybeFindCons i =
       let isEConstrAmb (_, EConstrAmb _ _) = True
           isEConstrAmb _ = False
           err_handler es = if all isEConstrAmb (errmsgs es)
                            then return $ Just (Left (errmsgs es))
                            else return $ Nothing
-      in  (findCons td i >>= \ (_, ti) -> return (Just (Right ti))) `handle` err_handler
+      in  (findCons td i >>= \ (_ :>: sc, ti) -> return (Just (Right (sc, ti)))) `handle` err_handler
 
    maybeFindTyCon i =
       (findTyCon i >>= \ tyc -> return (Just tyc)) `handle` \ _ -> return Nothing
@@ -1159,16 +1185,27 @@ disambiguateStruct mb td c is =
    isSDataConNamedM i = do
       mcons <- maybeFindTyCon i
       case mcons of
-          Just (TyCon _ _ (TIstruct (SDataCon _ True) fs))
+          Just (TyCon _ _ (TIstruct (SDataCon _ True _) _))
             -> return True
           _ -> return False
 
+   isSDataConBSVTaggedM i = do
+      mcons <- maybeFindTyCon i
+      case mcons of
+          Just (TyCon _ _ (TIstruct (SDataCon _ named mEv) _))
+            -> return (case mEv of Just _ -> True; Nothing -> named)
+          _ -> return False
+
    handleCons (Left es) = errs "tiExpr CStruct" es
-   handleCons (Right ti) = do
-      -- Confirm that the constructor has an SDataCon argument with named fields
-      arg_is_cons <- isSDataConNamedM (mkTCId ti c)
+   handleCons (Right (sc, ti)) = do
+      let payloadId = conPayloadId sc ti c
+      -- Confirm that the constructor has an SDataCon argument with named fields,
+      -- or a refining `data ... where` payload struct when accessed via BSV `tagged K { ... }`.
+      arg_is_cons <- if mb == Just False
+                       then isSDataConBSVTaggedM payloadId
+                       else isSDataConNamedM payloadId
       if arg_is_cons
-        then return (Right (mkTCId ti c))
+        then return (Right payloadId)
         else err (getPosition c, EConstrFieldsNotNamed (pfpString c) (pfpString ti))
 
    handleStruct (Just tyc@(TyCon c' (Just k) (TIstruct ss qfs))) =

@@ -749,7 +749,8 @@ XXX allow constants other than decimal
 >                        (COriginalSummand { cos_names = [tag_name],
 >                                            cos_arg_types = [],
 >                                            cos_field_names = Nothing,
->                                            cos_tag_encoding = orig_enc },
+>                                            cos_tag_encoding = orig_enc,
+>                                            cos_con_type = Nothing },
 >                         CInternalSummand { cis_names = [tag_name],
 >                                            cis_arg_type =
 >                                                cTCon (idPrimUnitAt pos),
@@ -975,7 +976,7 @@ if prefix is provided, sub-union and sub-struct constructors start with it
 >                    fieldTypes = map cf_type fields
 >                    structType = case prefix of
 >                                 Nothing -> SStruct   -- standalone struct
->                                 Just i -> SDataCon i True -- sub-struct
+>                                 Just i -> SDataCon i True Nothing -- sub-struct
 >                    constr = cTApplys (cTCon fullName) (map cTVar params)
 >                    defn = Cstruct True structType idk params fields derivs
 >                in  ((name, constr, fieldNames, fieldTypes), defn : concat defns)
@@ -1000,7 +1001,8 @@ if prefix is provided, sub-union and sub-struct constructors start with it
 >                            COriginalSummand { cos_names = [name],
 >                                               cos_arg_types = fieldTypes,
 >                                               cos_field_names = Just fieldNames,
->                                               cos_tag_encoding = Nothing }
+>                                               cos_tag_encoding = Nothing,
+>                                               cos_con_type = Nothing }
 >                        internal_summands =
 >                            CInternalSummand { cis_names = [name],
 >                                               cis_arg_type = typeConstr,
@@ -1015,7 +1017,8 @@ if prefix is provided, sub-union and sub-struct constructors start with it
 >                            COriginalSummand { cos_names = [name],
 >                                               cos_arg_types = fieldTypes,
 >                                               cos_field_names = Nothing,
->                                               cos_tag_encoding = Nothing }
+>                                               cos_tag_encoding = Nothing,
+>                                               cos_con_type = Nothing }
 >                        internal_summands =
 >                            CInternalSummand { cis_names = [name],
 >                                               cis_arg_type = typeConstr,
@@ -1030,7 +1033,8 @@ if prefix is provided, sub-union and sub-struct constructors start with it
 >                            COriginalSummand { cos_names = [name],
 >                                               cos_arg_types = [],
 >                                               cos_field_names = Nothing,
->                                               cos_tag_encoding = Nothing }
+>                                               cos_tag_encoding = Nothing,
+>                                               cos_con_type = Nothing }
 >                        internal_summands =
 >                            CInternalSummand { cis_names = [name],
 >                                               cis_arg_type = cTCon idPrimUnit,
@@ -1045,7 +1049,8 @@ if prefix is provided, sub-union and sub-struct constructors start with it
 >                            COriginalSummand { cos_names = [name],
 >                                               cos_arg_types = [CQType [] typ],
 >                                               cos_field_names = Nothing,
->                                               cos_tag_encoding = Nothing }
+>                                               cos_tag_encoding = Nothing,
+>                                               cos_con_type = Nothing }
 >                        internal_summands =
 >                            CInternalSummand { cis_names = [name],
 >                                               cis_arg_type = typ,

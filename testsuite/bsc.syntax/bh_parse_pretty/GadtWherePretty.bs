@@ -1,0 +1,21 @@
+package GadtWherePretty where
+
+data Expr a where
+    LitBool :: Bool -> Expr Bool
+    LitUInt :: UInt 8 -> Expr (UInt 8)
+    EqExpr  :: (Eq x) => Expr x -> Expr x -> Expr Bool
+
+data PairIx a b where
+    Swap :: b -> a -> PairIx b a
+    Same :: x -> PairIx x x
+    Both :: x -> PairIx (Maybe x) x
+
+data (StrWitness :: $ -> $ -> *) a b where
+    StrRefl :: StrWitness s s
+    StrAny  :: StrWitness s1 s2
+
+e1 :: Expr Bool
+e1 = EqExpr (LitUInt 5) (LitUInt 5)
+
+p1 :: PairIx (Maybe Bool) Bool
+p1 = Both True

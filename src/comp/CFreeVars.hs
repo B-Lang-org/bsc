@@ -172,6 +172,7 @@ getFVE (Crules _ rs) = unionManyFVS (map getFVR rs)
 getFVE (COper es) = unionManyFVS (map getFVO es)
 getFVE (CTApply e _) = getFVE e
 getFVE (CSelectT _ i) = emptyFVS ---- XXX WRONG i is field singletonV i
+getFVE (CConOutT _ ci) = singletonC ci
 getFVE (CCon0 mi ci) = singletonC ci
 getFVE (CConT _ i es) = addC i (unionManyFVS (map getFVE es))
 getFVE (CStructT t ies) =
@@ -295,6 +296,7 @@ getFTCE (Crules _ rs) = S.unions (map getFTCR rs)
 getFTCE (COper es) = S.unions (map getFTCO es)
 getFTCE (CTApply e ts) = S.unions (getFTCE e : map getFTyCons ts)
 getFTCE (CSelectT ti _) = S.singleton ti
+getFTCE (CConOutT ti _) = S.singleton ti
 getFTCE (CCon0 mi _) =
     case mi of
       Nothing -> S.empty

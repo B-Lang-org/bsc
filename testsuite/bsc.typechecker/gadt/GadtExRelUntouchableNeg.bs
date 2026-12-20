@@ -1,0 +1,17 @@
+package GadtExRelUntouchableNeg where
+
+class Rel a b | a -> b where {}
+instance Rel Bool Bool where {}
+
+data Ex where
+    MkEx :: (Rel Bool y) => y -> Ex
+
+-- Existential coherent FD proviso `Rel Bool y` introduces `y +-> Bool` on the
+-- arm-bound existential variable and must mark outer unsolved metavariables
+-- untouchable (T0175).
+bad :: Ex -> Bool
+bad ex =
+    letseq sink = _
+           ok = case ex of
+                  MkEx y -> (sink == y)
+    in  ok && sink

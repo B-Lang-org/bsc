@@ -1,0 +1,23 @@
+package GadtGhcUntouchableFDNeg where
+
+-- Even without TypeEq or NumEq in the constructor evidence, a refining
+-- constructor carrying a local functional-dependency proviso on an outer
+-- variable (`MyFD a Bool` vs `MyFD a (Bit 8)`) must mark outer unsolved
+-- metavariables untouchable (T0175).
+class MyFD a b | a -> b where
+    fdVal :: a -> b
+
+data Witness a where
+    WBool :: (MyFD a Bool) => Witness a
+    WBit  :: (MyFD a (Bit 8)) => Witness a
+
+same :: t -> t -> Bool
+same _ _ = True
+
+badFD :: Witness a -> a -> Bool
+badFD w x =
+    letseq sink = _
+           ok = case w of
+                  WBool -> same (fdVal x) sink
+                  WBit  -> True
+    in ok

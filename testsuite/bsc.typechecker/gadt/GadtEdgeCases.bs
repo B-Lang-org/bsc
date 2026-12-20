@@ -1,0 +1,119 @@
+package GadtEdgeCases where
+
+import GadtShadowPlainLib
+
+-- Ordinary constructor and struct sharing the exact spelling `K` with
+-- imported refining constructor `GadtShadowPlainLib.K` must resolve and terminate
+-- at both construction and pattern matching.
+data Plain = K Bool
+  deriving (Eq, Bits)
+
+struct K =
+    kf :: Bool
+  deriving (Eq, Bits)
+
+readPlain :: Plain -> Bool
+readPlain (K x) = x
+
+readPlainQual :: Plain -> Bool
+readPlainQual (GadtEdgeCases.K x) = x
+
+readStructK :: K -> Bool
+readStructK (K { kf = b }) = b
+
+-- Polymorphic struct field matching on a GADT scrutinee whose index is a
+-- rigid field-quantified variable.
+data Tag a where
+    KBool :: Bool -> Tag Bool
+    KAny  :: Tag a
+
+struct Runner =
+    run :: Tag a -> Bool
+
+runner :: Runner
+runner = Runner { run = \t -> case t of { KBool b -> b; KAny -> False } }
+
+-- Sibling `Reg Bool` floated by tuple splitting must retain `Reg Bool`
+-- rather than triggering implicit `_read`, while a user variable named
+-- `_tcrefNormPat` still performs legitimate implicit `_read`.
+keepReg :: (Tag a, Reg Bool) -> Reg Bool
+keepReg (KBool _, r@_) = r
+keepReg (KAny, r)      = r
+
+readUserNamedReg :: Reg Bool -> Bool
+readUserNamedReg _tcrefNormPat when b <- _tcrefNormPat = b
+
+-- Function-valued refined arm with trailing application.
+mkArmFn :: Tag a -> (Bool -> Bool)
+mkArmFn t = case t of { KBool b -> (\x -> b && x); KAny -> (\_ -> False) }
+
+applyArm :: Tag a -> Bool -> Bool
+applyArm t arg = mkArmFn t arg
+
+-- GADT constructor whose only refining evidence is a non-TypeEq coherent FD.
+data KeyTag = KeyTag
+
+struct Box =
+    bf :: Bool
+
+class Seal k v | k -> v where {}
+instance Seal KeyTag Box where {}
+
+data SealBox a where
+    MkSealBox :: (Seal KeyTag a) => a -> SealBox a
+
+unsealBox :: SealBox a -> Bool
+unsealBox (MkSealBox x) =
+    case x of
+      Box { bf = b } -> b
+
+-- Guarded producer whose readiness propagates through doOutCont: `waitSrc` is
+-- enabled at `step == 1` while `rRdy` stays False for two full cycles (`ticks`
+-- counts 0 -> 1 -> 2 before `enableRdy` asserts `rRdy`), so premature firing
+-- would set `earlyFire` or observe `ticks < 2`.
+interface GuardedSrc =
+    val :: Tag Bool
+
+mkGuardedSrc :: Reg Bool -> GuardedSrc
+mkGuardedSrc rdyReg =
+    interface GuardedSrc
+        val = KBool True when rdyReg
+
+{-# verilog sysGadtEdgeCases #-}
+sysGadtEdgeCases :: Module Empty
+sysGadtEdgeCases = module
+    rVal      :: Reg Bool <- mkReg False
+    rOk       :: Reg Bool <- mkReg False
+    rRdy      :: Reg Bool <- mkReg False
+    earlyFire :: Reg Bool <- mkReg False
+    ticks     :: Reg (UInt 4) <- mkReg 0
+    step      :: Reg (UInt 2) <- mkReg 0
+    let src = mkGuardedSrc rRdy
+    rules
+        "tickUnready": when step == 1 && ticks < 2 ==> action
+            ticks := ticks + 1
+        "enableRdy": when step == 1 && ticks == 2 && not rRdy ==> action
+            rRdy := True
+        "waitSrc": when step == 1 ==> action
+            if not rRdy
+              then earlyFire := True
+              else noAction
+            case src.val of
+              KBool b -> action
+                  rVal := b && rOk && (not earlyFire) && (ticks == 2)
+                  step := 2
+              KAny -> action
+                  step := 2
+        "kick": when step == 0 ==> action
+            let p1 = readPlain (K True) &&
+                     readPlainQual (GadtEdgeCases.K True) &&
+                     readStructK (K { kf = True })
+                p2 = runner.run (KBool True) && (not (runner.run (KAny :: Tag (Bit 8))))
+                p3 = applyArm (KBool True) True
+                p4 = unsealBox (MkSealBox (Box { bf = True }))
+                kept = keepReg (KBool True, rOk)
+            kept := (p1 && p2 && p3 && p4)
+            step := 1
+        "done": when step == 2 ==> action
+            $display "val=%0d usr=%0d early=%0d ticks=%0d" rVal (readUserNamedReg rVal) earlyFire ticks
+            $finish 0

@@ -181,6 +181,7 @@ classicWarnExpr (CCon0 _ _) = return []
 classicWarnExpr (CConT _ _ es) = concatMapM classicWarnExpr es
 classicWarnExpr (CStructT _ ies) = concatMapM (classicWarnExpr . snd) ies
 classicWarnExpr (CSelectT _ _) = return []
+classicWarnExpr (CConOutT _ _) = return []
 classicWarnExpr (CLitT _ _) = return []
 classicWarnExpr (CAnyT _ _ _) = return []
 classicWarnExpr (CmoduleVerilogT _ n _ _ _ vargs _ _ _) = concatMapM classicWarnExpr (n : map snd vargs)

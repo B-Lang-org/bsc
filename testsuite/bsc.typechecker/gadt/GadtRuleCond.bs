@@ -1,0 +1,9 @@
+package GadtRuleCond where
+
+import GadtConBuild
+
+-- Pattern matching on refining constructors outside supported arms reports T0178.
+badRule :: Module Empty
+badRule = module
+    rules
+        "r": when LitBool b <- eBool ==> action { noAction }

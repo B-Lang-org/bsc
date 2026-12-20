@@ -1,4 +1,4 @@
-module TCPat(tiPat, tiPats) where
+module TCPat(tiPat, tiPats, detectDuplicatePV, emptyPVEnv) where
 
 import Control.Monad
 import qualified Data.Map as M
@@ -18,7 +18,8 @@ import TCMisc(unify, unifyFnFrom, mkVPred, niceTypes,
 import PreIds(idPrimUnit, tupleIds, idComma, idPrimPair, idPrimFst, idPrimSnd,
               idConcPoly)
 import CSyntax
-import CType(Type(..), leftTyCon, getArrows, isTypeUnit)
+import CType(leftTyCon, getArrows, isTypeUnit)
+import Data.Maybe(fromMaybe)
 import PFPrint
 
 tiPat :: Type -> CPat -> TI ([VPred], [Assump], CPat)
@@ -50,13 +51,16 @@ tiPat' td pat@(CPstruct mb c ips) = do
       Right ti  -> handleCons ti
  where
    handleCons ti = tiPCon td c (Right [CPstruct (Just True) ti ips])
-   handleStruct tyc@(TyCon qc (Just k) (TIstruct _ qfs)) = do
+   handleStruct tyc@(TyCon qc (Just k) (TIstruct ss qfs)) = do
+       let userQfs = case ss of
+                       SDataCon _ _ (Just n) -> drop n qfs
+                       _ -> qfs
        -- Check for errors, such as duplicate fields or invalid fields
        -- (see similar code in tiExpr of CStruct and CStructUpd)
        let updids = map fst ips
        case findDup (map unQualId updids) of
          i : _ -> err (getPosition i, EDupField (pfpString i))
-         [] -> case deleteFirstsBy qualEq updids qfs of
+         [] -> case deleteFirstsBy qualEq updids userQfs of
                i : _ -> -- report the qualified type name (qc)
                         err (getPosition i, ENotField (pfpString qc) (pfpString i))
                [] -> do
@@ -93,7 +97,8 @@ checkPCon c t ps = do
       nargs = case argTys of
                [argTy] | isTypeUnit argTy -> 0
                        -- Multi-argument constructor patterns only work when the fields are anonymous.
-                       | Just (TyCon _ _ (TIstruct (SDataCon _ False) fs)) <- leftTyCon argTy -> length fs
+                       | Just (TyCon _ _ (TIstruct (SDataCon _ False mrev) fs)) <- leftTyCon argTy ->
+                           length fs - fromMaybe 0 mrev
                _ -> 1
       npats = length ps
       con_pos = getPosition c
@@ -107,17 +112,25 @@ tiPCon td c args = do
     let tdc = either snd (const td) args
     (c' :>: sc, ti) <- findCons tdc c
     (qs :=> t, ts) <- freshInst "A" c sc
+    case fst (getArrows t) of
+      [argTy] | Just (TyCon _ _ (TIstruct (SDataCon _ _ (Just _)) _)) <- leftTyCon argTy ->
+          err (getPosition c, ERefinedPatContext (pfpString c))
+      _ -> return ()
 
     _ <- either (const $ return ()) (checkPCon c t) args
 
     let con_pos = getIdPosition c
         unit = setIdPosition con_pos idPrimUnit
         mkField i p = (setIdPosition (getPosition p) i, p)
+        payloadStructId =
+          case fst (getArrows t) of
+            [argTy] | Just (TyCon pid _ (TIstruct (SDataCon {}) _)) <- leftTyCon argTy -> pid
+            _ -> mkTCId ti c
         pat = case args of
           Left (p,_) -> p
           Right []   -> CPstruct (Just True) unit []
           Right [p]  -> p
-          Right ps   -> CPstruct (Just True) (mkTCId ti c) $ zipWith mkField tupleIds ps
+          Right ps   -> CPstruct (Just True) payloadStructId $ zipWith mkField tupleIds ps
 
     (tp,eq_ps) <- unifyFnFrom pat (CPCon c [pat]) t td
     tp' <- if c' == idConcPoly then apSubTI tp else return tp
@@ -166,8 +179,11 @@ detectDuplicatePV env (CPVar var) =
     in  case var `M.lookup` env of
           Nothing -> return (M.insert var pos env)
           Just pos' -> err (pos, EMultipleDecl (pfpString var) pos')
-detectDuplicatePV env (CPAs var pat) = detectDuplicatePV env' pat
-    where env' = M.insert var (getIdPosition var) env
+detectDuplicatePV env (CPAs var pat) =
+    let pos = getIdPosition var
+    in  case var `M.lookup` env of
+          Nothing -> detectDuplicatePV (M.insert var pos env) pat
+          Just pos' -> err (pos, EMultipleDecl (pfpString var) pos')
 detectDuplicatePV env (CPstruct _ _ fields) =
     foldM detectDuplicatePV env [pat | (name, pat) <- fields]
 detectDuplicatePV env (CPCon _ pats) = foldM detectDuplicatePV env pats

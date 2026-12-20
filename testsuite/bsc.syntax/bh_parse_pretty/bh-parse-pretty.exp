@@ -36,4 +36,5 @@ compile_ppp_pass_bug DollarColonEqualsPrecedencePretty1.bs "github#568"
 compile_ppp_pass DollarColonEqualsPrecedencePretty2.bs
 compile_ppp_pass DollarColonEqualsPrecedencePretty3.bs
 compile_ppp_pass ProvisoAnonPretty.bs
+compile_ppp_pass GadtWherePretty.bs
 

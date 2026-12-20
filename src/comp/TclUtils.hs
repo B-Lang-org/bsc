@@ -25,6 +25,7 @@ module TclUtils(
 --------
 import Data.Char(isPrint,ord)
 import Data.List(elemIndices)
+import Data.Maybe(fromMaybe)
 import Control.Monad(foldM, unless)
 import Text.Regex
 import Text.Printf(printf)
@@ -203,8 +204,8 @@ instance TclObjCvt TISort where
                             tfs <- mapM toTclObj fs
                             toTclObj $ TLst [TStr "class", TLst (map TCL tfs)]
 
-    toTclObj (TIstruct (SDataCon i _) fs) = do
-                            tfs <- mapM toTclObj fs
+    toTclObj (TIstruct (SDataCon i _ mrev) fs) = do
+                            tfs <- mapM toTclObj (drop (fromMaybe 0 mrev) fs)
                             toTclObj $ TLst [TStr "DataCon", TLst (map TCL tfs)]
 
     toTclObj (TIstruct (SInterface ps) fs) = do

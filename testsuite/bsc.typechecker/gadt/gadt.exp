@@ -5,3 +5,46 @@ compile_fail_error ProvisoAnonAmbigNeg.bs T0079
 compile_fail_error ProvisoAnonCaptureNeg.bs T0079
 compile_fail_error ProvisoAnonNestedAmbigNeg.bs T0079
 compile_fail_error ProvisoAnonBaseTypeNeg.bs P0005
+
+compile_pass GadtConBuild.bs
+compile_pass GadtConBuildBSV.bsv
+compile_fail_error GadtBadConSigNeg.bs P0229
+compile_fail_error GadtBadConQualPkgNeg.bs P0229
+compile_fail_error GadtEmptyConNamesNeg.bs P0005
+compile_fail_error GadtBadProvisoNonClassNeg.bs T0006
+compile_fail_error GadtBadProvisoArityNeg.bs T0028
+compile_fail_error GadtDeriveEqNeg.bs T0000
+compile_fail_error GadtHiddenEvNeg.bsv T0016
+compile_fail_error GadtRuleCond.bs T0178
+compile_fail_error GadtRuleCondBSV.bsv T0178
+
+test_c_veri GadtEval
+test_c_veri_bsv GadtEvalBSV
+test_c_veri ExistBits
+test_c_veri ExistSameTagIf
+test_c_veri ExistPermuteProvisos
+test_c_veri_bsv GadtBSVStructPat
+test_c_veri GadtAsPat
+test_c_veri TreeSum
+
+compile_object_pass GadtExport.bs
+test_c_veri GadtImport
+compile_object_pass GadtShadowPlainLib.bs
+compile_pass GadtEdgeCases.bs "-trace-tcvar"
+test_c_veri GadtEdgeCases
+compile_pass_no_warning GadtGhcCases.bs
+test_c_veri GadtGhcCases
+compile_fail_error GadtGhcUntouchableFDNeg.bs T0175
+compile_fail_error GadtExRelUntouchableNeg.bs T0175
+compile_fail_error GadtGhcWeirdNeg.bs T0175
+compile_fail_error GadtGhcBadSynRetNeg.bs P0229
+
+compile_fail_error GadtDupPatVarNeg.bs T0011
+compile_fail_error GadtDupPatVarRevNeg.bs T0011
+compile_fail_error GadtDupQualGenNeg.bs T0011
+compile_fail_error GadtBSVStructPatEvNeg.bsv T0016
+compile_fail_error GadtEscape.bs T0161
+compile_fail_error GadtScrutUnknown.bs T0177
+compile_fail_error GadtResultUnknown.bs T0175
+compile_fail_error GadtNever.bs T0174
+compile_verilog_fail_error GadtDynSel.bs G0139 1 sysGadtDynSel

@@ -142,6 +142,9 @@ data StructSubType
         | SClass
         | SDataCon { sdatacon_id :: Id
                    , sdatacon_named_fields :: Bool
+                   , sdatacon_refining :: Maybe Int
+                     -- ^ Nothing = ordinary constructor;
+                     --   Just k  = refining/existential constructor with k leading _ev fields
                    }
         | SInterface [IfcPragma]
         deriving (Eq, Ord, Show, Generic.Data, Generic.Typeable)
@@ -810,7 +813,7 @@ instance PPrint StructSubType where
 instance NFData StructSubType where
     rnf SStruct = ()
     rnf SClass = ()
-    rnf (SDataCon i nm) = rnf2 i nm
+    rnf (SDataCon i nm mrev) = rnf3 i nm mrev
     rnf (SInterface ps) = rnf ps
 
 -- Force evaluation of a Ctype

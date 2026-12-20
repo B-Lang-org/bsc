@@ -1,0 +1,36 @@
+package ExistBits where
+
+import Vector
+
+data SizedBits where
+    Exact :: Bit n -> SizedBits
+    PackAdd :: (Add n 8 m, Bits a n) => a -> SizedBits
+
+bitLen :: (Bits a n) => a -> Integer
+bitLen _ = valueOf n
+
+widthOf :: SizedBits -> Bit 16
+widthOf (Exact b) = fromInteger (bitLen b)
+widthOf (PackAdd x) =
+    let ext :: (Add k 8 m) => Bit k -> Bit m
+        ext v = zeroExtend v
+    in  fromInteger (bitLen (ext (pack x)))
+
+{-# verilog sysExistBits #-}
+sysExistBits :: Module Empty
+sysExistBits = module
+    idx :: Reg (Bit 1) <- mkReg 0
+    rules
+        "step0": when idx == 0 ==> action
+            let v :: Vector 2 SizedBits
+                v = cons (Exact (8'hA5 :: Bit 8)) (cons (Exact (16'h1234 :: Bit 16)) nil)
+            $display "w0=%0d w1=%0d p=%0d"
+                (widthOf (select v idx))
+                (widthOf (Exact (24'hABCDEF :: Bit 24)))
+                (widthOf (PackAdd (True, 3'b101 :: Bit 3)))
+            idx := 1
+        "step1": when idx == 1 ==> action
+            let v :: Vector 2 SizedBits
+                v = cons (Exact (8'hA5 :: Bit 8)) (cons (Exact (16'h1234 :: Bit 16)) nil)
+            $display "w_dyn=%0d" (widthOf (select v idx))
+            $finish 0

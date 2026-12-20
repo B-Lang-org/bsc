@@ -495,7 +495,11 @@ pData :: CParser [CDefn]
 pData = pDataB True
 
 pDataB :: Bool -> CParser [CDefn]
-pDataB b = l L_data ..+ pTyConIdK +.+ many pTyVarId +.+ eql b +.+ sepBy1 pSummand' bar +.+ pDer         >>- mkData
+pDataB b =
+    l L_data ..+ pTyConIdK +.+ many pTyVarId `into` \(tik, vs) ->
+            eql b +.+ sepBy1 pSummand' bar +.+ pDer >>- (\ (vis, (xs, ids)) -> mkData (tik, (vs, (vis, (xs, ids)))))
+        ||! pDataWhereVis b +.+ (l L_where ..+ startBlock noTrig ..+ hBlock (sepBy1 pWhereSummand dsm +.. osm)) +.+ pDer
+                >>- (\ (vis, (wxs, ids)) -> encodeWhereData b vis tik vs wxs ids)
   where mkData (tik, (vs, (vis, (xs, ids)))) =
             Cdata { cd_visible = vis,
                     cd_name = tik,
@@ -527,7 +531,7 @@ pDataB b = l L_data ..+ pTyConIdK +.+ many pTyVarId +.+ eql b +.+ sepBy1 pSumman
                                 case fs of
                                 [] -> ([], cTCon idPrimUnit)
                                 [(_, CQType [] t)] | isLeft x -> ([], t)
-                                _ -> ([Cstruct True (SDataCon (iKName tik) (not $ isLeft x))
+                                _ -> ([Cstruct True (SDataCon (iKName tik) (not $ isLeft x) Nothing)
                                          ctik vs
                                          [(CField { cf_name = name,
                                                     cf_pragmas = Nothing,
@@ -541,14 +545,25 @@ pDataB b = l L_data ..+ pTyConIdK +.+ many pTyVarId +.+ eql b +.+ sepBy1 pSumman
                     COriginalSummand { cos_names = constr_names,
                                        cos_tag_encoding = Nothing,
                                        cos_arg_types = ts,
-                                       cos_field_names = Nothing }
+                                       cos_field_names = Nothing,
+                                       cos_con_type = Nothing }
                 getTs (constr_names, Right its) =
                     COriginalSummand { cos_names = constr_names,
                                        cos_tag_encoding = Nothing,
                                        cos_arg_types = map snd its,
-                                       cos_field_names = Just $ map fst its }
+                                       cos_field_names = Just $ map fst its,
+                                       cos_con_type = Nothing }
                 isLeft (Left _) = True
                 isLeft (Right _) = False
+
+pDataWhereVis :: Bool -> CParser Bool
+pDataWhereVis True  = succeed True
+pDataWhereVis False = eqeq .> False ||! succeed True
+
+pWhereSummand :: CParser ([Id], CQType)
+pWhereSummand = pWhereConIds +.+ dc ..+ pQType
+  where pWhereConIds = pConId >>- (:[])
+                   ||! lp ..+ sepBy1 pConId cm +.. rp
 
 eql :: Bool -> CParser Bool
 eql True = eq .> True
