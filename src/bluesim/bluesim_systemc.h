@@ -106,4 +106,10 @@ static SCT bs_convert_wide_to_sysc(tUWide x)
   return result;
 }
 
+template<>
+bool bs_convert_wide_to_sysc<bool>(tUWide x)
+{
+  return (x[0] & 1u) != 0;
+}
+
 #endif /* __BLUESIM_SYSTEMC_H__ */

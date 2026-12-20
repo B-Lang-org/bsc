@@ -15,7 +15,7 @@ import Control.Monad(foldM)
 import Control.Monad.State(State, runState, gets, get, put)
 import Data.Maybe(mapMaybe)
 import Data.Char(toLower)
-import Data.List(intersperse, groupBy)
+import Data.List(intersperse, groupBy, genericIndex, genericLength)
 
 import Util(snd3, fst2of3, eqSnd, itos, concatMapM, map_deleteMany, makePairs)
 
@@ -504,7 +504,11 @@ boolToBitVar = SVar $ primCtx (SId "boolToBit")
 anyVar :: AType -> SExpr
 anyVar (ATBit width)       = SVar $ bitCtx width (SId "undef")
 anyVar t | (t == mkATBool) = SVar $ primCtx (SId "undefBool")
-anyVar (ATTuple ts)        = internalError ("anyVar: multi-output methods are not yet supported")
+anyVar (ATTuple ts) =
+  case filter isNonZeroSizedAType ts of
+    []  -> anyVar (ATBit 0)
+    [t] -> anyVar t
+    _   -> internalError "anyVar: multi-output methods are not yet supported"
 anyVar (ATString _)        = SVar $ stringCtx (SId "undef")
 anyVar (ATReal)            = SVar $ primCtx (SId "undefReal")
 anyVar (ATArray sz t)      = arrBuild sz $
@@ -1049,7 +1053,11 @@ convAType (ATString (Just width)) = stringType -- XXX ?
 convAType (ATReal) = realType
 convAType (ATArray sz t) = arrType sz (convAType t)
 convAType t | (t == mkATBool) = boolType
-convAType (ATTuple ts) = internalError ("convAType: multi-output methods are not yet supported")
+convAType (ATTuple ts) =
+  case filter isNonZeroSizedAType ts of
+    []  -> bitNType 0
+    [t] -> convAType t
+    _   -> internalError "convAType: multi-output methods are not yet supported"
 convAType t@(ATAbstract {}) = internalError ("convAType: " ++ ppReadable t)
 
 -- -----
@@ -1123,6 +1131,11 @@ convStmt _ (AStmtDef (ADef i t (AMethValue { }) _ )) =
   -- the action will assign the def, so skip it here
   return []
 
+convStmt _ (AStmtDef (ADef _ _ (ATupleSel _ (AMethValue (ATTuple ts) _ _) _) _))
+  | length (filter isNonZeroSizedAType ts) == 1 =
+  -- the action will assign the def, so skip it here
+  return []
+
 convStmt _ (AStmtDef (ADef i t (ATaskValue { }) _ )) =
   -- the action will assign the def, so skip it here
   return []
@@ -1167,9 +1180,12 @@ convStmt avmap (AStmtAction cset (ACall obj meth as)) = do
                        case (M.lookup (unQualId meth) meth_ty_map) of
                          Just [t] -> (convAType t, Nothing)
                          Just [] -> (voidType, Nothing)
-                         Just _ -> error ("convStmt: multiple return values for method "
-                                         ++ ppReadable meth ++ " on instance "
-                                         ++ ppReadable obj)
+                         Just ts -> case filter isNonZeroSizedAType ts of
+                                      []  -> (voidType, Nothing)
+                                      [t] -> (convAType t, Nothing)
+                                      _   -> error ("convStmt: multiple return values for method "
+                                                    ++ ppReadable meth ++ " on instance "
+                                                    ++ ppReadable obj)
                          Nothing -> (voidType, Nothing)
 
   -- we'll create new defs "act#" and "state#" with a unique number
@@ -1305,7 +1321,19 @@ convAExpr e@(AMethValue t obj meth) =
   -- these are handled by convStmts and are not expected here
   internalError("convAExpr: AMethValue: " ++ ppReadable e)
 
-convAExpr (ATupleSel _ _ _) = internalError "convAExpr: multi-output methods are not yet supported"
+convAExpr (ATupleSel t e idx)
+  | isZeroSizedAType t = return $ bitConst 0 0
+  | ATuple _ es <- e, idx >= 1, idx <= genericLength es =
+      convAExpr (es `genericIndex` (idx - 1))
+  | ATTuple ts <- aType e, length (filter isNonZeroSizedAType ts) == 1 =
+      convAExpr e
+  | otherwise =
+      internalError "convAExpr: multi-output methods are not yet supported"
+convAExpr (ATuple (ATTuple ts) es) =
+  case [ e | (t, e) <- zip ts es, isNonZeroSizedAType t ] of
+    []  -> return $ bitConst 0 0
+    [e] -> convAExpr e
+    _   -> internalError "convAExpr: multi-output methods are not yet supported"
 convAExpr (ATuple {}) = internalError "convAExpr: multi-output methods are not yet supported"
 
 convAExpr (ANoInlineFunCall t _ (ANoInlineFun name _ _ _) as) = do

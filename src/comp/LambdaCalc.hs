@@ -15,6 +15,7 @@ import Control.Monad(foldM)
 import Control.Monad.State(State, runState, gets, get, put)
 import Data.Maybe(mapMaybe)
 import Data.Char(toLower)
+import Data.List(genericIndex, genericLength)
 
 import Util(snd3, fst2of3, itos, concatMapM, map_deleteMany, makePairs)
 
@@ -27,7 +28,7 @@ import IntLit
 import Prim(PrimOp(..))
 import VModInfo(vName, VArgInfo(..), isParam, isPort, getVNameString)
 import ASyntax
-import ASyntaxUtil(argInputPorts)
+import ASyntaxUtil(argInputPorts, aType, isZeroSizedAType, isNonZeroSizedAType)
 import LambdaCalcUtil
 
 -- TODO:
@@ -920,7 +921,11 @@ convAType (ATString (Just width)) = stringType -- XXX ?
 convAType (ATReal) = realType
 convAType (ATArray sz t) = arrType sz (convAType t)
 convAType t | (t == mkATBool) = boolType
-convAType (ATTuple ts) = internalError ("convAType: multi-output methods are not yet supported")
+convAType (ATTuple ts) =
+  case filter isNonZeroSizedAType ts of
+    []  -> bitNType 0
+    [t] -> convAType t
+    _   -> internalError "convAType: multi-output methods are not yet supported"
 convAType t@(ATAbstract {}) = internalError ("convAType: " ++ ppReadable t)
 
 -- -----
@@ -989,6 +994,11 @@ convStmt _ _ (AStmtDef (ADef i t (AMethValue { }) _ )) =
   -- the action will assign the def, so skip it here
   return []
 
+convStmt _ _ (AStmtDef (ADef _ _ (ATupleSel _ (AMethValue (ATTuple ts) _ _) _) _))
+  | length (filter isNonZeroSizedAType ts) == 1 =
+  -- the action will assign the def, so skip it here
+  return []
+
 convStmt _ _ (AStmtDef (ADef i t (ATaskValue { }) _ )) =
   -- the action will assign the def, so skip it here
   return []
@@ -1035,9 +1045,11 @@ convStmt modId avmap (AStmtAction cset (ACall obj meth as)) = do
                        case (M.lookup (unQualId meth) meth_ty_map) of
                          Just [t] -> (convAType t, Nothing)
                          Just [] -> (voidType, Nothing)
-                         -- TODO: support multiple return values
-                         Just ts -> error ("convStmt: multiple return values for method " ++
-                                         ppReadable (obj, meth, ts))
+                         Just ts -> case filter isNonZeroSizedAType ts of
+                                      []  -> (voidType, Nothing)
+                                      [t] -> (convAType t, Nothing)
+                                      _   -> error ("convStmt: multiple return values for method " ++
+                                                    ppReadable (obj, meth, ts))
                          Nothing -> (voidType, Nothing)
 
   -- we'll create new defs "act#", "guard#", and "state#" with a unique number
@@ -1198,8 +1210,19 @@ convAExpr e@(AMethValue t obj meth) =
   -- these are handled by convStmts and are not expected here
   internalError("convAExpr: AMethValue: " ++ ppReadable e)
 
-convAExpr (ATupleSel _ _ _) =
-  internalError "convAExpr: multi-output methods are not yet supported"
+convAExpr (ATupleSel t e idx)
+  | isZeroSizedAType t = return $ SBVLit 0 0
+  | ATuple _ es <- e, idx >= 1, idx <= genericLength es =
+      convAExpr (es `genericIndex` (idx - 1))
+  | ATTuple ts <- aType e, length (filter isNonZeroSizedAType ts) == 1 =
+      convAExpr e
+  | otherwise =
+      internalError "convAExpr: multi-output methods are not yet supported"
+convAExpr (ATuple (ATTuple ts) es) =
+  case [ e | (t, e) <- zip ts es, isNonZeroSizedAType t ] of
+    []  -> return $ SBVLit 0 0
+    [e] -> convAExpr e
+    _   -> internalError "convAExpr: multi-output methods are not yet supported"
 convAExpr (ATuple {}) =
   internalError "convAExpr: multi-output methods are not yet supported"
 

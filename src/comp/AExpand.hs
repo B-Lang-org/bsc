@@ -550,6 +550,7 @@ getExprSize (AMethValue t i mid)     = ([mid],1,1)
 -- no logic, so (like PrimBNot/PrimInv above) they add no terms or depth: the
 -- size is just that of the underlying expression(s).
 getExprSize (ATupleSel t e i)        = getExprSize e
+getExprSize (ATuple _ [])            = ([], 0, 1)
 getExprSize (ATuple t es)            = (nub $ concat vars, sum terms, maximum depths)
     where (vars,terms,depths) = unzip3 $ map getExprSize es
 getExprSize (ATaskValue { })         = ([],   1,1)

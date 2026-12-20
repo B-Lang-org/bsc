@@ -29,7 +29,6 @@ import System.Environment(getEnv)
 import System.Mem(performGC)
 import System.Posix.Signals
 import Text.Regex
-import Data.Generics (listify)
 import qualified Data.Map as M
 
 -- Bluespec imports
@@ -64,7 +63,8 @@ import CSyntax
 import CType
 import Pred(Qual(..), expandSyn)
 import ISyntax
-import ISyntaxUtil(itBool, itClock, itReset)
+import ISyntaxUtil(itBool, itClock, itReset, itBit0, itPrimUnit,
+                   itTupleElems, isActionType, isitActionValue_, getAV_Type)
 import ASyntax
 import ASyntaxUtil
 import Pragma
@@ -1469,7 +1469,7 @@ tclSubmodule ["full",modname] =
                       -- some internal probes won't be found, so use Maybe
                       mtifc = M.lookup instId ifc_map
                   (arginfo, ifcinfo) <- getSubmodPortInfo mtifc avi
-                  let vmethod_sis = get_method_to_signal_map (avi_vmi avi)
+                  let vmethod_sis = get_method_to_signal_map_avinst avi
                   let h_ports = concatMap dispPortsModArg arginfo ++
                                 concatMap dispPortsIfc ifcinfo
                       h_uses =
@@ -3830,12 +3830,6 @@ addMVPortType :: Maybe VPort -> IType -> Maybe (String, IType)
 addMVPortType Nothing _ = Nothing
 addMVPortType (Just (vn,_)) t = Just (getVNameString vn, t)
 
-isSizeZero :: AType -> Bool
-isSizeZero (ATBit sz) = (sz == 0)
-isSizeZero (ATAbstract c [sz]) | (c `qualEq` idInout_) = (sz == 0)
-isSizeZero _          = False
-
-
 getPortsModArgParam :: Id -> AType -> VName -> PortArgInfo
 getPortsModArgParam i t vn = (PAParam i t (getVNameString vn))
 
@@ -3843,7 +3837,7 @@ getPortsModArgPort ::
     M.Map VName IType ->
     Id -> AType -> VPort -> Maybe Id -> Maybe Id -> [PortArgInfo]
 getPortsModArgPort ptmap i t (vn,_) mclk mrst =
-    if (isSizeZero t)
+    if (isZeroSizedAType t)
     then []
     else [PAPort i t (getVNameType ptmap vn) mclk mrst]
 
@@ -3922,12 +3916,12 @@ getPortsIfcMethod ptmap fId methId mult mClk mRst args ins outs mEn mRdy =
     let
         -- get the port-type pair for an argument
         getPortsArg (mi, bit_type) (vn, _) =
-            if (isSizeZero bit_type)
+            if (isZeroSizedAType bit_type)
             then []
             else [(mi, bit_type, getVNameType ptmap vn)]
         -- get the port-type pair for the output
         getPortsOut ((vn, _), bit_type) =
-            if (isSizeZero bit_type)
+            if (isZeroSizedAType bit_type)
             then Nothing
             else
             -- XXX since IExpand is not recording types for rdy methods
@@ -3997,7 +3991,7 @@ getPortsIfcInout ::
     M.Map VName IType ->
     Id -> Id -> AType -> VName -> Maybe Id -> Maybe Id -> [PortIfcInfo]
 getPortsIfcInout ptmap fId i t vn mclk mrst =
-    if (isSizeZero t)
+    if (isZeroSizedAType t)
     then []
     else [PIInout fId i t (getVNameType ptmap vn) mclk mrst]
 
@@ -4204,31 +4198,93 @@ tclDepend ["recomp",fname]= do
 
 tclDepend xs = internalError $ "tclDepend: grammar mismatch: " ++ (show xs)
 
-find_vmodinfo :: (IPackage Id) -> [VModInfo]
-find_vmodinfo = listify
-                (let
-                    tagVMI :: VModInfo -> Bool
-                    tagVMI _ = True
-                 in tagVMI)
+-- VModInfo reaches an IPackage only through ICVerilog: the synthesis
+-- boundary re-abstracts every synthesized module as a Verilog wrapper
+-- (the same representation as a hand-written import "BVI"), and the
+-- richer elaboration products (ICStateVar, ICClock, ICReset, ...)
+-- flow to the .ba and never re-enter package vocabulary.
+find_vmodinfo :: (IPackage Id) -> [(VModInfo, [[IType]])]
+find_vmodinfo ipkg = concatMap defVMIs (ipkg_defs ipkg)
+  where
+    defVMIs :: IDef Id -> [(VModInfo, [[IType]])]
+    defVMIs (IDef _ _ dbody _) = exprVMIs dbody
+
+    exprVMIs :: IExpr Id -> [(VModInfo, [[IType]])]
+    exprVMIs (ILam _ _ body) = exprVMIs body
+    exprVMIs (IAps fun _ args) = concatMap exprVMIs (fun:args)
+    exprVMIs (IVar _) = []
+    exprVMIs (ILAM _ _ body) = exprVMIs body
+    exprVMIs (ICon _ (ICVerilog { vInfo = vmi, vMethTs = vts })) = [(vmi, vts)]
+    exprVMIs (ICon _ (ICDef { iConDef = body })) = exprVMIs body
+    exprVMIs (ICon _ (ICUndet { imVal = Just body })) = exprVMIs body
+    exprVMIs (ICon _ _) = []
+    exprVMIs (IRefT {}) = []
 
 package_vsignals :: TclP -> [(Id,String)]
 package_vsignals tclp =
   (map head) $ group $ sort $ -- equivalent to nub, but faster hopefully
   (M.elems (tp_binmap tclp))
-  >>= (return . ip_ipkg) >>= find_vmodinfo >>= get_method_to_signal_map
+  >>= (return . ip_ipkg) >>= find_vmodinfo >>= uncurry get_method_to_signal_map_itypes
 
-get_method_to_signal_map :: VModInfo -> [(Id,String)]
-get_method_to_signal_map vmod = do
-  f <- vFields vmod
-  case f of
-       Method {} -> return ()
-       _ -> mzero -- failure, as in the guard function
-  port <- vfMethodArgPorts f ++ (vf_outputs f) ++ (maybeToList $ vf_enable f)
+-- Build the method -> physical Verilog signal map for an elaborated AVInst,
+-- omitting dropped 0-width argument and output ports using avi_meth_types.
+get_method_to_signal_map_avinst :: AVInst -> [(Id,String)]
+get_method_to_signal_map_avinst avi =
+  let vmi = avi_vmi avi
+      fs  = vFields vmi
+      mts = avi_meth_types avi
+      keepNonZeroA ports tys
+        | length ports == length tys = [ p | (p, t) <- zip ports tys, aSize t > 0 ]
+        | otherwise                  = ports
+  in if length fs == length mts
+     then concat [ method_signals f
+                     (concat (zipWith keepNonZeroA (vf_inputs f) argTys))
+                     (keepNonZeroA (vf_outputs f) resTys)
+                 | (f@(Method {}), (argTys, _, resTys)) <- zip fs mts ]
+     else get_method_to_signal_map vmi
+
+-- Build the method -> physical Verilog signal map for an ICVerilog from a .bo,
+-- omitting dropped concrete 0-width ports using vMethTs.
+get_method_to_signal_map_itypes :: VModInfo -> [[IType]] -> [(Id,String)]
+get_method_to_signal_map_itypes vmod vts =
+  let fs = vFields vmod
+      isZeroI t = t == itBit0 || t == itPrimUnit
+      keepNonZeroI ports tys
+        | length ports == length tys = [ p | (p, t) <- zip ports tys, not (isZeroI t) ]
+        | otherwise                  = ports
+      splitMethTys []     = ([], Nothing)
+      splitMethTys [r]    = ([], Just r)
+      splitMethTys (a:as) = let (args, mr) = splitMethTys as in (a:args, mr)
+      resPortTys t
+        | isitActionValue_ t = itTupleElems (getAV_Type t)
+        | isActionType t     = []
+        | otherwise          = itTupleElems t
+  in if length fs == length vts
+     then concat
+            [ let (argTys, mResTy) = splitMethTys mty
+                  inPorts = if length (vf_inputs f) == length argTys
+                            then concat (zipWith (\ps t -> keepNonZeroI ps (itTupleElems t))
+                                                 (vf_inputs f) argTys)
+                            else vfMethodArgPorts f
+                  outPorts = case mResTy of
+                               Just rty -> keepNonZeroI (vf_outputs f) (resPortTys rty)
+                               Nothing  -> vf_outputs f
+              in method_signals f inPorts outPorts
+            | (f@(Method {}), mty) <- zip fs vts ]
+     else get_method_to_signal_map vmod
+
+method_signals :: VFieldInfo -> [VPort] -> [VPort] -> [(Id,String)]
+method_signals f inPorts outPorts = do
+  port <- inPorts ++ outPorts ++ maybeToList (vf_enable f)
   count <- case (vf_mult f) of
     1 -> return Nothing
     k -> map Just [1..k]
-
   return (vf_name f, make_numbered_port (fst port) count)
+
+get_method_to_signal_map :: VModInfo -> [(Id,String)]
+get_method_to_signal_map vmod =
+  concat [ method_signals f (vfMethodArgPorts f) (vf_outputs f)
+         | f@(Method {}) <- vFields vmod ]
 
 -- needed for RegFiles
 make_numbered_port :: VName -> Maybe Integer -> String

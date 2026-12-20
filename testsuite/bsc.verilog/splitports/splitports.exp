@@ -298,3 +298,150 @@ compile_verilog_pass SplitIfTuple.bsv
 compile_verilog_pass SplitIfTuple.bsv {} {-no-lift}
 # The cross-rule variant exercises AState's per-port muxing of tuple args.
 compile_verilog_pass CrossRule.bsv
+
+# ----------
+# Zero-width method arguments, results, and SplitPorts fields (including
+# Bit#(TLog#(1)) address before data, void arguments, all-zero structs,
+# 32-bit word boundary with leading Bit#(0), and noinline functions).
+test_c_veri_bsv ZeroWidthArgs
+if { $vtest == 1 } {
+    find_regexp mkZeroWidthArgsSub.v {input  \[4 : 0\] putFirst_x;}
+    find_regexp mkZeroWidthArgsSub.v {input  \[4 : 0\] putMid_a;}
+    find_regexp mkZeroWidthArgsSub.v {input  \[3 : 0\] putMid_b;}
+    find_regexp mkZeroWidthArgsSub.v {input  \[4 : 0\] putLast_a;}
+    find_regexp mkZeroWidthArgsSub.v {input  \[4 : 0\] putVoidFirst_x;}
+    find_regexp mkZeroWidthArgsSub.v {input  \[4 : 0\] putVoidMid_a;}
+    find_regexp mkZeroWidthArgsSub.v {input  \[3 : 0\] putVoidMid_b;}
+    find_regexp mkZeroWidthArgsSub.v {input  \[4 : 0\] echoFirst_x;}
+    find_regexp mkZeroWidthArgsSub.v {input  \[4 : 0\] avZero_x;}
+    find_regexp mkZeroWidthArgsSub.v {input  \[4 : 0\] avFirst_x;}
+    find_regexp_fail mkZeroWidthArgsSub.v {-1 : 0}
+    find_regexp_fail mkZeroWidthArgsSub.v {putFirst_z}
+    find_regexp_fail mkZeroWidthArgsSub.v {putMid_z}
+    find_regexp_fail mkZeroWidthArgsSub.v {putLast_z}
+    find_regexp_fail mkZeroWidthArgsSub.v {putAllZero_z}
+    find_regexp_fail mkZeroWidthArgsSub.v {putVoidFirst_u}
+    find_regexp_fail mkZeroWidthArgsSub.v {echoFirst_z}
+    find_regexp_fail mkZeroWidthArgsSub.v {output.* getZero;}
+    find_regexp_fail sysZeroWidthArgs.v {-1 : 0}
+}
+# Recompile and simulate under -no-lift (erase .bo so -u actually recompiles)
+erase ZeroWidthArgs.bo
+test_c_veri_bsv_modules_options ZeroWidthArgs {} {-no-lift}
+
+test_c_veri_bsv ZeroWidthSplitPorts
+if { $vtest == 1 } {
+    find_regexp mkZeroWidthSplitSub.v {input  \[7 : 0\] putAddrData_req_data;}
+    find_regexp mkZeroWidthSplitSub.v {output \[7 : 0\] getAddrData_data;}
+    find_regexp mkZeroWidthSplitSub.v {input  \[7 : 0\] avAddrData_req_data;}
+    find_regexp mkZeroWidthSplitSub.v {output \[7 : 0\] avAddrData_data;}
+    find_regexp mkZeroWidthSplitSub.v {input  \[7 : 0\] putMidZero_req_hi;}
+    find_regexp mkZeroWidthSplitSub.v {input  \[3 : 0\] putMidZero_req_lo;}
+    find_regexp mkZeroWidthSplitSub.v {input  \[7 : 0\] putAllZeroBefore_x;}
+    find_regexp mkZeroWidthSplitSub.v {input  \[7 : 0\] putDeep_req_payload_data;}
+    find_regexp mkZeroWidthSplitSub.v {output \[7 : 0\] getDeep_payload_data;}
+    find_regexp mkZeroWidthSplitSub.v {input  \[31 : 0\] putZero32_req_word;}
+    find_regexp mkZeroWidthSplitSub.v {output \[31 : 0\] getZero32_word;}
+    find_regexp mkZeroWidthSplitSub.v {input  \[7 : 0\] putSplitVecs_tail;}
+    find_regexp_fail mkZeroWidthSplitSub.v {-1 : 0}
+    find_regexp_fail mkZeroWidthSplitSub.v {putAddrData_req_addr}
+    find_regexp_fail mkZeroWidthSplitSub.v {getAddrData_addr}
+    find_regexp_fail mkZeroWidthSplitSub.v {putMidZero_req_mid}
+    find_regexp_fail mkZeroWidthSplitSub.v {putAllZeroBefore_az}
+    find_regexp_fail mkZeroWidthSplitSub.v {getAllZero_z}
+    find_regexp_fail mkZeroWidthSplitSub.v {avAllZero_z}
+    find_regexp_fail mkZeroWidthSplitSub.v {putDeep_req_tag}
+    find_regexp_fail mkZeroWidthSplitSub.v {putZero32_req_z}
+    find_regexp_fail mkZeroWidthSplitSub.v {putSplitVecs_emptyV}
+    find_regexp_fail mkZeroWidthSplitSub.v {putSplitVecs_zeroV}
+    find_regexp_fail sysZeroWidthSplitPorts.v {-1 : 0}
+    find_regexp_fail module_fnSplitAddrData.v {-1 : 0}
+    find_regexp_fail module_fnSplitAllZeroArg.v {-1 : 0}
+}
+if { $ctest == 1 } {
+    find_regexp mkZeroWidthSplitSub.cxx {PORT_getAddrData_data}
+    find_regexp mkZeroWidthSplitSub.cxx {PORT_avAddrData_data}
+    find_regexp_fail mkZeroWidthSplitSub.cxx {getAddrData_addr}
+    find_regexp_fail mkZeroWidthSplitSub.cxx {avAddrData_addr}
+}
+# Check bluetcl submodule full (mports) and bpackage vsignals omit dropped 0-bit ports
+if { $vtest == 1 } {
+    bluetcl_exec_pass ZeroWidthBluetcl.tcl ZeroWidthBluetcl.tcl
+    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {putFirst putFirst_x}
+    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {putMid putMid_a}
+    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {putMid putMid_b}
+    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {putLast putLast_a}
+    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {echoFirst echoFirst_x}
+    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {avZero avZero_x}
+    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {avFirst avFirst_x}
+    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {getAddrData getAddrData_data}
+    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {putAddrData putAddrData_req_data}
+    find_regexp ZeroWidthBluetcl.tcl.bluetcl-out {avAddrData avAddrData_data}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putFirst_z}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putMid_z}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putLast_z}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putAllZero_z}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putVoidFirst_u}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {echoFirst_z}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {getZero getZero$}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {avZero avZero$}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {fnZeroRes fnZeroRes$}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {getAddrData_addr}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putAddrData_req_addr}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {avAddrData_addr}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putMidZero_req_mid}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putAllZeroBefore_az}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {getAllZero_z}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {avAllZero_z}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putDeep_req_tag}
+    find_regexp_fail ZeroWidthBluetcl.tcl.bluetcl-out {putZero32_req_z}
+}
+erase ZeroWidthSplitPorts.bo
+test_c_veri_bsv_modules_options ZeroWidthSplitPorts {} {-no-lift}
+
+# SystemC wrapper on ShallowSplit with leading Bit#(0) fields (8-bit and 1-bit)
+# and clean rejection of multi-non-zero-output-port SplitPorts methods.
+if { ($ctest == 1) && ($systemctest == 1) } {
+    compile_object_pass ZeroWidthSystemC.bsv
+    create_systemc_objects_pass mkScSplit.ba mkScSplit
+    find_regexp mkScSplit_systemc.h {sc_out<sc_bv<8 > > getAddrData_data;}
+    find_regexp mkScSplit_systemc.h {sc_out<bool > getFlag_flag;}
+    find_regexp mkScSplit_systemc.h {sc_out<sc_bv<8 > > avAddrData_data;}
+    find_regexp mkScSplit_systemc.h {sc_in<sc_bv<8 > > putAddrData_req_data;}
+    find_regexp_fail mkScSplit_systemc.h {getAddrData_addr}
+    find_regexp_fail mkScSplit_systemc.h {getFlag_addr}
+    find_regexp_fail mkScSplit_systemc.h {avAddrData_addr}
+    find_regexp_fail mkScSplit_systemc.h {putAddrData_req_addr}
+    find_regexp mkScSplit_systemc.cxx {bs_convert_wide_to_sysc<sc_bv<8 > >}
+    find_regexp mkScSplit_systemc.cxx {bs_convert_wide_to_sysc<bool >}
+    create_systemc_objects_fail_error mkScMultiOut.ba mkScMultiOut S0064
+    create_systemc_objects_fail_error mkScWideMultiOut.ba mkScWideMultiOut S0064
+    find_regexp mkScWideMultiOut.bsc-ccomp-out {multi-port SplitPorts results are not supported}
+}
+
+# Bluetcl `sim get` on <= 64-bit WideData (ATTuple) Bluesim method ports
+if { $ctest == 1 } {
+    compile_object_pass ZeroWidthSimGet.bsv sysZeroWidthSimGet
+    link_objects_pass {sysZeroWidthSimGet mkZeroWidthSimGetDut} sysZeroWidthSimGet
+    sim_output sysZeroWidthSimGet "-f ZeroWidthSimGet.cmd"
+    copy sysZeroWidthSimGet.out ZeroWidthSimGet.out
+    compare_file ZeroWidthSimGet.out ZeroWidthSimGet.out.expected
+}
+
+# Dropped concrete Bit#(0) method ports must not clash with real ports, CLK, or keywords
+test_c_veri_bsv ZeroWidthPortClash
+
+# Bit#(0) method results and arguments preserve implicit conditions across synthesis boundaries
+test_c_veri_bsv ZeroWidthImpCond
+if { $vtest == 1 } {
+    find_regexp mkZeroFifo.v {assign RDY_first = f\$EMPTY_N ;}
+}
+
+# Folding concrete Bit#(0) value-method reads drops BVI schedule conflicts uniformly
+if { $vtest == 1 } {
+    compile_verilog_pass ZeroWidthSchedFold.bsv sysZeroWidthSchedFold {-show-schedule}
+    find_regexp sysZeroWidthSchedFold.sched {Rule: ra\nPredicate: True\nBlocking rules: \(none\)}
+    link_verilog_pass {sysZeroWidthSchedFold.v VZeroSchedLeaf.v} sysZeroWidthSchedFold
+    sim_verilog sysZeroWidthSchedFold
+    check_verilog_output sysZeroWidthSchedFold.out sysZeroWidthSchedFold.out.expected ""
+}

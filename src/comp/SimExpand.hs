@@ -27,12 +27,12 @@ import VModInfo
 import Wires(WireProps(..), ClockDomain)
 import Pragma(PProp(..), isAlwaysEn, isEnWhenRdy, RulePragma(..))
 import ASyntax
-import ASyntaxUtil(aSubst, findAExprs, exprFold)
+import ASyntaxUtil(aSubst, findAExprs, exprFold, argInputPorts, mapAExprs, aType, isNonZeroSizedAType)
 import AScheduleInfo
 import AUses(MethodId(..))
 import Params(isConstAExpr)
 import SimPackage
-import SimPrimitiveModules(getPrimDomainInfo, checkBluesimPrimitives)
+import SimPrimitiveModules(getPrimDomainInfo, checkBluesimPrimitives, isPrimitiveModule)
 import SimCCBlock(SimCCBlock(..), primBlocks)
 import SchedInfo (methodConflictInfo, sSB)
 import ABin (ABin(..), ABinModInfo(..))
@@ -199,7 +199,19 @@ simExpandABin errh flags (abi,ver) = do
     -- XXX technically, we don't need to convert to method calls,
     -- XXX if we handle ANoInlineFun in aExprToCExpr ?
 
-    let (defs, noinline_instances) = getNoInlineInfo defs1
+    let (defs2, noinline_instances) = getNoInlineInfo defs1
+
+    -- ----------
+    -- create the SimPackage
+
+    let insts = apkg_state_instances apkg
+        inst_map = mkAVInstMap insts
+        -- Drop zero-width arguments from calls to non-primitive BSV modules
+        -- (including noinline functions), matching SimPackage.getPortInfo and
+        -- SimMakeCBlocks.cvtIFace.  Primitive modules (e.g. Probe#(Bit#(0)))
+        -- keep their arguments so C++ templates match their method signatures.
+        (defs, rules, iface) =
+            dropNonPrimZeroWidthArgs inst_map defs2 (apkg_rules apkg) (apkg_interface apkg)
 
     -- ----------
     -- identify the gates used in the module (not just connected between mods)
@@ -211,12 +223,7 @@ simExpandABin errh flags (abi,ver) = do
     -- XXX to get the full list, than to walk all AExprs of the module?
     -- XXX Note that some gates used directly in the ARule won't be included.
     let
-        gates = findGates (apkg_inputs apkg) (apkg_interface apkg) defs
-
-    -- ----------
-    -- create the SimPackage
-
-    let insts = apkg_state_instances apkg
+        gates = findGates (apkg_inputs apkg) iface defs
 
     let simpkg = SimPackage {
                      sp_name = apkg_name apkg,
@@ -228,12 +235,12 @@ simExpandABin errh flags (abi,ver) = do
                      sp_clock_domains = apkg_clock_domains apkg,
                      sp_external_wires = apkg_external_wires apkg,
                      sp_reset_list = apkg_reset_list apkg,
-                     sp_state_instances = mkAVInstMap insts,
+                     sp_state_instances = inst_map,
                      sp_noinline_instances = noinline_instances,
                      sp_method_order_map = mkMethodOrderMap insts,
                      sp_local_defs = mkDefMap defs,
-                     sp_rules = apkg_rules apkg,
-                     sp_interface = apkg_interface apkg,
+                     sp_rules = rules,
+                     sp_interface = iface,
                      sp_schedule = abmi_aschedinfo abi,
                      sp_pathinfo = abmi_pathinfo abi,
                      sp_gate_map = gates,
@@ -2266,6 +2273,61 @@ getNoInlineInfo defs =
         noinline_instances = catMaybes maybe_inst_infos
     in
         (new_defs, noinline_instances)
+
+dropNonPrimZeroWidthArgs :: AVInstMap -> [ADef] -> [ARule] -> [AIFace]
+                         -> ([ADef], [ARule], [AIFace])
+dropNonPrimZeroWidthArgs inst_map defs rules iface =
+    (map dropDef defs, map dropRule rules, map dropIface iface)
+  where
+    isPrimInst obj =
+        case M.lookup obj inst_map of
+          Just avi -> isPrimitiveModule (getVNameString (vName (avi_vmi avi)))
+          Nothing  -> False
+
+    isNonZeroArg = isNonZeroSizedAType . aType
+
+    dropArgs obj args =
+        let args0 = map dropExpr args
+        in if isPrimInst obj
+           then args0
+           else filter isNonZeroArg (concatMap argInputPorts args0)
+
+    dropExpr (AMethCall t obj mid args) =
+        AMethCall t obj mid (dropArgs obj args)
+    dropExpr (APrim aid t op args) =
+        APrim aid t op (map dropExpr args)
+    dropExpr (ATuple t elems) =
+        ATuple t (map dropExpr elems)
+    dropExpr (ATupleSel t e idx) =
+        ATupleSel t (dropExpr e) idx
+    dropExpr (ANoInlineFunCall t i f args) =
+        ANoInlineFunCall t i f (map dropExpr args)
+    dropExpr (AFunCall t i f isC args) =
+        AFunCall t i f isC (map dropExpr args)
+    dropExpr (ASAny t mv) =
+        ASAny t (fmap dropExpr mv)
+    dropExpr e = e
+
+    dropAction (ACall obj mid (cond:args)) =
+        ACall obj mid (dropExpr cond : dropArgs obj args)
+    dropAction act = mapAExprs dropExpr act
+
+    dropDef d = d { adef_expr = dropExpr (adef_expr d) }
+
+    dropRule r = r { arule_pred = dropExpr (arule_pred r)
+                   , arule_actions = map dropAction (arule_actions r) }
+
+    dropIface aif@(AIDef {}) =
+        aif { aif_pred = dropExpr (aif_pred aif)
+            , aif_value = dropDef (aif_value aif) }
+    dropIface aif@(AIAction {}) =
+        aif { aif_pred = dropExpr (aif_pred aif)
+            , aif_body = map dropRule (aif_body aif) }
+    dropIface aif@(AIActionValue {}) =
+        aif { aif_pred = dropExpr (aif_pred aif)
+            , aif_body = map dropRule (aif_body aif)
+            , aif_value = dropDef (aif_value aif) }
+    dropIface aif = aif
 
 
 -- ===============

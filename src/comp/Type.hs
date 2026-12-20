@@ -162,21 +162,23 @@ getAVType :: Type -> Type
 getAVType (TAp av t) | av == tActionValue = t
 getAVType t = internalError("getAVType not ActionValue: " ++ ppReadable t)
 
--- Note that we consider ActionValue_ (Bit 0) to be an action without a value,
--- as this is still created by foreign verilog module imports.
--- XXX should rework this to just yield ActionValue_ () for empty types.
+isEmptyBitType :: Type -> Bool
+isEmptyBitType (TAp (TCon (TyCon i _ _)) (TCon (TyNum 0 _))) = i == idBit
+isEmptyBitType (TCon (TyCon i _ _)) = i == idPrimUnit
+isEmptyBitType (TAp (TAp (TCon (TyCon i _ _)) t1) t2) | i == idPrimPair =
+    isEmptyBitType t1 && isEmptyBitType t2
+isEmptyBitType _ = False
+
+-- Note that we consider ActionValue_ (Bit 0) (and tuples of Bit 0) to be an
+-- action without a value, as created by wrapped methods and foreign imports.
 isActionWithoutValue :: Type -> Bool
-isActionWithoutValue (TAp av (TAp (TCon (TyCon i _ _)) (TCon (TyNum 0 _)))) =
-    av == tActionValue_ && i == idBit
-isActionWithoutValue (TAp av (TCon (TyCon i _ _))) =
-    av == tActionValue_ && i == idPrimUnit
+isActionWithoutValue (TAp av t) = av == tActionValue_ && isEmptyBitType t
 isActionWithoutValue _ = False
 
 isActionWithValue :: Type -> Bool
 isActionWithValue (TAp av (TVar _)) = av == tActionValue_
-isActionWithValue (TAp av (TAp (TCon (TyCon i _ _)) (TCon (TyNum 0 _))))
-    | av == tActionValue_ && i == idBit = False
-isActionWithValue (TAp av t) = (av == tActionValue_) && isBitTuple t
+isActionWithValue (TAp av t) =
+    (av == tActionValue_) && not (isEmptyBitType t) && isBitTuple t
 isActionWithValue _ = False
 
 isClock, isReset, isInout, isInout_ :: Type -> Bool

@@ -202,6 +202,14 @@ compile_verilog_pass Extract.bsv {} $opts
 compare_file_filter_ids CTX_sysExtract.sal
 }
 
+# Test void method argument and ShallowSplit with Bit#(0) + single non-zero field
+
+if { $vtest == 1 } {
+compile_verilog_pass VoidAndZeroSplit.bsv {} $opts
+compare_file_filter_ids CTX_mkVoidAndZeroSplitLeaf.sal
+compare_file_filter_ids CTX_sysVoidAndZeroSplit.sal
+}
+
 # -----
 
 # delete the copied files

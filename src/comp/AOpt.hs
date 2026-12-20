@@ -529,6 +529,8 @@ type OptFunction = BFlags -> AId -> AType -> PrimOp -> [AExpr] ->  O AExpr
 aOptTree :: BFlags -> (OptFunction) -> AExpr -> O AExpr
 aOptTree bflgs ofunc (APrim aid t p es)   = mapM (aOptTree bflgs ofunc) es >>= ofunc bflgs aid t p
 aOptTree bflgs ofunc (AMethCall t i m es) = mapM (aOptTree bflgs ofunc) es >>= return . AMethCall t i m
+aOptTree bflgs ofunc (ATuple t es)        = mapM (aOptTree bflgs ofunc) es >>= return . ATuple t
+aOptTree bflgs ofunc (ATupleSel t e idx)  = aOptTree bflgs ofunc e >>= \e' -> return (ATupleSel t e' idx)
 aOptTree bflgs ofunc (ANoInlineFunCall t i f es)  = mapM (aOptTree bflgs ofunc) es >>= return . ANoInlineFunCall t i f
 aOptTree bflgs ofunc (AFunCall t i f isC es)  = mapM (aOptTree bflgs ofunc) es >>= return . AFunCall t i f isC
 aOptTree _ _ e  = return e

@@ -1,0 +1,83 @@
+=== dumpLambdaCalculus (VoidAndZeroSplit sysVoidAndZeroSplit):
+data MOD_sysVoidAndZeroSplit =
+    MOD_sysVoidAndZeroSplit
+	{ inst_leaf__sysVoidAndZeroSplit :: MOD_mkVoidAndZeroSplitLeaf
+	, inst_r__sysVoidAndZeroSplit :: MOD_RegN #4
+	, inst_s__sysVoidAndZeroSplit :: MOD_RegN #2
+	};
+
+ctor_sysVoidAndZeroSplit :: MOD_sysVoidAndZeroSplit;
+ctor_sysVoidAndZeroSplit =
+    MOD_sysVoidAndZeroSplit
+	{ inst_leaf__sysVoidAndZeroSplit = ctor_mkVoidAndZeroSplitLeaf
+	, inst_r__sysVoidAndZeroSplit = ctor_RegN (4 :: Bit #32) (0 :: Bit #4)
+	, inst_s__sysVoidAndZeroSplit = ctor_RegN (2 :: Bit #32) (0 :: Bit #2)
+	};
+
+dim_sysVoidAndZeroSplit :: MOD_sysVoidAndZeroSplit -> MOD_sysVoidAndZeroSplit -> Bool;
+dim_sysVoidAndZeroSplit =
+    (\ (mod1 :: MOD_sysVoidAndZeroSplit) ->
+     (\ (mod2 :: MOD_sysVoidAndZeroSplit) ->
+      (dim_mkVoidAndZeroSplitLeaf
+	   (inst_leaf__sysVoidAndZeroSplit mod1)
+	   (inst_leaf__sysVoidAndZeroSplit mod2))
+      && (dim_RegN (inst_r__sysVoidAndZeroSplit mod1) (inst_r__sysVoidAndZeroSplit mod2))
+      && (dim_RegN (inst_s__sysVoidAndZeroSplit mod1) (inst_s__sysVoidAndZeroSplit mod2))));
+
+rule_RL_r0_sysVoidAndZeroSplit :: MOD_sysVoidAndZeroSplit -> (Bool, MOD_sysVoidAndZeroSplit, ());
+rule_RL_r0_sysVoidAndZeroSplit =
+    (\ (state0 :: MOD_sysVoidAndZeroSplit) ->
+     let { (def_s___d1 :: Bit #2) = meth_read_RegN (inst_s__sysVoidAndZeroSplit state0)
+	 ; (def_s_EQ_0___d2 :: Bool) = primEQ def_s___d1 (0 :: Bit #2)
+	 ; (act1 :: (Bool, MOD_mkVoidAndZeroSplitLeaf, ())) =
+	       meth_poke_mkVoidAndZeroSplitLeaf (inst_leaf__sysVoidAndZeroSplit state0)
+	 ; (guard1 :: Bool) = fst3 act1
+	 ; (state1 :: MOD_sysVoidAndZeroSplit) = state0 { inst_leaf__sysVoidAndZeroSplit = snd3 act1 }
+	 ; (act2 :: (Bool, MOD_RegN #2, ())) =
+	       meth_write_RegN (1 :: Bit #2) (inst_s__sysVoidAndZeroSplit state1)
+	 ; (guard2 :: Bool) = guard1 && (fst3 act2)
+	 ; (state2 :: MOD_sysVoidAndZeroSplit) = state1 { inst_s__sysVoidAndZeroSplit = snd3 act2 }
+	 }
+     in mktuple (def_s_EQ_0___d2 && guard2) state2 ());
+
+rule_RL_r1_sysVoidAndZeroSplit :: MOD_sysVoidAndZeroSplit -> (Bool, MOD_sysVoidAndZeroSplit, ());
+rule_RL_r1_sysVoidAndZeroSplit =
+    (\ (state0 :: MOD_sysVoidAndZeroSplit) ->
+     let { (def_d__h740 :: Bit #4) =
+	       meth_get_mkVoidAndZeroSplitLeaf (inst_leaf__sysVoidAndZeroSplit state0)
+	 ; (def_s___d1 :: Bit #2) = meth_read_RegN (inst_s__sysVoidAndZeroSplit state0)
+	 ; (def_s_EQ_1___d3 :: Bool) = primEQ def_s___d1 (1 :: Bit #2)
+	 ; (act1 :: (Bool, MOD_mkVoidAndZeroSplitLeaf, Bit #4)) =
+	       meth_take_mkVoidAndZeroSplitLeaf (inst_leaf__sysVoidAndZeroSplit state0)
+	 ; (guard1 :: Bool) = fst3 act1
+	 ; (state1 :: MOD_sysVoidAndZeroSplit) = state0 { inst_leaf__sysVoidAndZeroSplit = snd3 act1 }
+	 ; (def_d__h786 :: Bit #4) = thd act1
+	 ; (def_leaf_get__SEL_2_PLUS_leaf_take_SEL_2___d6 :: Bit #4) = primAdd def_d__h740 def_d__h786
+	 ; (act2 :: (Bool, MOD_RegN #4, ())) =
+	       meth_write_RegN def_leaf_get__SEL_2_PLUS_leaf_take_SEL_2___d6 (inst_r__sysVoidAndZeroSplit state1)
+	 ; (guard2 :: Bool) = guard1 && (fst3 act2)
+	 ; (state2 :: MOD_sysVoidAndZeroSplit) = state1 { inst_r__sysVoidAndZeroSplit = snd3 act2 }
+	 ; (act3 :: (Bool, MOD_RegN #2, ())) =
+	       meth_write_RegN (2 :: Bit #2) (inst_s__sysVoidAndZeroSplit state2)
+	 ; (guard3 :: Bool) = guard2 && (fst3 act3)
+	 ; (state3 :: MOD_sysVoidAndZeroSplit) = state2 { inst_s__sysVoidAndZeroSplit = snd3 act3 }
+	 }
+     in mktuple (def_s_EQ_1___d3 && guard3) state3 ());
+
+rule_RL_r2_sysVoidAndZeroSplit :: MOD_sysVoidAndZeroSplit -> (Bool, MOD_sysVoidAndZeroSplit, ());
+rule_RL_r2_sysVoidAndZeroSplit =
+    (\ (state0 :: MOD_sysVoidAndZeroSplit) ->
+     let { (def_s___d1 :: Bit #2) = meth_read_RegN (inst_s__sysVoidAndZeroSplit state0)
+	 ; (def_s_EQ_2___d7 :: Bool) = primEQ def_s___d1 (2 :: Bit #2)
+	 ; (act1 :: (Bool, MOD_mkVoidAndZeroSplitLeaf, Bit #4)) =
+	       meth_takeUnused_mkVoidAndZeroSplitLeaf (inst_leaf__sysVoidAndZeroSplit state0)
+	 ; (guard1 :: Bool) = fst3 act1
+	 ; (state1 :: MOD_sysVoidAndZeroSplit) = state0 { inst_leaf__sysVoidAndZeroSplit = snd3 act1 }
+	 ; (act2 :: (Bool, MOD_RegN #2, ())) =
+	       meth_write_RegN (0 :: Bit #2) (inst_s__sysVoidAndZeroSplit state1)
+	 ; (guard2 :: Bool) = guard1 && (fst3 act2)
+	 ; (state2 :: MOD_sysVoidAndZeroSplit) = state1 { inst_s__sysVoidAndZeroSplit = snd3 act2 }
+	 }
+     in mktuple (def_s_EQ_2___d7 && guard2) state2 ());
+
+-----

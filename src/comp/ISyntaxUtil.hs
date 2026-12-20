@@ -181,6 +181,8 @@ isPairType _ = False
 isEmptyType :: IType -> Bool
 isEmptyType (ITCon i _ _) = i == idPrimUnit
 isEmptyType (ITAp c (ITNum 0)) = c == itBit
+isEmptyType (ITAp (ITAp (ITCon i _ _) t1) t2) | i == idPrimPair =
+    isEmptyType t1 && isEmptyType t2
 isEmptyType t = False
 
 isBitType :: IType -> Bool
