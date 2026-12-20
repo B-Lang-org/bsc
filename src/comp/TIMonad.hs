@@ -1,18 +1,22 @@
 {-# LANGUAGE CPP #-}
 module TIMonad(
         TI,
-        apSubTI,
+        apSubTI, apEqSub, apEqSubTI,
         CATFCache, mergeCATFCaches,
         TIResult(..), runTI, err, errs, twarn, handle,
         getAllowIncoherent, maskAllowIncoherent,
         getFlags, setFlags, getSymTab,
         getSubst, clearSubst, extSubst, updSubst,
-        newTVar, newTVarId, isNewTVar, newDict, newVar,
+        newTVar, newTVarId, peekTyVarNum, isNewTVar, newDict, newVar,
         freshInst,
         VPred(..), getVPredPositions, expandSynVPred,
         EPred(..), Infer2, CheckT, TaskCheckT,
+        EqCanon(..), emptyEqCanon, isNullEqCanon, buildEqCanon, EqCanonTypes(..),
+        EqScope(..), emptyEqScope, runSpeculativeTI,
+        getEqSubst, getParentEqSubst, getEqMark, getTopEqScope, getParentEqScope, setTopEqScope,
         getBoundTVs, getTopBoundTVs, addBoundTVs, popBoundTVs,
-        getExplPreds, getTopExplPreds, hasActiveExplPreds, addExplPreds, popExplPreds, mkEPred,
+        getExplPreds, getTopExplPreds, getAllSolvingExplPreds, getExplPredsForTIExpl,
+        hasActiveExplPreds, addExplPreds, popExplPreds, withParentExplFrame, mkEPred,
         getNumProven, getNumRefuted, addNumDecided,
         errorAtId, findCons, findTyCon, findFields, findCls,
         bitCls,
@@ -40,19 +44,24 @@ import CType
 import Error(internalError, EMsg, WMsg, EMsgs(..), ErrMsg(..))
 import Flags(Flags, maxTIStackDepth)
 import Subst
+import Changed(Changed(..), changed2, changedOrId)
 import Pred
 import Scheme
 import Assump
 import SymTab
 import PreIds(idBits, idLiteral, idRealLiteral, idSizedLiteral,
               idStringLiteral, idNumEq)
+import StdPrel(isInjectiveTyCon)
 import Control.Monad(when)
 import Control.Monad.Except(ExceptT, runExceptT, throwError, catchError)
 import Control.Monad.State(State, StateT, runState, runStateT,
                            lift, gets, get, put, modify)
+import Data.List(foldl', minimumBy)
+import Data.Ord(comparing)
 import qualified Data.Map as M
 import qualified Data.Set as S
-import Util(headOrErr)
+import qualified EquivalenceClass as EC
+import Util(headOrErr, tailOrErr)
 
 -------
 
@@ -98,12 +107,153 @@ type CATFCache = M.Map (Id, [Type]) Type
 mergeCATFCaches :: CATFCache -> CATFCache -> CATFCache
 mergeCATFCaches = M.union
 
+-- Canonical rewriter for an active equality scope: combines an idempotent
+-- rigid variable substitution (ec_subst) with a whole-term canonical
+-- representative map (ec_opaque) for opaque/non-injective equalities such as
+-- TypeEq (TStrCat a b) (TStrCat c d) or TypeEq (f x) (f y).
+data EqCanon = EqCanon {
+    ec_subst     :: !Subst,
+    ec_opaque    :: !(M.Map Type Type),
+    ec_opaque_ec :: !(EC.EquivClasses Type)
+}
+
+emptyEqCanon :: EqCanon
+emptyEqCanon = EqCanon nullSubst M.empty EC.empty
+
+isNullEqCanon :: EqCanon -> Bool
+isNullEqCanon (EqCanon s mp _) = isNullSubst s && M.null mp
+
+buildEqCanon :: Subst -> EC.EquivClasses Type -> EqCanon
+buildEqCanon th ecRaw =
+    let normMember t = expandSyn (if isNullSubst th then t else apSub th t)
+        reEquateCls acc cls =
+            case map normMember cls of
+              (m0 : ms) -> foldl' (\e m -> if m == m0 then e else EC.equate m0 m e) acc ms
+              []        -> acc
+        ecNorm = foldl' reEquateCls EC.empty (EC.classes ecRaw)
+        isATFRoot t =
+            case splitTAp t of
+              (TCon (TyCon _ _ (TIatf {})), _) -> True
+              _ -> False
+        hasInjHead t =
+            case splitTAp t of
+              (TCon tc, _) -> isInjectiveTyCon tc
+              _ -> False
+        isTAp (TAp _ _) = True
+        isTAp _         = False
+        typeSize (TAp f a) = 1 + typeSize f + typeSize a
+        typeSize (TForall bvs (CQType ps b)) =
+            1 + length bvs + sum [ 1 + sum (map typeSize ts) | CPred _ ts <- ps ] + typeSize b
+        typeSize _ = 1
+        cmpIdLex i1 i2 =
+            compare (getIdBaseString i1, getIdQualString i1)
+                    (getIdBaseString i2, getIdQualString i2)
+        cmpList _ [] [] = EQ
+        cmpList _ [] _  = LT
+        cmpList _ _  [] = GT
+        cmpList f (x:xs) (y:ys) =
+            case f x y of
+              EQ -> cmpList f xs ys
+              o  -> o
+        cmpTyVarLex (TyVar i1 n1 k1) (TyVar i2 n2 k2) =
+            compare (n1, getIdBaseString i1, getIdQualString i1, k1)
+                    (n2, getIdBaseString i2, getIdQualString i2, k2)
+        cmpTyConLex (TyCon i1 k1 _) (TyCon i2 k2 _) =
+            case cmpIdLex i1 i2 of
+              EQ -> compare k1 k2
+              o  -> o
+        cmpTyConLex c1 c2 = compare c1 c2
+        cmpTypeLex (TCon c1) (TCon c2) = cmpTyConLex c1 c2
+        cmpTypeLex (TCon _)  _         = LT
+        cmpTypeLex _         (TCon _)  = GT
+        cmpTypeLex (TVar v1) (TVar v2) = cmpTyVarLex v1 v2
+        cmpTypeLex (TVar _)  _         = LT
+        cmpTypeLex _         (TVar _)  = GT
+        cmpTypeLex (TGen _ n1) (TGen _ n2) = compare n1 n2
+        cmpTypeLex (TGen _ _)  _           = LT
+        cmpTypeLex _           (TGen _ _)  = GT
+        cmpTypeLex (TAp f1 a1) (TAp f2 a2) =
+            case cmpTypeLex f1 f2 of
+              EQ -> cmpTypeLex a1 a2
+              o  -> o
+        cmpTypeLex (TAp _ _)   _           = LT
+        cmpTypeLex _           (TAp _ _)   = GT
+        cmpTypeLex (TForall vs1 (CQType ps1 b1)) (TForall vs2 (CQType ps2 b2)) =
+            let cmpP (CPred (CTypeclass c1) ts1) (CPred (CTypeclass c2) ts2) =
+                    case cmpIdLex c1 c2 of
+                      EQ -> cmpList cmpTypeLex ts1 ts2
+                      o  -> o
+            in  case cmpList cmpTyVarLex vs1 vs2 of
+                  EQ -> case cmpList cmpP ps1 ps2 of
+                          EQ -> cmpTypeLex b1 b2
+                          o  -> o
+                  o  -> o
+        cmpTypeLex (TForall _ _) _         = LT
+        cmpTypeLex _         (TForall _ _) = GT
+        cmpTypeLex (TDefMonad _) (TDefMonad _) = EQ
+        occursProperSubterm needle haystack =
+            needle /= haystack && hasSub haystack
+          where
+            hasSub t = t == needle || case t of
+                                        TAp f a -> hasSub f || hasSub a
+                                        _       -> False
+        repTuple cls t =
+            (any (\x -> occursProperSubterm x t) cls,
+             isATFRoot t,
+             not (hasInjHead t),
+             isTAp t,
+             not (null (tv t)),
+             typeSize t)
+        cmpRep cls t1 t2 =
+            case comparing (repTuple cls) t1 t2 of
+              EQ -> cmpTypeLex t1 t2
+              o  -> o
+        addCls mp cls =
+            case cls of
+              (_ : _ : _) ->
+                  let rep = minimumBy (cmpRep cls) cls
+                  in  foldl' (\m x -> if x == rep || hasInjHead x || occursProperSubterm x rep
+                                      then m
+                                      else M.insert x rep m)
+                             mp cls
+              _ -> mp
+        opaqueMap = foldl' addCls M.empty (EC.classes ecNorm)
+    in  EqCanon th opaqueMap ecNorm
+
+-- One frame of local equality assumptions, pushed and popped in lockstep
+-- with tsExplPreds.
+-- Invariants:
+--   * ec_subst (es_canon) is idempotent and cumulative across enclosing scopes;
+--     its domain contains only rigid bound TyVars (never unification metavariables).
+--   * ec_opaque (es_canon) rewrites whole non-injective/opaque terms to their
+--     equivalence-class canonical representative without projecting onto arguments.
+--   * es_derived holds cumulative EPreds (such as NumEq obligations decomposed
+--     from compound TypeEq givens) backed by mkNumInstBody dictionaries.
+--   * es_mark is Just m whenever this scope or an enclosing scope introduced
+--     local equality or refinement assumptions; all unsolved metavariables with
+--     tv_num < m (and outside bound_tyvars) are untouchable inside the scope.
+data EqScope = EqScope {
+    es_canon     :: !EqCanon,
+    es_derived   :: [EPred],
+    es_mark      :: !(Maybe Int),
+    es_has_local :: !Bool
+}
+
+emptyEqScope :: EqScope
+emptyEqScope = EqScope {
+    es_canon     = emptyEqCanon,
+    es_derived   = [],
+    es_mark      = Nothing,
+    es_has_local = False
+}
+
 -- typechecking state that is restored in case of error
 data TStateRecover = TStateRecover {
   tsCurSubst :: !Subst, -- current substitution
   -- stack of bound tyvars (list of lists for stuff bound at each level)
   tsBoundTyVarStack :: [[TyVar]],
   tsExplPreds :: [[EPred]],
+  tsEqScopes :: [EqScope],
   tsSatStack :: TSSuperSatStack,
   -- numeric predicates already decided by the proviso SAT solver in
   -- this definition, so repeated queries are answered from here
@@ -164,6 +314,94 @@ apSubTI x = do
               subst <- getSubst
               return (apSub subst x)
 
+-- Rewrite whole non-injective/opaque terms to their canonical equivalence-class
+-- representatives, preserving sharing on unchanged subtrees.  Every recursive
+-- step along `rep` inserts a new key `t1` of `mp` into `vis`, so `depth` is
+-- bounded by `M.size mp`.
+rewriteOpaqueType :: M.Map Type Type -> Type -> Type
+rewriteOpaqueType mp t0
+    | M.null mp = t0
+    | otherwise = changedOrId (go (0 :: Int) S.empty) t0
+  where
+    maxDepth = M.size mp
+    stepAp f a = expandSyn (normTAp f a)
+    go !depth vis t
+        | depth > maxDepth =
+            internalError ("TIMonad.rewriteOpaqueType: exceeded map size bound: " ++
+                           ppReadable (depth, maxDepth, t))
+        | S.member t vis = Unchanged
+        | otherwise =
+            let subC = case t of
+                         TAp f a -> changed2 stepAp f a (go depth vis f) (go depth vis a)
+                         _       -> Unchanged
+                t1 = case subC of
+                       Changed x -> x
+                       Unchanged -> t
+            in  case M.lookup t1 mp of
+                  Just rep
+                    | rep /= t1
+                    , not (S.member t1 vis)
+                    , not (S.member rep vis) ->
+                        case go (depth + 1) (S.insert t1 vis) rep of
+                          Changed rep' -> Changed rep'
+                          Unchanged    -> Changed rep
+                  _ -> subC
+
+class EqCanonTypes a where
+    apEqSub :: EqCanon -> a -> a
+
+instance EqCanonTypes Type where
+    apEqSub ec@(EqCanon s mp _) t0
+        | isNullEqCanon ec = t0
+        | M.null mp        = expandSyn (apSub s t0)
+        | isNullSubst s    = rewriteOpaqueType mp (expandSyn t0)
+        | otherwise        = rewriteOpaqueType mp (expandSyn (apSub s t0))
+
+instance EqCanonTypes Pred where
+    apEqSub ec p@(IsIn c ts)
+        | isNullEqCanon ec = p
+        | otherwise        = IsIn c (map (apEqSub ec) ts)
+
+instance EqCanonTypes PredWithPositions where
+    apEqSub ec pwp@(PredWithPositions p poss anc)
+        | isNullEqCanon ec = pwp
+        | otherwise        = PredWithPositions (apEqSub ec p) poss anc
+
+instance EqCanonTypes VPred where
+    apEqSub ec vp@(VPred i pwp)
+        | isNullEqCanon ec = vp
+        | otherwise        = VPred i (apEqSub ec pwp)
+
+instance EqCanonTypes EPred where
+    apEqSub ec ep@(EPred e p)
+        | isNullEqCanon ec = ep
+        | otherwise        = EPred e (apEqSub ec p)
+
+instance EqCanonTypes a => EqCanonTypes [a] where
+    apEqSub ec xs
+        | isNullEqCanon ec = xs
+        | otherwise        = map (apEqSub ec) xs
+
+instance EqCanonTypes a => EqCanonTypes (SizedStack a) where
+    apEqSub ec st@(SizedStack n xs)
+        | isNullEqCanon ec = st
+        | otherwise        = SizedStack n (apEqSub ec xs)
+
+apEqSubTI :: (EqCanonTypes a) => a -> TI a
+apEqSubTI x = do
+    es <- getEqSubst
+    return (apEqSub es x)
+
+runSpeculativeTI :: TI a -> TI (Maybe a)
+runSpeculativeTI m = do
+    rec0 <- get
+    pers0 <- lift get
+    res <- (Just <$> m) `catchError` (\_ -> return Nothing)
+    pers1 <- lift get
+    put rec0
+    lift $ put (pers0 { tsNextTyVar = tsNextTyVar pers1 })
+    return res
+
 initPersistentState :: Flags -> Bool -> SymTab -> TStatePersistent
 initPersistentState flags ai s = TStatePersistent {
     tsFlags = flags,
@@ -181,6 +419,7 @@ initRecoverState = TStateRecover {
     tsCurSubst = nullSubst,
     tsBoundTyVarStack = [],
     tsExplPreds = [],
+    tsEqScopes = [],
     tsSatStack = mkSizedStack [mkSizedStack []],
     tsNumProven = S.empty,
     tsNumRefuted = S.empty
@@ -360,16 +599,94 @@ getExplPreds = gets tsExplPreds >>= (return . concat)
 getTopExplPreds :: TI [EPred]
 getTopExplPreds = gets tsExplPreds >>= (return . headOrErr "getTopExplPreds")
 
+getTopEqScope :: TI EqScope
+getTopEqScope = do
+    scopes <- gets tsEqScopes
+    return $ case scopes of
+               (sc : _) -> sc
+               []       -> emptyEqScope
+
+getParentEqScope :: TI EqScope
+getParentEqScope = do
+    scopes <- gets tsEqScopes
+    return $ case scopes of
+               (_ : parent : _) -> parent
+               _                -> emptyEqScope
+
+setTopEqScope :: EqScope -> TI ()
+setTopEqScope sc = modify upd
+  where upd s = case tsEqScopes s of
+                  (_ : rest) -> s { tsEqScopes = sc : rest }
+                  []         -> internalError "TIMonad.setTopEqScope: empty tsEqScopes"
+
+getEqSubst :: TI EqCanon
+getEqSubst = es_canon <$> getTopEqScope
+
+getParentEqSubst :: TI EqCanon
+getParentEqSubst = es_canon <$> getParentEqScope
+
+getEqMark :: TI (Maybe Int)
+getEqMark = es_mark <$> getTopEqScope
+
+getAllSolvingExplPreds :: TI [EPred]
+getAllSolvingExplPreds = do
+    sc <- getTopEqScope
+    expls <- getExplPreds
+    if es_has_local sc
+      then return (apEqSub (es_canon sc) (expls ++ es_derived sc))
+      else return expls
+
+getExplPredsForTIExpl :: TI [EPred]
+getExplPredsForTIExpl = do
+    sc <- getTopEqScope
+    if es_has_local sc
+      then do
+        expls <- getExplPreds
+        return (apEqSub (es_canon sc) (expls ++ es_derived sc))
+      else getTopExplPreds
+
 hasActiveExplPreds :: TI Bool
-hasActiveExplPreds = any (not . null) <$> gets tsExplPreds
+hasActiveExplPreds = do
+    expls <- gets tsExplPreds
+    scopes <- gets tsEqScopes
+    return (any (not . null) expls || any es_has_local scopes)
 
 addExplPreds :: [EPred] -> TI ()
 addExplPreds ps = modify addPreds
-  where addPreds s = s { tsExplPreds = ps : (tsExplPreds s) }
+  where addPreds s =
+            let inherited = case tsEqScopes s of
+                              (top : _) -> top
+                              []        -> emptyEqScope
+            in  s { tsExplPreds = ps : tsExplPreds s
+                  , tsEqScopes  = inherited : tsEqScopes s }
 
 popExplPreds :: TI ()
 popExplPreds = modify dropPreds
-  where dropPreds s = s { tsExplPreds = tail (tsExplPreds s) }
+  where dropPreds s =
+            let nextScopes = case tsEqScopes s of
+                               (_ : rest) -> rest
+                               [] -> internalError "TIMonad.popExplPreds: empty tsEqScopes"
+            in  s { tsExplPreds = tailOrErr "TIMonad.popExplPreds" (tsExplPreds s)
+                  , tsEqScopes  = nextScopes }
+
+-- Evaluate an interface method's `when` guard outside the method's own
+-- quantified type variables, explicit givens, and equality scope so neither
+-- direct nor nested definitions in the guard can observe method-local evidence.
+withParentExplFrame :: TI a -> TI a
+withParentExplFrame act = do
+    st0 <- get
+    case (tsBoundTyVarStack st0, tsExplPreds st0, tsEqScopes st0) of
+      (bTop : bRest, pTop : pRest, eTop : eRest) -> do
+          put st0 { tsBoundTyVarStack = bRest
+                  , tsExplPreds      = pRest
+                  , tsEqScopes       = eRest }
+          res <- act
+          modify $ \st1 ->
+              st1 { tsBoundTyVarStack = bTop : tsBoundTyVarStack st1
+                  , tsExplPreds       = pTop : tsExplPreds st1
+                  , tsEqScopes        = eTop : tsEqScopes st1 }
+          return res
+      _ -> act
 
 getNumProven :: TI (S.Set Pred)
 getNumProven = gets tsNumProven
@@ -398,11 +715,24 @@ extSubst loc s' = do
     traceM (loc ++ " extSubst: " ++ ppReadable s')
   when (doBoundCheck) $ do
     bvs <- getBoundTVs
-    case filter (`elem` bvs) (getSubstDomain s') of
+    let bvSet = S.fromList bvs
+        dom   = getSubstDomain s'
+    case filter (`S.member` bvSet) dom of
       []  -> return ()
       bad -> internalError (loc ++ " extSubst: bound type variable(s) in " ++
                             "substitution domain: " ++ ppReadable (bad, s'))
+    mMark <- getEqMark
+    case mMark of
+      Nothing -> return ()
+      Just m ->
+        case [ v | v <- dom, tv_num v >= 0 && tv_num v < m && S.notMember v bvSet ] of
+          [] -> return ()
+          bad -> internalError (loc ++ " extSubst: untouchable outer type variable(s) in " ++
+                                "substitution domain: " ++ ppReadable (bad, m, s'))
   modify (transSubst (\s -> s' @@ s))
+
+peekTyVarNum :: TI Int
+peekTyVarNum = lift (gets tsNextTyVar)
 
 getTyVarNum :: TI (Int)
 getTyVarNum = lift $ do
