@@ -1,0 +1,8 @@
+package TyAppLetNoSigNeg where
+
+-- Without -let-gen, an unannotated local `let` binding has zero generalized
+-- type binders, so applying `@Bool` fails with T0179.
+badLetVTA :: (Bool, Bool)
+badLetVTA =
+    let pairup x y = (x, y)
+    in  pairup @Bool True False

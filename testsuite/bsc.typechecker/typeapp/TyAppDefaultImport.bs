@@ -1,0 +1,50 @@
+package TyAppDefaultImport where
+
+import TyAppDefaultExport
+
+struct WrapC t =
+    unWrapC :: t
+  deriving (Eq, Bits)
+
+instance EchoDflt Bool where {}
+
+-- Instance variable `c` intentionally shares its name with `helper`'s local
+-- quantified variable `c` inside `TyAppDefaultExport.echoLocal`.
+instance EchoDflt (WrapC c) where {}
+
+-- Swapped type variables `b` and `a` test simultaneous substitution.
+instance PairSwap (WrapC b) (WrapC a) where {}
+
+instance WidthDefault Bool where {}
+instance WidthDefault (WrapC p) where {}
+
+usePolyCollision :: c -> (WrapC c, UInt 8, Bool)
+usePolyCollision v =
+    let w = WrapC { unWrapC = v }
+    in  (echoA w, echoOwn @(WrapC c) @(UInt 8) w 21, echoLocal w)
+
+useSwapped :: b -> a -> WrapC b
+useSwapped x y = pickFirst (WrapC { unWrapC = x }) (WrapC { unWrapC = y })
+
+useWidthDefaults :: p -> (Bit 2, Bit 8, Bit 2)
+useWidthDefaults v =
+    let w = WrapC { unWrapC = v }
+        ds :: DfltStruct 4 = DfltStruct { dsTag = 4'hA }
+    in  (fixedWidth True 2'd3, mergedWidth @(WrapC p) @8 w 8'd44, ds.dsFixed 2'd2)
+
+{-# verilog sysTyAppDefaultImport #-}
+sysTyAppDefaultImport :: Module Empty
+sysTyAppDefaultImport = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            let b1 = echoA True
+                u1 = echoOwn @Bool @(UInt 8) False 14
+                b2 = echoLocal False
+                (wc, u2, b3) = usePolyCollision (8'd99 :: UInt 8)
+                ws = useSwapped (8'd55 :: UInt 8) True
+                (fw, mw, df) = useWidthDefaults True
+            $display "b1=%0d u1=%0d b2=%0d wc=%0d u2=%0d b3=%0d ws=%0d fw=%0d mw=%0d df=%0d"
+                     (pack b1) u1 (pack b2) wc.unWrapC u2 (pack b3) ws.unWrapC fw mw df
+            done := True
+            $finish 0

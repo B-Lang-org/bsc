@@ -1,0 +1,5 @@
+package TyAppKindFunMismatchNeg where
+
+-- Supplying type constructor `Maybe :: * -> *` to `id :: a -> a` (`a :: *`) fails kind check.
+bad :: Bool
+bad = id @Maybe True

@@ -1,0 +1,186 @@
+package TyAppEdgeCases where
+
+-- String hole fixed by expected type context
+fixedStrEq :: StrEq "abc" "abc"
+fixedStrEq = eqStr @"abc" @_
+
+checkStrEq :: Bool
+checkStrEq =
+    case fixedStrEq of
+        StrSame -> True
+        StrDiff -> False
+
+-- Pattern-bound polymorphic field with receiver, visible own variable `a`,
+-- and hidden synthesized `_` proviso variable
+struct PolyRec r =
+    prTag :: r
+    prRun :: (Bits a _, Eq a) => a -> Bool
+
+fnPatRun :: PolyRec (UInt 8) -> UInt 8 -> Bool
+fnPatRun (PolyRec { prRun = f }) v = f @(UInt 8) v
+
+casePatRun :: PolyRec (UInt 8) -> UInt 8 -> Bool
+casePatRun rec v =
+    case rec of
+        PolyRec { prRun = f } -> f @(UInt 8) v
+
+letPatRun :: PolyRec (UInt 8) -> UInt 8 -> Bool
+letPatRun rec v =
+    letseq PolyRec { prRun = f } = rec
+    in  f @(UInt 8) v
+
+qualPatRun :: PolyRec (UInt 8) -> UInt 8 -> Bool
+qualPatRun rec v =
+    case True of
+        True when PolyRec { prRun = f } <- rec -> f @(UInt 8) v
+        _ -> False
+
+-- Unary constructor specialized to () and unit synonym, nullary constructor,
+-- and zero-field refining constructor
+type UnitSyn = ()
+
+justUnitVal :: Maybe ()
+justUnitVal = Just @() ()
+
+justUnitFn :: () -> Maybe ()
+justUnitFn = Just @()
+
+nothingUnitVal :: Maybe ()
+nothingUnitVal = Nothing @()
+
+justSynVal :: Maybe UnitSyn
+justSynVal = Just @UnitSyn ()
+
+justSynFn :: UnitSyn -> Maybe UnitSyn
+justSynFn = Just @UnitSyn
+
+data ZeroRef a where
+    MkZeroBool :: ZeroRef Bool
+    MkZeroBits :: (Bits a 8) => ZeroRef a
+
+evalZeroRef :: ZeroRef (UInt 8) -> UInt 8
+evalZeroRef MkZeroBits = unpack 8'd23
+
+-- Legal Classic source identifiers `_m__` and `_c__` in ordinary functions
+-- and mixed-kind GADT declarations
+keepM :: _m__ -> b -> _m__
+keepM x _ = x
+
+keepA :: a -> b -> a
+keepA x _ = x
+
+keepC :: _c__ -> _m__ -> _c__
+keepC x _ = x
+
+data PWhere where
+    MkPWhere :: (Bits _c__ 8) => _m__ -> _c__ -> Bit n -> PWhere
+
+usePWhere :: PWhere -> Bit 8
+usePWhere (MkPWhere _ c _) = pack c
+
+-- Permuted, partially fixed, and zero-parameter struct aliases
+struct PairBox a b =
+    fstB :: a
+    sndB :: b
+  deriving (Eq, Bits)
+
+type RevPair a b = PairBox b a
+type PartialPair b = PairBox Bool b
+type FixedPair = PairBox Bool (Bit 8)
+
+-- Signed function clauses whose signature type variables are eliminated or
+-- merged by context reduction
+fnFixedWidth :: (Add 1 1 n) => Bit n -> Bit n
+fnFixedWidth x = id @(Bit n) x
+
+fnMergedWidth :: (Add n 0 m) => Bit n -> Bit m
+fnMergedWidth x = id @(Bit n) x
+
+-- Implicit read on visible-type-applied variable and selected field with
+-- nested wildcard and associated type function, plus explicit _read and asIfc
+interface TaggedReg c val =
+    _read :: val
+    _write :: val -> Action
+
+class HasElem c e | c -> e where
+    type ElemOf c = e
+    mkTaggedView :: Reg e -> TaggedReg c (ElemOf c)
+
+instance HasElem (PairBox Bool t) t where
+    mkTaggedView r =
+        interface TaggedReg
+            _read = r._read
+            _write x = r._write x
+
+struct RegViewHolder t =
+    pickReg :: (HasElem c t) => TaggedReg c (ElemOf c)
+
+-- Derived Generic ConcPoly field preserves base-type-first binder order and
+-- hides synthesized proviso wildcards from visible type application.
+struct BazOrder =
+    bazF :: (Bits a sa) => Bit sa -> a
+
+useBazDirect :: BazOrder -> Bool
+useBazDirect baz = baz.bazF @1 @Bool 1'b1
+
+useBazGeneric :: BazOrder -> Bool
+useBazGeneric baz =
+    case from baz of
+      Meta (Meta (Meta (ConcPoly g))) -> g @1 @Bool 1'b1
+
+struct BazWild =
+    wildF :: (Add n _ 8) => Bit n -> Bit 8
+
+useBazWildGeneric :: BazWild -> Bit 8
+useBazWildGeneric bw =
+    case from bw of
+      Meta (Meta (Meta (ConcPoly g))) -> g @4 4'h9
+
+-- Phantom header parameter referenced inside a default clause's CHasType when
+-- constructed before the phantom argument is unified.
+struct (PhantomDflt :: # -> *) n =
+    phSz :: Integer
+    phSz =
+        let x :: Bit n = 0
+        in  if x == 0 then valueOf n else 0
+
+readPhantomLate :: Integer
+readPhantomLate = (\r -> (r :: PhantomDflt 8).phSz) (PhantomDflt {})
+
+{-# verilog sysTyAppEdgeCases #-}
+sysTyAppEdgeCases :: Module Empty
+sysTyAppEdgeCases = module
+    rElem :: Reg (UInt 8) <- mkReg 31
+    done :: Reg Bool <- mkReg False
+    let rec :: PolyRec (UInt 8)
+        rec = PolyRec { prTag = 7; prRun = \x -> pack x == pack x }
+        polyVarReg :: (HasElem c (UInt 8)) => TaggedReg c (ElemOf c)
+        polyVarReg = mkTaggedView rElem
+        holder :: RegViewHolder (UInt 8)
+        holder = RegViewHolder { pickReg = mkTaggedView rElem }
+    rules
+        "run": when not done ==> action
+            PolyRec { prRun = bindF } <- return rec
+            letseq PolyRec { prRun = seqF } = rec
+            let pOk = fnPatRun rec 5 && casePatRun rec 6 && letPatRun rec 7 && qualPatRun rec 8 &&
+                      bindF @(UInt 8) 9 && seqF @(UInt 8) 10
+                uOk = isValid justUnitVal && isValid (justUnitFn ()) && not (isValid nothingUnitVal) &&
+                      isValid justSynVal && isValid (justSynFn ())
+                zr = evalZeroRef (MkZeroBits @(UInt 8))
+                m1 = keepM @Bool @(UInt 8) True 5 == keepA @Bool @(UInt 8) True 5
+                c1 = keepC @(UInt 8) @Bool 12 False
+                pw = usePWhere (MkPWhere @Bool @(UInt 8) @4 True 17 4'hA)
+                rp = RevPair @Bool @(Bit 8) { fstB = 8'h2a; sndB = True }
+                pp = PartialPair @(Bit 8) { fstB = True; sndB = 8'h11 }
+                fp :: FixedPair = FixedPair { fstB = False; sndB = 8'h33 + zeroExtend (fnFixedWidth 2'd0) + zeroExtend (fnMergedWidth (4'd0 :: Bit 4)) }
+                rvImpl :: UInt 8 = holder.pickReg @(PairBox Bool _)
+                rvExpl :: UInt 8 = (holder.pickReg @(PairBox Bool _))._read
+                rvIfc  :: TaggedReg (PairBox Bool (UInt 8)) (UInt 8) = asIfc (holder.pickReg @(PairBox Bool _))
+                rvVar  :: UInt 8 = polyVarReg @(PairBox Bool _)
+                bzObj  = BazOrder { bazF = unpack }
+                bwObj  = BazWild  { wildF = zeroExtend }
+                bzOk   = useBazDirect bzObj && useBazGeneric bzObj && (useBazWildGeneric bwObj == 8'h09)
+                phVal :: UInt 8 = fromInteger readPhantomLate
+            $display "str=%0d p=%0d u=%0d zr=%0d m=%0d c=%0d pw=%0d rp=%0h pp=%0h fp=%0h r1=%0d r2=%0d r3=%0d r4=%0d bz=%0d ph=%0d" (pack checkStrEq) (pack pOk) (pack uOk) zr (pack m1) c1 pw rp.fstB pp.sndB fp.sndB rvImpl rvExpl rvIfc._read rvVar (pack bzOk) phVal
+            done := True
+            $finish 0

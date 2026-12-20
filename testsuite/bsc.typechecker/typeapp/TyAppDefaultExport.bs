@@ -1,0 +1,36 @@
+package TyAppDefaultExport(EchoDflt(..), PairSwap(..), WidthDefault(..), DfltStruct(..)) where
+
+class EchoDflt a where
+    echoA :: a -> a
+    echoA x = id @a x
+
+    echoOwn :: a -> b -> b
+    echoOwn x y = const (id @b y) (id @a x)
+
+    echoLocal :: a -> Bool
+    echoLocal x =
+        let helper :: (Eq c) => c -> a -> Bool
+            helper y z = const (id @c y == id @c y) (id @a z)
+        in  helper True x
+
+class PairSwap a b where
+    pickFirst :: a -> b -> a
+    pickFirst x _ = id @a x
+
+-- Signature provisos solved by CtxRed (`Add 1 1 n` -> `n := 2` and
+-- `Add n 0 m` -> `n := m`) must substitute into VTA arguments inside default
+-- method and struct-field bodies before CtxRed finishes.
+class WidthDefault a where
+    fixedWidth :: (Add 1 1 n) => a -> Bit n -> Bit n
+    fixedWidth tag x = const (id @(Bit n) x) (id @a tag)
+
+    mergedWidth :: (Add n 0 m) => a -> Bit n -> Bit m
+    mergedWidth tag x =
+        let keepLocal :: p -> p
+            keepLocal z = id @p z
+        in  const (keepLocal @(Bit n) (id @(Bit n) x)) (id @a tag)
+
+struct (DfltStruct :: # -> *) k =
+    dsTag   :: Bit k
+    dsFixed :: (Add 1 1 n) => Bit n -> Bit n
+    dsFixed x = id @(Bit n) x

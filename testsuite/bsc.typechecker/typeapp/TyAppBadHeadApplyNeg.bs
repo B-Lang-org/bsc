@@ -1,0 +1,8 @@
+package TyAppBadHeadApplyNeg where
+
+wrap :: (Bool -> Bool) -> (Bool -> Bool)
+wrap f = f
+
+-- Applying @Bool to an arbitrary function call `(wrap id)` fails with T0180.
+bad :: Bool
+bad = (wrap id) @Bool True

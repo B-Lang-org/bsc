@@ -1,0 +1,9 @@
+package TyAppGadtBothTooManyNeg where
+
+-- `Both :: x -> PairIx (Maybe x) x` has 1 user type variable (`x`);
+-- supplying 2 type arguments must fail with T0179.
+data PairIx a b where
+    Both :: x -> PairIx (Maybe x) x
+
+badBoth :: PairIx (Maybe (Bit 8)) (Bit 8)
+badBoth = Both @(Bit 8) @Bool 8'd5

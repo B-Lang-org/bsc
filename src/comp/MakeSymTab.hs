@@ -5,7 +5,7 @@ module MakeSymTab(
                   getPackagesUsedInTypes,
                   cConvInst,
                   convCQType, convCQTypeWithAssumps,
-                  convCType,
+                  convCType, convCTypeWithKind,
                   ) where
 
 #if defined(__GLASGOW_HASKELL__) && (__GLASGOW_HASKELL__ >= 804)
@@ -1364,6 +1364,14 @@ convCTypeVars r tvs ct = K.run $ do
 convCTypeAssumps :: SymTab -> [(Id, Kind)] -> CType -> Either EMsg Type
 convCTypeAssumps r as ct = K.run $ do
     (ct', _) <- trCType r as ct
+    s <- K.getKSubst
+    return (fixTypeEqType r (groundT s ct'))
+
+convCTypeWithKind :: SymTab -> [(Id, Kind)] -> [Id] -> Kind -> CType -> Either EMsg Type
+convCTypeWithKind r bvAssumps wildIds kExpected ct = K.run $ do
+    wAs <- mapM (\wid -> do kv <- K.newKVar (Just wid); return (wid, kv)) wildIds
+    (ct', kInferred) <- trCType r (bvAssumps ++ wAs) ct
+    K.unifyType ct kInferred kExpected
     s <- K.getKSubst
     return (fixTypeEqType r (groundT s ct'))
 

@@ -1,14 +1,21 @@
 module CSubst (
                CSEnv,
                CSubst(..),
+               cSubst,
                cSubstN,
-               cSubstQualsN
+               cSubstQualsN,
+               substDefaultTypes,
+               dtOrderedCQTIds
               ) where
 
+import Data.List(foldl')
 import CSyntax
-import CType(mkTForall, freshForallSkolemsLike, allTyVarIds, replaceTyVarsCQ, getTyVarId)
+import CType(mkTForall, freshForallSkolemsLike, allTyVarIds, replaceTyVarsCQ,
+             getTyVarId, noTyVarNo)
+import Subst(Types(..))
 import Util(mapSnd)
-import Id(Id)
+import Id(Id, mkId, getIdBaseString, getIdPosition, setIdPosition)
+import FStringCompat(mkFString)
 import CFreeVars (getPV, getLDefs)
 import qualified Data.Map as M
 import qualified Data.Set as S
@@ -19,353 +26,411 @@ import qualified Data.Set as S
 -- (type ctor qualifier map, value ctor qualifier, variable map, tyvar map)
 type CSEnv = (M.Map Id Id, M.Map Id Id, M.Map Id CExpr, M.Map TyVar Type)
 
-rmVarId :: CSEnv -> Id -> CSEnv
-rmVarId (ctmap, cmap, vmap, vtmap) i = (ctmap, cmap, M.delete i vmap, vtmap)
+-- Optional source type-binder scope for capture-avoiding default-clause
+-- substitution: (inScopeIds, avoidIds, captureIds, scopeDepth).
+data DTScope = DTScope !(S.Set Id) !(S.Set Id) !(S.Set Id) !Int
 
-rmVarIds :: CSEnv -> [Id] -> CSEnv
-rmVarIds (ctmap, cmap, vmap, vtmap) is = (ctmap, cmap, foldr M.delete vmap is, vtmap)
+data CSEnvI =
+    CSEnvI (M.Map Id Id) (M.Map Id Id) (M.Map Id CExpr) (M.Map TyVar Type) (Maybe DTScope)
 
-rmTyVars :: CSEnv -> [TyVar] -> CSEnv
-rmTyVars (ctmap, cmap, vmap, vtmap) vs = (ctmap, cmap, vmap, foldr M.delete vtmap vs)
+toCSEnvI :: CSEnv -> CSEnvI
+toCSEnvI (m1, m2, m3, m4) = CSEnvI m1 m2 m3 m4 Nothing
+
+rmVarId :: CSEnvI -> Id -> CSEnvI
+rmVarId (CSEnvI ctmap cmap vmap vtmap dt) i =
+    CSEnvI ctmap cmap (M.delete i vmap) vtmap dt
+
+rmVarIds :: CSEnvI -> [Id] -> CSEnvI
+rmVarIds (CSEnvI ctmap cmap vmap vtmap dt) is =
+    CSEnvI ctmap cmap (foldr M.delete vmap is) vtmap dt
+
+rmTyVars :: CSEnvI -> [TyVar] -> CSEnvI
+rmTyVars (CSEnvI ctmap cmap vmap vtmap dt) vs =
+    CSEnvI ctmap cmap vmap (foldr M.delete vtmap vs) dt
 
 -- --------------------
 
 class CSubst a where
-    cSubst :: CSEnv -> a -> a
+    cSubstI :: CSEnvI -> a -> a
+
+cSubst :: (CSubst a) => CSEnv -> a -> a
+cSubst env = cSubstI (toCSEnvI env)
 
 cSubstN :: (CSubst a) => CSEnv -> a -> a
-cSubstN r@(m1,m2,m3,m4) e =
-    if (M.null m1 && M.null m2 && M.null m3 && M.null m4)
+cSubstN r@(m1, m2, m3, m4) e =
+    if M.null m1 && M.null m2 && M.null m3 && M.null m4
     then e
-    else cSubst r e
+    else cSubstI (toCSEnvI r) e
 
 instance (CSubst a) => CSubst [a] where
-    cSubst r xs = map (cSubst r) xs
+    cSubstI r xs = map (cSubstI r) xs
 
 instance (CSubst a) => CSubst (Maybe a) where
-    cSubst r Nothing = Nothing
-    cSubst r (Just x) = Just (cSubst r x)
+    cSubstI _ Nothing = Nothing
+    cSubstI r (Just x) = Just (cSubstI r x)
 
 instance (CSubst a, CSubst b) => CSubst (a, b) where
-    cSubst r (x, y) = (cSubst r x, cSubst r y)
+    cSubstI r (x, y) = (cSubstI r x, cSubstI r y)
 
-cSubstConId :: CSEnv -> Id -> Id
-cSubstConId (_,cmap,_,_) i = M.findWithDefault i i cmap
+cSubstConId :: CSEnvI -> Id -> Id
+cSubstConId (CSEnvI _ cmap _ _ _) i = M.findWithDefault i i cmap
 
-cSubstMConId :: CSEnv -> Maybe Id -> Maybe Id
+cSubstMConId :: CSEnvI -> Maybe Id -> Maybe Id
 cSubstMConId r (Just i) = Just (cSubstConId r i)
-cSubstMConId r Nothing  = Nothing
+cSubstMConId _ Nothing  = Nothing
 
-cSubstTConId :: CSEnv -> Id -> Id
-cSubstTConId (ctmap,_,_,_) i = M.findWithDefault i i ctmap
+cSubstTConId :: CSEnvI -> Id -> Id
+cSubstTConId (CSEnvI ctmap _ _ _ _) i = M.findWithDefault i i ctmap
 
-cSubstMTConId :: CSEnv -> Maybe Id -> Maybe Id
+cSubstMTConId :: CSEnvI -> Maybe Id -> Maybe Id
 cSubstMTConId r (Just i) = Just (cSubstTConId r i)
-cSubstMTConId r Nothing  = Nothing
+cSubstMTConId _ Nothing  = Nothing
 
-cSubstTyVar :: CSEnv -> TyVar -> Type
-cSubstTyVar (_,_,_,vtmap) v = M.findWithDefault (TVar v) v vtmap
+cSubstTyVar :: CSEnvI -> TyVar -> Type
+cSubstTyVar (CSEnvI _ _ _ vtmap Nothing) v = M.findWithDefault (TVar v) v vtmap
+cSubstTyVar (CSEnvI _ _ _ vtmap (Just _)) v@(TyVar u _ _) =
+    case M.lookup v vtmap of
+      Nothing -> TVar v
+      Just (TVar (TyVar tid tnum tk)) ->
+          TVar (TyVar (setIdPosition (getIdPosition u) tid) tnum tk)
+      Just ty -> ty
+
+freshDfltId :: S.Set Id -> Int -> Id -> Id
+freshDfltId av depth orig = pick (0 :: Int)
+  where
+    pos  = getIdPosition orig
+    base = getIdBaseString orig
+    pick !k =
+        let cand = mkId pos (mkFString ("_dflt#" ++ show depth ++ "_" ++ show k ++ "_" ++ base))
+        in  if S.member cand av then pick (k + 1) else cand
+
+dtBindLocalIds :: CSEnvI -> [Id] -> (CSEnvI, [Id])
+dtBindLocalIds env@(CSEnvI _ _ _ _ Nothing) ids = (env, ids)
+dtBindLocalIds (CSEnvI ctmap cmap vmap vtmap (Just (DTScope inSc0 av0 cap0 depth0))) rawIds =
+    let step (inSc, av, cap, mp, revOut) u
+          | S.member u inSc =
+              (inSc, av, cap, mp, u : revOut)
+          | S.member u cap =
+              let freshId = freshDfltId av depth0 u
+              in  ( S.insert u inSc
+                  , S.insert freshId (S.insert u av)
+                  , S.insert freshId cap
+                  , M.insert (TyVar u noTyVarNo KStar) (cTVar freshId) mp
+                  , freshId : revOut )
+          | otherwise =
+              ( S.insert u inSc
+              , S.insert u av
+              , cap
+              , M.delete (TyVar u noTyVarNo KStar) mp
+              , u : revOut )
+        (inSc1, av1, cap1, vtmap1, revMapped) =
+            foldl' step (inSc0, av0, cap0, vtmap, []) rawIds
+    in  ( CSEnvI ctmap cmap vmap vtmap1 (Just (DTScope inSc1 av1 cap1 (depth0 + 1)))
+        , reverse revMapped )
+
+dtBindCQT :: CSEnvI -> CQType -> CSEnvI
+dtBindCQT env@(CSEnvI _ _ _ _ Nothing) _ = env
+dtBindCQT env cqt = fst (dtBindLocalIds env (dtOrderedCQTIds cqt))
+
+cSubstDef :: CSEnvI -> CDef -> (CSEnvI, CDef)
+cSubstDef r (CDefT i vs t cs) =
+    let (r1, vsIds') = dtBindLocalIds r (map getTyVarId vs)
+        vs' = zipWith (\(TyVar _ n k) nid -> TyVar nid n k) vs vsIds'
+        r2  = dtBindCQT r1 t
+        r3  = rmVarId r2 i
+    in  (r2, CDefT i vs' (cSubstI r2 t) (cSubstI r3 cs))
+cSubstDef r (CDef i t cs) =
+    let r1 = dtBindCQT r t
+        r2 = rmVarId r1 i
+    in  (r1, CDef i (cSubstI r1 t) (cSubstI r2 cs))
 
 instance CSubst CDefn where
-    cSubst r (CValueSign d) = CValueSign (cSubst r d)
-    cSubst r (CValue i cs) =
-        -- remove the bound name
+    cSubstI r (CValueSign d) = CValueSign (cSubstI r d)
+    cSubstI r (CValue i cs) =
         let r' = rmVarId r i
-        in  CValue i (cSubst r' cs)
-    cSubst r d = d
+        in  CValue i (cSubstI r' cs)
+    cSubstI _ d = d
 
 instance CSubst CDef where
-    cSubst r (CDefT i vs t cs) =
-        let -- remove the bound name
-            r' = rmVarId r i
-        in  CDefT i vs (cSubst r t) (cSubst r' cs)
-    cSubst r (CDef i t cs) =
-        -- remove the bound name
-        let r' = rmVarId r i
-        in  CDef i (cSubst r t) (cSubst r' cs)
+    cSubstI r d = snd (cSubstDef r d)
 
 instance CSubst CClause where
-    cSubst r (CClause ps qs e) =
-        -- remove any bound pattern variables
+    cSubstI r (CClause ps qs e) =
         let pvars = concatMap getPatVars ps
             r' = rmVarIds r pvars
             (r'', qs') = cSubstQuals r' qs
-        in  CClause (cSubst r ps) qs' (cSubst r'' e)
+        in  CClause (cSubstI r ps) qs' (cSubstI r'' e)
 
 instance CSubst CRule where
-    cSubst r (CRule rps mi qs e) =
-        -- remove any bound pattern variablles
+    cSubstI r (CRule rps mi qs e) =
         let (r', qs') = cSubstQuals r qs
-        in  CRule rps (cSubst r mi) qs' (cSubst r' e)
-    cSubst r (CRuleNest rps mi qs rs) =
-        -- remove any bound pattern variablles
+        in  CRule rps (cSubstI r mi) qs' (cSubstI r' e)
+    cSubstI r (CRuleNest rps mi qs rs) =
         let (r', qs') = cSubstQuals r qs
-        in  CRuleNest rps (cSubst r mi) qs' (cSubst r' rs)
+        in  CRuleNest rps (cSubstI r mi) qs' (cSubstI r' rs)
 
 cSubstQualsN :: CSEnv -> [CQual] -> [CQual]
-cSubstQualsN env@(m1,m2,m3,m4) qs =
-    if (M.null m1 && M.null m2 && M.null m3 && M.null m4)
+cSubstQualsN env@(m1, m2, m3, m4) qs =
+    if M.null m1 && M.null m2 && M.null m3 && M.null m4
     then qs
-    else snd $ cSubstQuals env qs
+    else snd $ cSubstQuals (toCSEnvI env) qs
 
-cSubstQuals :: CSEnv -> [CQual] -> (CSEnv, [CQual])
+cSubstQuals :: CSEnvI -> [CQual] -> (CSEnvI, [CQual])
 cSubstQuals start_env old_qs =
     let cSubstQual (env, new_qs) (CQFilter e) =
-            (env, (CQFilter (cSubst env e)) : new_qs)
+            (env, CQFilter (cSubstI env e) : new_qs)
         cSubstQual (env, new_qs) (CQGen t p e) =
-            -- remove the bound pattern variables
             let pvars = getPatVars p
                 env' = rmVarIds env pvars
-                new_q = CQGen (cSubst env t) (cSubst env p) (cSubst env' e)
-            in  (env', new_q:new_qs)
+                new_q = CQGen (cSubstI env t) (cSubstI env p) (cSubstI env' e)
+            in  (env', new_q : new_qs)
         (new_env, rev_new_qs) =
             foldl cSubstQual (start_env, []) old_qs
     in  (new_env, reverse rev_new_qs)
 
 instance CSubst CExpr where
-    cSubst r (CLam ei@(Right i) e) =
-        -- remove the bound variable
-        CLam ei (cSubst (rmVarId r i) e)
-    cSubst r (CLam ei@(Left _) e) =
-        CLam ei (cSubst r e)
-    cSubst r (CLamT ei@(Right i) t e) =
-        -- remove the bound variable
-        CLamT ei (cSubst r t) (cSubst (rmVarId r i) e)
-    cSubst r (CLamT ei@(Left _) t e) =
-        CLamT ei (cSubst r t) (cSubst r e)
-    cSubst r (Cletseq ds e) =
+    cSubstI r (CLam ei@(Right i) e) =
+        CLam ei (cSubstI (rmVarId r i) e)
+    cSubstI r (CLam ei@(Left _) e) =
+        CLam ei (cSubstI r e)
+    cSubstI r (CLamT ei@(Right i) t e) =
+        CLamT ei (cSubstI r t) (cSubstI (rmVarId r i) e)
+    cSubstI r (CLamT ei@(Left _) t e) =
+        CLamT ei (cSubstI r t) (cSubstI r e)
+    cSubstI r (Cletseq ds e) =
         let (r', ds') = cSubstSeqDefls r ds
-        in  Cletseq ds' (cSubst r' e)
-    cSubst r (Cletrec ds e) =
-        -- remove all the bound def names from the the subst
+        in  Cletseq ds' (cSubstI r' e)
+    cSubstI r (Cletrec ds e) =
         let vs = concatMap getDeflVars ds
             r' = rmVarIds r vs
-        in  Cletrec (cSubst r' ds) (cSubst r' e)
-    cSubst r (CSelect e i) =
-        -- XXX should we be substituting field names?
-        -- XXX getFVE does not return them
-        CSelect (cSubst r e) i
-    cSubst r (CCon i es) = CCon (cSubstConId r i) (cSubst r es)
-    cSubst r (Ccase pos e arms) =
-        let cSubstCaseArm (CCaseArm p qs e) =
-                -- remove the bound variables
+        in  Cletrec (cSubstI r' ds) (cSubstI r' e)
+    cSubstI r (CSelect e i) =
+        CSelect (cSubstI r e) i
+    cSubstI r (CCon i es) = CCon (cSubstConId r i) (cSubstI r es)
+    cSubstI r (Ccase pos e arms) =
+        let cSubstCaseArm (CCaseArm p qs armE) =
                 let pvars = getPatVars p
                     r' = rmVarIds r pvars
                     (r'', qs') = cSubstQuals r' qs
-                in  (CCaseArm (cSubst r p) qs' (cSubst r'' e))
-        in  (Ccase pos (cSubst r e) (map cSubstCaseArm arms))
-    cSubst r (CStruct mb i ies) =
-        -- XXX should we be substituting field names?
-        -- XXX getFVE does not return them
-        CStruct mb (cSubstConId r i) (mapSnd (cSubst r) ies)
-    cSubst r (CStructUpd e ies) =
-        -- XXX should we be substituting field names?
-        -- XXX getFVE does not return them
-        CStructUpd (cSubst r e) (mapSnd (cSubst r) ies)
-    cSubst r (Cwrite pos e1 e2) = (Cwrite pos (cSubst r e1) (cSubst r e2))
-    cSubst r e@(CAny {}) = e
-    cSubst (_,_,vmap,_) (CVar i) =
-        -- use the variable map
+                in  CCaseArm (cSubstI r p) qs' (cSubstI r'' armE)
+        in  Ccase pos (cSubstI r e) (map cSubstCaseArm arms)
+    cSubstI r (CStruct mb i ies) =
+        CStruct mb (cSubstConId r i) (mapSnd (cSubstI r) ies)
+    cSubstI r (CStructUpd e ies) =
+        CStructUpd (cSubstI r e) (mapSnd (cSubstI r) ies)
+    cSubstI r (Cwrite pos e1 e2) = Cwrite pos (cSubstI r e1) (cSubstI r e2)
+    cSubstI _ e@(CAny {}) = e
+    cSubstI (CSEnvI _ _ vmap _ _) (CVar i) =
         M.findWithDefault (CVar i) i vmap
-    cSubst r (CApply f es) = CApply (cSubst r f) (cSubst r es)
-    cSubst r (CTaskApply f es) = CTaskApply (cSubst r f) (cSubst r es)
-    cSubst r (CTaskApplyT f t es) =
-        CTaskApplyT (cSubst r f) (cSubst r t) (cSubst r es)
-    cSubst r e@(CLit _) = e
-    cSubst r (CBinOp e1 i e2) =
-        -- XXX no substitution of operators?
-        CBinOp (cSubst r e1) i (cSubst r e2)
-    cSubst r (CHasType e t) = CHasType (cSubst r e) (cSubst r t)
-    cSubst r (Cif pos e1 e2 e3) =
-        Cif pos (cSubst r e1) (cSubst r e2) (cSubst r e3)
-    cSubst r (CSub pos e1 e2) = CSub pos (cSubst r e1) (cSubst r e2)
-    cSubst r (CSub2 e1 e2 e3) = CSub2 (cSubst r e1) (cSubst r e2) (cSubst r e3)
-    cSubst r (CSubUpdate pos e_vec (e_h, e_l) e_rhs) =
-        CSubUpdate pos (cSubst r e_vec) (cSubst r e_h, cSubst r e_l) (cSubst r e_rhs)
-    cSubst r (Cmodule pos ss) = Cmodule pos (cSubstMStmts r ss)
-    cSubst r (Cinterface pos i ds) =
-        Cinterface pos (cSubstMConId r i) (cSubst r ds)
-    cSubst r (CmoduleVerilog m ui cs rs ses fs sch ps) =
-        CmoduleVerilog (cSubst r m) ui cs rs (mapSnd (cSubst r) ses) fs sch ps
-    cSubst r (CForeignFuncC i t) = CForeignFuncC i (cSubst r t)
-    cSubst r (Cdo b ss) = Cdo b (cSubstStmts r ss)
-    cSubst r (Caction pos ss) = Caction pos (cSubstStmts r ss)
-    cSubst r (Crules ps rs) = Crules ps (cSubst r rs)
-    cSubst r (COper ops) = COper (cSubst r ops)
-    cSubst r (CCon1 ti ci e) =
-        CCon1 (cSubstTConId r ti) (cSubstConId r ci) (cSubst r e)
-    cSubst r (CSelectTT ti e fi) =
-        -- XXX should we be substituting field name?
-        -- XXX getFVE does not return it
-        CSelectTT (cSubstTConId r ti) (cSubst r e) fi
-    cSubst r (CCon0 mi ci) = CCon0 (cSubstMTConId r mi) (cSubstConId r ci)
-    cSubst r (CConT t i es) =
-        CConT (cSubstTConId r t) (cSubstConId r i) (cSubst r es)
-    cSubst r (CStructT t fs) =
-        -- XXX should we be substituting field names?
-        -- XXX getFVE does not return them
-        CStructT (cSubst r t) (mapSnd (cSubst r) fs)
-    cSubst r (CSelectT ti i) =
-        -- XXX should we be substituting field name?
-        -- XXX getFVE does not return it
+    cSubstI r (CApply f es) = CApply (cSubstI r f) (cSubstI r es)
+    cSubstI r (CTaskApply f es) = CTaskApply (cSubstI r f) (cSubstI r es)
+    cSubstI r (CTaskApplyT f t es) =
+        CTaskApplyT (cSubstI r f) (cSubstI r t) (cSubstI r es)
+    cSubstI _ e@(CLit _) = e
+    cSubstI r (CBinOp e1 i e2) =
+        CBinOp (cSubstI r e1) i (cSubstI r e2)
+    cSubstI r (CHasType e t) =
+        let r' = dtBindCQT r t
+        in  CHasType (cSubstI r' e) (cSubstI r' t)
+    cSubstI r (CTyApp e ts) = CTyApp (cSubstI r e) (map (cSubstI r) ts)
+    cSubstI r (Cif pos e1 e2 e3) =
+        Cif pos (cSubstI r e1) (cSubstI r e2) (cSubstI r e3)
+    cSubstI r (CSub pos e1 e2) = CSub pos (cSubstI r e1) (cSubstI r e2)
+    cSubstI r (CSub2 e1 e2 e3) = CSub2 (cSubstI r e1) (cSubstI r e2) (cSubstI r e3)
+    cSubstI r (CSubUpdate pos e_vec (e_h, e_l) e_rhs) =
+        CSubUpdate pos (cSubstI r e_vec) (cSubstI r e_h, cSubstI r e_l) (cSubstI r e_rhs)
+    cSubstI r (Cmodule pos ss) = Cmodule pos (cSubstMStmts r ss)
+    cSubstI r (Cinterface pos i ds) =
+        Cinterface pos (cSubstMConId r i) (cSubstI r ds)
+    cSubstI r (CmoduleVerilog m ui cs rs ses fs sch ps) =
+        CmoduleVerilog (cSubstI r m) ui cs rs (mapSnd (cSubstI r) ses) fs sch ps
+    cSubstI r (CForeignFuncC i t) = CForeignFuncC i (cSubstI r t)
+    cSubstI r (Cdo b ss) = Cdo b (cSubstStmts r ss)
+    cSubstI r (Caction pos ss) = Caction pos (cSubstStmts r ss)
+    cSubstI r (Crules ps rs) = Crules ps (cSubstI r rs)
+    cSubstI r (COper ops) = COper (cSubstI r ops)
+    cSubstI r (CCon1 ti ci e) =
+        CCon1 (cSubstTConId r ti) (cSubstConId r ci) (cSubstI r e)
+    cSubstI r (CSelectTT ti e fi) =
+        CSelectTT (cSubstTConId r ti) (cSubstI r e) fi
+    cSubstI r (CCon0 mi ci) = CCon0 (cSubstMTConId r mi) (cSubstConId r ci)
+    cSubstI r (CConT t i es) =
+        CConT (cSubstTConId r t) (cSubstConId r i) (cSubstI r es)
+    cSubstI r (CStructT t fs) =
+        CStructT (cSubstI r t) (mapSnd (cSubstI r) fs)
+    cSubstI r (CSelectT ti i) =
         CSelectT (cSubstTConId r ti) i
-    cSubst r (CConOutT ti ci) =
+    cSubstI r (CConOutT ti ci) =
         CConOutT (cSubstTConId r ti) (cSubstConId r ci)
-    cSubst r (CLitT t l) = CLitT (cSubst r t) l
-    cSubst r (CAnyT p uk t) = CAnyT p uk (cSubst r t)
-    cSubst r (CmoduleVerilogT t m ui cs rs ses fs sch ps) =
-        CmoduleVerilogT (cSubst r t) (cSubst r m) ui cs rs (mapSnd (cSubst r) ses) fs sch ps
-    cSubst r (CForeignFuncCT i t) = (CForeignFuncCT i (cSubst r t))
-    cSubst r (CTApply e ts) = CTApply (cSubst r e) (cSubst r ts)
-    cSubst r e@(Cattributes {}) = e
+    cSubstI r (CLitT t l) = CLitT (cSubstI r t) l
+    cSubstI r (CAnyT p uk t) = CAnyT p uk (cSubstI r t)
+    cSubstI r (CmoduleVerilogT t m ui cs rs ses fs sch ps) =
+        CmoduleVerilogT (cSubstI r t) (cSubstI r m) ui cs rs (mapSnd (cSubstI r) ses) fs sch ps
+    cSubstI r (CForeignFuncCT i t) = CForeignFuncCT i (cSubstI r t)
+    cSubstI r (CTApply e ts) = CTApply (cSubstI r e) (cSubstI r ts)
+    cSubstI _ e@(Cattributes {}) = e
 
 
-cSubstSeqDefls :: CSEnv -> [CDefl] -> (CSEnv, [CDefl])
+cSubstSeqDefls :: CSEnvI -> [CDefl] -> (CSEnvI, [CDefl])
 cSubstSeqDefls r ds =
-    -- each def should have the previous defs removed from the subst
-    -- and the final subst (with all defs removed) is used on "e"
     let cSubstSeq (env, new_ds) d =
             let vs = getDeflVars d
                 new_env = rmVarIds env vs
-            in  (new_env, (cSubst env d):new_ds)
+            in  (new_env, cSubstI env d : new_ds)
         (r', rev_ds') = foldl cSubstSeq (r, []) ds
     in  (r', reverse rev_ds')
 
 instance CSubst CDefl where
-    cSubst r (CLValueSign d me) =
-        CLValueSign (cSubst r d) (snd (cSubstQuals r me))
-    cSubst r (CLValue i cs me) =
-        -- remove the bound name
+    cSubstI r (CLValueSign d me) =
+        let (rDef, d') = cSubstDef r d
+        in  CLValueSign d' (snd (cSubstQuals rDef me))
+    cSubstI r (CLValue i cs me) =
         let r' = rmVarId r i
-        in  CLValue i (cSubst r' cs) (snd (cSubstQuals r me))
-    cSubst r (CLMatch p e) =
-        -- remove the bound name
+        in  CLValue i (cSubstI r' cs) (snd (cSubstQuals r me))
+    cSubstI r (CLMatch p e) =
         let pvars = getPatVars p
             r' = rmVarIds r pvars
-        in  CLMatch (cSubst r p) (cSubst r' e)
+        in  CLMatch (cSubstI r p) (cSubstI r' e)
 
 instance CSubst CQType where
-    cSubst r (CQType preds t) = CQType (cSubst r preds) (cSubst r t)
+    cSubstI r (CQType preds t) = CQType (cSubstI r preds) (cSubstI r t)
 
 instance CSubst CPred where
-    cSubst r (CPred (CTypeclass cls) ts) =
-        CPred (CTypeclass (cSubstTConId r cls)) (map (cSubst r) ts)
+    cSubstI r (CPred (CTypeclass cls) ts) =
+        CPred (CTypeclass (cSubstTConId r cls)) (map (cSubstI r) ts)
 
 instance CSubst Type where
-    cSubst r (TVar v) = cSubstTyVar r v
-    cSubst r (TCon (TyCon i k s)) = TCon (TyCon (cSubstTConId r i) k s)
-    cSubst r t@(TCon (TyNum {})) = t
-    cSubst r t@(TCon (TyStr {})) = t
-    cSubst r (TAp t1 t2) = TAp (cSubst r t1) (cSubst r t2)
-    cSubst r t@(TGen {}) = t
-    cSubst r@(_, _, _, vtmap) tf@(TForall vs cqt)
-        | M.null vtmap = TForall vs (cSubst r cqt)
+    cSubstI r (TVar v) = cSubstTyVar r v
+    cSubstI r (TCon (TyCon i k s)) = TCon (TyCon (cSubstTConId r i) k s)
+    cSubstI _ t@(TCon (TyNum {})) = t
+    cSubstI _ t@(TCon (TyStr {})) = t
+    cSubstI r (TAp t1 t2) = TAp (cSubstI r t1) (cSubstI r t2)
+    cSubstI _ t@(TGen {}) = t
+    cSubstI r@(CSEnvI _ _ _ vtmap _) tf@(TForall vs cqt)
+        | M.null vtmap = TForall vs (cSubstI r cqt)
         | otherwise =
             let activePairs = [ (k, ty) | (k, ty) <- M.toList vtmap, k `notElem` vs ]
             in  if null activePairs
-                then TForall vs (cSubst (rmTyVars r vs) cqt)
+                then TForall vs (cSubstI (rmTyVars r vs) cqt)
                 else
                   let avoidIds = S.unions (allTyVarIds tf
                                            : S.fromList (map (getTyVarId . fst) activePairs)
                                            : map (allTyVarIds . snd) activePairs)
                       tmpVs = freshForallSkolemsLike avoidIds vs
                       opened = replaceTyVarsCQ (zip vs (map TVar tmpVs)) cqt
-                  in  mkTForall tmpVs (cSubst (rmTyVars (rmTyVars r vs) tmpVs) opened)
-    cSubst r t@(TDefMonad {}) = t
+                  in  mkTForall tmpVs (cSubstI (rmTyVars (rmTyVars r vs) tmpVs) opened)
+    cSubstI _ t@(TDefMonad {}) = t
 
 instance CSubst CPat where
-    cSubst r (CPCon i ps) = CPCon (cSubstConId r i) (map (cSubst r) ps)
-    cSubst r (CPstruct mb i ips) =
-        -- XXX should we be substituting field names?
-        -- XXX getFVE does return them, in this case
-        CPstruct mb (cSubstConId r i) (mapSnd (cSubst r) ips)
-    cSubst r p@(CPVar {}) = p
-    cSubst r (CPAs i p) = CPAs i (cSubst r p)
-    cSubst r p@(CPAny {}) = p
-    cSubst r p@(CPLit {}) = p
-    cSubst r p@(CPMixedLit {}) = p
-    cSubst r (CPOper ops) =
-        let cSubstOp (CPRand p) = CPRand (cSubst r p)
-            -- XXX no substitution of operators?
+    cSubstI r (CPCon i ps) = CPCon (cSubstConId r i) (map (cSubstI r) ps)
+    cSubstI r (CPstruct mb i ips) =
+        CPstruct mb (cSubstConId r i) (mapSnd (cSubstI r) ips)
+    cSubstI _ p@(CPVar {}) = p
+    cSubstI r (CPAs i p) = CPAs i (cSubstI r p)
+    cSubstI _ p@(CPAny {}) = p
+    cSubstI _ p@(CPLit {}) = p
+    cSubstI _ p@(CPMixedLit {}) = p
+    cSubstI r (CPOper ops) =
+        let cSubstOp (CPRand p) = CPRand (cSubstI r p)
             cSubstOp (CPRator n i) = CPRator n i
         in  CPOper (map cSubstOp ops)
-    cSubst r (CPCon1 ti ci p) =
-        CPCon1 (cSubstTConId r ti) (cSubstConId r ci) (cSubst r p)
-    cSubst r (CPConTs ti ci ts ps) =
+    cSubstI r (CPCon1 ti ci p) =
+        CPCon1 (cSubstTConId r ti) (cSubstConId r ci) (cSubstI r p)
+    cSubstI r (CPConTs ti ci ts ps) =
         CPConTs (cSubstTConId r ti) (cSubstConId r ci)
-            (cSubst r ts) (cSubst r ps)
+            (cSubstI r ts) (cSubstI r ps)
 
--- because statements define names which need to be removed from the
--- environments of later statements, we have to fold over the statements,
--- and can't just map a CSubst instance onto them
-cSubstStmts :: CSEnv -> [CStmt] -> [CStmt]
+cSubstStmts :: CSEnvI -> [CStmt] -> [CStmt]
 cSubstStmts start_env old_ss =
     let fn (env, new_ss) old_s =
             let (env', new_s) = cSubstStmt env old_s
-            in  (env', new_s:new_ss)
+            in  (env', new_s : new_ss)
         rev_new_ss = snd $ foldl fn (start_env, []) old_ss
     in  reverse rev_new_ss
 
-cSubstStmt :: CSEnv -> CStmt -> (CSEnv, CStmt)
+cSubstStmt :: CSEnvI -> CStmt -> (CSEnvI, CStmt)
 cSubstStmt env (CSBindT p me pps t e) =
-    -- remove any bound pattern variables
     let pvars = getPatVars p
         env' = rmVarIds env pvars
-        new_s = CSBindT (cSubst env p) (cSubst env me) pps (cSubst env t) (cSubst env e)
+        new_s = CSBindT (cSubstI env p) (cSubstI env me) pps (cSubstI env t) (cSubstI env e)
     in  (env', new_s)
 cSubstStmt env (CSBind p me pps e) =
-    -- remove any bound pattern variables
     let pvars = getPatVars p
         env' = rmVarIds env pvars
-        new_s = CSBind (cSubst env p) (cSubst env me) pps (cSubst env e)
+        new_s = CSBind (cSubstI env p) (cSubstI env me) pps (cSubstI env e)
     in  (env', new_s)
 cSubstStmt env (CSletseq ds) =
     let (env', ds') = cSubstSeqDefls env ds
         new_s = CSletseq ds'
     in  (env', new_s)
 cSubstStmt env (CSletrec ds) =
-    -- remove all the bound def names from the the subst
     let vs = concatMap getDeflVars ds
         env' = rmVarIds env vs
-        new_s = CSletrec (map (cSubst env) ds)
+        new_s = CSletrec (map (cSubstI env) ds)
     in  (env', new_s)
 cSubstStmt env (CSExpr me e) =
-    let new_s = CSExpr me (cSubst env e)
+    let new_s = CSExpr me (cSubstI env e)
     in  (env, new_s)
 
--- because statements define names which need to be removed from the
--- environments of later statements, we have to fold over the statements,
--- and can't just map a CSubst instance onto them
-cSubstMStmts :: CSEnv -> [CMStmt] -> [CMStmt]
+cSubstMStmts :: CSEnvI -> [CMStmt] -> [CMStmt]
 cSubstMStmts start_env old_ss =
     let cSubstMStmt (env, new_ss) (CMStmt s) =
             let (env', new_s) = cSubstStmt env s
-            in  (env', (CMStmt new_s):new_ss)
+            in  (env', CMStmt new_s : new_ss)
         cSubstMStmt (env, new_ss) (CMrules e) =
-            let new_s = CMrules (cSubst env e)
-            in  (env, new_s:new_ss)
+            let new_s = CMrules (cSubstI env e)
+            in  (env, new_s : new_ss)
         cSubstMStmt (env, new_ss) (CMinterface e) =
-            let new_s = CMinterface (cSubst env e)
-            in  (env, new_s:new_ss)
+            let new_s = CMinterface (cSubstI env e)
+            in  (env, new_s : new_ss)
         cSubstMStmt (env, new_ss) (CMTupleInterface pos es) =
-            let new_s = CMTupleInterface pos (map (cSubst env) es)
-            in  (env, new_s:new_ss)
-        (rev_new_ss) =
-            snd $ foldl cSubstMStmt (start_env, []) old_ss
+            let new_s = CMTupleInterface pos (map (cSubstI env) es)
+            in  (env, new_s : new_ss)
+        rev_new_ss = snd $ foldl cSubstMStmt (start_env, []) old_ss
     in  reverse rev_new_ss
 
 instance CSubst COp where
-    cSubst r (CRand e) = CRand (cSubst r e)
-    -- XXX no substitution of operators?
-    cSubst r (CRator n i) = CRator n i
+    cSubstI r (CRand e) = CRand (cSubstI r e)
+    cSubstI _ (CRator n i) = CRator n i
 
-
--- --------------------
+-- -----
 
 getDeflVars :: CDefl -> [Id]
-getDeflVars d = getLDefs d
+getDeflVars = getLDefs
 
 getPatVars :: CPat -> [Id]
 getPatVars = S.toList . getPV
 
 -- --------------------
+
+-- Simultaneous capture-avoiding substitution of source type-variable Ids in
+-- default method/field and definition clauses via CSubst.  Nested local
+-- CDef/CDefT/CHasType declarations quantify any type variables in their CQType
+-- not already in scope; if such a local binder collides with free type
+-- variables of targetTys or use-site bound variables (extraAvoidIds), it is
+-- alpha-renamed to a fresh non-synthetic Id.
+substDefaultTypes :: [Id] -> [Id] -> [Type] -> [CClause] -> [CClause]
+substDefaultTypes extraAvoidIds varIds targetTys clauses
+  | (null varIds && null extraAvoidIds) || null clauses = clauses
+  | otherwise = map (cSubstI env0) clauses
+  where
+    initMap = M.fromList [ (TyVar vId noTyVarNo KStar, ty)
+                         | (vId, ty) <- zip varIds targetTys ]
+    inScope0 = S.fromList varIds
+    capture0 = S.fromList (extraAvoidIds ++ [ getTyVarId v | ty <- targetTys, v <- tv ty ])
+    avoid0   = S.union inScope0 capture0
+    env0     = CSEnvI M.empty M.empty M.empty initMap (Just (DTScope inScope0 avoid0 capture0 0))
+
+dtOrderedCQTIds :: CQType -> [Id]
+dtOrderedCQTIds (CQType ps t) =
+    reverse (snd (foldl' (goType S.empty) (foldl' (goPred S.empty) (S.empty, []) ps) [t]))
+  where
+    goPred masked st (CPred _ ts) = foldl' (goType masked) st ts
+    goType masked st@(seen, acc) (TVar (TyVar u _ _))
+      | S.member u masked || S.member u seen = st
+      | otherwise = (S.insert u seen, u : acc)
+    goType masked st (TAp l r) = goType masked (goType masked st l) r
+    goType masked st (TForall bvs (CQType fps fb)) =
+        let masked' = foldl' (\m bv -> S.insert (getTyVarId bv) m) masked bvs
+        in  goType masked' (foldl' (goPred masked') st fps) fb
+    goType _ st _ = st

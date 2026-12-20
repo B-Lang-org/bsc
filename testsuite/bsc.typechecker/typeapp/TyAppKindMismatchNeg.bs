@@ -1,0 +1,5 @@
+package TyAppKindMismatchNeg where
+
+-- Supplying numeric type `8 :: #` to `id :: a -> a` (`a :: *`) fails kind check.
+bad :: Bool
+bad = id @8 True

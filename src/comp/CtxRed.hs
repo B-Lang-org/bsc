@@ -9,6 +9,7 @@ import PreIds(tmpTyVarIds)
 import Error(internalError, EMsg, ErrorHandle, bsWarning, bsError)
 import Flags(Flags)
 import CSyntax
+import CSubst(substDefaultTypes, dtOrderedCQTIds)
 import Type
 import CType(getArgKinds, getTyVarId, isGeneratedTVar, isSynthTyVar, tVar, tVarKind,
              hasTForall, splitTAp, mkTForall, allTyVarIds, replaceTyVarsCQ)
@@ -20,7 +21,7 @@ import TCMisc
 import SymTab
 import MakeSymTab(convCQTypeWithAssumps)
 import VModInfo(VArgInfo(..))
-import Util(concatMapM, itos)
+import Util(concatMapM, itos, stableOrdNub)
 import FStringCompat(mkFString)
 import Position(noPosition)
 
@@ -65,8 +66,14 @@ class CtxRed a where
 
 instance CtxRed CField where
     ctxRed field = do
-      (_, cqt') <- ctxRedCQType (cf_type field)
-      def' <- mapM ctxRed (cf_default field)
+      prev_bound_tvs <- getBoundTVs
+      (s, cqt') <- ctxRedCQType (cf_type field)
+      let scopeIds = stableOrdNub (map getTyVarId prev_bound_tvs ++ dtOrderedCQTIds (cf_type field))
+          dflt0    = cf_default field
+          dflt1    = if null dflt0 || isNullSubst s
+                     then dflt0
+                     else substDefaultTypes [] scopeIds (map (apSub s . cTVar) scopeIds) dflt0
+      def' <- mapM ctxRed dflt1
       popBoundTVs  -- necessary after call to ctxRedCQType
                    -- bound vars should be in scope for the defaults
       return (field { cf_type = cqt',
@@ -155,8 +162,13 @@ instance CtxRed CDefl where
 
 instance CtxRed CDef where
     ctxRed (CDef i cqt cs) = do
+        prev_bound_tvs <- getBoundTVs
         (s, cqt') <- ctxRedCQType cqt
-        cs' <- ctxRed (apSub s cs)
+        let scopeIds = stableOrdNub (map getTyVarId prev_bound_tvs ++ dtOrderedCQTIds cqt)
+            csSubst  = if null cs || isNullSubst s
+                       then cs
+                       else substDefaultTypes [] scopeIds (map (apSub s . cTVar) scopeIds) cs
+        cs' <- ctxRed csSubst
         popBoundTVs  -- necessary after call to ctxRedCQType
                      -- but only after we've recursed into the defs
         return (CDef i cqt' cs')
@@ -233,6 +245,9 @@ instance CtxRed CExpr where
         (_, cqt') <- ctxRedCQType cqt
         popBoundTVs  -- necessary after call to ctxRedCQType
         return (CHasType e' cqt')
+    ctxRed (CTyApp e ts) = do
+        e' <- ctxRed e
+        return (CTyApp e' ts)
     ctxRed (Cif pos e1 e2 e3) = do
         e1' <- ctxRed e1
         e2' <- ctxRed e2
@@ -489,8 +504,12 @@ ctxRedCQType' isInstHead cqt = do
     let t' = apSub s t
 
     -- don't bind any generated type variables introduced by the type-checker
-    -- (to avoid possible variable capture in typecheck)
-    let (bad_vars, good_vars) = partition isGeneratedTVar (tv (ps, t'))
+    -- (to avoid possible variable capture in typecheck), while preserving any
+    -- live outer metavariables explicitly held in prev_bound_tvs
+    let prev_bound_set = S.fromList prev_bound_tvs
+    let (bad_vars, good_vars) =
+            partition (\v -> isGeneratedTVar v && not (S.member v prev_bound_set))
+                      (tv (ps, t'))
     let used_vars = good_vars ++ prev_bound_tvs
     let safe_tyvar_ids = [ v | v <- tmpTyVarIds, tVar v `notElem` used_vars ]
 
