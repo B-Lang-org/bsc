@@ -173,7 +173,7 @@ instance TclObjCvt VarInfo where
         toTclObj $ TLst [TCL tk, TCL ta, TCL td]
 
 instance TclObjCvt ConInfo where
-    toTclObj (ConInfo i v a cti _) = do
+    toTclObj (ConInfo i v a cti _ _) = do
                              ti <- toTclObj i
                              ta <- toTclObj a
                              toTclObj $ TLst [TCL ti, TCL ta]

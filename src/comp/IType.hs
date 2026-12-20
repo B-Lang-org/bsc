@@ -16,7 +16,7 @@ import Prelude hiding ((<>))
 
 import qualified Data.Map as M
 import ErrorUtil(internalError)
-import Id(Id, enumId, setIdPosition)
+import Id(Id, mkId, isBadId, setBadId, setIdPosition)
 import PreIds(idArrow, idConcPoly, idTypeEq, isTypeEqDictId)
 import CType(Type(..), CType, TyVar(..), TyCon(..), Kind(..),
              TISort(..), StructSubType(..), CQType(..), CPred(..), CTypeclass(..),
@@ -28,7 +28,7 @@ import PPrint
 import PFPrint
 import Position(noPosition, getPosition)
 import Util(itos)
-import FStringCompat(FString)
+import FStringCompat(FString, mkFString)
 import qualified Data.Generics as Generic
 
 -- ==============================
@@ -158,7 +158,7 @@ ppQuant s d p i t e =
 -- Convert ISyntax kinds/types to CType
 
 iToCT :: IType -> CType
-iToCT = iToCTEnv 0 M.empty
+iToCT = iToCTEnv (0 :: Int) M.empty
   where
     iToCTConcPoly !d env payload =
         let (vs, d', env', afterForAll) = peelForAll d env payload
@@ -168,8 +168,10 @@ iToCT = iToCTEnv 0 M.empty
             then bodyCTy
             else mkTForall vs (CQType cpreds bodyCTy)
     peelForAll !d e (ITForAll i ik rest) =
-        let ck = iToCK ik
-            bv = TyVar (enumId "itf#" noPosition d) boundTyVarNo ck
+        let ck    = iToCK ik
+            rawId = mkId noPosition (mkFString ("_itf#" ++ itos d))
+            bvId  = if isBadId i then setBadId rawId else rawId
+            bv    = TyVar bvId boundTyVarNo ck
             (bvs, d', e', body) = peelForAll (d + 1) (M.insert i bv e) rest
         in  (bv : bvs, d', e', body)
     peelForAll !d e body = ([], d, e, body)

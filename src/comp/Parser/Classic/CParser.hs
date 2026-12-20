@@ -546,13 +546,15 @@ pDataB b =
                                        cos_tag_encoding = Nothing,
                                        cos_arg_types = ts,
                                        cos_field_names = Nothing,
-                                       cos_con_type = Nothing }
+                                       cos_con_type = Nothing,
+                                       cos_vta_ids = Nothing }
                 getTs (constr_names, Right its) =
                     COriginalSummand { cos_names = constr_names,
                                        cos_tag_encoding = Nothing,
                                        cos_arg_types = map snd its,
                                        cos_field_names = Just $ map fst its,
-                                       cos_con_type = Nothing }
+                                       cos_con_type = Nothing,
+                                       cos_vta_ids = Nothing }
                 isLeft (Left _) = True
                 isLeft (Right _) = False
 

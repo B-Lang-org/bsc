@@ -2920,7 +2920,8 @@ polyFieldScheme posSrc rt f = do
     s <- getSubst
     let own = ownTyVars (drop n ts)
         isPolyOrQual = not (null own && null qs)
-        fsc = quantifyInOrder own (apSub s (qs :=> t_res))
+        fQt = apSub s (qs :=> t_res)
+        fsc = quantifyInOrderWithVis (visibleOwnCount sc n own fQt) own fQt
     return (isPolyOrQual, eq_ps, fsc, f', t_res)
 
 -- Bind pattern variables to a polymorphic or proviso-bearing field scheme,

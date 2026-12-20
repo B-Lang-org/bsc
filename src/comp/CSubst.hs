@@ -6,7 +6,7 @@ module CSubst (
               ) where
 
 import CSyntax
-import CType(mkTForall, freshForallSkolems, allTyVarIds, replaceTyVarsCQ, getTyVarId)
+import CType(mkTForall, freshForallSkolemsLike, allTyVarIds, replaceTyVarsCQ, getTyVarId)
 import Util(mapSnd)
 import Id(Id)
 import CFreeVars (getPV, getLDefs)
@@ -268,7 +268,7 @@ instance CSubst Type where
                   let avoidIds = S.unions (allTyVarIds tf
                                            : S.fromList (map (getTyVarId . fst) activePairs)
                                            : map (allTyVarIds . snd) activePairs)
-                      tmpVs = freshForallSkolems avoidIds (map tv_kind vs)
+                      tmpVs = freshForallSkolemsLike avoidIds vs
                       opened = replaceTyVarsCQ (zip vs (map TVar tmpVs)) cqt
                   in  mkTForall tmpVs (cSubst (rmTyVars (rmTyVars r vs) tmpVs) opened)
     cSubst r t@(TDefMonad {}) = t

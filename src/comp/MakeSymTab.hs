@@ -522,8 +522,8 @@ symAddCons mkQuals mi src_pkg s ds =
 symAddFields :: (Id -> [Id]) -> Maybe Id -> Maybe Id -> SymTab -> [CDefn] -> SymTab
 symAddFields mkQuals mi src_pkg s ds =
     addFields mkQuals s
-        [(i, FieldInfo si vis n a ifcPragmas def_cs mOrigType src_pkg)
-             | (si, n, a@(i :>: _), vis, ifcPragmas, def_cs, mOrigType)
+        [(i, FieldInfo si vis n a ifcPragmas def_cs mOrigType src_pkg tvIds)
+             | (si, n, a@(i :>: _), vis, ifcPragmas, def_cs, mOrigType, tvIds)
                    <- concatMap (getFields mi s) ds]
 
 symAddVars :: (Id -> [Id]) -> Maybe Id -> Maybe Id -> SymTab -> [CDefn] -> SymTab
@@ -571,10 +571,20 @@ convInst errh mi r di@(Cinstance qt@(CQType _ t) ds) =
         instanceArgs = tyConArgs t
         clsMethType i = case schemes of
                          -- relying on the class arguments being the first variables in the scheme
-                         [(Forall ks qt)] -> let ks' = drop (length instanceArgs) ks
-                                                 extraTypeVars = zipWith cTVarKind tmpVarIds ks'
-                                                 ts = instanceArgs ++ extraTypeVars
-                                              in
+                         [(sc@(Forall ks qt))] ->
+                             let nHdr = length instanceArgs
+                                 visOwn = max 0 (scVisibleCount sc - nHdr)
+                                 ks' = drop nHdr ks
+                                 avoidSet = S.fromList [ getTyVarId v | a <- instanceArgs, v <- tv a ]
+                                 ownVarIds = take visOwn
+                                               [ cand
+                                               | j <- [(0 :: Int)..]
+                                               , let cand = mk_homeless_id ("_mvar#" ++ show j)
+                                               , not (S.member cand avoidSet) ]
+                                             ++ tmpVarIds
+                                 extraTypeVars = zipWith cTVarKind ownVarIds ks'
+                                 ts = instanceArgs ++ extraTypeVars
+                             in
                                                 -- drop first argument because it is the dictionary
                                                 -- which is not part of the class method type
                                                 case (qualTypeToCQType (inst ts qt)) of
@@ -649,12 +659,14 @@ mkInstId mi t =
         flat _ = internalError "MakeSymTab.mkInstId flat"
 
 getCons :: Maybe Id -> Maybe Id -> SymTab -> CDefn -> [(Id, ConInfo)]
-getCons mi src_pkg s data_decl@(Cdata { cd_internal_summands = summands }) = concat (zipWith getInfos summands [0..])
+getCons mi src_pkg s data_decl@(Cdata { cd_internal_summands = summands }) =
+    concat (zipWith3 getInfos summands origVtaIds [0..])
   where rt = cTApplys (cTCon i) (map cTVar (cd_type_vars data_decl))
         i = iKName (cd_name data_decl)
         n = genericLength summands
         tagSize = log2 $ maximum (map cis_tag_encoding summands) + 1
-        getInfos summand m = map f_aux cns
+        origVtaIds = map cos_vta_ids (cd_original_summands data_decl) ++ repeat Nothing
+        getInfos summand mVisIds m = map f_aux cns
           where cns = cis_names summand
                 -- make one for each constructor name
                 cti = ConTagInfo { conNo = m,
@@ -665,12 +677,21 @@ getCons mi src_pkg s data_decl@(Cdata { cd_internal_summands = summands }) = con
                 f_aux cn = (assump_id, info)
                   where assump_id = qual mi cn
                         cqt = CQType [] (cis_arg_type summand `fn` rt)
-                        sc = mustConvCQType s (cd_type_vars data_decl) cqt
+                        (conVars, sc) = mustConvCQTypeWithVars s (cd_type_vars data_decl) cqt
+                        idxMap = M.fromList [ (getTyVarId v, idx) | (idx, v) <- zip [0..] conVars ]
+                        lookupPermIdx vid =
+                            case M.lookup vid idxMap of
+                              Just idx -> idx
+                              Nothing  ->
+                                internalError ("MakeSymTab.getCons: missing visible binder " ++
+                                               ppReadable (cn, vid, conVars))
+                        mVtaPerm = fmap (map lookupPermIdx) mVisIds
                         info = ConInfo { ci_id = qual mi i,
                                          ci_visible = cd_visible data_decl,
                                          ci_assump = assump_id :>: sc,
                                          ci_taginfo = cti,
-                                         ci_pkg = src_pkg
+                                         ci_pkg = src_pkg,
+                                         ci_vta_perm = mVtaPerm
                                        }
 getCons _ _ _ _ = []
 
@@ -683,7 +704,7 @@ getCons _ _ _ _ = []
 --   f :: forall as bs . C => S as -> t
 -- Bool in the result is whether struct is visible to the user.
 getFields :: Maybe Id -> SymTab -> CDefn ->
-             [(Id, Int, Assump, Bool, [IfcPragma], [CClause], Maybe CType)]
+             [(Id, Int, Assump, Bool, [IfcPragma], [CClause], Maybe CType, [Id])]
 getFields mi s (Cstruct vis _ ik vs ifs fieldNames) =
   let
       -- In "getMethods", the class is turned into a new context.
@@ -692,19 +713,15 @@ getFields mi s (Cstruct vis _ ik vs ifs fieldNames) =
       i = iKName ik
       n = genericLength vs
 
-      -- We need a quantify which will reorder the type variables, to put
-      -- the struct type variables first (because moveForAll will later
-      -- assume they are first and move the struct argument immediately
-      -- following them)
+      -- Order the struct type variables first, followed by the field's own
+      -- user base-type variables, user proviso-only variables, and trailing
+      -- compiler-synthesized variables.
       quantifyWithStructArgument ps at t =
-          let tvs = tv at `union` tv ps `union` tv t
-              ks = map kind tvs
-              s  = mkSubst
-                     (zipWith (\ v n -> (v, TGen (getPosition v) n)) tvs [0..])
-          in  Forall ks (apSub s (ps :=> (at `fn` t)))
+          let qt = ps :=> (at `fn` t)
+          in  quantifyWithHeader vs (tv qt) qt
 
       generatorf :: CField ->
-                  (Id, Int, Assump, Bool, [IfcPragma], [CClause], Maybe CType)
+                  (Id, Int, Assump, Bool, [IfcPragma], [CClause], Maybe CType, [Id])
       generatorf field@(CField { cf_type = CQType ps t }) =
           -- We re-implement "mustConvCQType" on cqt in steps here,
           -- because the cqt could have contexts whose type variables
@@ -714,15 +731,16 @@ getFields mi s (Cstruct vis _ ik vs ifs fieldNames) =
               Left msg ->
                   internalError ("MakeSymTab.getFields:\n" ++ ppReadable msg)
               Right (ps' :=> TAp (TAp arr at') t') | arr == tArrow ->
-                  (qual mi i,
-                   n,
-                   qual mi (cf_name field) :>:
-                   quantifyWithStructArgument ps' at' t',
-                   vis,
-                   fromMaybe [] (cf_pragmas field),
-                   cf_default field,
-                   cf_orig_type field
-                  )
+                  let (orderedVars, fieldSc) = quantifyWithStructArgument ps' at' t'
+                  in  (qual mi i,
+                       n,
+                       qual mi (cf_name field) :>: fieldSc,
+                       vis,
+                       fromMaybe [] (cf_pragmas field),
+                       cf_default field,
+                       cf_orig_type field,
+                       map getTyVarId orderedVars
+                      )
               qt ->
                   internalError ("MakeSymTab.getFields: " ++
                                  "converted type changed form:\n" ++
@@ -774,7 +792,7 @@ getTopVars r mi src_pkg ds = do
 
 chkTopDef :: SymTab -> Maybe Id -> Maybe Id -> (Id -> Maybe String) -> CDefn -> Either EMsg [(Id, VarInfo)]
 chkTopDef r mi src_pkg isDep (Cprimitive i ct) = do
-    sc <- mkSchemeWithSymTab r ct
+    sc <- mkPrimSchemeWithSymTab r ct
     let i' = qual mi i
     return [(i', VarInfo VarPrim (i' :>: sc) (isDep i) src_pkg)]
 chkTopDef r mi src_pkg isDep (CIValueSign i ct) = do
@@ -815,16 +833,25 @@ chkTopDef r mi src_pkg isDep (CValueSign d@(CDefT {})) =
             internalError ("getTopVars: " ++ ppReadable d)
 chkTopDef _ _ _ _ _ = return []
 
+mkPrimSchemeWithSymTab :: SymTab -> CQType -> Either EMsg Scheme
+mkPrimSchemeWithSymTab s cqt =
+   case convCQType s cqt of
+      Left emsg -> Left emsg
+      Right qt -> Right (quantifyPrimitive qt)
+
 mkSchemeWithSymTab :: SymTab -> CQType -> Either EMsg Scheme
 mkSchemeWithSymTab s cqt =
    case convCQType s cqt of
       Left emsg -> Left emsg
-      Right qt -> Right (quantify (tv qt) qt)
+      Right qt -> Right (snd (quantifyWithHeader [] (tv qt) qt))
 
 mustConvCQType :: SymTab -> [Id] -> CQType -> Scheme
-mustConvCQType r _ qt =
-    case convCQType r qt of
-    Right t ->  quantify (tv t) t
+mustConvCQType r hdrIds cqt = snd (mustConvCQTypeWithVars r hdrIds cqt)
+
+mustConvCQTypeWithVars :: SymTab -> [Id] -> CQType -> ([TyVar], Scheme)
+mustConvCQTypeWithVars r hdrIds cqt =
+    case convCQType r cqt of
+    Right qt -> quantifyWithHeader hdrIds (tv qt) qt
     Left msg -> internalError ("mustConvCQType:\n" ++ ppReadable msg)
 
 mkTypeSyms :: ErrorHandle
@@ -998,7 +1025,7 @@ doInst :: Maybe Id -> SymTab -> Class -> QInst -> Inst
 doInst currentPkg r c (QInst mi p@(ps :=> t)) =
         let args (TAp f a) = args f ++ [a]
             args _ = []
-            vs = tv p
+            (vs, _) = quantifyWithHeader [] (tv p) p
             i = setIdPosition (getPosition t) $ mkInstId mi t
             r = CTApply (CVar i) (map TVar vs)
             -- If the instance is from the current package, use Nothing

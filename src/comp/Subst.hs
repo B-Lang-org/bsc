@@ -228,7 +228,7 @@ instance Types Type where
                     avoidIds = Set.unions (allTyVarIdsCQ cqt
                                            : Set.fromList (map getTyVarId freeVars)
                                            : [allTyVarIds rhs | (_, rhs) <- active])
-                    tmpVs = freshForallSkolems avoidIds (map kind vs)
+                    tmpVs = freshForallSkolemsLike avoidIds vs
                     CQType ps' body' = replaceTyVarsCQ (zip vs (map TVar tmpVs)) cqt
                 in  mkTForall tmpVs
                         (CQType [CPred c (map (apSub activeSubst) ts) | CPred c ts <- ps']

@@ -15,8 +15,8 @@ DummyInDo.x =
       _tcdict1006 = Prelude.Prelude.Monad~Prelude.ActionValue=
       -- IdProp: _tcdict1006[IdP_bad_name,IdPDict]
   in  Prelude.return=
-	·Prelude.ActionValue
 	·(Prelude.PrimPair Prelude.Bool Prelude.Bool)
+	·Prelude.ActionValue
 	_tcdict1006
 	(Prelude.PrimPair
 	   ·Prelude.Bool
@@ -37,8 +37,8 @@ DummyInDo.dummyInDo =
 	 let a :: Prelude.Bool
 	     a = .Prelude.snd ·Prelude.Bool ·Prelude.Bool _tctemp1004
 	 in  Prelude.return=
-	       ·Prelude.ActionValue
 	       ·(Prelude.Bit 12)
+	       ·Prelude.ActionValue
 	       _tcdict1024
 	       (PrimBuildUndefined ·(Prelude.Bit 12) _ 1))
 next def..........................................................

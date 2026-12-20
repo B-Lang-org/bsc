@@ -2212,7 +2212,8 @@ tiField1 as rt (f, e) = do
     let ft' = case ft of
                 TAp _ t_inner -> t_inner
                 _ -> internalError "TCheck.tiField1: ft'"
-        fsc = quantifyInOrder fvs (apSub s (qs :=> ft'))
+        fQt = apSub s (qs :=> ft')
+        fsc = quantifyInOrderWithVis (visibleOwnCount sc n fvs fQt) fvs fQt
         -- if "e" is just a wrapper for a tiExpl anyway, call tiExpl on
         -- the wrapped def (see comments for tiExpr on Cinterface)
         (alts, me) =
@@ -2568,7 +2569,7 @@ isIrrefutableQuals = all isIrrefQual
 
 tiExplRefined :: [Assump] -> Id -> [TyVar] -> Qual Type -> [CClause] -> TI ([VPred], CDefl, ExplParts)
 tiExplRefined as kId es' qt@(qs :=> _) alts = do
-    let sc = quantify es' qt
+    let sc = quantifyInOrder es' qt
     eqs <- mapM (mkEPred . removePredPositions) qs
     addBoundTVs es'
     addExplPreds eqs
@@ -2811,7 +2812,7 @@ tiExpl_1 as (i, cqt, alts, me) = do
     mapM_ kindCheckBV bvs
 
     -- Generalize the qualified type to form a type scheme
-    let sc       = quantify vs qt
+    let (vs_ordered, sc) = quantifyWithHeader [] vs qt
 
     -- If there any explicit predicates with unsolvable variables,
     -- report an error
@@ -2845,12 +2846,12 @@ tiExpl_1 as (i, cqt, alts, me) = do
     eqs <- mapM (mkEPred . removePredPositions) qs
 
     -- Push the variables bound at this level onto the bound var stack
-    addBoundTVs vs
+    addBoundTVs vs_ordered
     addExplPreds eqs
     enterEqScope (getPosition i)
 
     -- Proceed to the next step
-    tiExpl'' as i sc alts me (qt, map TVar vs)
+    tiExpl'' as i sc alts me (qt, map TVar vs_ordered)
 
 
 -- This appears to be the entry point for situations where the type scheme
@@ -3298,11 +3299,20 @@ tiExplCore as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
 
     -- Determine the generic variables and produce the inferred type scheme
     let
-        -- The generic vars are the local vars ("tv t") which are not fixed
-        gs = lvs \\ fvs
+        -- The generic vars are the local vars ("tv t") which are not fixed,
+        -- ordered to match the scheme binder order of "vts".
+        fvs_set = S.fromList fvs
+        gs_raw = [ v | v <- lvs, not (S.member v fvs_set) ]
+        gs_set = S.fromList gs_raw
+        vts_vars = [ v | TVar v <- apSub s vts ]
+        dedupGs _ [] = []
+        dedupGs seen (v:rest)
+          | S.member v seen || not (S.member v gs_set) = dedupGs seen rest
+          | otherwise = v : dedupGs (S.insert v seen) rest
+        gs = dedupGs S.empty (vts_vars ++ gs_raw)
         -- The inferred type scheme quantifies over "gs"
         -- (note that qt' is just oqt with the subst applied)
-        sc' = quantify gs qt'
+        sc' = quantifyInOrderWithVis (scVisibleCount sc) gs qt'
         -- The expected type scheme (subst with the new info, first)
         xsc = apSub s sc
 
@@ -3663,9 +3673,10 @@ tiImpls recursive as ibs = do
         gs = if letGen flags
              then (lvs_final `union` tv rs_final) \\ fs_final
              else []
-        -- The inferred type scheme quantified over "gs"
-        scs' =
-            map (quantify gs . (map toPredWithPositions rs_final :=>)) ts_final
+        -- The inferred type scheme quantified over "gs", ordering base-type
+        -- variables before proviso-only variables in both Scheme and CDefT.
+        (gss_ordered, scs') =
+            unzip $ map (\t0 -> quantifyInferred gs (map toPredWithPositions rs_final :=> t0)) ts_final
 
         -- The final assumptions (associating ids to schemes)
         res_as = zipWith (:>:) is scs'
@@ -3686,9 +3697,9 @@ tiImpls recursive as ibs = do
         let
             -- Create an explicitly typed definition for a given i
             -- The generic variables are those in t which are generalized
-            mkExpl (i,_) t (alts, me) =
-                CLValueSign (CDefT i (filter (`elem` gs) (tv t)) (CQType [] t) alts) me
-            defs = zipWith3 mkExpl ibs ts_final altss_final
+            mkExpl (i,_) gs_here t (alts, me) =
+                CLValueSign (CDefT i gs_here (CQType [] t) alts) me
+            defs = zipWith4 mkExpl ibs gss_ordered ts_final altss_final
         in
             -- return the deferred predicates, the assumptions for the
             -- ids bound here, and the typed defs
@@ -3708,17 +3719,11 @@ tiImpls recursive as ibs = do
         return (concat qss, res_as, eds)
 -}
         let
-            mkExpl i t0 (alts, me) = do
+            mkExpl i gs_used_here t0 (alts, me) = do
               let
                   -- the "original" type, resulting from typecheck
                   qs0 = map toPredWithPositions rs_final
                   oqt = (qs0 :=> t0)
-
-                  -- the variables in the type
-                  vs = tv oqt
-                  -- the generic variables in the type
-                  -- (in the order they appear in "oqt")
-                  gs_used_here = filter (`elem` gs) vs
 
               -- make new names for the generic variables
               -- XXX TODO: do we need to? or can we just continue to use "gs"?
@@ -3774,7 +3779,7 @@ tiImpls recursive as ibs = do
               return (CLValueSign
                           (CDefT i vts_bound_here (CQType [] (qualToType nqt))
                                [body]) me')
-        defs <- sequence $ zipWith3 mkExpl (map fst ibs) ts_final altss_final
+        defs <- sequence $ zipWith4 mkExpl (map fst ibs) gss_ordered ts_final altss_final
         return (ds, res_as, defs)
 
 -----------------------------------------------------------------------------
@@ -3876,7 +3881,9 @@ tiLetseqDef type_env (CLMatch pat (CSelectTT ti v f)) = do
         s1 <- getSubst
         let structTy1 = apSub s1 structTy0
             ts_hdr1   = take n (apSub s1 ts_hdr)
-            fsc@(Forall fscKs fscQt) = quantifyInOrder ownVars (apSub s1 (qs_inst :=> t_res))
+            fQt       = apSub s1 (qs_inst :=> t_res)
+            fsc@(Forall fscKs fscQt) =
+                quantifyInOrderWithVis (visibleOwnCount sc n ownVars fQt) ownVars fQt
             fscVars = zipWith (\j fk -> TyVar (enumId "lspf" (getPosition x) j) noTyVarNo fk)
                               [(0 :: Int)..] fscKs
             qs_fsc :=> res_fsc = inst (map TVar fscVars) fscQt
@@ -4245,8 +4252,17 @@ findFieldDefault td c c' qf = do
                           (Forall ks qt) = fscheme
                           -- relying on the struct arguments being
                           -- the first vars
-                          ks' = drop (length structTVs) ks
-                          extraTVs = zipWith cTVarKind tmpVarIds ks'
+                          nHdr = length structTVs
+                          visOwn = max 0 (scVisibleCount fscheme - nHdr)
+                          ks' = drop nHdr ks
+                          avoidSet = S.fromList [ getTyVarId v | t <- structTVs, v <- tv t ]
+                          ownVarIds = take visOwn
+                                        [ cand
+                                        | j <- [(0 :: Int)..]
+                                        , let cand = mk_homeless_id ("_mvar#" ++ show j)
+                                        , not (S.member cand avoidSet) ]
+                                      ++ tmpVarIds
+                          extraTVs = zipWith cTVarKind ownVarIds ks'
                           ts = structTVs ++ extraTVs
                       in
                           -- drop the struct arguments

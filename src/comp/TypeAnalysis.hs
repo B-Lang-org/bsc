@@ -189,7 +189,7 @@ analyzeType' flags symtab unqual_ty primpair_is_interface = doRight analyze (kin
         then Right $ Primary qi k vs isC (w t)
         else
           let fieldInfos = map (getFieldInfo symtab qi) fields
-              mkTuple (FieldInfo _ _ _ (fid :>: (Forall ks qt)) fpragmas _ morigtype _) =
+              mkTuple (FieldInfo _ _ _ (fid :>: (Forall ks qt)) fpragmas _ morigtype _ _) =
                   let as' = addGenVars as ks
                       fqtype@(ps :=> ft) =
                           apType (expandSynN flags symtab . rmStructArg) (inst as' qt)
@@ -288,7 +288,7 @@ analyzeType' flags symtab unqual_ty primpair_is_interface = doRight analyze (kin
                           isField _                  = True
                       in  filter (isField . getIdBaseString) fields
             fieldInfos = map (getFieldInfo symtab qi) fields'
-            mkPair (FieldInfo _ _ _ (i :>: (Forall ks qt)) _ _ _ _) =
+            mkPair (FieldInfo _ _ _ (i :>: (Forall ks qt)) _ _ _ _ _) =
                 let as' = addGenVars orig_as ks
                     qt' = apType (expandSynN flags symtab . rmStructArg) (inst as' qt)
                 in  (i, qt')
@@ -309,7 +309,7 @@ analyzeType' flags symtab unqual_ty primpair_is_interface = doRight analyze (kin
                         Either [EMsg] TypeAnalysis
     analyzeStructCon t qi k vs as isC fields =
         let fieldInfos = map (getFieldInfo symtab qi) fields
-            mkPair (FieldInfo _ _ _ (i :>: (Forall ks qt)) _ _ _ _) =
+            mkPair (FieldInfo _ _ _ (i :>: (Forall ks qt)) _ _ _ _ _) =
                   let as' = addGenVars as ks
                       qt' = apType (expandSynN flags symtab . rmStructArg) (inst as' qt)
                       t = qualToType qt'

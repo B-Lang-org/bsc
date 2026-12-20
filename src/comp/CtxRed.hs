@@ -10,8 +10,9 @@ import Error(internalError, EMsg, ErrorHandle, bsWarning, bsError)
 import Flags(Flags)
 import CSyntax
 import Type
-import CType(getArgKinds, getTyVarId, isGeneratedTVar, tVar, tVarKind,
+import CType(getArgKinds, getTyVarId, isGeneratedTVar, isSynthTyVar, tVar, tVarKind,
              hasTForall, splitTAp, mkTForall, allTyVarIds, replaceTyVarsCQ)
+import Scheme(orderedFreeTyVarsType)
 import Subst
 import Pred
 import TIMonad
@@ -411,7 +412,8 @@ ctxRedForalls hdrSet tf@(TForall vs cqt) = do
     let avoidIds = S.fromList (map getTyVarId (S.toList hdrSet)) `S.union` allTyVarIds tf
         pickOpen _ _ [] = []
         pickOpen used !j (v:rest) =
-            let i = setBadId (mkId noPosition (mkFString ("_tfo#" ++ itos j)))
+            let rawId = mkId noPosition (mkFString ("_tfo#" ++ itos j))
+                i     = if isSynthTyVar v then setBadId rawId else rawId
             in  if S.member i used
                 then pickOpen used (j + 1) (v:rest)
                 else tVarKind i (kind v) : pickOpen (S.insert i used) (j + 1) rest
@@ -425,12 +427,17 @@ ctxRedForalls hdrSet tf@(TForall vs cqt) = do
     rPs' <- mapM (\(CPred c ts) -> CPred c <$> mapM (ctxRedForalls innerHdrSet) ts) rPs
     rBody' <- ctxRedForalls innerHdrSet rBody
     popBoundTVs
-    let rawVars = concat [tv arg | CPred _ ts <- rPs', arg <- ts] ++ tv rBody'
+    let baseVars = orderedFreeTyVarsType rBody'
+        predVars = concat [ orderedFreeTyVarsType arg | CPred _ ts <- rPs', arg <- ts ]
         dedup _ [] = []
         dedup seen (u:us)
           | S.member u seen || S.member u hdrSet = dedup seen us
           | otherwise = u : dedup (S.insert u seen) us
-        newOwn = dedup S.empty rawVars
+        visGroup = [ u | u <- baseVars, not (isSynthTyVar u) ] ++
+                   [ u | u <- predVars, not (isSynthTyVar u) ]
+        synGroup = [ u | u <- baseVars, isSynthTyVar u ] ++
+                   [ u | u <- predVars, isSynthTyVar u ]
+        newOwn = dedup S.empty (visGroup ++ synGroup)
     return (mkTForall newOwn (CQType rPs' rBody'))
 ctxRedForalls _ t = return t
 

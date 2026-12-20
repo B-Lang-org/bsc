@@ -419,7 +419,7 @@ instance Instantiate Type where
         | not (hasTGenCQ cqt) = tf
         | otherwise =
             let avoidIds = foldr (\t acc -> allTyVarIds t `S.union` acc) (allTyVarIds tf) ts
-                tmpVs = freshForallSkolems avoidIds (map tv_kind vs)
+                tmpVs = freshForallSkolemsLike avoidIds vs
                 CQType ps' body' = replaceTyVarsCQ (zip vs (map TVar tmpVs)) cqt
             in  mkTForall tmpVs
                     (CQType [CPred c (map (inst ts) args) | CPred c args <- ps']
