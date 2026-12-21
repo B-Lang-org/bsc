@@ -13,7 +13,7 @@ module SolvedBinds(SolvedBind, mkSolvedBind, SolvedBinds, Bind,
 
 import Prelude hiding ((<>))
 
-import Data.List(union, partition)
+import Data.List(union, partition, mapAccumL, sortOn)
 import Data.Maybe(listToMaybe)
 import qualified Data.Set as S
 import qualified Data.Map.Strict as M
@@ -233,7 +233,16 @@ getRecursiveDefls :: SolvedBinds -> [CDefl]
 getRecursiveDefls = map (mkDefl . fst) . recursiveBinds
 
 getNonRecursiveDefls :: SolvedBinds -> [CDefl]
-getNonRecursiveDefls = map (mkDefl . fst) . nonRecursiveBinds
+getNonRecursiveDefls sbs =
+    -- The solver can encounter independent dictionaries in different
+    -- interned-Id orders when -u parses other packages first. Canonicalize
+    -- them without moving any binding ahead of a dependency. Otherwise
+    -- identical packages can have different .bo bytes.
+    let rank known (b@(i,_,_),fv) =
+            let depth = 1 + maximum (0 : [d | v <- S.toList fv, Just d <- [M.lookup v known]])
+            in (M.insert i (depth :: Int) known, ((depth,getIdString i),b))
+        (_,ranked) = mapAccumL rank M.empty (nonRecursiveBinds sbs)
+    in map (mkDefl . snd) (sortOn fst ranked)
 
 getIncoherentIds :: SolvedBinds -> S.Set Id
 getIncoherentIds = incoherentIds

@@ -1,0 +1,36 @@
+# The bytes of a .bo file do not depend on the packages that the same
+# compilation parsed before it. With -u, TopAtf compiles FirstAtf before
+# AtfOrder, and TopDict compiles FirstDict before DictOrder, so the first
+# package of each pair interns identifiers, including the names of its
+# own dictionaries, before the second.
+#  - AtfOrder writes a cache of associated type functions, a Map whose
+#    order depends on interned identifiers.
+#  - DictOrder has independent dictionary bindings, whose order came from
+#    the interning order of their names.
+# Each package is compiled on its own first, and the .bo files of the two
+# compilations must be identical.
+
+proc det_path {file} {
+    global srcdir subdir
+    return [file join [absolute $srcdir] $subdir $file]
+}
+
+proc det_bytes {file} {
+    set f [open [det_path $file] r]
+    fconfigure $f -translation binary
+    set bytes [read $f]
+    close $f
+    return $bytes
+}
+
+foreach {top pkg first} {TopAtf AtfOrder FirstAtf TopDict DictOrder FirstDict} {
+    compile_pass $pkg.bsv
+    file rename -force [det_path $pkg.bo] [det_path $pkg.alone.bo]
+    erase $first.bo
+    compile_pass $top.bsv
+    if {[det_bytes $pkg.bo] eq [det_bytes $pkg.alone.bo]} {
+        pass "$pkg.bo has the same bytes when $first is compiled first"
+    } else {
+        fail "$pkg.bo differs when $first is compiled first"
+    }
+}

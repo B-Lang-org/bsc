@@ -1,14 +1,19 @@
 {-# LANGUAGE FlexibleInstances #-}
 {-# OPTIONS_GHC -Werror -fwarn-incomplete-patterns #-}
-module GenBin(genBinFile, readBinFile) where
+module GenBin(genBinFile, readBinFile, currentBinFile, binImports) where
 
 import Control.Monad(when)
+import System.IO(withBinaryFile, IOMode(ReadMode))
+import System.IO.Error(catchIOError)
+import Data.List(sortOn)
+import qualified Data.Map as M
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import qualified Data.ByteString as B
 import Position
 import Pragma
 import Error(internalError, ErrMsg(..), ErrorHandle, bsError)
+import Id (Id)
 import ISyntax
 import ISyntaxUtil(icUndet)
 import CSyntax
@@ -26,25 +31,48 @@ doTrace = elem "-trace-genbin" progArgs
 -- .bo file tag -- change this whenever the .bo format changes
 -- See also GenABin.header
 header :: [Byte]
-header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-bo-20260714-1"
+header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-bo-20261220-1"
 
 headerBS :: B.ByteString
 headerBS = B.pack header
 
+currentBinFormat :: B.ByteString -> Bool
+currentBinFormat = B.isPrefixOf headerBS
+
+-- Whether a file starts with the current header. A missing or unreadable
+-- file is not current.
+currentBinFile :: FilePath -> IO Bool
+currentBinFile file =
+    catchIOError (withBinaryFile file ReadMode $ \h ->
+                   currentBinFormat <$> B.hGet h (B.length headerBS)) (const (return False))
+
+-- Start with the package name and its imports, so that -u can check the
+-- dependencies of a binary-only package without decoding the rest. Keep
+-- the signatures before the definitions to preserve the usual order in
+-- which identifiers are interned.
+type PackageIndex = (Id, [(Id,String)])
+data BinPackage a = BinPackage CSignature CSignature (IPackage a)
+
+-- The imports of a package, from the bytes of its .bo file
+binImports :: B.ByteString -> [Id]
+binImports bytes
+    | currentBinFormat bytes =
+        let (_,deps) = decodePrefix (B.drop (B.length headerBS) bytes) :: PackageIndex
+        in map fst deps
+    | otherwise = []  -- Depend.checkPackage reports the incompatible file
+
 genBinFile :: ErrorHandle ->
               String -> CSignature -> CSignature -> IPackage a -> IO ()
 genBinFile errh fn bi_sig bo_sig ipkg =
-    writeBinaryFileCatch errh fn (header ++ encode (bi_sig, bo_sig, ipkg))
+    writeBinaryFileCatch errh fn (header ++ encode (BinPackage bi_sig bo_sig ipkg))
 
 readBinFile :: ErrorHandle -> String -> B.ByteString ->
                IO (CSignature, CSignature, IPackage a, String)
-readBinFile errh nm s =
-    let hlen = B.length headerBS
-    in if B.take hlen s == headerBS
-       then let ((bi_sig, bo_sig, ipkg), hash) =
-                    decodeWithHash $ B.drop hlen s
-            in return (bi_sig, bo_sig, ipkg, hash)
-       else bsError errh [(noPosition, EBinFileVerMismatch nm)]
+readBinFile errh nm s
+    | currentBinFormat s =
+        let (BinPackage bi_sig bo_sig ipkg, hash) = decodeWithHash (B.drop (B.length headerBS) s)
+        in return (bi_sig, bo_sig, ipkg, hash)
+    | otherwise = bsError errh [(noPosition, EBinFileVerMismatch nm)]
 
 -- ----------
 -- Bin CSignature
@@ -531,21 +559,28 @@ instance Bin Pragma where
 -- ----------
 -- Bin IPackage
 
-instance Bin (IPackage a) where
-    writeBytes pkg =
+instance Bin (BinPackage a) where
+    writeBytes (BinPackage bi_sig bo_sig pkg) =
         section "IPackage" $
-        do toBin (ipkg_name pkg)
-           toBin (ipkg_depends pkg)
+        do toBin ((ipkg_name pkg, ipkg_depends pkg) :: PackageIndex)
+           toBin bi_sig
+           toBin bo_sig
            toBin (ipkg_pragmas pkg)
            toBin (ipkg_defs pkg)
-           toBin (ipkg_atf_cache pkg)
+           -- Map order depends on interned identifiers, so it can differ when
+           -- -u has parsed other packages first. Keep the list-of-pairs
+           -- encoding of a Map, sorted by the key's own bytes, so that an
+           -- unchanged package is written with the same bytes.
+           toBin (sortOn (encode . fst) (M.toList (ipkg_atf_cache pkg)))
     readBytes = do when doTrace $ traceM("read IPackage")
-                   name      <- fromBin
-                   depends   <- fromBin
+                   (name,depends) <- fromBin
+                   bi_sig    <- fromBin
+                   bo_sig    <- fromBin
                    pragmas   <- fromBin
                    defs      <- fromBin
                    atfCache  <- fromBin
-                   return $ IPackage { ipkg_name      = name
+                   return $ BinPackage bi_sig bo_sig
+                            IPackage { ipkg_name      = name
                                      , ipkg_depends   = depends
                                      , ipkg_pragmas   = pragmas
                                      , ipkg_defs      = defs

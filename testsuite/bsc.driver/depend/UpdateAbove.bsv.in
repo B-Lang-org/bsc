@@ -1,0 +1,7 @@
+package UpdateAbove;
+
+import UpdateMiddle::*;
+
+function Bit#(8) above(Bit#(8) x) = twice(x);
+
+endpackage

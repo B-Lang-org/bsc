@@ -185,3 +185,79 @@ compile_pass DupObjTop.bsv {-p +:libdir3:libdir4}
 compare_file DupObjTop.bsv.bsc-out
 
 # -----
+# Test that -u checks every .bo file that the compilation reads
+
+# Path of a file in the current test subdir
+proc update_path { file } {
+    global srcdir
+    global subdir
+    return [file join [absolute $srcdir] $subdir $file]
+}
+
+# Set the modification time of a file to a fraction of a second after
+# a whole second. Tcl's 'file mtime' only has whole seconds, while GNU
+# and BSD touch both accept an ISO 8601 time with a fraction.
+proc update_mtime { file seconds fraction } {
+    set stamp [clock format $seconds -format "%Y-%m-%dT%H:%M:%S" -gmt 1]
+    exec touch -d "$stamp.${fraction}Z" [update_path $file]
+}
+
+# Make a .bo file look as if another version of BSC wrote it,
+# keeping its modification time
+proc update_old_bo { file } {
+    set path [update_path $file]
+    set time [file mtime $path]
+    set f [open $path r+]
+    fconfigure $f -translation binary
+    puts -nonewline $f "old"
+    close $f
+    file mtime $path $time
+}
+
+# Perform the following operations from inside a new directory, where
+# the templates are copied to their package files
+set prev_subdir $subdir
+mkdir update
+set subdir [file join $subdir update]
+
+copy ../UpdateLib.bsv.1 UpdateLib.bsv
+copy ../UpdateMiddle.bsv.in UpdateMiddle.bsv
+copy ../UpdateTop.bsv.in UpdateTop.bsv
+copy ../UpdateAbove.bsv.in UpdateAbove.bsv
+# Make the sources older than any .bo file that is written below
+foreach file {UpdateLib.bsv UpdateMiddle.bsv UpdateTop.bsv UpdateAbove.bsv} {
+    file mtime [update_path $file] [expr {[clock seconds] - 10}]
+}
+
+# A .bo file in an older format is recompiled when its source exists,
+# instead of reporting a binary version mismatch (S0005)
+compile_pass UpdateTop.bsv
+update_old_bo UpdateLib.bo
+touch UpdateTop.bsv
+compile_pass UpdateTop.bsv
+find_n_strings [make_bsc_output_name UpdateTop.bsv] {compiling ./UpdateLib.bsv} 1
+
+# A source that changes in the same second as its .bo file is recompiled
+erase UpdateLib.bo
+compile_pass UpdateTop.bsv
+set time [file mtime [update_path UpdateLib.bo]]
+copy ../UpdateLib.bsv.2 UpdateLib.bsv
+update_mtime UpdateLib.bo $time 1
+update_mtime UpdateLib.bsv $time 6
+compile_pass UpdateTop.bsv
+find_n_strings [make_bsc_output_name UpdateTop.bsv] {compiling ./UpdateLib.bsv} 1
+
+# A package that is imported only through a binary-only package is
+# checked as well
+erase UpdateLib.bo
+compile_pass UpdateAbove.bsv
+erase UpdateMiddle.bsv
+update_old_bo UpdateLib.bo
+touch UpdateAbove.bsv
+compile_pass UpdateAbove.bsv
+find_n_strings [make_bsc_output_name UpdateAbove.bsv] {compiling ./UpdateLib.bsv} 1
+
+# Now back to the current directory
+set subdir $prev_subdir
+
+# -----
