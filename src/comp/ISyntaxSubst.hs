@@ -265,6 +265,11 @@ etSubstIConInfo tsubFn _ ii@(ICVerilog { }) =
 -- ICType: iConType is always itType (no free variables), only substitute iType
 etSubstIConInfo tsubFn _ ii@(ICType { }) =
   changed1 (\t' -> ii { iType = t' }) (tsubFn (iType ii))
+-- ICSize: substitute both iConType and iSizeVal
+etSubstIConInfo tsubFn _ ii@(ICSize { }) =
+  changed2 (\t s -> ii { iConType = t, iSizeVal = s })
+           (iConType ii) (iSizeVal ii)
+           (tsubFn (iConType ii)) (tsubFn (iSizeVal ii))
 -- ICUndet: substitute iConType and recurse into optional expression
 etSubstIConInfo tsubFn esubFn ii@(ICUndet { imVal = mval }) =
   changed2 (\ct mv -> ii { iConType = ct, imVal = mv })

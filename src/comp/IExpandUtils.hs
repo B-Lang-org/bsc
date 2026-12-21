@@ -45,7 +45,7 @@ module IExpandUtils(
         makeArgInout, makeIfcInout, getInoutWires,
         makeDomainToBoundaryIdsMap, getDomainToBoundaryIdsMap,
         findBoundaryClock, isClockAncestor,
-        isPrimType, isParamOnlyType,
+        isPrimType, isNumericIType, isParamOnlyType,
         HeapPointer, unheap, unheapU, shallowUnheap, unheapAll,
         toHeap, toHeapCon, toHeapWHNFCon,
         toHeapWHNF,
@@ -56,6 +56,7 @@ module IExpandUtils(
         newIStateLoc, newIStateLocForRule,
         isNoInlinedFunc, isAggressive, setAggressive,
         getPragmas, setPragmas,
+        getSizeParams, setSizeParams,
         cleanupFinalRules,
         heapCellToHExpr,
         canLiftCond,
@@ -107,7 +108,7 @@ import Util
 import Verilog(vKeywords, vIsValidIdent)
 import Changed
 
-import IConv(iConvT)
+import IConv(iConvT, iConvSymNumT)
 import IOUtil(progArgs)
 import ISyntaxXRef(mapIExprPosition2)
 import IStateLoc(IStateLoc, IStateLocPathComponent(..), StateLocMap,
@@ -372,9 +373,8 @@ isPrimType (ITCon i _ _) = i == idPrimAction ||
 -- ActionValue_ must be applied to (a tuple of) Bit
 isPrimType (ITAp (ITCon i _ _) t)
   | i == idActionValue_ = t == itPrimUnit || isBitTupleType t
--- Primitive constructor applied to numeric type(s)
--- We normalize types so no unresolved numeric types should escape elaboration.
-isPrimType (ITAp a (ITNum _)) = isPrimTAp a
+-- Primitive constructor applied to numeric type(s) (concrete or symbolic)
+isPrimType (ITAp a n) | isNumericIType n = isPrimTAp a
 -- Primitive arrays
 isPrimType (ITAp (ITCon i _ _) elem_ty) | i == idPrimArray = isPrimType elem_ty
 -- Tuples of bits
@@ -386,12 +386,21 @@ isPrimTAp :: IType -> Bool
 isPrimTAp (ITCon _ _ (TIstruct SInterface{} _)) = True
 isPrimTAp (ITCon i _ _) = i == idBit ||
                           i == idInout_
--- Again, no unresolved numeric types should escape elaboration.
-isPrimTAp (ITAp a (ITNum _)) = isPrimTAp a
+isPrimTAp (ITAp a n) | isNumericIType n = isPrimTAp a
 isPrimTAp _ = False
 
+isNumericIType :: IType -> Bool
+isNumericIType (ITNum _) = True
+isNumericIType (ITVar _) = True
+isNumericIType (ITAp (ITCon op _ _) a)
+  | op `elem` [idTExp, idTLog] = isNumericIType a
+isNumericIType (ITAp (ITAp (ITCon op _ _) a) b)
+  | op `elem` [idTAdd, idTSub, idTMul, idTDiv, idTMax, idTMin] =
+      isNumericIType a && isNumericIType b
+isNumericIType _ = False
+
 isParamOnlyType :: IType -> Bool
-isParamOnlyType t = t == itString || t == itReal
+isParamOnlyType t = t == itString || t == itReal || t == itInteger
 
 -----------------------------------------------------------------------------
 
@@ -601,7 +610,10 @@ data GState = GState {
         -- aggressive conditions
         aggressive_cond :: Bool,
 
-        atfCache :: !IATFCache
+        atfCache :: !IATFCache,
+
+        -- synthesized numeric size parameters for the module being elaborated
+        g_size_params :: [Id]
         }
 
 initGState :: ErrorHandle -> Flags ->
@@ -661,9 +673,16 @@ initGState errh flags symt alldefs atf_cache defId is_noinlined_func pps =
                       savedRules = [],
                       badEvaluation = False,
                       aggressive_cond = aggImpConds flags,
-                      atfCache = atf_cache
+                      atfCache = atf_cache,
+                      g_size_params = []
  }
     in  gs
+
+getSizeParams :: G [Id]
+getSizeParams = gets g_size_params
+
+setSizeParams :: [Id] -> G ()
+setSizeParams ps = modify (\s -> s { g_size_params = ps })
 
 data GOutput a = GOutput { go_clock_domains :: [(ClockDomain, [HClock])],
                            go_resets   :: [HReset],
@@ -1753,7 +1772,7 @@ makeOutputRstn mod_pos id_rst port_id rstn = do
 -- Also, an optional clock Id and reset Id are given, if the inout is to be
 -- associated with a specific clock domain (the domain of that clock) or
 -- specific reset.
-makeArgInout ::  Id -> Integer -> Maybe Id -> Maybe Id ->
+makeArgInout ::  Id -> IType -> Maybe Id -> Maybe Id ->
                  G (HInout, IAbstractInput, VArgInfo)
 makeArgInout id_iot sz mclk mrst = do
   when doTraceClock $ traceM "makeArgInout\n"
@@ -2054,8 +2073,8 @@ chkClkAncestry modName instName pos ancestors clockargnum_map =
        when (not (null err_pairs)) $
            errG (pos, EClockArgAncestors modName instName err_pairs)
 
-chkIfcPortNames :: ErrorHandle -> [IAbstractInput] -> [HEFace] -> VClockInfo -> VResetInfo -> IO ()
-chkIfcPortNames errh args ifcs (ClockInfo ci co _ _) (ResetInfo ri ro) =
+chkIfcPortNames :: ErrorHandle -> [Id] -> [IAbstractInput] -> [HEFace] -> VClockInfo -> VResetInfo -> IO ()
+chkIfcPortNames errh size_params args ifcs (ClockInfo ci co _ _) (ResetInfo ri ro) =
     when (not (null emsgs)) $ bsError errh emsgs
   where
     input_clock_ports i =
@@ -2077,17 +2096,18 @@ chkIfcPortNames errh args ifcs (ClockInfo ci co _ _) (ResetInfo ri ro) =
         Just (Just (VName r), _) -> [r]
         _ -> []
 
-    arg_port_names = [ (getIdBaseString i, i) | IAI_Port (i, _) <- args ]
-    arg_inout_names = [ (getIdBaseString i, i) | IAI_Inout i _ <- args ]
-    arg_clock_names = [ (n, i) | IAI_Clock i _ <- args, n <- input_clock_ports i ]
-    arg_reset_names = [ (n, i) | IAI_Reset i <- args, n <- input_reset_ports i ]
+    arg_size_names = [ (getIdBaseString i, i, True) | i <- size_params ]
+    arg_port_names = [ (getIdBaseString i, i, False) | IAI_Port (i, _) <- args ]
+    arg_inout_names = [ (getIdBaseString i, i, False) | IAI_Inout i _ <- args ]
+    arg_clock_names = [ (n, i, False) | IAI_Clock i _ <- args, n <- input_clock_ports i ]
+    arg_reset_names = [ (n, i, False) | IAI_Reset i <- args, n <- input_reset_ports i ]
 
-    default_clock_names = [ (n, idDefaultClock) | n <- input_clock_ports idDefaultClock ]
-    default_reset_names = [ (n, idDefaultReset) | n <- input_reset_ports idDefaultReset ]
+    default_clock_names = [ (n, idDefaultClock, False) | n <- input_clock_ports idDefaultClock ]
+    default_reset_names = [ (n, idDefaultReset, False) | n <- input_reset_ports idDefaultReset ]
 
     arg_names = sort $
-      arg_port_names ++ arg_inout_names ++ arg_clock_names ++ arg_reset_names ++
-      default_clock_names ++ default_reset_names
+      arg_size_names ++ arg_port_names ++ arg_inout_names ++ arg_clock_names ++
+      arg_reset_names ++ default_clock_names ++ default_reset_names
 
     -- Drop concrete zero-width (Bit 0) method argument and result ports before
     -- checking for name clashes or invalid Verilog identifiers, since no
@@ -2149,15 +2169,21 @@ chkIfcPortNames errh args ifcs (ClockInfo ci co _ _) (ResetInfo ri ro) =
     -- check that no arg port clashes with an ifc port
     ifc_ports_map = M.fromList ifc_names
 
-    findIfcPortName (p, a) =
+    findIfcPortName (p, a, isSP) =
         case M.lookup p ifc_ports_map of
             Nothing -> Nothing
-            Just m -> Just (p, m, a)
+            Just m -> Just (p, m, a, isSP)
 
     arg_ifc_dups = catMaybes $ map findIfcPortName arg_names
-    emsgs3 = let mkErr (p,m,a) = (getPosition a,
-                                  EPortNamesClashArgAndIfc
-                                      p (getIdBaseString a) (getIdBaseString m) (getPosition m))
+    emsgs3 = let mkErr (p,m,a,isSP) =
+                     let pa = getPosition a
+                         errPos = if pa /= noPosition then pa else getPosition m
+                         argStr = if isSP
+                                  then getIdBaseString a ++ " (size parameter)"
+                                  else getIdBaseString a
+                     in  (errPos,
+                          EPortNamesClashArgAndIfc
+                              p argStr (getIdBaseString m) (getPosition m))
               in map mkErr arg_ifc_dups
 
     emsgs = emsgs0 ++ emsgs1 ++ emsgs2 ++ emsgs3
@@ -2590,47 +2616,64 @@ updHeap tag (p, HeapData ref) e = do
 -- Type normalization function used in evaluation.
 -- Fully traverse and reduce all type function applications where possible.
 fullTypeNormalizer :: Flags -> SymTab -> IATFCache -> IType -> Changed IType
-fullTypeNormalizer _ _ _ (ITCon _ _ _) = Unchanged
-fullTypeNormalizer _ _ _ (ITNum _)     = Unchanged
-fullTypeNormalizer _ _ _ (ITStr _)     = Unchanged
-fullTypeNormalizer _ _ _ (ITVar _)     = Unchanged
-fullTypeNormalizer flags symt cache (ITForAll i k t) = changed1 (ITForAll i k) t'
-  where t' = fullTypeNormalizer flags symt cache t
-fullTypeNormalizer flags symt cache t@(ITAp _ _)
+fullTypeNormalizer flags symt cache = fullTypeNormalizerWithParams flags symt cache S.empty
+
+fullTypeNormalizerWithParams :: Flags -> SymTab -> IATFCache -> S.Set Id -> IType -> Changed IType
+fullTypeNormalizerWithParams _ _ _ _ (ITCon _ _ _) = Unchanged
+fullTypeNormalizerWithParams _ _ _ _ (ITNum _)     = Unchanged
+fullTypeNormalizerWithParams _ _ _ _ (ITStr _)     = Unchanged
+fullTypeNormalizerWithParams _ _ _ _ (ITVar _)     = Unchanged
+fullTypeNormalizerWithParams flags symt cache pset (ITForAll i k t) = changed1 (ITForAll i k) t'
+  where t' = fullTypeNormalizerWithParams flags symt cache (S.delete i pset) t
+fullTypeNormalizerWithParams flags symt cache pset t@(ITAp _ _)
     | (f@(ITCon atfId _ (TIatf { atf_param_idxs = pIdxs })), as) <- splitITAp t
     , length as == length pIdxs  -- Only attempt to reduce type functions that are fully applied.
-    , as' <- map (changedOrId $ fullTypeNormalizer flags symt cache) as
-    , all canNorm as'
-    = Changed $ case M.lookup (atfId, as') cache of
-        Just result ->
-          tracep doTraceATFCache
-            ("fullTypeNormalizer - ATF cache hit: " ++ ppReadable (atfId, as') ++
-             " -> " ++ ppReadable result)
-            result
-        Nothing -> normTFun $ foldl ITAp f as'
+    , as' <- map (changedOrId $ fullTypeNormalizerWithParams flags symt cache pset) as
+    = if all canNorm as'
+      then Changed $ case M.lookup (atfId, as') cache of
+             Just result ->
+               tracep doTraceATFCache
+                 ("fullTypeNormalizer - ATF cache hit: " ++ ppReadable (atfId, as') ++
+                  " -> " ++ ppReadable result)
+                 result
+             Nothing -> normTFun $ foldl ITAp f as'
+      else if not (S.null pset) && all canNormSym as'
+      then let tApp = foldl ITAp f as'
+               t' = iConvSymNumT flags symt (iToCT tApp)
+           in  if t' /= tApp
+               then Changed t'
+               else if as' /= as then Changed tApp else Unchanged
+      else if as' /= as
+      then Changed (foldl ITAp f as')
+      else Unchanged
   where -- The cache is keyed on concrete types; ITVar and ITForAll can't be looked up
         canNorm (ITVar _)        = False
         canNorm (ITForAll _ _ _) = False
         canNorm (ITAp f a)       = canNorm f && canNorm a
         canNorm _                = True
-        normTFun t =
+        canNormSym (ITVar v)        = S.member v pset
+        canNormSym (ITForAll _ _ _) = False
+        canNormSym (ITAp f a)       = canNormSym f && canNormSym a
+        canNormSym _                = True
+        normTFun t0 =
           let t' = tracep doTraceATFCacheMiss
-                     ("fullTypeNormalizer - ATF cache miss: " ++ ppReadable t)
-                     (iConvT flags symt $ iToCT t)
+                     ("fullTypeNormalizer - ATF cache miss: " ++ ppReadable t0)
+                     (iConvT flags symt $ iToCT t0)
           in case splitITAp t' of
                ((ITCon _ _ (TIatf {})), _) -> internalError $
-                    "fullTypeNormalizer - unsimplified: " ++ ppReadable (t,t')
+                    "fullTypeNormalizer - unsimplified: " ++ ppReadable (t0,t')
                _ -> t'
-fullTypeNormalizer flags symt cache (ITAp f a) = changed2 normITAp f a f' a'
-  where f' = fullTypeNormalizer flags symt cache f
-        a' = fullTypeNormalizer flags symt cache a
+fullTypeNormalizerWithParams flags symt cache pset (ITAp f a) = changed2 normITAp f a f' a'
+  where f' = fullTypeNormalizerWithParams flags symt cache pset f
+        a' = fullTypeNormalizerWithParams flags symt cache pset a
 
 getTypeNormalizerC :: G (IType -> Changed IType)
 getTypeNormalizerC = do
   flags <- getFlags
   symt <- getSymTab
   cache <- getATFCache
-  return $ fullTypeNormalizer flags symt cache
+  ps <- getSizeParams
+  return $ fullTypeNormalizerWithParams flags symt cache (S.fromList ps)
 
 getTypeNormalizer :: G (IType -> IType)
 getTypeNormalizer = fmap changedOrId getTypeNormalizerC
@@ -3120,8 +3163,9 @@ chkModuleArgument inst_id (e, ws, varginfo) =
        e' <- unheapAllNFNoImp e
        let errmsg =
                case varginfo of
-                   Param _    -> EModParameterDynamic inst_name port_name
-                   ClockArg _ -> EDynamicInputClock inst_name port_name
+                   Param _     -> EModParameterDynamic inst_name port_name
+                   SizeParam _ -> EModParameterDynamic inst_name port_name
+                   ClockArg _  -> EDynamicInputClock inst_name port_name
                    ResetArg _ -> EDynamicInputReset inst_name port_name
                    InoutArg {} -> EDynamicArgInout inst_name port_name
                    Port _ _ _ -> internalError "chkModuleArgument: errmsg"

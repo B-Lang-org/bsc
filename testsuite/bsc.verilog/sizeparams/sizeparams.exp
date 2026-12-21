@@ -1,0 +1,81 @@
+#
+# Tests for unconstrained KNum size-parameterized Verilog synthesis
+#
+
+# ----------
+# End-to-end Verilog compilation and simulation
+
+# 1. Core combinational ops, signed/unsigned comparisons, shifts, literals,
+#    valueOf, and Bits-derived structs/Maybe/Tuple across w = 1..128
+test_veri_only_bsv_modules BasicOpsBSV {mkBasicOps}
+if { $vtest == 1 } {
+    find_regexp mkBasicOps.v {parameter \[63 : 0\] w = 1;}
+}
+
+# 2. State primitives (RegN/RegUN/RegA, FIFO1/FIFO2, RWire, BypassWire, CReg)
+#    tested with default register inlining and with -no-inline-reg
+test_veri_only_bsv_modules StatePrimsBSV {mkStatePrims}
+if { $vtest == 1 } {
+    find_regexp mkStatePrims.v {parameter \[63 : 0\] w = 1;}
+}
+compile_verilog_pass StatePrimsBSV.bsv "" "-no-inline-reg"
+if { $vtest == 1 } {
+    link_verilog_pass {mkStatePrims.v sysStatePrimsBSV.v} sysStatePrimsBSV
+    sim_verilog sysStatePrimsBSV
+    compare_file sysStatePrimsBSV.v.out sysStatePrimsBSV.out.expected
+}
+
+# 3. Multi-parameter and nested parameterized module hierarchy + value parameter
+test_veri_only_bsv_modules MultiParamHierBSV {mkLeaf mkMid}
+if { $vtest == 1 } {
+    find_regexp mkLeaf.v {parameter \[63 : 0\] n = 1;}
+    find_regexp mkLeaf.v {parameter \[63 : 0\] m = 1;}
+    find_regexp mkLeaf.v {parameter \[n - 1 : 0\] bias = \{n\{1'b0\}\};}
+    find_regexp mkMid.v {mkLeaf #\(\.n\(w\), \.m\(w \+ 1\)}
+}
+
+# 4. Symbolic-width Inout ports and interface fields
+compile_verilog_pass ParamInoutBSV.bsv
+if { $vtest == 1 } {
+    find_regexp mkParamInout.v {parameter \[63 : 0\] w = 1;}
+    find_regexp mkParamInout.v {inout  \[w - 1 : 0\] x;}
+    find_regexp sysParamInoutBSV.v {mkParamInout #\(\.w\(1\)\)}
+    find_regexp sysParamInoutBSV.v {mkParamInout #\(\.w\(8\)\)}
+}
+
+# 5. Classic Bluespec Haskell (BH) syntax
+test_veri_only_multi ParamBH sysParamBH {mkParamBH}
+if { $vtest == 1 } {
+    find_regexp mkParamBH.v {parameter \[63 : 0\] n = 1;}
+}
+
+# 6. Symbolic-width rule guards under both Yices and STP SAT backends
+test_veri_only_bsv_modules_options SatGuardsBSV {mkSatGuard} "-sat-yices"
+test_veri_only_bsv_modules_options SatGuardsBSV {mkSatGuard} "-sat-stp"
+
+# ----------
+# Negative tests (clean user-facing errors, no internal errors)
+
+# Bluesim (-sim) is not supported yet on size-parameterized modules
+compile_object_fail_error BadBluesimBSV.bsv G0129
+
+# Numeric provisos are not supported yet
+compile_verilog_fail_error BadProvisoBSV.bsv T0043
+
+# Type-kind (a :: *) polymorphism is not supported
+compile_verilog_fail_error BadPolyTypeBSV.bsv T0043
+
+# bit_blast is not supported on size-parameterized modules
+compile_verilog_fail_error BadBitBlastBSV.bsv G0129
+
+# -synthesize backend pass is not supported on size-parameterized modules
+compile_verilog_fail_error BadBluesimBSV.bsv G0129 1 "" "-synthesize"
+
+# Size parameter name clashing with method/port name
+compile_verilog_fail_error BadPortClashBSV.bsv G0107
+
+# Symbolic-length Vector of subinterfaces is not supported
+compile_verilog_fail_error BadSymVecIfcBSV.bsv T0043
+
+# Dynamic array select/update with symbolic-width index is not supported yet
+compile_verilog_fail_error BadDynArrayBSV.bsv G0129

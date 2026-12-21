@@ -47,7 +47,8 @@ module Pragma(
 
               -- Def pragmas
               DefProp(..),
-              defPropsHasNoCSE
+              defPropsHasNoCSE,
+              defPropsIsLocalParam
               ) where
 
 #if defined(__GLASGOW_HASKELL__) && (__GLASGOW_HASKELL__ >= 804)
@@ -915,6 +916,7 @@ data DefProp
   | DefP_Method Id -- for method predicates
   | DefP_Instance Id  -- for method predicates
   | DefP_NoCSE -- indicate this def should never be used for CSE
+  | DefP_LocalParam -- Verilog localparam helper emitted before submodule instantiations
   deriving (Eq, Ord, Show, Generic.Data, Generic.Typeable)
 
 instance PPrint DefProp where
@@ -925,10 +927,14 @@ instance NFData DefProp where
   rnf (DefP_Instance x) = rnf x
   rnf (DefP_Method x) = rnf x
   rnf DefP_NoCSE = ()
+  rnf DefP_LocalParam = ()
 
 -- --------------------
 
 defPropsHasNoCSE :: [DefProp] -> Bool
 defPropsHasNoCSE = elem DefP_NoCSE
+
+defPropsIsLocalParam :: [DefProp] -> Bool
+defPropsIsLocalParam = elem DefP_LocalParam
 
 -- ========================================================================

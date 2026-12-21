@@ -3,6 +3,8 @@ module AConv (aConv, aTypeConv, isLocalAId) where
 import Util(itos, headOrErr, initOrErr, lastOrErr, log2, concatMapM, makePairs)
 import qualified Data.Map as M
 import Control.Monad(when, liftM, forM, zipWithM)
+import Data.Bits(shiftL)
+import Classic(isClassic)
 import Control.Monad.Except(throwError)
 import Control.Monad.State(StateT, runStateT, gets, get, put)
 import Control.Monad.Reader(ReaderT, runReaderT, withReaderT, ask)
@@ -14,14 +16,16 @@ import FStringCompat
 import Flags(Flags)
 import PreStrings(sSigned)
 import PreIds(idBit, idActionValue_, idAVAction_, idAVValue_, idClockOsc, idClockGate,
-              idInout_, idPrimArray, idPrimPair, idPrimFst, idPrimSnd, idPrimUnit)
+              idInout_, idPrimArray, idPrimPair, idPrimFst, idPrimSnd, idPrimUnit,
+              idTAdd, idTSub, idTMul, idTDiv, idTLog, idTExp, idTMax, idTMin)
 import Pragma
 import Error(internalError, EMsg, WMsg, ErrMsg(..),
              ErrorHandle, bsError, bsWarning)
 import ISyntax
 import ISyntaxUtil
+import IExpandUtils(isNumericIType)
 import ITransform(iTransExpr, iTransBoolExpr)
-import IntLit(ilDec)
+import IntLit(IntLit(..), ilDec, ilSizedDec)
 import ASyntax
 import ASyntaxUtil
 import GenWrapUtils(isGenId, dropGenSuffixId)
@@ -331,7 +335,7 @@ aAbstractInput :: IAbstractInput -> AAbstractInput
 aAbstractInput (IAI_Port (i,t)) = (AAI_Port (i, aTypeConv i t))
 aAbstractInput (IAI_Clock osc mgate) = (AAI_Clock osc mgate)
 aAbstractInput (IAI_Reset r) = (AAI_Reset r)
-aAbstractInput (IAI_Inout r n) = (AAI_Inout r (SizeConst n))
+aAbstractInput (IAI_Inout r n) = (AAI_Inout r (ASize n))
 
 aIface :: Flags -> IEFace a -> M AIFace
 aIface flags iface@(IEFace i its maybe_e maybe_rs wp fi) = do
@@ -416,7 +420,7 @@ aInout r = do
               -> let t = iGetType e
                      i_iot = lookupIfcInoutWire i (getVModInfo sv)
                  in  if (isitInout_ t)
-                     then return (mkIfcInoutN (SizeConst (getInout_Size t)) vid i_iot)
+                     then return (mkIfcInoutN (ASize (getInout_Size t)) vid i_iot)
                      else internalError ("aInout: sel not Inout_ type: " ++
                                          ppReadable e)
           e@(ICon _ (ICModPort t)) ->
@@ -479,11 +483,24 @@ aSExpr e = do
                 return (ASDef t i)
 
 aExprArg :: VArgInfo -> IExpr a -> M AExpr
-aExprArg (Param _) = aExprNoCSE
-aExprArg _         = aExpr
+aExprArg (SizeParam _) (ICon _ (ICSize { iSizeVal = sz })) =
+    return (sizeToAExpr (ASize sz))
+aExprArg (SizeParam _) (ICon _ (ICInt { iVal = IntLit { ilValue = n } })) =
+    return (sizeToAExpr (SizeConst n))
+aExprArg (SizeParam _) e = aExprNoCSE e
+aExprArg (Param _) (ICon _ (ICSize { iSizeVal = sz })) =
+    return (sizeToAExpr (ASize sz))
+aExprArg (Param _) e = aExprNoCSE e
+aExprArg _         e = aExpr e
 
 aExprNoCSE :: IExpr a -> M AExpr
 aExprNoCSE e = withReaderT (const True) (aExpr e)
+
+iExprToBoundSize :: IExpr a -> Maybe ASize
+iExprToBoundSize (ICon _ (ICInt { iVal = IntLit { ilValue = n } })) = Just (SizeConst n)
+iExprToBoundSize (ICon _ (ICSize { iConType = ITAp _ (ITNum 32), iSizeVal = sz })) = Just (ASize sz)
+iExprToBoundSize (ICon _ (ICValue { iValDef = e })) = iExprToBoundSize e
+iExprToBoundSize _ = Nothing
 
 aExpr :: IExpr a -> M AExpr
 aExpr exp@(IAps (ICon isel (ICPrim _ PrimSelect)) [ITNum i1, ITNum i2, ITNum i3] [e]) = do
@@ -494,12 +511,36 @@ aExpr exp@(IAps (ICon isel (ICPrim _ PrimSelect)) [ITNum i1, ITNum i2, ITNum i3]
            else
             internalError ("aExpr select: bad bit selection\n" ++
                            ppReadable (getIdPosition isel) ++ ppReadable exp)
+aExpr (IAps (ICon isel (ICPrim _ PrimSelect)) [t1, t2, _] [e])
+    | isNumericIType t1 && isNumericIType t2 = do
+        e' <- aSExpr e
+        let k  = ASize t1
+            lo = ASize t2
+            hi = aSizeSub (aSizeAdd k lo) (SizeConst 1)
+        return $ APrim isel (ATBit k) PrimExtract [e', sizeToAExpr hi, sizeToAExpr lo]
 
+aExpr (IAps (ICon i (ICPrim _ PrimExtract)) [t1, _, t2] [e, h, l])
+    | Just hi <- iExprToBoundSize h
+    , Just lo <- iExprToBoundSize l
+    , case (t1, t2) of { (ITNum _, ITNum _) -> False; _ -> True }
+    , isNumericIType t1 && isNumericIType t2 = do
+        e' <- aSExpr e
+        let sz2 = ASize t2
+            r   = aSizeAdd (aSizeSub hi lo) (SizeConst 1)
+            slice = APrim i (ATBit r) PrimExtract [e', sizeToAExpr hi, sizeToAExpr lo]
+        if eqASize r sz2
+          then return slice
+          else do s' <- mkSimpleAExpr (getIdPosition i) slice
+                  return (APrim i (ATBit sz2) PrimZeroExt [s'])
 aExpr (IAps (ICon i (ICPrim _ PrimExtract)) [ITNum i1, _, ITNum i2] [e,h,l]) = do
         let n = log2 i1
         errh <- gets errHandle
         es' <- mapM aSExpr [e, eTrunc errh n h, eTrunc errh n l]
         return $ APrim i (ATBitC i2) PrimExtract es'
+aExpr (IAps (ICon i (ICPrim _ PrimExtract)) [t1, _, t2] [e, h, l])
+    | isNumericIType t1 && isNumericIType t2 = do
+        es' <- mapM aSExpr [e, h, l]
+        return $ APrim i (ATBit (ASize t2)) PrimExtract es'
 -- XXX we can remove PrimRange here, or keep it
 aExpr (IAps (ICon i (ICPrim _ PrimRange)) _ [_,_,e]) =
         aSExpr e
@@ -507,9 +548,10 @@ aExpr (IAps (ICon i (ICPrim _ PrimRange)) _ [_,_,e]) =
 aExpr (IAps (ICon i1 (ICPrim _ PrimIntegerToBit)) _ [IAps (ICon i2 (ICPrim _ PrimStringToInteger)) _ [s]]) =
         aExpr s
 -- special cases for sign and zero extensions, since they depend on the type information
-aExpr e@(IAps (ICon i (ICPrim _ PrimSignExt)) [_,_,ITNum ii] es) = do
+aExpr e@(IAps (ICon i (ICPrim _ PrimSignExt)) [_,_,t] es)
+    | isNumericIType t = do
         es' <- mapM aSExpr es
-        return $ APrim i (ATBitC ii) PrimSignExt es'
+        return $ APrim i (ATBit (ASize t)) PrimSignExt es'
 aExpr e@(IAps (ICon i (ICPrim _ p)) ts es) | realPrim p = do
         es' <- mapM aSExpr (if p `elem` assocPrims then concatMap (joinOp p) es else es)
         --traceM (ppReadable (es, es'))
@@ -557,6 +599,15 @@ aExpr e@(IAps (ICon i (ICForeign { fName = name, isC = False, foports = (Just op
             i' = if isGenId i
                  then dropGenSuffixId i
                  else i
+        when (length ns /= length ts || any (not . isConcreteSize) (aTypeSizes t) ||
+              any (any (not . isConcreteSize) . aTypeSizes . aType) es') $
+            let attrWord = if isClassic () then "the `{-# verilog #-}' pragma" else "the synthesize attribute"
+            in  throwError (getPosition i,
+                            ESizePolyUnsupported
+                              "Classic `foreign' Verilog function with a port list applied at a symbolic bit width"
+                              []
+                              ("Use a fixed-width foreign Verilog function, import the module via `import \"BVI\"', or remove " ++
+                               attrWord ++ " so the module is specialized per call site."))
         --traceM("AFunCall2: " ++ name)
         if isZeroSizedAType t
           then return $ aZeroExpr i' t
@@ -574,6 +625,10 @@ aExpr e@(ICon v (ICMethArg { iConType = t })) = return (ASPort (aTypeConvE e t) 
 aExpr (ICon i (ICValue { iValDef = e })) = aEDef i e []
 -- ^this destroys defprops, add them back with "union" in aEDef.
 aExpr e@(ICon id (ICInt { iConType = t, iVal = i })) = return $ ASInt id (aTypeConvE e t) i
+aExpr e@(ICon cid (ICSize { iConType = t, iSizeVal = sz })) =
+    case aTypeConvE e t of
+      ATBit dstSz -> aSizeToAExprM cid (getPosition cid) dstSz (ASize sz)
+      at -> internalError ("AConv.aExpr: non-Bit ICSize type: " ++ ppReadable (cid, at, sz))
 aExpr e@(ICon id (ICReal { iConType = t, iReal = r})) = return $ ASReal id (aTypeConvE e t) r
 aExpr e@(ICon id (ICString { iConType = t, iStr = s })) = return $ ASStr id (aTypeConvE e t) s
 aExpr e@(ICon _ (ICChar { })) =
@@ -612,7 +667,7 @@ aExpr e@(ICon _ (ICReset { iConType = t, iReset = r})) =
 
 aExpr e@(ICon _ (ICInout { iConType = it, iInout = i})) | (isitInout_ it) = do
   let sz = getInout_Size it
-      at = aTInout_ (SizeConst sz)  -- aTypeConv e it
+      at = aTInout_ (ASize sz)  -- aTypeConv e it
   ai <- aInout i
   return (ASInout at ai)
 
@@ -760,8 +815,8 @@ aEDef i e ps = do
             return a
 
 aTypeConv :: Id -> IType -> AType
-aTypeConv _ (ITAp (ITCon b _ _) (ITNum n)) | b == idBit = ATBitC n
-aTypeConv _ (ITAp (ITCon i _ _) (ITNum n)) | i == idInout_ = ATAbstract idInout_ [SizeConst n]
+aTypeConv _ (ITAp (ITCon b _ _) n) | b == idBit && isNumericIType n = ATBit (ASize n)
+aTypeConv _ (ITAp (ITCon i _ _) n) | i == idInout_ && isNumericIType n = ATAbstract idInout_ [ASize n]
 aTypeConv a (ITAp (ITCon r _ _) elem_ty) | r == idPrimArray =
     -- no way to get the size
     internalError("aTypeConv: array: " ++ ppReadable a)
@@ -783,8 +838,8 @@ aTypeConv _ t = abs t []
 -- A String expression can be used to determine the size of the ATString type.
 --
 aTypeConvE :: IExpr a -> IType -> AType
-aTypeConvE a (ITAp (ITCon b _ _) (ITNum n)) | b == idBit = ATBitC n
-aTypeConvE a (ITAp (ITCon i _ _) (ITNum n)) | i == idInout_ = ATAbstract idInout_ [SizeConst n]
+aTypeConvE _ (ITAp (ITCon b _ _) n) | b == idBit && isNumericIType n = ATBit (ASize n)
+aTypeConvE _ (ITAp (ITCon i _ _) n) | i == idInout_ && isNumericIType n = ATAbstract idInout_ [ASize n]
 aTypeConvE a (ITAp (ITCon r _ _) elem_ty) | r == idPrimArray =
   -- XXX we could examine the expression and find the type
   -- XXX but this func isn't used to get the type of PrimBuildArray
@@ -879,14 +934,14 @@ primType PrimCase _ (_:d:ps) =
 primType PrimConcat _ es = ATBit (foldr aSizeAdd (SizeConst 0) (map (unbit . aType) es))
     where unbit (ATBit width) = width
           unbit _ = internalError "concatenation of abstract types in AConv.primType"
-primType PrimMul ts _ = ATBitC (getNum (last ts))
-    where getNum (ITNum n) = n
+primType PrimMul ts _ = ATBit (getNum (lastOrErr "AConv.primType PrimMul" ts))
+    where getNum t | isNumericIType t = ASize t
           getNum _ = internalError "multiplication of abstract types in AConv.primType"
-primType PrimQuot ts _ = ATBitC (getNum (head ts))
-    where getNum (ITNum n) = n
+primType PrimQuot ts _ = ATBit (getNum (headOrErr "AConv.primType PrimQuot" ts))
+    where getNum t | isNumericIType t = ASize t
           getNum _ = internalError "quotient of abstract types in AConv.primType"
-primType PrimRem ts _ = ATBitC (getNum (last ts))
-    where getNum (ITNum n) = n
+primType PrimRem ts _ = ATBit (getNum (lastOrErr "AConv.primType PrimRem" ts))
+    where getNum t | isNumericIType t = ASize t
           getNum _ = internalError "remainder of abstract types in AConv.primType"
 primType p _ _ | p `elem` (primBools ++ primCmps) = ATBitC 1
 primType p _ (e:_) | p `elem` primAriths || p == PrimRange = aType e
@@ -1079,10 +1134,98 @@ trId m i =
 -- XXX should insert runtime-error code when we truncate the indices on PrimExtract
 eTrunc :: ErrorHandle -> Integer -> IExpr a -> IExpr a
 eTrunc errh n e =
-    if (k > n)
-    then let e' = IAps (icSelect noPosition) [ITNum n, ITNum 0, ITNum k] [e]
-         in  fst (iTransExpr errh e')
-    else e
-  where k = case aTypeConvE e (iGetType e) of
-              ATBitC sz -> sz
-              _ -> internalError "AConv.eTrunc: unexpected type"
+    case aTypeConvE e (iGetType e) of
+      ATBitC k | k > n ->
+          let e' = IAps (icSelect noPosition) [ITNum n, ITNum 0, ITNum k] [e]
+          in  fst (iTransExpr errh e')
+      ATBit _ -> e
+      _ -> internalError "AConv.eTrunc: unexpected type"
+
+mkSimpleAExpr :: Position -> AExpr -> M AExpr
+mkSimpleAExpr pos expr = case expr of
+    ASInt {}   -> return expr
+    ASDef {}   -> return expr
+    ASPort {}  -> return expr
+    ASParam {} -> return expr
+    _ -> do
+      noCSE <- ask
+      if noCSE
+        then return expr
+        else do (aid, ty, _) <- find expr (aType expr) pos
+                return (ASDef ty aid)
+
+-- Lower a symbolic size expression (`ICSize`) into an `AExpr` of target width `dst0`.
+aSizeToAExprM :: Id -> Position -> ASize -> ASize -> M AExpr
+aSizeToAExprM cid pos dst0 sz0 = go dst0 sz0
+  where
+    mkSimple = mkSimpleAExpr pos
+    mkS ty op args = mkSimple (APrim cid ty op args)
+    mkB    op args = mkS aTBool op args
+    opWidthOf dstSz = case dstSz of { SizeConst k | k > 64 -> k; _ -> 64 }
+
+    resizeExpr _ _ (SizeConst 0) _ = return (ASInt cid (ATBitC 0) (ilDec 0))
+    resizeExpr isSigned srcW dstSz e
+      | SizeConst k <- dstSz, k == srcW = return e
+      | otherwise = do
+          e' <- mkSimple e
+          let extOp = if isSigned then PrimSignExt else PrimZeroExt
+              hiIdx = case dstSz of
+                        SizeConst k -> aNat (k - 1)
+                        _           -> sizeToAExpr (aSizeSub dstSz (SizeConst 1))
+          case dstSz of
+            SizeConst k | k < srcW  -> return (APrim cid (ATBit dstSz) PrimExtract [e', hiIdx, aNat 0])
+                        | otherwise -> return (APrim cid (ATBit dstSz) extOp [e'])
+            _ -> do
+                wide <- mkS (ATBit (aSizeAdd dstSz (SizeConst srcW))) extOp [e']
+                return (APrim cid (ATBit dstSz) PrimExtract [wide, hiIdx, aNat 0])
+
+    constAtWidth (SizeConst 0) _ = return (ASInt cid (ATBitC 0) (ilDec 0))
+    constAtWidth (SizeConst w) n =
+        return (ASInt cid (ATBitC w) (ilSizedDec w (n `mod` (1 `shiftL` fromInteger w))))
+    constAtWidth dstSz n
+      | n == 0 || n == 1 || n == -1 = return (ASInt cid (ATBit dstSz) (ilDec n))
+      | otherwise =
+          let (isNeg, cw, val) =
+                if n > 1
+                then (False, log2 (n + 1), n)
+                else let c = 1 + log2 (-n)
+                     in  (True, c, n `mod` (1 `shiftL` fromInteger c))
+          in  resizeExpr isNeg cw dstSz (ASInt cid (ATBitC cw) (ilSizedDec cw val))
+
+    binAt dstSz op a b =
+        (\ea eb -> APrim cid (ATBit dstSz) op [ea, eb])
+        <$> (go dstSz a >>= mkSimple)
+        <*> (go dstSz b >>= mkSimple)
+
+    go (SizeConst 0) _ = return (ASInt cid (ATBitC 0) (ilDec 0))
+    go dstSz (ASize t) = case t of
+      ITNum n -> constAtWidth dstSz n
+      ITVar v -> resizeExpr False 64 dstSz (ASParam aTSize v)
+      ITAp (ITAp (ITCon op _ _) a) b
+        | op == idTAdd -> binAt dstSz PrimAdd (ASize a) (ASize b)
+        | op == idTSub -> binAt dstSz PrimSub (ASize a) (ASize b)
+        | op == idTMul -> binAt dstSz PrimMul (ASize a) (ASize b)
+        | op == idTDiv ->
+            let opW = opWidthOf dstSz
+                num = aSizeSub (aSizeAdd (ASize a) (ASize b)) (SizeConst 1)
+            in  binAt (SizeConst opW) PrimQuot num (ASize b) >>= resizeExpr False opW dstSz
+        | op == idTMax -> goMinMax dstSz True  (ASize a) (ASize b)
+        | op == idTMin -> goMinMax dstSz False (ASize a) (ASize b)
+      ITAp (ITCon op _ _) a
+        | op == idTLog -> do
+            let opW = opWidthOf dstSz
+            ea <- go (SizeConst opW) (ASize a) >>= mkSimple
+            resizeExpr False 32 dstSz (mkClog2AExpr (ATBitC 32) cid ea)
+        | op == idTExp ->
+            (\one ea -> APrim cid (ATBit dstSz) PrimSL [one, ea])
+            <$> (constAtWidth dstSz 1 >>= mkSimple)
+            <*> (go (SizeConst 32) (ASize a) >>= mkSimple)
+      _ -> internalError ("AConv.aSizeToAExprM: unexpected numeric IType: " ++ ppReadable t)
+
+    goMinMax dstSz isMax a b = do
+        let opW = opWidthOf dstSz
+        ea <- go (SizeConst opW) a >>= mkSimple
+        eb <- go (SizeConst opW) b >>= mkSimple
+        cmp <- mkB PrimULT [ea, eb]
+        resizeExpr False opW dstSz
+            (APrim cid (ATBitC opW) PrimIf [cmp, if isMax then eb else ea, if isMax then ea else eb])

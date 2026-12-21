@@ -659,7 +659,8 @@ tiExpr as td exp@(CmoduleVerilog name ui clks rsts args fields sch ps) = do
     -- type-check primitive module argument
     let tiArg (a, e) = do
             ((ps, e'), t) <- case a of
-                          (Param _)    -> tiVerilogParam e
+                          (Param _)     -> tiVerilogParam e
+                          (SizeParam _) -> tiExpr as tInteger e >>= (\res -> return (res, tInteger))
                           (Port _ _ _) -> tiVerilogPort e
                           (ClockArg _) -> tiExpr as tClock e >>= (\res -> return (res, tClock))
                           (ResetArg _) -> tiExpr as tReset e >>= (\res -> return (res, tReset))

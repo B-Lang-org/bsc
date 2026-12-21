@@ -3,7 +3,7 @@ module Params(
               iParams,
               -- functions for checking if a param's expr is legal
               -- (is a constant expression, as defined by Verilog)
-              isConstIExpr, isConstAExpr
+              isConstIExpr, isConstAExpr, isConstOp
              ) where
 
 import qualified Data.Map as M
@@ -13,6 +13,7 @@ import Id
 import Position
 import ISyntax
 import ASyntax
+import ASyntaxUtil(clog2FunName)
 import VModInfo
 import Prim
 
@@ -66,7 +67,7 @@ inlineParams dmap (inst, svar) =
 
         -- for each parameter instantiation argument,
         -- inline variables references in its instantiation expression
-        inlineParam (Param {}, expr) = iSubst dmap expr
+        inlineParam (ai, expr) | isParam ai = iSubst dmap expr
         inlineParam (_, expr) = expr
 
         -- create the new IStateVar to return
@@ -92,7 +93,7 @@ checkParams (inst, svar) =
 
         -- check a single param
         checkParam :: (Integer, VArgInfo, IExpr a) -> [EMsg]
-        checkParam (n, varginfo@(Param {}), expr) =
+        checkParam (n, varginfo, expr) | isParam varginfo =
             if (not (isConstIExpr expr))
             then let port_name = getIdString (getVArgInfoName varginfo)
                      inst_name = getIdString inst
@@ -121,6 +122,7 @@ isConstIExpr (ICon _ (ICInt {} )) = True       -- constant number
 isConstIExpr (ICon _ (ICReal {} )) = True      -- constant number
 isConstIExpr (ICon _ (ICString {} )) = True    -- constant string
 isConstIExpr (ICon _ (ICModParam {} )) = True  -- parameter reference
+isConstIExpr (ICon _ (ICSize {} )) = True      -- symbolic size expression
 isConstIExpr (ICon _ (ICUndet {} )) =
     -- Undetermined values will become constant values
     True
@@ -145,6 +147,7 @@ isConstIExprFunc :: IExpr a -> Bool
 -- XXX this should check for only prims which can be turned into
 -- XXX acceptable Verilog primitives, and return False for others
 isConstIExprFunc (ICon _ (ICPrim {})) = True
+isConstIExprFunc (ICon _ (ICForeign { fName = fn })) | fn == clog2FunName = True
 -- tuples, selector functions, constructor selectors etc, should all
 -- have been evaluated away, leaving only bits
 isConstIExprFunc _ = False
@@ -177,6 +180,8 @@ isConstAExpr _ e@(ASDef {}) =
     -- XXX for other uses?
 isConstAExpr ps (APrim { aprim_prim = op, ae_args = es }) =
     (isConstOp op && all (isConstAExpr ps) es)
+isConstAExpr ps (AFunCall _ _ fn False es) | fn == clog2FunName =
+    all (isConstAExpr ps) es
 isConstAExpr _ _ = False
 
 

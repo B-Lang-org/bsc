@@ -68,7 +68,7 @@ import FlagsDecode(
         exitWithUsage,
         exitWithHelp,
         exitWithHelpHidden)
-import Error(internalError, ErrMsg(..),
+import Error(internalError, ErrMsg(..), EMsg,
              ErrorHandle, initErrorHandle, setErrorHandleFlags,
              bsError, bsWarning, bsMessage,
              exitFail, exitOK, exitFailWith)
@@ -77,10 +77,12 @@ import CVPrint
 import Id
 import Backend
 import Pragma
-import VModInfo(VPathInfo, VPort)
+import VModInfo(VPathInfo, VPort, VWireInfo(..), VArgInfo(..), VName(..))
 import Deriving(derive)
 import SymTab
-import MakeSymTab(mkSymTab, cConvInst, getPackagesUsedInTypes)
+import MakeSymTab(mkSymTab, cConvInst, getPackagesUsedInTypes, convCQType)
+import Pred(Qual(..))
+import Subst(tv)
 import TypeCheck(cCtxReduceIO, cTypeCheck, mergeCATFCaches)
 import PoisonUtils(mkPoisonedCDefn)
 import GenSign(genUserSign, genEverythingSign)
@@ -104,10 +106,11 @@ import ITransform(iTransform)
 import IInline(iInline)
 import IInlineFmt(iInlineFmt)
 import Params(iParams)
-import ASyntax(APackage(..), ASPackage(..),
+import ASyntax(APackage(..), ASPackage(..), ARule(..), AIFace(..),
+               AAction(..), AExpr(..), isConcreteSize,
                ppeAPackage,
                getAPackageFieldInfos)
-import ASyntaxUtil(getForeignCallNames)
+import ASyntaxUtil(getForeignCallNames, findAExprs, aType, aTypeSizes)
 import ACheck(aMCheck, aSMCheck, aSignalCheck, aSMethCheck)
 import AConv(aConv)
 import IDropRules(iDropRules)
@@ -146,7 +149,7 @@ import SimFileUtils(analyzeBluesimDependencies)
 import Verilog(VProgram(..), vGetMainModName, getVeriInsts)
 import Depend
 import Version(bscVersionStr, copyright, buildnum)
-import Classic(SyntaxMode(..), setSyntax)
+import Classic(SyntaxMode(..), setSyntax, isClassic)
 import ILift(iLift)
 import ACleanup(aCleanup)
 import ATaskSplice(aTaskSplice)
@@ -705,7 +708,11 @@ genModule
 
     -- "run" it
     start flags DFexpanded
-    imod0 <- iExpand errh flags symt alldefs atf_cache fwrapper pps def
+    let orig_size_order =
+            case convCQType symt (orig_cqt wi) of
+              Right (_ :=> orig_t) -> [ v | TyVar v _ KNum <- tv orig_t ]
+              Left _               -> []
+    imod0 <- iExpand errh flags symt alldefs atf_cache fwrapper pps orig_size_order def
     iMCheck flags symt imod0 "expanded"
     t <- dump errh flags t DFexpanded dumpnames imod0
     when (showIESyntax flags) (putStrLnF (show imod0))
@@ -780,6 +787,8 @@ genModule
     start flags DFATS
     amod <- aConv errh pps flags imod_drop
     aCheck flags amod "ATS"
+    let spErrs = chkSizeParamSupport flags pps amod
+    when (not (null spErrs)) $ bsError errh spErrs
     t <- dump errh flags t DFATS dumpnames amod
     amod == amod `seq` return ()
     t <- if (isJust $ lookup DFATSexpand $ dumps flags)
@@ -925,8 +934,10 @@ genModule
     -- the amod doesn't change beyond this point
     let amod_final = amod_no_undet
 
-    -- save wireinfo
-    let wireinfo = apkg_external_wires amod_final
+    -- save wireinfo (prepending synthesized size parameters for the wrapper's CmoduleVerilog)
+    let raw_wireinfo = apkg_external_wires amod_final
+        size_param_wargs = [ SizeParam (VName (getIdBaseString p)) | p <- apkg_size_params amod_final ]
+        wireinfo = raw_wireinfo { wArgs = size_param_wargs ++ wArgs raw_wireinfo }
     let fieldinfo = getAPackageFieldInfos amod_final
 
     blurb <- mkGenFileHeader flags
@@ -2241,6 +2252,61 @@ iMCheck flags symt imod desc =
             if (verbose flags)
                 then putStrLnF "types OK"
                 else return ()
+
+-- Reject backends and options not yet supported on size-parameterized modules.
+chkSizeParamSupport :: Flags -> [PProp] -> APackage -> [EMsg]
+chkSizeParamSupport flags pps apkg
+    | null ps   = []
+    | otherwise = bluesimErrs ++ dpiErrs ++ bitBlastErrs ++ synthErrs ++ lcErrs ++ salErrs
+  where
+    ps = apkg_size_params apkg
+    pnames = map getIdBaseString ps
+    modPos = getPosition (apkg_name apkg)
+    attrWord = if isClassic () then "the `{-# verilog #-}' pragma" else "the synthesize attribute"
+    mkErr pos what hint = (pos, ESizePolyUnsupported what pnames hint)
+    isSymType = any (not . isConcreteSize) . aTypeSizes
+    bluesimErrs =
+        [ mkErr modPos "Bluesim code generation"
+                ("Compile with `-verilog', or remove " ++ attrWord ++
+                 " so the module is specialized per call site.")
+        | backend flags == Just Bluesim ]
+    dpiErrs
+      | useDPI flags && backend flags == Just Verilog =
+          let exprCalls = [ getPosition fid
+                          | e@AFunCall { ae_objid = fid, ae_isC = True, ae_args = args } <-
+                              findAExprs (\e -> [e | AFunCall { ae_isC = True } <- [e]]) apkg
+                          , isSymType (ae_type e) || any (isSymType . aType) args ]
+              ifcActs (AIAction { aif_body = rs })      = concatMap arule_actions rs
+              ifcActs (AIActionValue { aif_body = rs }) = concatMap arule_actions rs
+              ifcActs _                                 = []
+              allActs = concatMap arule_actions (apkg_rules apkg) ++ concatMap ifcActs (apkg_interface apkg)
+              symCId (AFCall { aact_objid = fid, afcall_isC = True, aact_args = args })
+                | any (isSymType . aType) (drop 1 args) = Just fid
+              symCId (ATaskAction { aact_objid = fid, ataskact_isC = True, aact_args = args, ataskact_value_type = vty })
+                | isSymType vty || any (isSymType . aType) (drop 1 args) = Just fid
+              symCId _ = Nothing
+          in  [ mkErr pos
+                      "Polymorphic `import \"BDPI\"' function called at a symbolic width with `-use-dpi'"
+                      ("Omit `-use-dpi' (VPI supports arbitrary widths at run time), or remove " ++
+                       attrWord ++ " so the module is specialized per call site.")
+              | pos <- nub (exprCalls ++ [ getPosition fid | Just fid <- map symCId allActs ]) ]
+      | otherwise = []
+    bitBlastErrs =
+        [ mkErr modPos "The `bit_blast' attribute on a module"
+                ("Remove `bit_blast', or remove " ++ attrWord ++
+                 " so the module is specialized to concrete port widths.")
+        | PPbitBlast `elem` pps ]
+    synthErrs =
+        [ mkErr modPos "The `-synthesize' backend pass on a module"
+                ("Omit `-synthesize', or remove " ++ attrWord ++
+                 " so the module is specialized to concrete widths.")
+        | synthesize flags ]
+    lcErrs =
+        [ mkErr modPos "`-ddumpLambdaCalculus'" ""
+        | hasDump flags DFdumpLambdaCalculus ]
+    salErrs =
+        [ mkErr modPos "`-ddumpSAL'" ""
+        | hasDump flags DFdumpSAL ]
 
 aCheck :: Flags -> APackage -> String -> IO ()
 aCheck flags amod desc =

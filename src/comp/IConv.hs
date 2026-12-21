@@ -1,6 +1,6 @@
 {-# LANGUAGE RankNTypes, ScopedTypeVariables, PatternGuards #-}
 module IConv(
-             iConvPackage, iConvT, iConvExpr, iConvSc, iConvDef,
+             iConvPackage, iConvT, iConvSymNumT, iConvExpr, iConvSc, iConvDef,
              lookupSelType
             ) where
 
@@ -35,7 +35,7 @@ import CType(cTVarKind, typeclassId, cTVarNum)
 import TIMonad(CATFCache)
 import VModInfo(mkVModInfo, VName(..), VFieldInfo(..))
 import Type(tString, fn, tName, tAttributes)
-import TCMisc(expandSynN)
+import TCMisc(expandSynN, expandSymNumType)
 import ISyntax
 import ISyntaxSubst
 import ISyntaxUtil
@@ -174,6 +174,9 @@ iConvVS errh flags r env pvs i vs (CQType _ t) cs =
 -- IType contains no ATF applications and does not need the ATF cache.
 iConvT :: Flags -> SymTab -> Type -> IType
 iConvT flags s t = iConvT' (expandSynN flags s t)
+
+iConvSymNumT :: Flags -> SymTab -> Type -> IType
+iConvSymNumT flags s t = iConvT' (expandSymNumType flags s t)
 
 iConvT' :: Type -> IType
 iConvT' (TVar (TyVar i _ _)) = ITVar i
