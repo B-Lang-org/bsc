@@ -979,7 +979,12 @@ invertRuleUsesMap rMap =
     [cvt rId uses | (rId, (_, RuleUses pUses rUses wUses)) <- M.toList rMap,
                     let pMUses = getMethodUUExprs pUses,
                     let rMUses = getMethodUUExprs rUses,
-                    let wMUses = getMethodUUActions wUses,
+                    -- A rule can make the same action call more than once
+                    -- (if the method is not in conflict with itself).
+                    -- That is one use, so list it once.  The merge below
+                    -- would also do this, but it is not applied to the
+                    -- first entry that is inserted for a method.
+                    let wMUses = mapSnd stableOrdNub (getMethodUUActions wUses),
                     uses <- map Left pMUses ++ map Right (wMUses ++ rMUses)]
     where
         -- convert a Left/Right use into the proper triple form, for merging
