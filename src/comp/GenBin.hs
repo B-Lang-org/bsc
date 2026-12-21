@@ -3,6 +3,8 @@
 module GenBin(genBinFile, readBinFile) where
 
 import Control.Monad(when)
+import Data.List(sortOn)
+import qualified Data.Map as M
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import qualified Data.ByteString as B
@@ -538,7 +540,11 @@ instance Bin (IPackage a) where
            toBin (ipkg_depends pkg)
            toBin (ipkg_pragmas pkg)
            toBin (ipkg_defs pkg)
-           toBin (ipkg_atf_cache pkg)
+           -- Map order depends on interned identifiers, so it can differ when
+           -- -u has parsed other packages first. Keep the list-of-pairs
+           -- encoding of a Map, sorted by the key's own bytes, so that an
+           -- unchanged package is written with the same bytes.
+           toBin (sortOn (encode . fst) (M.toList (ipkg_atf_cache pkg)))
     readBytes = do when doTrace $ traceM("read IPackage")
                    name      <- fromBin
                    depends   <- fromBin
