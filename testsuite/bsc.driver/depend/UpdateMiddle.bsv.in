@@ -1,0 +1,7 @@
+package UpdateMiddle;
+
+import UpdateLib::*;
+
+function Bit#(8) twice(Bit#(8) x) = bump(bump(x));
+
+endpackage

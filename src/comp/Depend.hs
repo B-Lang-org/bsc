@@ -2,12 +2,12 @@
 module Depend(chkDeps, parseFile, chkParse, doCPP, genDepend, genFileDepend,
               outlaw_sv_kws_as_classic_ids) where
 
-import Data.Maybe(isJust)
 import Data.List(nub)
+import Data.Maybe(isNothing)
 import Control.Monad(when)
 import System.Process(system)
 import System.Exit(ExitCode(..))
-import System.Directory(getModificationTime, getCurrentDirectory)
+import System.Directory(getModificationTime, getCurrentDirectory, doesFileExist)
 import System.Time -- XXX: in old-time package
 import System.IO.Error(ioeGetErrorType)
 import GHC.IO.Exception(IOErrorType(..))
@@ -33,6 +33,7 @@ import FileNameUtil(hasDotSuf, dropSuf, baseName, dirName,
                     createEncodedFullFilePath)
 import FileIOUtil(readFilesPath, readBinFilePath, readFileCatch, writeFileCatch,
                   removeFileCatch)
+import GenBin(currentBinFile, binImports)
 import Id
 import PreIds(idPrelude, idPreludeBSV)
 import Parser.Classic(pPackage, errSyntax, classicWarnings)
@@ -74,8 +75,8 @@ data PkgInfo = PkgInfo {
 getModificationTime' :: FilePath -> IO ClockTime
 getModificationTime' file =
   do utcTime <- getModificationTime file
-     let s = (floor . utcTimeToPOSIXSeconds) utcTime
-     return (TOD s 0)
+     let (s,frac) = properFraction (utcTimeToPOSIXSeconds utcTime)
+     return (TOD s (floor (frac * 10^(12 :: Int))))
 
 -- returns a list of Bluespec source files which need recompiling.
 -- (This used to also return a list of all generated files which would
@@ -85,12 +86,31 @@ chkDeps :: ErrorHandle -> Flags -> String -> IO [(FilePath, CPackage, [WMsg])]
 chkDeps errh flags name = do
         let gflags = [ mkId noPosition (mkFString s) | s <- genName flags ]
         (pkg, _, warns) <- parseFile errh flags False name
-        pi <- getInfo errh flags gflags name pkg warns
-        let initMap = DM.singleton (pkgName pi) pi
-        (errs, piMap) <- transClose errh flags ([], initMap) (imports pi)
-        when (not $ null errs) $ bsError errh errs
+        let pi = getInfo flags gflags name pkg warns
+        (missing, packages) <- transClose (getPkgInfo errh flags CheckImports)
+                                  (DM.singleton (pkgName pi) pi) (imports pi)
+        when (not (null missing)) $ bsError errh (map missingPackage missing)
+        schedulePackages errh flags packages
 
-        let pis = DM.elems piMap
+schedulePackages :: ErrorHandle -> Flags -> DM.Map PkgName PkgInfo ->
+                    IO [(FilePath, CPackage, [WMsg])]
+schedulePackages errh flags allPackages = do
+        -- A binary-only package lists its full transitive closure. Check
+        -- every binary's format, but only dependencies with sources can
+        -- need rebuilding. Adding ordering constraints between installed
+        -- binaries would reorder unrelated source packages.
+        let rebuildable p n =
+                let dep = allPackages DM.! n
+                in case compileStatus dep of
+                    Binary -> False
+                    -- If a library imports its own caller, leave the
+                    -- name clash to BinUtil's S0082 at the import site.
+                    _ -> pkgName p `notElem` imports dep
+            schedule p = case compileStatus p of
+                Binary -> p {imports = filter (rebuildable p) (imports p)}
+                _ -> p
+            piMap = DM.map schedule allPackages
+            pis = DM.elems piMap
         case tsort [ (n, is) | PkgInfo { pkgName = n, imports = is } <- pis ] of
             Left cycle@(firstImport:_) ->
                 bsError errh [(getPosition firstImport,
@@ -101,93 +121,49 @@ chkDeps errh flags name = do
                                     Nothing -> internalError "Depend.chkDeps: lookupPkg"
                     -- the pkginfo of all depended modules, in dependency order
                     pis' = map lookupPkg ns
-                    -- names of files resulting from codegen, if we want
-                    -- to return them, for a linking stage to use
-                    --genfs = concatMap (getGenFs flags) pis'
-                -- the pkginfos with "recompile" marked for any files whose
-                -- source is newer than any of its related files
-                pis'' <- chkUpd flags DM.empty [] pis'
-                -- extract the files to recompile with their parsed packages and warnings, in dependency order
-                return (reverse [ (fileName pi, pkg, warns) | pi@(PkgInfo { compileStatus = Recompile pkg warns }) <- pis'' ])
+                checked <- chkUpd errh flags DM.empty [] pis'
+                return (reverse [(fileName p, pkg, ws) |
+                                 p@(PkgInfo {compileStatus = Recompile pkg ws}) <- checked])
             Left [] -> internalError "Depend.chkDeps: tsort empty cycle"
 
--- Get PkgInfo for a package name.  Try to open the corresponding file.
--- Also try the .bo file (for installed libraries).
-getPkgInfo :: ErrorHandle -> Flags -> PkgName -> IO (Either EMsg PkgInfo)
-getPkgInfo errh flags pname =
-    let name = getIdString pname ++ "." ++ bscSrcSuffix
-        bsvname = getIdString pname ++ "." ++ bsvSrcSuffix
-        bname = getIdString pname ++ "." ++ binSuffix
-        path = ifcPath flags
-        errPackageMissing = (getIdPosition pname,
-                             EMissingPackage (pfpString pname))
-        trybsv :: IO (Maybe PkgInfo)
-        trybsv = do
-          mfile <- readFilesPath errh noPosition False [bsvname, name] path
-          case mfile of
-            Nothing -> return Nothing
-            Just (_, fname) -> do
-                (pkg, _, warns) <- parseFile errh flags True fname
-                pi <- getInfo errh flags [] fname pkg warns
-                -- parseFile checks package name matches filename (fatal error)
-                return (Just pi)
-        trybo :: IO (Maybe PkgInfo)
-        trybo = do
-          mfile <- readBinFilePath errh noPosition False bname path
-          case mfile of
-            Nothing -> return Nothing
-            Just (file, fname) ->
-                -- this comparison forces evaluation to force close on the file
-                if file /= file then internalError "getPkgInfo" else do
-                  t <- getModTime fname
-                  return $ Just $
-                      PkgInfo { pkgName = pname, fileName = fname,
-                                srcMod = Nothing, lastMod = t, imports = [], includes = [],
-                                gens = [], foreigns = [],
-                                compileStatus = Binary }
+-- Makefile dependencies stop at installed binaries. An incremental
+-- build must also check packages reachable only through such a binary.
+data PackageSearch = MakefileDeps | CheckImports deriving Eq
 
-        -- if a stage returns Nothing, then try the next stage;
-        -- once a stage returns something, return it
-        contIfNothing :: IO (Maybe a) -> Maybe a -> IO (Maybe a)
-        contIfNothing fn Nothing = fn
-        contIfNothing fn res     = return res
-    in
-       -- any IO failure along the way aborts the process
-       trybsv >>=
-       contIfNothing trybo >>=
-       \res -> case res of
-                 Nothing -> return (Left errPackageMissing)
-                 Just r -> return (Right r)
+missingPackage :: PkgName -> EMsg
+missingPackage name = (getIdPosition name, EMissingPackage (pfpString name))
+
+getPkgInfo :: ErrorHandle -> Flags -> PackageSearch -> PkgName -> IO (Maybe PkgInfo)
+getPkgInfo errh flags search pname = do
+    let file ext = getIdString pname ++ "." ++ ext
+        path = ifcPath flags
+    src <- readFilesPath errh noPosition False [file bsvSrcSuffix, file bscSrcSuffix] path
+    case src of
+        Just (_, fname) -> do
+            (pkg, _, warns) <- parseFile errh flags True fname
+            return (Just (getInfo flags [] fname pkg warns))
+        Nothing -> do
+            obj <- readBinFilePath errh noPosition False (file binSuffix) path
+            let binary (bytes, fname) =
+                    PkgInfo { pkgName = pname, fileName = fname,
+                              srcMod = Nothing, lastMod = Nothing,
+                              imports = if search == CheckImports then binImports bytes else [],
+                              includes = [], gens = [], foreigns = [], compileStatus = Binary }
+            return (binary <$> obj)
 
 -- Extract PkgInfo from a parsed CPackage
-getInfo :: ErrorHandle -> Flags -> [ModName] -> FilePath -> CPackage -> [WMsg] -> IO PkgInfo
-getInfo errh flags gflags fname pkg@(CPackage i _ imps _ _ defs incs) warns = do
-    -- the mod time of the source file
-    tbs <- getModTime fname
-
-    -- function to change fname's path to a new directory
-    -- (like TopUtils::putInDir)
-    let mkdname dir suf = dir ++ "/" ++ baseName (dropSuf fname) ++ "." ++ suf
-
-    -- find the mod time of the bo file (either in same dir or in the bdir)
-    tbo_samedir <- getModTime (dropSuf fname ++ "." ++ binSuffix)
-    tbo_bdir <- case (bdir flags) of
-                    Nothing -> return Nothing
-                    Just dir -> getModTime (mkdname dir binSuffix)
-    let tbo = if (isJust tbo_bdir) then tbo_bdir else tbo_samedir
-
+getInfo :: Flags -> [ModName] -> FilePath -> CPackage -> [WMsg] -> PkgInfo
+getInfo flags gflags fname pkg@(CPackage i _ imps _ _ defs incs) warns =
     -- include the prelude to avoid failures when predule was updated.
     let prelude
            | not (usePrelude flags) = []
            | i == idPrelude = []
            | i == idPreludeBSV = [idPrelude]
            | otherwise = [idPrelude, idPreludeBSV]
-    let status = if tbo < tbs then Recompile pkg warns else UpToDate pkg warns
-    return $ PkgInfo {
-                      pkgName = i,
+    in PkgInfo { pkgName = i,
                       fileName = fname,
-                      srcMod = tbs,
-                      lastMod = tbs `max` tbo,
+                      srcMod = Nothing,
+                      lastMod = Nothing,
                       imports = [ i | CImpId _ i <- imps] ++ prelude,
                       includes = [i |  CInclude i <- incs],
                       gens = [ i | CPragma (Pproperties i pps) <- defs,
@@ -199,23 +175,24 @@ getInfo errh flags gflags fname pkg@(CPackage i _ imps _ _ defs incs) warns = do
                                    i <- is ],
                       foreigns = [ i | CPragma (Pproperties _ pps) <- defs,
                                        (PPforeignImport i) <- pps ],
-                      compileStatus = status }
+                      compileStatus = UpToDate pkg warns }
 
--- Compute the transitive closure of all imports.
--- The `done' arg are the already visited packages,
--- and the `ns' arg are the names of the remaining ones.
-transClose :: ErrorHandle -> Flags -> ([EMsg], DM.Map PkgName PkgInfo) -> [PkgName] ->
-              IO ([EMsg], DM.Map PkgName PkgInfo)
-transClose errh flags done [] = return done
-transClose errh flags (errs,done) (n:ns) = do
-        --putStr (ppReadable n)
-        case DM.lookup n done of
-             Just _ -> transClose errh flags (errs,done) ns
-             Nothing -> do
-                epi <- getPkgInfo errh flags n
-                case epi of
-                  Left  em -> transClose errh flags (em:errs,done) (ns)
-                  Right pi -> transClose errh flags (errs, DM.insert n pi done) (ns ++ imports pi)
+-- Visit each package once, but keep every edge. A source may already
+-- be known through another branch of a diamond.
+transClose :: (PkgName -> IO (Maybe PkgInfo)) -> DM.Map PkgName PkgInfo ->
+              [PkgName] -> IO ([PkgName], DM.Map PkgName PkgInfo)
+transClose fetch = visit []
+  where
+    visit missing done [] = return (missing,done)
+    visit missing done (n:ns)
+      | DM.member n done || n `elem` missing = visit missing done ns
+      | otherwise = do
+          info <- fetch n
+          case info of
+            Nothing -> visit (n:missing) done ns
+            Just p -> do
+                let todo = filter (`DM.notMember` done) (imports p)
+                visit missing (DM.insert n p done) (ns ++ todo)
 
 -- This tries to return a list of all files that will be generated from
 -- this file after codegen.
@@ -248,51 +225,63 @@ getGenFs flags pi =
          Nothing ->
             foreign_abin_files
 
--- Update the compile status in all the PkgInfo.
--- Transforms UpToDate -> Recompile when dependencies require it.
--- Uses both a Map (for efficient import lookups) and a List (to preserve dependency order).
-chkUpd :: Flags -> DM.Map PkgName PkgInfo -> [PkgInfo] -> [PkgInfo] -> IO [PkgInfo]
-chkUpd flags doneMap resultList [] = return resultList
-chkUpd flags doneMap resultList (pi:pis) = do
-    --putStrLn ("chkUpd " ++ show pi)
+depsChanged :: [MClockTime] -> MClockTime -> Bool
+depsChanged deps obj = any (\t -> isNothing t || t > obj) deps
+
+-- A package without a synthesis root still supplies a .bo to other
+-- packages. Check its format even when no back end has been selected.
+checkPackage :: ErrorHandle -> Flags -> [MClockTime] -> PkgInfo -> IO (PkgInfo,Bool)
+checkPackage errh flags deps pi = do
+    let fname = fileName pi
+        bin = putInDir (bdir flags) fname binSuffix
     case compileStatus pi of
-      UpToDate pkg warns | not (isPreludePkg flags (fileName pi)) -> do
-        -- Check if recompilation is needed
+      Binary -> do
+        valid <- currentBinFile fname
+        when (not valid) $ bsError errh [(noPosition, EBinFileVerMismatch fname)]
+        tm <- getModTime fname
+        return (pi {lastMod = tm}, True)
+      Recompile {} -> return (pi,False)
+      UpToDate {} -> do
+        -- An empty -bdir does not hide a .bo alongside a source file.
+        exists <- doesFileExist bin
+        let f = if exists then bin else putInDir Nothing fname binSuffix
+        src <- getModTime fname
+        obj <- getModTime f
+        let info = pi {srcMod = src, lastMod = max src obj}
+        let stale = isNothing obj || obj < src || depsChanged deps obj
+        valid <- if stale then return False else currentBinFile f
+        return (info,valid)
+
+-- Track each package once in dependency order. Nothing marks a scheduled
+-- rebuild. A binary-only package propagates its dependencies' freshness
+-- without being scheduled itself or traversing the closure again.
+chkUpd :: ErrorHandle -> Flags -> DM.Map PkgName MClockTime -> [PkgInfo] -> [PkgInfo] -> IO [PkgInfo]
+chkUpd errh flags done result [] = return result
+chkUpd errh flags done result (entry:pis) = do
+    let next p stamp = chkUpd errh flags (DM.insert (pkgName p) stamp done) (p:result) pis
+        stamp n = DM.findWithDefault (internalError ("chkUpd " ++ pfpString n)) n done
+        deps = map stamp (imports entry)
+    (pi,valid) <- checkPackage errh flags deps entry
+    case compileStatus pi of
+      Binary -> next pi (if any isNothing deps then Nothing else maximum (lastMod pi : deps))
+      UpToDate pkg warns | not valid || not (isPreludePkg flags (fileName pi)) -> do
         let genfs = getGenFs flags pi
-            incfs = includes pi
-        --putStrLn (show genfs)
         genfsClks <- mapM getModTime genfs
-        incfsClks <- mapM getModTime incfs
-        let needGenUpd = any (srcMod pi >) genfsClks
+        incfsClks <- mapM getModTime (includes pi)
+        let needGenUpd = not valid || any (srcMod pi >) genfsClks
             needIncUpd = any (lastMod pi <) incfsClks
-        --putStrLn (show (fileName pi, genfs, map (srcMod pi >) genfsClks))
-        --putStr (ppReadable (pkgName pi, imports pi, DM.keys doneMap))
-            lastCompTime = minimum ((lastMod pi) : genfsClks)
-        if any (needsUpd lastCompTime doneMap) (imports pi) || needGenUpd || needIncUpd then
-          let pi' = pi { compileStatus = Recompile pkg warns }
-          in chkUpd flags (DM.insert (pkgName pi') pi' doneMap) (pi' : resultList) pis
-        else
-          chkUpd flags (DM.insert (pkgName pi) pi doneMap) (pi : resultList) pis
-      _ ->
-        -- Binary, Recompile, or Prelude packages: no change needed
-        chkUpd flags (DM.insert (pkgName pi) pi doneMap) (pi : resultList) pis
+            lastCompTime = minimum (lastMod pi : genfsClks)
+            needDeps = depsChanged deps lastCompTime
+        if needDeps || needGenUpd || needIncUpd then
+          next (pi { compileStatus = Recompile pkg warns }) Nothing
+        else next pi (lastMod pi)
+      _ -> next pi (lastMod pi)
 
 -- Is this an installed library?
 isPreludePkg :: Flags -> FilePath -> Bool
 isPreludePkg flags n =
     let sl = bluespecDir flags ++ "/Libraries/"
     in  take (length sl) n == sl
-
--- Check if out-of-date with respect to an imported module.
--- Recompilation is needed if the imported file will be
--- recompiled or if it has a later date stamp.
-needsUpd :: MClockTime -> DM.Map PkgName PkgInfo -> PkgName -> Bool
-needsUpd myMod piMap n =
-    case DM.lookup n piMap of
-    Nothing -> internalError ("needsUpd " ++ pfpString n)
-    Just pi -> case compileStatus pi of
-                 Recompile _ _ -> True
-                 _ -> lastMod pi > myMod
 
 getModTime :: String -> IO MClockTime
 getModTime f = CE.catch (getModificationTime' f >>= return . Just) handler
@@ -421,9 +410,9 @@ findPackages :: ErrorHandle -> Flags -> FilePath -> IO ([EMsg],[PkgInfo])
 findPackages errh flags name = do
   let gflags = [ mkId noPosition (mkFString s) | s <- genName flags ]
   (pkg, _, warns) <- parseFile errh flags True name
-  pi <- getInfo errh flags gflags name pkg warns
-  (errs, piMap) <- transClose errh flags ([], DM.singleton (pkgName pi) pi) (imports pi)
-  return (errs, DM.elems piMap)
+  let pi = getInfo flags gflags name pkg warns
+  (missing, piMap) <- transClose (getPkgInfo errh flags MakefileDeps) (DM.singleton (pkgName pi) pi) (imports pi)
+  return (map missingPackage missing, DM.elems piMap)
 
 -- generate the file name dependencies for filename
 -- A package depends on its own source file name

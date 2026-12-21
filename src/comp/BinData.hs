@@ -9,7 +9,7 @@ module BinData ( Byte
                , getN, getB, getI -- , getBytesRead
                , Bin(..)
                , section
-               , encode, decode, decodeWithHash
+               , encode, decode, decodeWithHash, decodePrefix
                ) where
 
 {- Routines for converting structures to/from byte strings.
@@ -1533,6 +1533,11 @@ runIn (In f) bs do_hash =
       (x,(IS _ _ off h)) = f (IS unknownTable bs 0 h0)
       hstr = maybe "" showHash h
   in (x, off, hstr)
+
+-- Decode the first item of a byte string without decoding or hashing the
+-- remainder. Full reads still use decodeWithHash and check the final offset.
+decodePrefix :: Bin a => BS.ByteString -> a
+decodePrefix s = let (x,_,_) = runIn fromBin s False in x
 
 decode :: (Bin a) => BS.ByteString -> a
 decode s = let (x, off, _) = runIn fromBin s False
