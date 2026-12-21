@@ -293,13 +293,13 @@ aState' flags pps schedule_info apkg = do
                             (M.lookup n clockPortTable),
                 let clk_id   = vName_to_id clk_vname,
                 let clk_def :: ADef
-                    clk_def  = (ADef clk_id (ATBit 1) osc []),
+                    clk_def  = (ADef clk_id (ATBitC 1) osc []),
                 let gate_id  =
                         case mgate_vname of
                             Nothing -> []
                             Just (gate_vname, _) -> [vName_to_id gate_vname],
                 let gate_def :: [ADef]
-                    gate_def = map (\i -> ADef i (ATBit 1) gate []) gate_id
+                    gate_def = map (\i -> ADef i (ATBitC 1) gate []) gate_id
             ]
 
         clk_defs = concatMap snd clk_blob
@@ -314,7 +314,7 @@ aState' flags pps schedule_info apkg = do
                             (M.lookup n resetPortTable),
                 let rstn_id = vName_to_id rstn_vname,
                 let rstn_def :: ADef
-                    rstn_def = (ADef rstn_id (ATBit 1) wire [])
+                    rstn_def = (ADef rstn_id (ATBitC 1) wire [])
             ]
 
         (iot_exps, iot_defs) = unzip
@@ -346,7 +346,7 @@ aState' flags pps schedule_info apkg = do
                       ty     = ataskact_value_type a
                       ndef :: ADef
                       ndef   = ADef nid ty (ATaskValue ty nid fn is_c cookie) []
-                  in if aSize ty == 0
+                  in if aSize ty == SizeConst 0
                      then processActions new_defs (a:new_as) n rest
                      else processActions (ndef:new_defs) (nact:new_as) (n+1) rest
               _ -> processActions new_defs (a:new_as) n rest
@@ -704,7 +704,7 @@ tieToZero (aid,ty@ATBit{ atb_size= size} ,True) = [ADef{ adef_objid = aid,
                                                          adef_type = ty,
                                                          adef_expr = expr,
                                                          adef_props = []}]
-    where expr = ASInt{ ae_objid = aid, ae_type = ty, ae_ival = if (size == 1) then (ilBin 0) else (ilHex 0)}
+    where expr = ASInt{ ae_objid = aid, ae_type = ty, ae_ival = if (size == SizeConst 1) then (ilBin 0) else (ilHex 0)}
 tieToZero x = internalError( "tieToZero: " ++ ppReadable x)
 
 -- get the count of the method uses  key is Inst, method  data is count
@@ -1313,7 +1313,7 @@ mkEmux _ _ _ _ _ _ _ _ _ = internalError "mkEMux"
 
 -- create a default expresson for a mux from the conditions
 mkDefaultPair :: AType -> [AExpr] -> [AExpr]
-mkDefaultPair t aexprs = [APrim  defaultAId (ATBit 1) PrimBNot [orCond] , ASAny t Nothing]
+mkDefaultPair t aexprs = [APrim  defaultAId (ATBitC 1) PrimBNot [orCond] , ASAny t Nothing]
     where (conds,_) = unzip $ makePairs aexprs
           orCond = aOrs conds
 

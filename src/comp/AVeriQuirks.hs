@@ -150,13 +150,13 @@ aQForeignCall :: AForeignCall -> QQState (Maybe AForeignCall)
 aQForeignCall (AForeignCall _ _ (c:es) _ _) | isFalse c = return Nothing
 aQForeignCall (AForeignCall id fun es ids resets) = do
   -- turn zero-bit expressions into one-bit expression to pacify Verilog simulators
-  let fixupZeroBit e@(ASInt { ae_type = t }) | t == ATBit 0 = e { ae_type = ATBit 1 }
+  let fixupZeroBit e@(ASInt { ae_type = t }) | t == ATBitC 0 = e { ae_type = ATBitC 1 }
       -- preserve the $unsigned qualifier (and identifier of the underlying object)
       fixupZeroBit e@(AFunCall { ae_type = t, ae_objid = i, ae_args = [arg] })
-         | (t == ATBit 0) && (i == (idUnsigned noPosition)) = e { ae_type = ATBit 1, ae_args = [fixupZeroBit arg] }
+         | (t == ATBitC 0) && (i == (idUnsigned noPosition)) = e { ae_type = ATBitC 1, ae_args = [fixupZeroBit arg] }
       -- make all other 0 bits stuff 0
-      fixupZeroBit e@(ASAny { ae_type = t }) | t == ATBit 0 = ASInt dummy_id (ATBit 1) (ilSizedBin 1 0)
-      fixupZeroBit e | ae_type e == ATBit 0 = ASInt (ae_objid e) (ATBit 1) (ilSizedBin 1 0)
+      fixupZeroBit e@(ASAny { ae_type = t }) | t == ATBitC 0 = ASInt dummy_id (ATBitC 1) (ilSizedBin 1 0)
+      fixupZeroBit e | ae_type e == ATBitC 0 = ASInt (ae_objid e) (ATBitC 1) (ilSizedBin 1 0)
       fixupZeroBit e = e
   es' <- mapM (aQExp False) (map fixupZeroBit es)
   return (Just (AForeignCall id fun es' ids resets))
@@ -165,7 +165,7 @@ aQForeignCallAV :: AForeignCall -> QQState AForeignCall
 aQForeignCallAV (AForeignCall id fun (cond:es) [d_id] resets) | isAVId id = do
    let id_new  = fromAVId id
        fun_new = getIdBaseString id_new
-       aexpr   = ASPort (ATBit 1) d_id -- size is likely wrong but it doesn't affect Verilog
+       aexpr   = ASPort (ATBitC 1) d_id -- size is likely wrong but it doesn't affect Verilog
        out     = (AForeignCall id_new fun_new (cond:aexpr:es) [] resets)
    return out
 aQForeignCallAV x = return x
@@ -174,11 +174,11 @@ aQForeignCallAV x = return x
 -- a ADef and other things as well.
 aQExp :: Bool -> AExpr -> QQState AExpr
 -- non-constant bit extraction turns into shift and mask
-aQExp top (APrim aid t@(ATBit n) PrimExtract [e, h, l])
+aQExp top (APrim aid t@(ATBitC n) PrimExtract [e, h, l])
                 | h /= l && not (isConst h && isConst l) =
     let te = aType e
         m = case te of
-              (ATBit sz) -> sz
+              (ATBitC sz) -> sz
               _ -> internalError "AVeriQuirks.aQExp PrimExtract: unexpected expr type"
         ht = aType h
         -- (e & ~(('1 << 1) << h))
@@ -196,29 +196,29 @@ aQExp top (APrim aid t@(ATBit n) PrimExtract [e, h, l])
 
 -- probably redundant with IConv
 -- e << n && e is 1 bit,  --> n==0 && e ;
-aQExp top eee@(APrim aid t@(ATBit 1) op [e1, n]) | op `elem` [PrimSL, PrimSRL] =
+aQExp top eee@(APrim aid t@(ATBitC 1) op [e1, n]) | op `elem` [PrimSL, PrimSRL] =
     let cond = APrim aid t PrimEQ [n, ASInt aid (ae_type n) (ilDec 0)]
     in aQExp top (APrim aid t PrimBAnd [cond, e1])
 
 -- e << n && e is signed 1 bit,  --> e
-aQExp top eee@(APrim aid t@(ATBit 1) PrimSRA [e1, n]) = aQExp top e1
+aQExp top eee@(APrim aid t@(ATBitC 1) PrimSRA [e1, n]) = aQExp top e1
 
 -- Arithmetic (Signed) shift right by constants
-aQExp top eee@(APrim aid t@(ATBit n) PrimSRA [e1, ASInt _ _ (IntLit _ _ k)]) =
+aQExp top eee@(APrim aid t@(ATBitC n) PrimSRA [e1, ASInt _ _ (IntLit _ _ k)]) =
     let sfted = if (k < n) then
-                    APrim aid (ATBit (n-k)) PrimExtract [e1, aSNat (n-1), aSNat k]
-                else APrim aid (ATBit 1) PrimExtract [e1, aSNat (n-1), aSNat (n-1)]
+                    APrim aid (ATBitC (n-k)) PrimExtract [e1, aSNat (n-1), aSNat k]
+                else APrim aid (ATBitC 1) PrimExtract [e1, aSNat (n-1), aSNat (n-1)]
     in aQExp top (APrim aid t PrimSignExt [sfted])
 
 
 -- arithmetic right shift replicates MSB  Need do some shifting and masking
-aQExp top (APrim aid t@(ATBit n) PrimSRA [e1,e2]) = do
-        let sl = APrim aid (ATBit n) PrimSRL [e1, e2]
-            mask = ASInt aid (ATBit n) (ilHex (2^n - 1))
-            maskshift = APrim aid (ATBit n) PrimInv [(APrim aid (ATBit n) PrimSRL [mask, e2])]
-            msb = APrim aid (ATBit 1) PrimExtract [e1, aSNat (n-1), aSNat (n-1)]
-            msbs = APrim aid (ATBit n) PrimSignExt [msb]
-            msbmask = APrim aid (ATBit n) PrimAnd [maskshift, msbs]
+aQExp top (APrim aid t@(ATBitC n) PrimSRA [e1,e2]) = do
+        let sl = APrim aid (ATBitC n) PrimSRL [e1, e2]
+            mask = ASInt aid (ATBitC n) (ilHex (2^n - 1))
+            maskshift = APrim aid (ATBitC n) PrimInv [(APrim aid (ATBitC n) PrimSRL [mask, e2])]
+            msb = APrim aid (ATBitC 1) PrimExtract [e1, aSNat (n-1), aSNat (n-1)]
+            msbs = APrim aid (ATBitC n) PrimSignExt [msb]
+            msbmask = APrim aid (ATBitC n) PrimAnd [maskshift, msbs]
             sel = APrim aid t PrimOr [sl, msbmask]
         aQExp top sel
 
@@ -234,7 +234,7 @@ aQExp top (APrim aid t PrimSignExt [e]) | aSize e == aSize t =
   aQExp top e
 
 -- PrimSignExtend may need its argument in a variable
-aQExp top (APrim aid t PrimSignExt [ee]) | aSize ee /= 1 = do
+aQExp top (APrim aid t PrimSignExt [ee]) | aSize ee /= SizeConst 1 = do
     ee' <- mkDefS ee
     return (APrim aid t PrimSignExt [ee'])
 
@@ -292,7 +292,7 @@ aQExp top (APrim aid t p es) | p == PrimAdd || p == PrimSub = do
 -- the wider result context.
 aQExp top x@(APrim aid t p es) | p == PrimMul =
     if top
-    then if ((aSize t) == (sum (map aSize es)))
+    then if ((aSize t) == (foldr aSizeAdd (SizeConst 0) (map aSize es)))
          then do es' <- mapM mkDefS es
                  return (APrim aid t p es')
          else internalError $ "aQExp: PrimMul result size is ill-typed: " ++ (show x)
@@ -352,7 +352,7 @@ topOp _          = False
 -- Convert from a Prim{Pri}Mux to a  mux built out of and or logic
 -- XXX We should consider optimizing the pred expressions since they can be redundant.
 aQMux :: AId -> AType -> PrimOp -> [AExpr] -> QQState AExpr
-aQMux aid t@(ATBit n) p as = do
+aQMux aid t@(ATBitC n) p as = do
     let (ps, es) = if ( isASAny $ last as)
                    then unzip (makePairs $ init as)
                    else unzip (makePairs as)
@@ -373,7 +373,7 @@ aQMux _ _ _ _  = internalError ("AVerilog::aQMux")
 
 
 aBitOr :: AId -> AType -> [AExpr] -> AExpr
-aBitOr aid t@(ATBit n) es =
+aBitOr aid t@(ATBitC n) es =
     let (cs, xs) = partition isConst es
         one = 2^n-1
         c = foldr (integerOr . getConst one) 0 cs
@@ -389,7 +389,7 @@ aBitOr aid t@(ATBit n) es =
 aBitOr _ _ _ = internalError ("AVerilog::aOr")
 
 aBitAnd :: AId -> AType -> [AExpr] -> AExpr
-aBitAnd aid t@(ATBit n) es =
+aBitAnd aid t@(ATBitC n) es =
     let (cs, xs) = partition isConst es
         one = 2^n-1
         c = foldr (integerAnd . getConst 0) one cs
@@ -426,7 +426,7 @@ mkDefS e@(_)                  = do
 
 -- extracts of v[n:0]  become v
 aExtract :: AId -> AType -> AExpr -> AExpr -> AExpr -> AExpr
-aExtract _ _ v (ASInt _ _ (IntLit _ _ n')) (ASInt _ _ (IntLit _ _ 0)) | aSize v == n'+1 = v
+aExtract _ _ v (ASInt _ _ (IntLit _ _ n')) (ASInt _ _ (IntLit _ _ 0)) | aSize v == SizeConst (n'+1) = v
 aExtract aid t v h l = APrim aid t PrimExtract [v,h,l]
 
 aSNat :: Integer -> AExpr

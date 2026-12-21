@@ -17,7 +17,7 @@ import Id
 import Prim
 import Pragma(DefProp, defPropsHasNoCSE)
 import ASyntax
-import ASyntaxUtil(tsortADefs, aType, isConst, aSize, )
+import ASyntaxUtil(tsortADefs, aType, isConst, aSizeC, )
 import AExpand(aSRemoveUnused)
 import AOpt(aOptBoolExpr)
 import IOUtil(progArgs)
@@ -162,17 +162,17 @@ toE :: AExpr -> S AExpr
 toE (APrim aid t p [x,y]) | p == PrimSLE || p == PrimSLT =
         let ty = aType x
             n = case ty of
-                  (ATBit sz) -> sz
+                  (ATBitC sz) -> sz
                   _ -> internalError "Synthesize.toE PrimSLx: n"
             c = ASInt defaultAId ty (ilHex (2^(n-1)))
             x' = APrim aid ty PrimXor [x, c]
             y' = APrim aid ty PrimXor [y, c]
         in  toE (APrim aid t (if p == PrimSLE then PrimULE else PrimULT) [x',y'])
 -- XXX bad code
-toE (APrim aid t@(ATBit n) PrimExtract [e, h, l]) | h /= l && not (isConst h && isConst l) =
+toE (APrim aid t@(ATBitC n) PrimExtract [e, h, l]) | h /= l && not (isConst h && isConst l) =
         let te = aType e
             m = case te of
-                  (ATBit sz) -> sz
+                  (ATBitC sz) -> sz
                   _ -> internalError "Synthesize.toE PrimExtract: m"
             e1 | m > n     = APrim aid t PrimExtract
                                 [e1f,
@@ -281,16 +281,16 @@ synExp e@(AFunCall t _ _ _ _) = do
 
 -- task calls and task values do not simplify
 synExp e@(ATaskValue { }) = return [ e ]
-synExp v@(ASPort (ATBit 1) i) = return [ v ]
+synExp v@(ASPort (ATBitC 1) i) = return [ v ]
 synExp (ASPort t i) = return (splitASPort t i)
 -- XXX parameters don't need simplifying?
 -- XXX if we didn't know "t", we wouldn't be able to split
 -- synExp (ASParam t i) = return (splitASParam t i)
 synExp v@(ASParam t i) = return [ v ]
 --synExp (ASDef t i) = return (splitASDef t i)
-synExp v@(ASDef (ATBit 1) i) = return [ v ]
-synExp (ASDef (ATBit n) i) = return [ ASDef aTBool (wireId i k) | k <- [0..fromInteger n-1] ]
-synExp (ASInt aid (ATBit n) (IntLit _ _ i)) = return [ ASInt aid aTBool (ilSizedBin 1 b) | b <- reverse (integerToBits n i) ]
+synExp v@(ASDef (ATBitC 1) i) = return [ v ]
+synExp (ASDef (ATBitC n) i) = return [ ASDef aTBool (wireId i k) | k <- [0..fromInteger n-1] ]
+synExp (ASInt aid (ATBitC n) (IntLit _ _ i)) = return [ ASInt aid aTBool (ilSizedBin 1 b) | b <- reverse (integerToBits n i) ]
 synExp (ASStr _ _ _) = internalError "Synthesize.synExp: ASStr"
 synExp (ASAny t _) = internalError "Synthesize.synExp: ASAny"
 synExp _ = internalError( "Synthesize::synExp" )
@@ -309,8 +309,8 @@ splitASPort t i = splitVar t i (ASPort t i)
 -- Create a list of expressions returning the bits of a variable "v"
 -- (the "v" can be either ASDef or ASPort, with name "i")
 splitVar :: AType -> AId -> AExpr -> [AExpr]
-splitVar t@(ATBit 1) i v = [v]
-splitVar t@(ATBit n) i v =
+splitVar t@(ATBitC 1) i v = [v]
+splitVar t@(ATBitC n) i v =
     [ APrim i aTBool PrimExtract [v, aj, aj] | j <- [0..n-1], let aj = aNat j ]
 splitVar _ _ _ = internalError( "Synthesize::splitVar" )
 
@@ -401,17 +401,17 @@ synPrim aid _ PrimConcat es = do
         ess <- mapM synExp es
         return (concat (reverse ess))
 synPrim aid _ PrimRange [_,_,e] = synExp e
-synPrim aid (ATBit n) PrimZeroExt [e] = do
-        let k = aSize e
+synPrim aid (ATBitC n) PrimZeroExt [e] = do
+        let k = aSizeC "Synthesize.synPrim" e
         es <- synExp e
         return (es ++ replicate (fromInteger (n-k)) aFalse)
-synPrim aid (ATBit n) PrimSignExt [e] = do
-        let k = aSize e
+synPrim aid (ATBitC n) PrimSignExt [e] = do
+        let k = aSizeC "Synthesize.synPrim" e
         es <- synExp e
         let sign = last es
         return (es ++ replicate (fromInteger (n-k)) sign)
 synPrim aid _ PrimCase (c:d:ces) = do
-        let n = aSize c
+        let n = aSizeC "Synthesize.synPrim" c
             pown = 2^n
             arms = [ (i,e) | (ASInt _ _ (IntLit _ _ i), e) <- makePairs ces ]
             len = genericLength arms
@@ -448,12 +448,12 @@ synPrim aid _ PrimSub [x, y] = do
         ys <- synExpS y
         (_, ss) <- synXSub aid xs ys aTrue
         return ss
-synPrim aid (ATBit n) PrimNeg [y] = do
+synPrim aid (ATBitC n) PrimNeg [y] = do
         let xs = replicate (fromInteger n) aFalse
         ys <- synExpS y
         (_, ss) <- synXSub aid xs ys aTrue
         return ss
-synPrim aid (ATBit n) PrimMul [x, y] = do
+synPrim aid (ATBitC n) PrimMul [x, y] = do
         xs <- synExpS x
         ys <- synExpS y
         ss <- synMul aid xs ys
@@ -468,12 +468,12 @@ synPrim aid _ PrimULE [x, y] = do
         ys <- synExpS y
         (le, _) <- synXSub aid ys xs aTrue
         return [le]
-synPrim aid (ATBit n) p [x, y] | p == PrimSL || p == PrimSRL || p == PrimSRA = do
+synPrim aid (ATBitC _) p [x, y] | p == PrimSL || p == PrimSRL || p == PrimSRA = do
         xs <- synExpS x
         ys <- synExpS y
         synShifter aid (shiftOf p) (take (log2 (length xs)) ys) xs
 -- scheduler
-synPrim aid t@(ATBit n) p es =
+synPrim aid t@(ATBitC n) p es =
         trace ("synPrim: unimplemented " ++ ppReadable (p,t,es)) $
         return (map (const unknown) [1..n])
   where -- XXX using a fake port reference to create a reference to 'z' value

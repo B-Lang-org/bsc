@@ -263,7 +263,7 @@ aVerilog errh flags pps aspack ffmap =
                      -- remove definitions which have 0 sized results
                      case (aType adef) of
                        (ATString Nothing) -> vdef
-                       otherwise -> if ((aSize adef) == 0) then [] else vdef
+                       otherwise -> if ((aSize adef) == SizeConst 0) then [] else vdef
 
     -- ----------
     -- handle the submodule instances
@@ -325,9 +325,10 @@ aVerilog errh flags pps aspack ffmap =
         args =        [ VAParameter (vId i) r v
                      | (i, t) <- ps,
                        let (r, v) = case t of
-                                      ATBit sz -> (Just (VEConst (sz-1),
-                                                         VEConst 0),
-                                             VEWConst (mkVId "0") sz 2 0)
+                                      ATBit sz0 -> let sz = aSizeConcrete "AVerilog.args" sz0
+                                                   in (Just (VEConst (sz-1),
+                                                             VEConst 0),
+                                                       VEWConst (mkVId "0") sz 2 0)
                                       ATString _ -> (Nothing, VEString "")
                                       ATReal -> (Nothing, VEReal 0.0)
                                       _ -> (Nothing, VEConst 0) ] ++

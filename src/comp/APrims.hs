@@ -77,17 +77,20 @@ unused = internalError "size parameter used unexpectedly"
 -- Get the list of size parameters needed to evaluate a primitive.
 -- These must match the patterns in Prim.hs
 getOpSizes :: PrimOp -> AExpr -> [Integer]
-getOpSizes PrimMul     e = [unused, unused, aSize e]
-getOpSizes PrimQuot    e = [aSize e, unused]
-getOpSizes PrimRem     e = [unused, aSize e]
-getOpSizes PrimSL      e = [aSize e, unused]
-getOpSizes PrimSRL     e = [aSize e, unused]
-getOpSizes PrimSRA     e = [aSize e, unused]
+getOpSizes PrimMul     e = [unused, unused, sz e]
+getOpSizes PrimQuot    e = [sz e, unused]
+getOpSizes PrimRem     e = [unused, sz e]
+getOpSizes PrimSL      e = [sz e, unused]
+getOpSizes PrimSRL     e = [sz e, unused]
+getOpSizes PrimSRA     e = [sz e, unused]
 getOpSizes PrimZeroExt _ = [unused, unused, unused]
-getOpSizes PrimSignExt e = [unused, aSize ((ae_args e)!!0), aSize e]
-getOpSizes PrimTrunc   e = [unused, aSize e, unused]
-getOpSizes PrimExtract e = [aSize ((ae_args e)!!0), unused, aSize e]
-getOpSizes PrimConcat  e = [aSize ((ae_args e)!!0), aSize ((ae_args e)!!1), aSize e]
+getOpSizes PrimSignExt e = [unused, sz ((ae_args e)!!0), sz e]
+getOpSizes PrimTrunc   e = [unused, sz e, unused]
+getOpSizes PrimExtract e = [sz ((ae_args e)!!0), unused, sz e]
+getOpSizes PrimConcat  e = [sz ((ae_args e)!!0), sz ((ae_args e)!!1), sz e]
 getOpSizes PrimSelect  e = internalError $ "APrims: PrimSelect should not occur"
-getOpSizes _           e = [aSize e]  -- by default just give the result size
+getOpSizes _           e = [sz e]  -- by default just give the result size
+
+sz :: AExpr -> Integer
+sz = aSizeC "APrims.getOpSizes"
 

@@ -78,7 +78,7 @@ mkRegInstInfo errh flags avi =
         din_id = vId (mkDIN avi)
         en_id = vId (mkEN avi)
         reg_size = case (getRegWidth avi) of
-                       (ASInt _ _ (IntLit _ _ n)) -> vSize (ATBit n)
+                       (ASInt _ _ (IntLit _ _ n)) -> vSize (ATBitC n)
                        -- the parameter expression should be constant
                        e -> internalError ("mkRegInstInfo: " ++ ppReadable e)
         en_size = Nothing  -- no range means one bit

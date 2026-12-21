@@ -11,6 +11,7 @@ import PPrint
 import IntLit
 import SCC(tsort)
 import Util(separate)
+import qualified Data.List as L
 import Data.List(nub, genericIndex, genericDrop)
 import Data.Maybe(mapMaybe, fromMaybe)
 import Id(Id)
@@ -230,18 +231,21 @@ getForeignCallNames apkg =
 -- extract the type and sizes of ASyntax expressions
 class ATypeC a where
     aType :: a -> AType
-    aSize :: a -> Integer
+    aSize :: a -> ASize
     aSize e = aSize (aType e)
+
+aSizeC :: (ATypeC a) => String -> a -> Integer
+aSizeC ctx = aSizeConcrete ctx . aSize
 
 instance ATypeC AType where
     aSize e =
         case aType e of
         ATBit s -> s
-        ATTuple ts -> sum (map aSize ts)
-        ATString (Just s) -> 8*s   -- 8 bits per character
+        ATTuple ts -> L.foldl' aSizeAdd (SizeConst 0) (map aSize ts)
+        ATString (Just s) -> aSizeMul (SizeConst 8) s   -- 8 bits per character
         ATAbstract i [n] | i==idInout_ -> n
-        ATArray sz t -> sz * (aSize t)
-        ATReal -> 64
+        ATArray sz t -> aSizeMul sz (aSize t)
+        ATReal -> SizeConst 64
         t -> internalError ("aSize: " ++ (ppReadable t))
     aType t = t
 
@@ -257,9 +261,9 @@ instance ATypeC ADef where
 -- type such as Inout#(Bit#(0)), or a tuple whose elements are all zero-width).
 -- Unlike aSize, this is total on unsized types like ATString Nothing.
 isZeroSizedAType :: AType -> Bool
-isZeroSizedAType (ATBit n)                       = n == 0
+isZeroSizedAType (ATBit n)                       = n == SizeConst 0
 isZeroSizedAType (ATTuple ts)                    = all isZeroSizedAType ts
-isZeroSizedAType (ATAbstract { ata_sizes = [n]}) = n == 0
+isZeroSizedAType (ATAbstract { ata_sizes = [n]}) = n == SizeConst 0
 isZeroSizedAType _                               = False
 
 isNonZeroSizedAType :: AType -> Bool
@@ -271,7 +275,7 @@ isNonZeroSizedAType = not . isZeroSizedAType
 -- extract) lowerings so they stay in sync.
 tupleElemRange :: AType -> Integer -> (Integer, Integer)
 tupleElemRange (ATTuple ts) idx =
-    let sizes = map aSize ts
+    let sizes = map (aSizeC "ASyntaxUtil.tupleElemRange") ts
         lo    = sum (genericDrop idx sizes)          -- bits below the element
         hi    = lo + (sizes `genericIndex` (idx - 1)) - 1
     in  (hi, lo)
