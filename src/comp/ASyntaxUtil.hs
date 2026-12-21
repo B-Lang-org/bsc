@@ -775,8 +775,8 @@ aAndsLabel aid es = if any isFalse es then aFalse else aAnds' (nub (filter (not 
 
 
 aOrLabel :: AId -> AExpr -> AExpr -> AExpr
-aOrLabel _ x y                        | isFalse x                  = x
-aOrLabel _ x y                        | isFalse y                  = y
+aOrLabel _ x y                        | isFalse x                  = y
+aOrLabel _ x y                        | isFalse y                  = x
 aOrLabel _  x y                       | isTrue y || isTrue x       = aTrue
 aOrLabel _  x y                       | x == y                     = x
 aOrLabel aid (APrim _ t1 PrimBOr es) (APrim _ t2 PrimBOr fs)
