@@ -1,0 +1,8 @@
+cycle 0: put 6 0 en 0, get 0 flag 0, ready 111
+cycle 1: put 7 1 en 0, get 0 flag 0, ready 111
+cycle 2: put 8 0 en 1, get 0 flag 0, ready 111
+cycle 3: put 9 1 en 1, get 9 flag 0, ready 111
+cycle 4: put 10 0 en 1, get 10 flag 1, ready 111
+cycle 5: put 11 1 en 1, get 11 flag 0, ready 111
+cycle 6: put 12 0 en 0, get 12 flag 1, ready 111
+cycle 7: put 13 1 en 0, get 12 flag 1, ready 111

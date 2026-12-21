@@ -76,15 +76,13 @@ aVerilog errh flags pps aspack ffmap =
                    else (intercalate [""] comments_list) ++ trailer
 
         -- The modules are:
-        --   (1) The main module
-        --       (if bit-blasting, then this is the bit-blasted module)
+        --   (1) The main module, with the usual ports
         --   (2) Primitives, if not inlined (Mux, PriMux, etc)
-        --   (3) The unblasted module (if bit-blasting),
-        --       which is just a wrapper for the bit-blasted module
-        --       to give it un-blasted ports
-        mods = [mainMod] ++
-               prims ++
-               (if doBitBlast then [ubMod] else [])
+        --   (3) The bit-blasted wrapper (if bit-blasting), which
+        --       instantiates the main module and gives each bit of
+        --       its ports a port of its own
+        -- The main module stays first: it names the output file.
+        mods = mainMod : prims ++ [bitBlastWrapper (vId mi) args | PPbitBlast `elem` pps]
 
     -- ----------
     -- package elements
@@ -114,29 +112,7 @@ aVerilog errh flags pps aspack ffmap =
                                            ["test scan definitions"]
 
     -- ----------
-    -- bit blast, if requested by the user
-
-        doBitBlast = PPbitBlast `elem` pps
-        -- the bit-blasted ports ("args") and their definitions
-        (bargs, bitBlastDefs) = createBitBlast args
-
-        -- separate the signal declarations
-        (blast_decls, blast_others) = expVVDWire bitBlastDefs
-
-        -- create groups for the output Verilog
-        blast_decl_group =
-            vGroupWithComment False (mergeCommonDecl blast_decls)
-                              ["bit blast declarations"]
-        blast_def_group =
-            vGroupWithComment False (sort blast_others)
-                              ["bit blast definitions"]
-
-    -- ----------
-    -- Create the main module (and un-blasted wrapper, if bit-blasting)
-
-        -- Module name UB un-blasted, BB Bit blasted...
-        modnameUB = vId mi
-        modnameBB = suff modnameUB "BB"
+    -- Create the main module
 
         -- The module contents are defined below to be:
         --   instantiations and declarations for their ports
@@ -145,32 +121,17 @@ aVerilog errh flags pps aspack ffmap =
         --   other blocks etc
 
         -- The order of items in the module is:
-        --   scanDef decls, bitBlastDef decls, output signal decls,
+        --   scanDef decls, output signal decls,
         --   insts, rule scheduling decls, remaining decls,
-        --   scanDefs, bitBlastDefs, all local defs,
+        --   scanDefs, all local defs,
         --   inlined submodule blocks, foreign function blocks
 
-        -- defs for the bit-blasted module
-        bbItems = mkModItems True
-        -- defs for the un-blasted module
-        ubItems = mkModItems False
-
-        mkModItems isBB =
-              -- declarations
-                -- feature decls
-                scan_decl_group ++
-                if (isBB) then blast_decl_group else [] ++
-                -- module decls
-                module_decls ++
-              -- definitions
-                -- feature defs
-                scan_def_group ++
-                if (isBB) then blast_def_group else [] ++
-                -- module defs
-                module_defs ++
-              -- blocks
-                inst_block_group ++
-                foreignfunc_block_group
+        mainMod = VModule { vm_name = vId mi,
+                            vm_comments = [],
+                            vm_ports = groupPorts signal_info args,
+                            vm_body = scan_decl_group ++ module_decls ++
+                                      scan_def_group ++ module_defs ++
+                                      inst_block_group ++ foreignfunc_block_group }
 
         module_decls =
             -- output port re-declares
@@ -194,33 +155,6 @@ aVerilog errh flags pps aspack ffmap =
             submod_def_groups ++
             other_defs_group
 
-
-        -- The main module
-        -- XXX note, no special port grouping/commenting for bit blasted mod
-        mainMod =
-            if doBitBlast
-            then VModule { vm_name = modnameBB,
-                           vm_comments = [],
-                           vm_ports = [(bargs,[])],
-                           vm_body = bbItems }
-            else VModule { vm_name = modnameUB,
-                           vm_comments = [],
-                           vm_ports = (groupPorts signal_info args),
-                           vm_body = ubItems }
-
-        -- The un-blasted wrapper, when bit-blasting
-        -- It has the unblasted name, the unblasted ports,
-        -- and it contains an instantiation of the bit-blasted module,
-        -- wires to connect to its ports, and definitions for the
-        -- un-blasted ports based on those wires.
-        ubMod = VModule { vm_name = modnameUB,
-                          vm_comments = [],
-                          vm_ports = (groupPorts signal_info args),
-                          vm_body = wrItems }
-                where wrItems = [wires bbids, ubInst bbids modnameBB] ++
-                                unBlast args
-                      bbids = getArgIds bargs
-                      wires is = VMDecl (VVDecl VDWire Nothing (map VVar is))
 
     -- ----------
     -- convert foreign function calls to always blocks
@@ -1570,91 +1504,33 @@ createScanDefs n =
 -- ==============================
 -- Bit-blasting ports
 
-createBitBlast :: [VArg] -> ([VArg],[VMItem])
-createBitBlast args =
-        let (ass, dss) = unzip (map blast args)
-            blast a@(VAParameter {}) = ([a], [])
-            blast a@(VAOutput vi@(VId s _ _) msz) =
-                let su = map toUpper s
-                    iu = mkVId su
---                  w = VMDecl (VVDecl VDWire msz [v])
-                in  case msz of
-                        Nothing -> if s == su then ([a], []) else
-                                ([VAOutput iu msz],
-                                 [{-w,-} VMAssign (VLId iu) (VEVar vi)])
-                        Just (VEConst n, VEConst 0) ->
-                                let vis = vids_sub_name "BBL1" su n
-                                    mkOutput i = VAOutput i Nothing
-                                in  (map mkOutput vis,
-                                     [{-w,-} VMAssign (VLConcat (map VLId vis)) (VEVar vi)])
-                        x -> internalError ("blast 1 " ++ ppReadable x)
-            blast a@(VAInput vi@(VId s _ _) msz) =
-                let su = map toUpper s
-                    iu = mkVId su
-                    w = VMDecl (VVDecl VDWire msz [VVar vi])
-                in  case msz of
-                        Nothing -> if s == su then ([a], []) else
-                                ([VAInput iu msz],
-                                 [w, VMAssign (VLId vi) (VEVar iu)])
-                        Just (VEConst n, VEConst 0) ->
-                                let vis = vids_sub_name "BBL2" su n
-                                    mkOutput i = VAOutput i Nothing
-                                in  (map mkOutput vis,
-                                     [w, VMAssign (VLId vi) (VEConcat (map VEVar vis))])
-                        x -> internalError ("blast 2 " ++ ppReadable x)
-            blast a = internalError ("blast 3 " ++ ppReadable a)
-        in  (concat ass, concat dss)
+-- The main module keeps its packed ports and all of its logic. The
+-- wrapper instantiates it and gives each bit of an input or output a port
+-- of its own: bit n of port x becomes X_n, and a 1-bit port x becomes X.
+bitBlastWrapper :: VId -> [VArg] -> VModule
+bitBlastWrapper name args =
+    VModule { vm_name = suff name "BB", vm_comments = [],
+              vm_ports = [(concat ports,[])], vm_body = [inst] }
+  where
+    inst = VMInst { vi_module_name = name,
+                    vi_inst_name = pref verilogInstancePrefix name,
+                    vi_inst_params = Right [(p, Just (VEVar p)) | VAParameter p _ _ <- args],
+                    vi_inst_ports = concat connections }
+    (ports,connections) = unzip (map blast args)
+    blast a@(VAParameter {}) = ([a],[])
+    blast a@(VAInout i net _) = ([a],[(i,Just (VEVar (fromMaybe i net)))])
+    blast (VAInput i sz) = splitPort VAInput i sz
+    blast (VAOutput i sz) = splitPort VAOutput i sz
 
-vids_sub_name :: a -> String -> Integer -> [VId]
-vids_sub_name tag su n =
-    [mkVId lname | i <- [0..n],
-                   let lname = su ++ "_" ++ itos i]
-
-unBlast :: [VArg] -> [VMItem]
-unBlast args =
-        let
-            unblast :: VArg -> [VMItem]
-            unblast a@(VAParameter {}) = []
-            unblast a@(VAOutput vi@(VId s _ _) msz) =
-                let su = map toUpper s
-                    iu = mkVId su
-                in  case msz of
-                        Nothing -> if s == su then [] else [VMAssign (VLId vi) (VEVar iu)]
-                        Just (VEConst n, VEConst 0) ->
-                                let vis = vids_sub_name "UBL1" su n
-                                in  [VMAssign (VLId vi) (VEConcat (map VEVar vis))]
-                        x -> internalError ("unblast 1 " ++ ppReadable x)
-            unblast a@(VAInput vi@(VId s _ _) msz) =
-                let su = map toUpper s
-                    iu = mkVId su
-                in  case msz of
-                        Nothing -> if s == su then [] else [VMAssign (VLId iu) (VEVar vi)]
-                        Just (VEConst n, VEConst 0) ->
-                                let vis = vids_sub_name "UBL1" su n
-                                in  [VMAssign (VLConcat (map VLId vis)) (VEVar vi)]
-                        x -> internalError ("unblast 2 " ++ ppReadable x)
-            unblast a = internalError ("unblast 3 " ++ ppReadable a)
-        in  concatMap unblast args
-
--- un blasted
-ubInst :: [VId] -> VId -> VMItem
-ubInst ids mod = VMInst
-                 { vi_module_name  = mod,
-                   vi_inst_name    = pref verilogInstancePrefix mod,
-                   vi_inst_params  = Right [],
-                   vi_inst_ports   = [(i, Just (VEVar i)) | i <- ids]
-                 }
-
-
--- ------------------------------
-
--- extract out the ids of the port (IO arguments)
-getArgIds :: [VArg] -> [VId]
-getArgIds args = concatMap getio args
-  where getio (VAInput i _) = [i]
-        getio (VAOutput i _) = [i]
-        getio (VAParameter {}) = []
-        getio (VAInout i mi _) = internalError ("getArgIds getio")
+    splitPort direction i sz =
+        let base = map toUpper (getVIdString i)
+            port v = direction v Nothing
+        in case sz of
+          Nothing -> let v = mkVId base in ([port v],[(i,Just (VEVar v))])
+          Just (VEConst n,VEConst 0) ->
+            let bits = [mkVId (base ++ "_" ++ itos j) | j <- [0..n]]
+            in (map port bits,[(i,Just (VEConcat (map VEVar (reverse bits))))])
+          _ -> internalError ("bitBlastWrapper: unexpected range on " ++ getVIdString i)
 
 
 -- ==============================

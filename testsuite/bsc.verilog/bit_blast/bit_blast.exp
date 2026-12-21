@@ -1,0 +1,18 @@
+# (* bit_blast *) keeps the module with its usual ports and logic, in the
+# file of its own name, and adds the wrapper mkBitBlastBB with a port for
+# each bit of an input or output. The test bench drives the wrapper one
+# bit at a time.
+
+if { $vtest == 1 } {
+
+compile_verilog_pass BitBlast.bsv mkBitBlast
+find_regexp mkBitBlast.v {^module mkBitBlastBB\(}
+find_regexp mkBitBlast.v {^  input  PUT_X_3;$}
+find_regexp mkBitBlast.v {^  output GET_3;$}
+find_regexp mkBitBlast.v {\.put_x\(\{ PUT_X_3, PUT_X_2, PUT_X_1, PUT_X_0 \}\)}
+
+link_verilog_pass {TbBitBlast.v mkBitBlast.v} TbBitBlast
+sim_verilog TbBitBlast
+compare_file TbBitBlast.out
+
+}
