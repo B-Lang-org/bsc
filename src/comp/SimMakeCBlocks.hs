@@ -483,8 +483,14 @@ cvtADef (ADef aid ty expr _) = (ty,aid)
 cvtActions :: Id -> Id ->
               DefMap -> MethodOrderMap -> IdSet -> [AAction] -> [AId] ->
               [SimCCFnStmt]
-cvtActions modId rId def_map method_order_map other_defs acts reset_ids =
+cvtActions modId rId def_map method_order_map other_defs acts0 reset_ids =
   let
+      -- A rule can make the same method call more than once (if the
+      -- method is not in conflict with itself).  The scheduler counts
+      -- that as one use of the method and the generated Verilog enables
+      -- the method once, so execute it once here.
+      acts = dropRepeatedCalls acts0
+
       -- get all ids for defs used in the actions
       action_ids = getIds def_map S.empty acts
       -- merge in the other defs (needed for, say, an ActionValue)
@@ -499,6 +505,16 @@ cvtActions modId rId def_map method_order_map other_defs acts reset_ids =
       ordered_stmts =
           tsortActionsAndDefs modId rId method_order_map defs acts reset_ids
   in ordered_stmts
+
+-- Remove a method call that repeats an earlier one in the list.
+-- (Repeated system task and foreign function calls are kept.)
+dropRepeatedCalls :: [AAction] -> [AAction]
+dropRepeatedCalls = go S.empty
+  where go _ [] = []
+        go seen (a@(ACall {}) : as)
+            | a `S.member` seen = go seen as
+            | otherwise         = a : go (S.insert a seen) as
+        go seen (a : as) = a : go seen as
 
 -- Convert a rule body into a SimCCFn
 cvtARule :: Id -> DefMap -> MethodOrderMap -> [(ResetId, AReset)] ->
