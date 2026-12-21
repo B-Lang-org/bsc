@@ -1,0 +1,12 @@
+package StaleBaChild;
+
+interface StaleChildIfc#(numeric type w);
+   method Bit#(w) get;
+endinterface
+
+(* synthesize *)
+module mkStaleChild(StaleChildIfc#(w));
+   method Bit#(w) get = 0;
+endmodule
+
+endpackage

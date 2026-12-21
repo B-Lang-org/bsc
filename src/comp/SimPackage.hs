@@ -103,6 +103,8 @@ data SimPackage =
              , sp_gate_map :: [AExpr]  -- order is [0..]
              -- if these are handled earlier, then not needed here:
              , sp_schedule_pragmas :: [ASchedulePragma] -- carryover?
+             -- specialization provenance: Just (templateName, [(param, val)])
+             , sp_spec_of :: Maybe (String, [(String, Integer)])
              -- could include user-comments (generated in RTL)
              }
   deriving (Show)
@@ -236,12 +238,13 @@ instance Eq SimPackage where
          (sp_interface sp1 == sp_interface sp2) &&
          (sp_pathinfo sp1 == sp_pathinfo sp2) &&
          (sp_gate_map sp1 == sp_gate_map sp2) &&
-         (sp_schedule_pragmas sp1 == sp_schedule_pragmas sp2)
+         (sp_schedule_pragmas sp1 == sp_schedule_pragmas sp2) &&
+         (sp_spec_of sp1 == sp_spec_of sp2)
         )
 
 instance NFData SimPackage where
-    rnf (SimPackage n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 n19) =
-        rnf19 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 n19
+    rnf (SimPackage n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 n19 n20) =
+        rnf19 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 n19 `seq` rnf n20
 
 instance NFData SimSchedule where
     rnf ssched =

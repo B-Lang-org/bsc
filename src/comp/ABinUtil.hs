@@ -1,6 +1,6 @@
 module ABinUtil (
                  HierMap, InstModMap, ABinMap,
-                 getABIHierarchy, assertNoSchedErr,
+                 getABIHierarchy, hierMapToInstModMap, assertNoSchedErr,
                  readAndCheckABin,
                  readAndCheckABinPath,
                  readAndCheckABinPathCatch,

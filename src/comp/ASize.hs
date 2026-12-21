@@ -14,7 +14,9 @@ module ASize (
     aSizeExp2,
     aSizeMax,
     aSizeMin,
-    eqASize
+    eqASize,
+    substITypeSizes,
+    substASizeByName
 ) where
 
 #if defined(__GLASGOW_HASKELL__) && (__GLASGOW_HASKELL__ >= 804)
@@ -26,11 +28,11 @@ import qualified Data.Map.Strict as M
 
 import ErrorUtil(internalError)
 import Eval(NFData(..))
-import Id(Id)
+import Id(Id, getIdBaseString)
 import ISyntax(normITAp)
 import ISyntaxUtil(iTAdd, iTSub, iTMul, iTDiv, iTLog, iTExp, iTMax, iTMin)
 import IType(IType(..))
-import PreIds(idTAdd, idTSub, idTMul)
+import PreIds(idTAdd, idTSub, idTMul, idTExp)
 import PPrint
 import Util(itos)
 
@@ -150,3 +152,19 @@ toLin (ITAp (ITAp (ITCon op _ _) a) b)
     | op == idTMul, ITNum k <- a, k /= 0 = scaleLin k (toLin b)
     | op == idTMul, ITNum k <- b, k /= 0 = scaleLin k (toLin a)
 toLin t = (M.singleton t 1, 0)
+
+substITypeSizes :: M.Map String Integer -> IType -> IType
+substITypeSizes env = go
+  where
+    go t@(ITVar i) = maybe t ITNum (M.lookup (getIdBaseString i) env)
+    go (ITAp f a) =
+        let f' = go f
+            a' = go a
+        in  case (f', a') of
+              (ITCon op _ _, ITNum x) | op == idTExp && (x < 0 || x >= 63) -> ITAp f' a'
+              _ -> normITAp f' a'
+    go (ITForAll i k b) = ITForAll i k (substITypeSizes (M.delete (getIdBaseString i) env) b)
+    go t = t
+
+substASizeByName :: M.Map String Integer -> ASize -> ASize
+substASizeByName env (ASize t) = ASize (substITypeSizes env t)

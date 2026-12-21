@@ -1194,7 +1194,7 @@ isFalse x                    = isZero x
 
 isTrue :: CCExpr -> Bool
 isTrue (CLiteralBool True) = True
-isTrue x | isLiteral x     = not (isZero x)
+isTrue x | isLiteral x     = not (isFalse x)
 isTrue _                   = False
 
 -- Combinators for C operators

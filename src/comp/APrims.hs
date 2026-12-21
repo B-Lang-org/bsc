@@ -1,4 +1,4 @@
-module APrims(evalAExprToInteger) where
+module APrims(evalAExprToInteger, evalPrim, getOpSizes) where
 
 import PPrint(ppReadable)
 import ASyntax
