@@ -3,9 +3,8 @@
 // This used to stop bsc with an internal error in resource allocation
 // (GitHub issue #1190).
 //
-// The methods print when they execute.  In Verilog, the two calls are
-// one enable of the method's port, so the method executes once.
-// Bluesim executes the method once for each call.
+// The methods print when they execute, to show that each one executes
+// once in the cycle.
 
 interface Sub;
    method Action tick();
