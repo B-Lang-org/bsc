@@ -981,9 +981,10 @@ invertRuleUsesMap rMap =
                     let rMUses = getMethodUUExprs rUses,
                     -- A rule can make the same action call more than once
                     -- (if the method is not in conflict with itself).
-                    -- That is one use, so list it once.  The merge below
-                    -- would also do this, but it is not applied to the
-                    -- first entry that is inserted for a method.
+                    -- That is one use by one rule, so list it once here:
+                    -- mergeUseMapData is not applied to the first entry
+                    -- inserted for a method, and when it is applied it
+                    -- lists the rule once for each call.
                     let wMUses = mapSnd stableOrdNub (getMethodUUActions wUses),
                     uses <- map Left pMUses ++ map Right (wMUses ++ rMUses)]
     where

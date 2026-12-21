@@ -74,5 +74,8 @@ compile_verilog_fail_error RegFileSixInstUses.bsv G0002
 }
 
 # Test that a rule can make the same call to an Action method twice,
-# when the method is conflict-free with itself (GitHub issue #1190)
-test_c_veri_bsv_modules ResourceOneRuleRepeatedAction {mkRepeatedActionSub}
+# when the method is conflict-free with itself (GitHub issue #1190).
+# The method prints when it executes: once in Verilog, and once for
+# each call in Bluesim, so each backend has its own expected output.
+test_c_only_bsv_modules ResourceOneRuleRepeatedAction {mkRepeatedActionSub} sysResourceOneRuleRepeatedAction.c.out.expected
+test_veri_only_bsv_modules ResourceOneRuleRepeatedAction {mkRepeatedActionSub} sysResourceOneRuleRepeatedAction.v.out.expected
