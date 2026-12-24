@@ -193,9 +193,9 @@ aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcal
                     in_types = map (aTupleTypesConv i) inputs
                     (en_type, val_type)
                       | isitActionValue_ res
-                          = (Just (ATBit 1), aTupleTypesConv i (getAV_Type res))
+                          = (Just (ATBitC 1), aTupleTypesConv i (getAV_Type res))
                       | isActionType res
-                          = (Just (ATBit 1), [])
+                          = (Just (ATBitC 1), [])
                       | otherwise
                           = (Nothing, aTupleTypesConv i res)
                 in (in_types, en_type, val_type)
@@ -331,7 +331,7 @@ aAbstractInput :: IAbstractInput -> AAbstractInput
 aAbstractInput (IAI_Port (i,t)) = (AAI_Port (i, aTypeConv i t))
 aAbstractInput (IAI_Clock osc mgate) = (AAI_Clock osc mgate)
 aAbstractInput (IAI_Reset r) = (AAI_Reset r)
-aAbstractInput (IAI_Inout r n) = (AAI_Inout r n)
+aAbstractInput (IAI_Inout r n) = (AAI_Inout r (SizeConst n))
 
 aIface :: Flags -> IEFace a -> M AIFace
 aIface flags iface@(IEFace i its maybe_e maybe_rs wp fi) = do
@@ -416,7 +416,7 @@ aInout r = do
               -> let t = iGetType e
                      i_iot = lookupIfcInoutWire i (getVModInfo sv)
                  in  if (isitInout_ t)
-                     then return (mkIfcInoutN (getInout_Size t) vid i_iot)
+                     then return (mkIfcInoutN (SizeConst (getInout_Size t)) vid i_iot)
                      else internalError ("aInout: sel not Inout_ type: " ++
                                          ppReadable e)
           e@(ICon _ (ICModPort t)) ->
@@ -490,7 +490,7 @@ aExpr exp@(IAps (ICon isel (ICPrim _ PrimSelect)) [ITNum i1, ITNum i2, ITNum i3]
         e' <- aSExpr e
         if i2 < i3 && i3-i2 >= i1
            then
-            return $ APrim isel (ATBit i1) PrimExtract [e', aNat (i1+i2-1), aNat i2]
+            return $ APrim isel (ATBitC i1) PrimExtract [e', aNat (i1+i2-1), aNat i2]
            else
             internalError ("aExpr select: bad bit selection\n" ++
                            ppReadable (getIdPosition isel) ++ ppReadable exp)
@@ -499,7 +499,7 @@ aExpr (IAps (ICon i (ICPrim _ PrimExtract)) [ITNum i1, _, ITNum i2] [e,h,l]) = d
         let n = log2 i1
         errh <- gets errHandle
         es' <- mapM aSExpr [e, eTrunc errh n h, eTrunc errh n l]
-        return $ APrim i (ATBit i2) PrimExtract es'
+        return $ APrim i (ATBitC i2) PrimExtract es'
 -- XXX we can remove PrimRange here, or keep it
 aExpr (IAps (ICon i (ICPrim _ PrimRange)) _ [_,_,e]) =
         aSExpr e
@@ -509,7 +509,7 @@ aExpr (IAps (ICon i1 (ICPrim _ PrimIntegerToBit)) _ [IAps (ICon i2 (ICPrim _ Pri
 -- special cases for sign and zero extensions, since they depend on the type information
 aExpr e@(IAps (ICon i (ICPrim _ PrimSignExt)) [_,_,ITNum ii] es) = do
         es' <- mapM aSExpr es
-        return $ APrim i (ATBit ii) PrimSignExt es'
+        return $ APrim i (ATBitC ii) PrimSignExt es'
 aExpr e@(IAps (ICon i (ICPrim _ p)) ts es) | realPrim p = do
         es' <- mapM aSExpr (if p `elem` assocPrims then concatMap (joinOp p) es else es)
         --traceM (ppReadable (es, es'))
@@ -612,11 +612,11 @@ aExpr e@(ICon _ (ICReset { iConType = t, iReset = r})) =
 
 aExpr e@(ICon _ (ICInout { iConType = it, iInout = i})) | (isitInout_ it) = do
   let sz = getInout_Size it
-      at = aTInout_ sz  -- aTypeConv e it
+      at = aTInout_ (SizeConst sz)  -- aTypeConv e it
   ai <- aInout i
   return (ASInout at ai)
 
-aExpr (ICon i _) | i == idPrimUnit = return $ ASInt i (ATBit 0) (ilDec 0)
+aExpr (ICon i _) | i == idPrimUnit = return $ ASInt i (ATBitC 0) (ilDec 0)
 
 aExpr e = internalError
               ("AConv.aExpr at " ++ ppString p ++ ":" ++ ppReadable e ++ "\n" ++
@@ -760,8 +760,8 @@ aEDef i e ps = do
             return a
 
 aTypeConv :: Id -> IType -> AType
-aTypeConv _ (ITAp (ITCon b _ _) (ITNum n)) | b == idBit = ATBit n
-aTypeConv _ (ITAp (ITCon i _ _) (ITNum n)) | i == idInout_ = ATAbstract idInout_ [n]
+aTypeConv _ (ITAp (ITCon b _ _) (ITNum n)) | b == idBit = ATBitC n
+aTypeConv _ (ITAp (ITCon i _ _) (ITNum n)) | i == idInout_ = ATAbstract idInout_ [SizeConst n]
 aTypeConv a (ITAp (ITCon r _ _) elem_ty) | r == idPrimArray =
     -- no way to get the size
     internalError("aTypeConv: array: " ++ ppReadable a)
@@ -772,7 +772,7 @@ aTypeConv _ t | t == itString = ATString Nothing
 -- Deal with AVs
 aTypeConv a (ITAp (ITCon i _ _) t) | i == idActionValue_ =
     aTypeConv a t
-aTypeConv a (ITCon i _ _) | i == idPrimUnit = ATBit 0
+aTypeConv a (ITCon i _ _) | i == idPrimUnit = ATBitC 0
 aTypeConv _ t = abs t []
   where abs (ITCon i _ _) ns = ATAbstract i (reverse ns)
         abs (ITAp t _) ns = abs t ns
@@ -783,8 +783,8 @@ aTypeConv _ t = abs t []
 -- A String expression can be used to determine the size of the ATString type.
 --
 aTypeConvE :: IExpr a -> IType -> AType
-aTypeConvE a (ITAp (ITCon b _ _) (ITNum n)) | b == idBit = ATBit n
-aTypeConvE a (ITAp (ITCon i _ _) (ITNum n)) | i == idInout_ = ATAbstract idInout_ [n]
+aTypeConvE a (ITAp (ITCon b _ _) (ITNum n)) | b == idBit = ATBitC n
+aTypeConvE a (ITAp (ITCon i _ _) (ITNum n)) | i == idInout_ = ATAbstract idInout_ [SizeConst n]
 aTypeConvE a (ITAp (ITCon r _ _) elem_ty) | r == idPrimArray =
   -- XXX we could examine the expression and find the type
   -- XXX but this func isn't used to get the type of PrimBuildArray
@@ -794,9 +794,9 @@ aTypeConvE _ t@(ITAp (ITAp (ITCon p _ _) _) _) | p == idPrimPair =
 aTypeConvE a t | t == itReal = ATReal
 aTypeConvE a t | t == itString =
   case a of
-    (ICon _ (ICString _ s)) -> ATString (Just (genericLength s))
+    (ICon _ (ICString _ s)) -> ATString (Just (SizeConst (genericLength s)))
     otherwise               -> ATString Nothing
-aTypeConvE a (ITCon i _ _) | i == idPrimUnit = ATBit 0
+aTypeConvE a (ITCon i _ _) | i == idPrimUnit = ATBitC 0
 aTypeConvE a t = abs t []
   where abs (ITCon i _ _) ns = ATAbstract i (reverse ns)
         abs (ITAp t _) ns = abs t ns
@@ -844,12 +844,12 @@ joinOp p (IAps (ICon _ (ICPrim { primOp = p' })) _ es) | p == p' = es
 joinOp _ e = [e]
 
 sumStrSizes :: [AExpr] -> Maybe ASize
-sumStrSizes []     = Just 0
+sumStrSizes []     = Just (SizeConst 0)
 sumStrSizes (e:es) = do n  <- case (aType e) of
                                 (ATString sz) -> sz
                                 otherwise       -> Nothing
                         n' <- sumStrSizes es
-                        return (n + n')
+                        return (aSizeAdd n n')
 
 {-
 aPrim :: AType -> PrimOp -> AExpr -> AExpr
@@ -876,19 +876,19 @@ primType PrimCase _ (_:d:ps) =
     in  if (isStringType dflt_t)
         then unifyStringTypes (dflt_t:arm_ts)
         else dflt_t
-primType PrimConcat _ es = ATBit (sum (map (unbit . aType) es))
+primType PrimConcat _ es = ATBit (foldr aSizeAdd (SizeConst 0) (map (unbit . aType) es))
     where unbit (ATBit width) = width
           unbit _ = internalError "concatenation of abstract types in AConv.primType"
-primType PrimMul ts _ = ATBit (getNum (last ts))
+primType PrimMul ts _ = ATBitC (getNum (last ts))
     where getNum (ITNum n) = n
           getNum _ = internalError "multiplication of abstract types in AConv.primType"
-primType PrimQuot ts _ = ATBit (getNum (head ts))
+primType PrimQuot ts _ = ATBitC (getNum (head ts))
     where getNum (ITNum n) = n
           getNum _ = internalError "quotient of abstract types in AConv.primType"
-primType PrimRem ts _ = ATBit (getNum (last ts))
+primType PrimRem ts _ = ATBitC (getNum (last ts))
     where getNum (ITNum n) = n
           getNum _ = internalError "remainder of abstract types in AConv.primType"
-primType p _ _ | p `elem` (primBools ++ primCmps) = ATBit 1
+primType p _ _ | p `elem` (primBools ++ primCmps) = ATBitC 1
 primType p _ (e:_) | p `elem` primAriths || p == PrimRange = aType e
 primType (PrimStringConcat) _ es@(_:_) = ATString (sumStrSizes es)
 primType PrimBuildArray _ es =
@@ -898,7 +898,7 @@ primType PrimBuildArray _ es =
         elem_ty = if (isStringType t0)
                   then unifyStringTypes ts
                   else t0
-    in  ATArray sz elem_ty
+    in  ATArray (SizeConst sz) elem_ty
 primType PrimArrayDynSelect _ (arr:_) =
     case (aType arr) of
       ATArray _ t -> t
@@ -1077,12 +1077,12 @@ trId m i =
 -----
 
 -- XXX should insert runtime-error code when we truncate the indices on PrimExtract
-eTrunc :: ErrorHandle -> ASize -> IExpr a -> IExpr a
+eTrunc :: ErrorHandle -> Integer -> IExpr a -> IExpr a
 eTrunc errh n e =
     if (k > n)
     then let e' = IAps (icSelect noPosition) [ITNum n, ITNum 0, ITNum k] [e]
          in  fst (iTransExpr errh e')
     else e
   where k = case aTypeConvE e (iGetType e) of
-              ATBit sz -> sz
+              ATBitC sz -> sz
               _ -> internalError "AConv.eTrunc: unexpected type"

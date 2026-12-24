@@ -990,6 +990,19 @@ instance Bin VName where
     readBytes = do { s <- fromBin; return (VName s) }
 
 -- ----------
+-- Bin ASize
+
+instance Bin ASize where
+    writeBytes (SizeConst n) = do putI 0; toBin n
+    writeBytes (ASize t)     = do putI 1; toBin t
+    readBytes = do
+        tag <- getI
+        case tag of
+          0 -> do n <- fromBin; return (SizeConst n)
+          1 -> do t <- fromBin; return (ASize t)
+          n -> internalError ("BinData.Bin(ASize).readBytes: " ++ show n)
+
+-- ----------
 -- Bin AType
 
 instance Bin AType where

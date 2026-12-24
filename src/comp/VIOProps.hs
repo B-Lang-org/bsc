@@ -429,10 +429,10 @@ noUse _ _                    = True
 
 -- compute the size of a port
 size :: AType -> Integer
-size (ATBit n) = n
+size (ATBitC n) = n
 size (ATTuple ts) = sum (map size ts)
 size (ATAbstract a _) | a == idPrimAction = 1
-size (ATAbstract a [n]) | a == idInout_ = n
+size (ATAbstract a [SizeConst n]) | a == idInout_ = n
 size (ATAbstract a _) | a == idPrimUnit = 0
 size (ATString _ ) = 0
 size t = internalError ("getIOProps.size: " ++ show t)

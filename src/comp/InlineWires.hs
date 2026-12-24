@@ -126,19 +126,19 @@ aInlineWires flags pkg@(ASPackage { aspkg_state_instances = vs,
 
         -- functions for making the defs for RWire and BypassWire
         mkRW0 :: AVInst -> (AId,[AId],[ADef],[(AId,AId)],[WMsg],[EMsg])
-        mkRW0 (AVInst { avi_vname=i }) = rw_defs i 0 True False
+        mkRW0 (AVInst { avi_vname=i }) = rw_defs i (SizeConst 0) True False
 
         mkRW :: AVInst  -> (AId,[AId],[ADef],[(AId,AId)],[WMsg],[EMsg])
         mkRW (AVInst { avi_vname=i,
-                       avi_iargs=(ASInt _ _ (IntLit _ _ n) : _) }) = rw_defs i n False False
+                       avi_iargs=(ASInt _ _ (IntLit _ _ n) : _) }) = rw_defs i (SizeConst n) False False
         mkRW (x@(_)) = internalError ("aRWire.mkRW: " ++ ppReadable x)
 
         mkBW0 :: AVInst  -> (AId,[AId],[ADef],[(AId,AId)],[WMsg],[EMsg])
-        mkBW0 (AVInst { avi_vname=i }) = rw_defs i 0 False True
+        mkBW0 (AVInst { avi_vname=i }) = rw_defs i (SizeConst 0) False True
 
         mkBW :: AVInst  -> (AId,[AId],[ADef],[(AId,AId)],[WMsg],[EMsg])
         mkBW (AVInst { avi_vname=i,
-                       avi_iargs=(ASInt _ _ (IntLit _ _ n) : _) }) = rw_defs i n False True
+                       avi_iargs=(ASInt _ _ (IntLit _ _ n) : _) }) = rw_defs i (SizeConst n) False True
         mkBW (x@(_)) = internalError ("aRWire.mkBW: " ++ ppReadable x)
 
         -- take in the base module identifier
@@ -173,7 +173,7 @@ aInlineWires flags pkg@(ASPackage { aspkg_state_instances = vs,
                     else if (rw_en_id `S.member` defset) then
                       ([], [(rw_en_id, rw_has_id)])
                     else
-                      ([ADef rw_has_id (ATBit 1) aFalse []], [])
+                      ([ADef rw_has_id (ATBitC 1) aFalse []], [])
                 -- even if the enable has been defined, the data might not be
                 -- there because the RWire is never set or because the data
                 -- size is 0 (though that is probably unnecessary paranoia)

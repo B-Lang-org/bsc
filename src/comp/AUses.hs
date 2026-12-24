@@ -890,7 +890,7 @@ eDomainArray idx_e (APrim _ _ PrimIf [cnd, thn, els]) = do
 -}
 eDomainArray idx_e (APrim _ _ PrimBuildArray es) = do
   let max_idx = case (aType idx_e) of
-                  ATBit sz -> (2^sz) - 1
+                  ATBitC sz -> (2^sz) - 1
                   _ -> internalError ("eDomainArray: idx_ty")
   -- XXX what about indexing out of range?
   -- XXX should the last element be considered the default

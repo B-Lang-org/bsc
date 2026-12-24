@@ -1176,11 +1176,11 @@ combineDomainInfoMap inst avinst
                 child_id = avi_vname avinst
                 out_clocks = getOutputClockWires avinst
                 mkAClock clk_id osc_wire Nothing =
-                    AClock (ASPort (ATBit 1) osc_wire)
+                    AClock (ASPort (ATBitC 1) osc_wire)
                            (aSBool True)
                 mkAClock clk_id osc_wire (Just gate_wire) =
-                    AClock (ASPort (ATBit 1) osc_wire)
-                           (AMGate (ATBit 1) child_id clk_id)
+                    AClock (ASPort (ATBitC 1) osc_wire)
+                           (AMGate (ATBitC 1) child_id clk_id)
                 pairWithParentDomain (clk_id, clk_info, maybe_gate_info) =
                     let aclk = mkAClock clk_id clk_info maybe_gate_info
                     in  case (findMaybeDomainId parent_id_map aclk) of

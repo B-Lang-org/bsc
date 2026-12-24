@@ -10,7 +10,8 @@ import ASyntaxUtil
 import Params(isConstAExpr)
 import Data.Maybe(isNothing)
 import qualified Data.Set as S
-import Data.List(foldl', genericLength)
+import qualified Data.List as L
+import Data.List(genericLength)
 import PreIds(idInout_)
 import Debug.Trace
 
@@ -45,7 +46,7 @@ aSMCheck asp =
 -- make sure a wire is never defined twice in an ASPackage
 chkDupWires :: ASPackage -> Bool
 chkDupWires asp = tracePP "chkDupWires" dup_set (S.null dup_set)
-  where (dup_set, _) = foldl' step_sets (S.empty, S.empty) all_names
+  where (dup_set, _) = L.foldl' step_sets (S.empty, S.empty) all_names
         step_sets (dup_set, name_set) i | i `S.member` name_set = (S.insert i dup_set, name_set)
                                         | otherwise = (dup_set, S.insert i name_set)
         def_names  = [ i | ADef i _ _ _ <- aspkg_values asp ]
@@ -172,13 +173,14 @@ chkAExpr e@(APrim _ t PrimConcat es) =
         let ts = map chkAExpr es
             getBit (ATBit n) = n
             getBit _ = internalError("ACheck checkAExpr.getBit" ++ (show e))
-        in  if all isBit ts && isBit t && sum (map getBit ts) == getBit t
+            sumBits = L.foldl' aSizeAdd (SizeConst 0) (map getBit ts)
+        in  if all isBit ts && isBit t && sumBits == getBit t
             then
                 t
             else
                 if not (isBit t) then internalError ("chkAExpr ++: result not bit type (" ++ ppString t ++ "): " ++ ppReadable e)
                 else if not (all isBit ts) then internalError ("chkAExpr ++: some args not bit type (" ++ ppString ts ++ "): " ++ ppReadable e)
-                else internalError ("chkAExpr ++: expression bitsize (" ++ ppString (getBit t) ++ ") does not match sum of args bitsizes (" ++ ppString (sum (map getBit ts)) ++ ") from (" ++ ppString ts ++ "): " ++ ppReadable e)
+                else internalError ("chkAExpr ++: expression bitsize (" ++ ppString (getBit t) ++ ") does not match sum of args bitsizes (" ++ ppString sumBits ++ ") from (" ++ ppString ts ++ "): " ++ ppReadable e)
 chkAExpr e@(APrim _ t op es) | isRelOp op =
         let ts = map chkAExpr es
         in  if t == aTBool && all isBit ts && allSame ts
@@ -186,7 +188,7 @@ chkAExpr e@(APrim _ t op es) | isRelOp op =
                 else internalError ("chkAExpr: relop " ++ ppReadable (e, t, ts))
 chkAExpr e@(APrim _ t op [v]) | op == PrimSignExt || op == PrimZeroExt =
         case (chkAExpr v, t) of
-        (ATBit n, ATBit m) | n <= m -> t
+        (ATBitC n, ATBitC m) | n <= m -> t
         _ -> internalError ("chkAExpr: " ++ ppReadable (e, chkAExpr v, t))
 chkAExpr e@(APrim _ t PrimIf (c:es)) =
     if all ((compatTypesWthStr t) . chkAExpr) es && chkAExpr c == aTBool
@@ -222,7 +224,7 @@ chkAExpr e@(APrim _ t op [e1, e2]) | isShift op =
 chkAExpr e@(APrim _ arr_ty PrimBuildArray elem_es) =
     case arr_ty of
       ATArray sz elem_ty ->
-          if (genericLength elem_es /= sz)
+          if (SizeConst (genericLength elem_es) /= sz)
           then internalError ("chkAExpr: array size: " ++ ppReadable e)
           else if all ((compatTypesWthStr elem_ty) . chkAExpr) elem_es
                then arr_ty
@@ -281,13 +283,14 @@ chkAExpr e@(AFunCall { ae_type = t, ae_args = es }) =
 
 chkAExpr (ASInt _ _ (IntLit _ _ i)) | i < 0 =
         internalError ("chkAExpr: negative constant: " ++ show i)
-chkAExpr (ASInt _ t@(ATBit sz) (IntLit _ _ i)) =
+chkAExpr (ASInt _ t@(ATBitC sz) (IntLit _ _ i)) =
         -- check that "log2(i+1) <= sz"
         -- or, in otherwords, "2^sz >  i"
         if (2^sz > i)
         then t
         else internalError ("chkAExpr: integer does not fit in size: " ++
                             ppReadable (i,sz))
+chkAExpr (ASInt _ t@(ATBit _) (IntLit _ _ _)) = t
 chkAExpr (ASInt _ t (IntLit _ _ i)) =
         internalError ("chkAExpr: non-bit integer: " ++ ppReadable (t,i))
 
@@ -327,7 +330,7 @@ isBit (ATBit _) = True
 isBit _ = False
 
 isBit1 :: AType -> Bool
-isBit1 (ATBit sz) = (sz == 1)
+isBit1 (ATBit sz) = (sz == SizeConst 1)
 isBit1 _ = False
 
 isString :: AType -> Bool

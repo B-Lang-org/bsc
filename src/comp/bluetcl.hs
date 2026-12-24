@@ -3564,7 +3564,7 @@ getModPortInfo apkg pps tifc = do
         getModArg (AAI_Reset {}, ResetArg i) =
             [getPortsModArgReset in_rstinfo i]
         getModArg (AAI_Inout i sz, InoutArg vn mclk mrst) =
-            getPortsModArgInout ptmap i sz vn mclk mrst
+            getPortsModArgInout ptmap i (aSizeConcrete "bluetcl.getModArg" sz) vn mclk mrst
         getModArg a = internalError ("getModArg: unexpected arg combo: " ++
                                      ppReadable a)
 
@@ -3634,7 +3634,7 @@ getSubmodPortInfo mtifc avi = do
         getModArg t (InoutArg vn mclk mrst) =
             let sz = case t of
                        (ATAbstract c [n])
-                           | c `qualEq` idInout_ -> n
+                           | c `qualEq` idInout_ -> aSizeConcrete "bluetcl.getModArg" n
                        _ -> internalError ("getModArg: " ++
                                            "bad Inout type: " ++
                                            ppReadable t)
@@ -4027,8 +4027,9 @@ dispMPortWithType s mport =
 
 -- display AType
 dispSize :: AType -> [HTclObj]
-dispSize (ATBit sz) = [tagInt "size" (fromInteger sz)]
-dispSize _          = []
+dispSize (ATBitC sz) = [tagInt "size" (fromInteger sz)]
+dispSize (ATBit sz)  = [tagStr "size" (ppString sz)]
+dispSize _           = []
 
 -- display a numeric size
 dispNSize :: Integer -> HTclObj
@@ -4234,7 +4235,7 @@ get_method_to_signal_map_avinst avi =
       fs  = vFields vmi
       mts = avi_meth_types avi
       keepNonZeroA ports tys
-        | length ports == length tys = [ p | (p, t) <- zip ports tys, aSize t > 0 ]
+        | length ports == length tys = [ p | (p, t) <- zip ports tys, isNonZeroSizedAType t ]
         | otherwise                  = ports
   in if length fs == length mts
      then concat [ method_signals f

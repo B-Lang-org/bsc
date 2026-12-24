@@ -526,7 +526,7 @@ cvtIFace :: Id -> [PProp] ->
             AIFace -> Maybe SimCCFn
 cvtIFace modId pps def_map meth_map method_order_map reset_list m =
   do let name    = aif_name m
-         inputs  = [ (i,t) | (i,t) <- aIfaceArgs m, aSize t > 0 ]
+         inputs  = [ (i,t) | (i,t) <- aIfaceArgs m, aSizeC "SimMakeCBlocks" t > 0 ]
          args    = [ (t,i) | (i,t) <- inputs ]
          -- always_enabled methods need to forcibly check their ready signal
          -- for situations like gated clocks because we've disabled
@@ -1057,7 +1057,7 @@ mkActionMethodSchedStmts :: [AIFace] -> S.Set AId -> S.Set AId ->
 mkActionMethodSchedStmts top_ifc top_vmeth_set top_ameth_set inst_map
                          full_dmap method_calls gate_substs
                          sched_conflicts sched_me_inhibits qual_rid =
-  let bit_type  = ATBit 1
+  let bit_type  = ATBitC 1
       wf        = mkIdWillFire qual_rid
       unqual_wf = unQualId wf
 
@@ -1109,7 +1109,7 @@ mkRuleSchedStmts :: InstModMap -> ModDefMap -> [AId] ->
 mkRuleSchedStmts inst_map full_dmap method_calls
                  gate_substs sched_conflicts sched_me_inhibits
                  qual_rid =
-  let bit_type  = ATBit 1
+  let bit_type  = ATBitC 1
       cf        = mkIdCanFire qual_rid
       wf        = mkIdWillFire qual_rid
       unqual_wf = unQualId wf
@@ -1214,8 +1214,8 @@ mkActionMethodExecStmts top_ifc top_vmeth_set top_ameth_set inst_map full_dmap
       method = headOrErr ("method not in interface: " ++ (ppReadable mid))
                          [ m | m <- top_ifc, aif_name m == mid ]
       args = [ ASPort t (i `inlineIdFrom` top_blk_name)
-             | (i,t) <- aIfaceArgs method, aSize t > 0 ]
-      cond_stmt = SFSCond (ASDef (ATBit 1) wf)
+             | (i,t) <- aIfaceArgs method, aSizeC "SimMakeCBlocks" t > 0 ]
+      cond_stmt = SFSCond (ASDef (ATBitC 1) wf)
                           [SFSMethodCall blk_id mid args]
                           []
   in [cond_stmt]
@@ -1228,7 +1228,7 @@ mkRuleExecStmts :: [AIFace] -> S.Set AId -> S.Set AId ->
 mkRuleExecStmts top_ifc top_vmeth_set top_ameth_set inst_map full_dmap
                 gate_substs sched_conflicts sched_me_inhibits rid =
   let wf = mkIdWillFire rid
-      cond_stmt = SFSCond (ASDef (ATBit 1) wf) [SFSRuleExec rid] []
+      cond_stmt = SFSCond (ASDef (ATBitC 1) wf) [SFSRuleExec rid] []
   in map (addScope top_blk_name) [cond_stmt]
 
 -- Create the SimCCFnStmt that corresponds to a group of tick calls
@@ -1627,7 +1627,7 @@ mkGateSubstMap :: [AId] -> [(AClock, AClock)] -> GateSubstMap
 mkGateSubstMap top_gates es =
     let
         -- For now, replace top-level input gates with True
-        mkTopSubst gateId = (ASPort (ATBit 1) gateId, aTrue)
+        mkTopSubst gateId = (ASPort (ATBitC 1) gateId, aTrue)
         top_subst = M.fromList $ map mkTopSubst top_gates
 
         -- And update the existing substitutions

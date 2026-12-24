@@ -1,5 +1,6 @@
 {-# LANGUAGE CPP #-}
 {-# LANGUAGE PatternGuards #-}
+{-# LANGUAGE PatternSynonyms #-}
 module ASyntax(
         APackage(..),
         getAPackageFieldInfos,
@@ -11,7 +12,8 @@ module ASyntax(
         AId,
         AMethodId,
         AType(..),
-        ASize,
+        pattern ATBitC,
+        module ASize,
         ARule(..),
         AAssumption(..),
         ARuleId,
@@ -120,6 +122,7 @@ import Prelude hiding ((<>))
 import Data.List(nub, intersect, (\\), partition)
 -- import IntegerUtil(integerFormatPref)
 import Eval
+import ASize
 import PPrint
 import IntLit
 import Id
@@ -473,10 +476,13 @@ instance HasPosition AType where
     getPosition _                          = noPosition
 
 
+pattern ATBitC :: Integer -> AType
+pattern ATBitC n = ATBit (SizeConst n)
+
 aTZero, aTBool, aTNat :: AType
-aTZero = ATBit 0
-aTBool = ATBit 1
-aTNat = ATBit 32
+aTZero = ATBitC 0
+aTBool = ATBitC 1
+aTNat = ATBitC 32
 
 aTAction, aTClock, aTReset :: AType
 aTAction = ATAbstract idPrimAction []
@@ -516,8 +522,6 @@ isTupleType :: AType -> Bool
 isTupleType (ATTuple _) = True
 isTupleType _           = False
 
-type ASize = Integer
-
 getArrayElemType :: AType -> AType
 getArrayElemType (ATArray _ t) = t
 getArrayElemType t = internalError ("getArrayElemType: " ++ ppReadable t)
@@ -552,7 +556,7 @@ data AAbstractInput =
         -- clock osc and maybe gate
         AAI_Clock AId (Maybe AId) |
         AAI_Reset AId |
-        AAI_Inout AId Integer
+        AAI_Inout AId ASize
     deriving (Eq, Show)
 
 instance NFData AAbstractInput where
@@ -652,11 +656,11 @@ getOutputClockPorts avi =
       out_clocks = [id | (Clock id) <- vFields vmi]
       mkOscPort clk_name =
           (mkOutputWireId (avi_vname avi) clk_name,
-           ATBit 1,
+           ATBitC 1,
            (clk_name, [VPclock]))
       mkGatePort (clk_gate_name, portprops) =
           (mkOutputWireId (avi_vname avi) clk_gate_name,
-           ATBit 1,
+           ATBitC 1,
            (clk_gate_name, (VPclockgate:portprops)))
       clock_ports id =
         case (lookupOutputClockPorts id vmi) of
@@ -674,7 +678,7 @@ getOutputResetPorts avi =
       vmi = avi_vmi avi
       output_resets = [id | (Reset id) <- vFields vmi]
       mkResetPort rst_name = (mkOutputWireId (avi_vname avi) rst_name,
-                              ATBit 1,
+                              ATBitC 1,
                               (rst_name, [VPreset]))
       reset_ports id =
           let rst_name = lookupOutputResetPort id vmi
@@ -845,7 +849,7 @@ aIfaceProps _ = emptyWireProps
 -- The result type of an interface method, which may be a tuple for multiple output ports.
 aIfaceResType :: AIFace -> AType
 -- XXX should be ATAction?
-aIfaceResType (AIAction { }) = ATBit 0
+aIfaceResType (AIAction { }) = ATBitC 0
 aIfaceResType (AIDef { aif_value = (ADef _ t _ _)}) = t
 aIfaceResType (AIActionValue { aif_value = (ADef _ t _ _)}) = t
 -- should not need type of clock or reset
@@ -871,7 +875,7 @@ aIfaceArgs = concat . aIfaceArgGroups
 
 -- associate the internal and external names and width of AIFace args
 
-aiface_argnames_width :: AIFace -> [(AId, String, Integer)]
+aiface_argnames_width :: AIFace -> [(AId, String, ASize)]
 aiface_argnames_width (AIClock {}) = []
 aiface_argnames_width (AIReset {}) = []
 aiface_argnames_width aif =
@@ -881,7 +885,7 @@ aiface_argnames_width aif =
         (map aIfaceArgSize ports)
 
 
-aIfaceArgSize :: AInput -> Integer
+aIfaceArgSize :: AInput -> ASize
 aIfaceArgSize (_, ATBit size) = size
 aIfaceArgSize x = internalError ("aIfaceArgSize: " ++ show x)
 
@@ -1006,9 +1010,9 @@ mkOutputWireId var_id (VName wire_str) =
         (concatFString [var_fstr, fsDollar, wire_fstr])
 
 mkOutputWire :: AId -> VName -> AExpr
-mkOutputWire var_id wire_name = ASPort (ATBit 1) (mkOutputWireId var_id wire_name)
+mkOutputWire var_id wire_name = ASPort (ATBitC 1) (mkOutputWireId var_id wire_name)
 
-mkIfcInoutN :: Integer -> AId -> VName -> AExpr
+mkIfcInoutN :: ASize -> AId -> VName -> AExpr
 mkIfcInoutN n var_id wire_name = ASPort (aTInout_ n) (mkOutputWireId var_id wire_name)
 
 type AClockDomain = (ClockDomain, [AClock]) -- domain identifier and all the associated clocks
@@ -1332,7 +1336,7 @@ aFalse :: AExpr
 aFalse = aSBool False
 
 aNoReset :: AExpr
-aNoReset =  ASReset aTReset (AReset (APrim idNoReset (ATBit 1) PrimResetUnassertedVal []))
+aNoReset =  ASReset aTReset (AReset (APrim idNoReset (ATBitC 1) PrimResetUnassertedVal []))
 
 
 cmpASInt :: AExpr -> AExpr -> Ordering
@@ -1600,7 +1604,8 @@ instance PPrint AExpr where
     pPrint d p (ASPort _ i) = pPrint d p i
     pPrint d p (ASParam _ i) = pPrint d p i
     pPrint d p (ASDef _ i) = pPrint d p i
-    pPrint d p (ASInt _ (ATBit sz) i) = text (showSizedVeriIntLit sz i)
+    pPrint d p (ASInt _ (ATBitC sz) i) = text (showSizedVeriIntLit sz i)
+    pPrint d p (ASInt _ (ATBit sz) i) = pPrint d 10 sz <> text "'" <> text (showVeriIntLit i)
     pPrint d p (ASInt _ _ i) = text (showVeriIntLit i)
     pPrint d p (ASReal _ _ r) = pPrint d p r
     pPrint d p (ASStr _ _ s) = text (show s)
@@ -1620,12 +1625,14 @@ ppExprType :: PDetail -> AType -> Doc -> Doc
 ppExprType d t e = text "(" <> e <+> text "::" <+> pPrint d 0 t <> text ")"
 
 instance PPrint AType where
-    pPrint d p (ATBit n) = text ("Bit " ++ itos n)
+    pPrint d p (ATBitC n) = text ("Bit " ++ itos n)
+    pPrint d p (ATBit sz) = text "Bit" <+> pPrint d 10 sz
     pPrint d p (ATReal)  = text ("Real ")
     pPrint d p (ATString Nothing) = text "String (unsized)"
-    pPrint d p (ATString (Just n)) = text ("String (" ++ (itos n) ++ " chars)")
+    pPrint d p (ATString (Just (SizeConst n))) = text ("String (" ++ (itos n) ++ " chars)")
+    pPrint d p (ATString (Just sz)) = text "String (" <> pPrint d 0 sz <+> text "chars)"
     pPrint d p (ATArray sz ty) =
-        text "Array" <+> text (itos sz) <+> pPrint d 0 ty
+        text "Array" <+> pPrint d 10 sz <+> pPrint d 0 ty
     pPrint d p (ATTuple ts) =
         text "Tuple" <+> parens (commaSep (map (pPrint d 0) ts))
     pPrint d p (ATAbstract i ns) = sep (text "ABSTRACT: " : pPrint d 0 i : map (pPrint d 0) ns)
@@ -1903,10 +1910,11 @@ instance PPrintExpand AExpr where
                                     | otherwise =
       let m' = m { lookupLevel = 1 + lookupLevel m }
          in pPrintExpand m' d ec $ defLookup i m
-    pPrintExpand m d ec e@(ASInt _ (ATBit 1) i) | literal ec == Boolean, isFalse e  = text "False"
-    pPrintExpand m d ec e@(ASInt _ (ATBit 1) i) | literal ec == Boolean, isTrue e   = text "True"
-    pPrintExpand m d ec (ASInt _ (ATBit sz) i)  | (literal ec == Index) = text (showVeriIntLit i)
-    pPrintExpand m d ec (ASInt _ (ATBit sz) i) = text (showSizedVeriIntLit sz i)
+    pPrintExpand m d ec e@(ASInt _ (ATBitC 1) i) | literal ec == Boolean, isFalse e  = text "False"
+    pPrintExpand m d ec e@(ASInt _ (ATBitC 1) i) | literal ec == Boolean, isTrue e   = text "True"
+    pPrintExpand m d ec (ASInt _ (ATBit _) i)   | (literal ec == Index) = text (showVeriIntLit i)
+    pPrintExpand m d ec (ASInt _ (ATBitC sz) i) = text (showSizedVeriIntLit sz i)
+    pPrintExpand m d ec (ASInt _ (ATBit sz) i)  = pPrint d 10 sz <> text "'" <> text (showVeriIntLit i)
     pPrintExpand m d ec (ASInt _ _ i) = text (showVeriIntLit i)
     pPrintExpand m d ec (ASReal _ _ r) = pPrint d (getP ec) r
     pPrintExpand m d ec (ASStr _ _ s) = text (show s)
