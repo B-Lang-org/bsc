@@ -3,7 +3,8 @@
 module AExpr2Util(
   getMethodOutputPorts,
   getSingleMethodOutputPort,
-  getMethodOutputPortAt
+  getMethodOutputPortAt,
+  singleCondition
 ) where
 
 import qualified Data.Map as M
@@ -70,3 +71,17 @@ getMethodOutputPortAt stateMap modId methId selIdx =
 
 -- -------------------------
 
+-- The condition whose satisfiability is that of the pair, if there is one:
+-- the other condition when one of the two is True, or the condition itself
+-- when the two are the same expression.
+-- The two are compared with Ord, as the converters' maps compare the
+-- expressions that they turn into solver variables.  Eq is coarser (it
+-- ignores the object id of a primitive application), so two Eq-equal
+-- conditions can be converted to different terms, and their pair is then
+-- not one condition for the solver.
+singleCondition :: AExpr -> AExpr -> Maybe AExpr
+singleCondition e1 e2
+  | isTrue e1 = Just e2
+  | isTrue e2 = Just e1
+  | compare e1 e2 == EQ = Just e1
+  | otherwise = Nothing
