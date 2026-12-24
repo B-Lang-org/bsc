@@ -128,6 +128,8 @@ data SimCCBlock =
              , sb_inputClocks :: [(AId,ClockDomain)]
              -- clock gate numbering
              , sb_gateMap :: [AExpr]  -- numbering is [0..]
+             -- specialization provenance: Just (templateName, [(param, val)])
+             , sb_spec_of :: Maybe (String, [(String, Integer)])
              }
 
 instance Eq SimCCBlock where
@@ -149,6 +151,7 @@ instance Eq SimCCBlock where
                , (sb_outputResets a) == (sb_outputResets b)
                , (sb_inputClocks a) == (sb_inputClocks b)
                , (sb_gateMap a) == (sb_gateMap b)
+               , (sb_spec_of a) == (sb_spec_of b)
                ]
 
 instance Show SimCCBlock where
@@ -170,6 +173,7 @@ instance Show SimCCBlock where
                          , show (sb_outputResets sb)
                          , show (sb_inputClocks sb)
                          , show (sb_gateMap sb)
+                         , show (sb_spec_of sb)
                          ]
             in "SimCCBlock {" ++ intercalate ", " fields ++ "}"
 
@@ -536,7 +540,7 @@ primBlocks :: [SimCCBlock]
 primBlocks =
   let mods = [ (name, (f name mod)) | (name, mod, f, _) <- primMap ]
       mkMod n (name,fn) = SimCCBlock n name fn
-                              [] [] [] [] [] [] [] [] [] [] [] [] [] [] [] []
+                              [] [] [] [] [] [] [] [] [] [] [] [] [] [] [] [] Nothing
   in zipWith mkMod [1..] mods
 
 -- Test if a block is one of the primitive blocks
@@ -2291,8 +2295,8 @@ instance PPrint SimCCReset where
 -- NFData instances (needed by phase dumping routines)
 
 instance NFData SimCCBlock where
-  rnf (SimCCBlock n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 n19) =
-    rnf19 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 n19
+  rnf (SimCCBlock n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 n19 n20) =
+    rnf19 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 n19 `seq` rnf n20
 
 instance NFData SimCCFn where
   rnf (SimCCFn n a r b) = rnf4 n a r b

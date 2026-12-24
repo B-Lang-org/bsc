@@ -1,20 +1,20 @@
 #
-# Tests for unconstrained KNum size-parameterized Verilog synthesis
+# Tests for unconstrained KNum size-parameterized Verilog & Bluesim synthesis
 #
 
 # ----------
-# End-to-end Verilog compilation and simulation
+# End-to-end Verilog and Bluesim compilation and simulation
 
 # 1. Core combinational ops, signed/unsigned comparisons, shifts, literals,
 #    valueOf, and Bits-derived structs/Maybe/Tuple across w = 1..128
-test_veri_only_bsv_modules BasicOpsBSV {mkBasicOps}
+test_c_veri_bsv_modules BasicOpsBSV {mkBasicOps}
 if { $vtest == 1 } {
     find_regexp mkBasicOps.v {parameter \[63 : 0\] w = 1;}
 }
 
 # 2. State primitives (RegN/RegUN/RegA, FIFO1/FIFO2, RWire, BypassWire, CReg)
 #    tested with default register inlining and with -no-inline-reg
-test_veri_only_bsv_modules StatePrimsBSV {mkStatePrims}
+test_c_veri_bsv_modules StatePrimsBSV {mkStatePrims}
 if { $vtest == 1 } {
     find_regexp mkStatePrims.v {parameter \[63 : 0\] w = 1;}
 }
@@ -26,7 +26,7 @@ if { $vtest == 1 } {
 }
 
 # 3. Multi-parameter and nested parameterized module hierarchy + value parameter
-test_veri_only_bsv_modules MultiParamHierBSV {mkLeaf mkMid}
+test_c_veri_bsv_modules MultiParamHierBSV {mkLeaf mkMid}
 if { $vtest == 1 } {
     find_regexp mkLeaf.v {parameter \[63 : 0\] n = 1;}
     find_regexp mkLeaf.v {parameter \[63 : 0\] m = 1;}
@@ -34,7 +34,8 @@ if { $vtest == 1 } {
     find_regexp mkMid.v {mkLeaf #\(\.n\(w\), \.m\(w \+ 1\)}
 }
 
-# 4. Symbolic-width Inout ports and interface fields
+# 4. Symbolic-width Inout ports and interface fields (Verilog only; Bluesim
+#    does not support Inout)
 compile_verilog_pass ParamInoutBSV.bsv
 if { $vtest == 1 } {
     find_regexp mkParamInout.v {parameter \[63 : 0\] w = 1;}
@@ -44,20 +45,85 @@ if { $vtest == 1 } {
 }
 
 # 5. Classic Bluespec Haskell (BH) syntax
-test_veri_only_multi ParamBH sysParamBH {mkParamBH}
+test_c_veri_multi ParamBH sysParamBH {mkParamBH}
 if { $vtest == 1 } {
     find_regexp mkParamBH.v {parameter \[63 : 0\] n = 1;}
 }
 
 # 6. Symbolic-width rule guards under both Yices and STP SAT backends
-test_veri_only_bsv_modules_options SatGuardsBSV {mkSatGuard} "-sat-yices"
-test_veri_only_bsv_modules_options SatGuardsBSV {mkSatGuard} "-sat-stp"
+test_c_veri_bsv_modules_options SatGuardsBSV {mkSatGuard} "-sat-yices"
+test_c_veri_bsv_modules_options SatGuardsBSV {mkSatGuard} "-sat-stp"
+
+# 7. Zero-valued size parameter when all hardware widths remain >= 1
+test_c_veri_bsv_modules ZeroWidthAllowedBSV {mkZeroOk}
+
+# 8. Bluesim -unspecified-to 0/1/A persistence from -sim compile to -e link
+if { $ctest == 1 } {
+    foreach {mode link_mode} {0 A 1 A A 0} {
+        erase UnspecBluesimBSV.bo
+        erase mkUnspecSym.ba
+        erase sysUnspecBluesimBSV.ba
+        erase mkUnspecSym_s_8.o
+        erase mkUnspecSym_s_70.o
+        erase sysUnspecBluesimBSV.o
+        compile_object_pass UnspecBluesimBSV.bsv "" "-unspecified-to $mode"
+        link_objects_pass {sysUnspecBluesimBSV.ba mkUnspecSym.ba} sysUnspecBluesimBSV "-unspecified-to $link_mode"
+        sim_output sysUnspecBluesimBSV
+        compare_file sysUnspecBluesimBSV.out sysUnspecBluesimBSV.${mode}.out.expected
+    }
+}
+
+# 9. Same-second shared-simdir stale-.o invalidation between real and
+#    specialized modules with the same name
+if { $ctest == 1 } {
+    set sdir "simdir_stale_obj"
+    file delete -force [file join [absolute $srcdir] $subdir $sdir]
+    mkdir $sdir
+    compile_object_pass StaleObjTmpl.bsv "" "-simdir $sdir"
+    compile_object_pass StaleObjReal.bsv "" "-simdir $sdir"
+    link_objects_pass {sysStaleObjReal.ba mkStaleObj_s_8.ba} sysStaleObjReal "-simdir $sdir"
+    sim_output sysStaleObjReal
+    compare_file sysStaleObjReal.out StaleObjReal.out.expected
+    link_objects_pass {sysStaleObjTmpl.ba mkStaleObj.ba} sysStaleObjTmpl "-simdir $sdir"
+    sim_output sysStaleObjTmpl
+    compare_file sysStaleObjTmpl.out StaleObjTmpl.out.expected
+    link_objects_pass {sysStaleObjReal.ba mkStaleObj_s_8.ba} sysStaleObjReal "-simdir $sdir"
+    sim_output sysStaleObjReal
+    compare_file sysStaleObjReal.out StaleObjReal.out.expected
+    file delete -force [file join [absolute $srcdir] $subdir $sdir]
+}
 
 # ----------
 # Negative tests (clean user-facing errors, no internal errors)
 
-# Bluesim (-sim) is not supported yet on size-parameterized modules
-compile_object_fail_error BadBluesimBSV.bsv G0129
+# Top-level Bluesim simulation of a size-parameterized module is rejected at link time
+compile_object_pass BadBluesimBSV.bsv
+link_objects_fail_error {mkBadBluesim.ba} mkBadBluesim G0129
+
+# Bluesim specialization name clash (<mod>_s_<params> vs user module) in both
+# instantiation orders
+compile_object_pass SpecNameClashBSV.bsv
+link_objects_fail_error {sysClashA.ba mkLeafClash.ba mkLeafClash_s_8.ba} sysClashA G0131
+link_objects_fail_error {sysClashB.ba mkLeafClash_s_8.ba mkLeafClash.ba} sysClashB G0131
+
+# Bluesim specialization producing a zero-width port/method is rejected cleanly
+compile_object_pass BadZeroSpecBSV.bsv
+link_objects_fail_error {sysBadZeroSpec.ba mkZeroPort.ba} sysBadZeroSpec G0130 2
+
+# Bluesim stale-.ba missing/extra size parameter detection
+if { $ctest == 1 } {
+    copy StaleBaChildV1.bsv.keep StaleBaChild.bsv
+    compile_object_pass StaleBaChild.bsv
+    compile_object_pass StaleBaParent.bsv
+    foreach variant {Missing Extra} {
+        erase StaleBaChild.bo
+        erase mkStaleChild.ba
+        copy StaleBaChild${variant}.bsv.keep StaleBaChild.bsv
+        compile_object_pass StaleBaChild.bsv
+        link_objects_fail_error {sysStaleBaParent.ba mkStaleChild.ba} sysStaleBaParent G0130
+    }
+    erase StaleBaChild.bsv
+}
 
 # Numeric provisos are not supported yet
 compile_verilog_fail_error BadProvisoBSV.bsv T0043

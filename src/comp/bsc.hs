@@ -11,7 +11,7 @@ import System.FilePath(takeDirectory)
 import System.IO(hFlush, stdout, hPutStr, stderr, hGetContents, hClose, hSetBuffering, BufferMode(LineBuffering))
 import System.IO(hSetEncoding, utf8)
 import System.Posix.Files(fileMode,  unionFileModes, ownerExecuteMode, groupExecuteMode, setFileMode, getFileStatus, fileAccess)
-import System.Directory(getDirectoryContents, doesFileExist, getCurrentDirectory)
+import System.Directory(getDirectoryContents, doesFileExist, getCurrentDirectory, removeFile)
 import System.Time(getClockTime, ClockTime(TOD)) -- XXX: from old-time package
 import Data.Char(isSpace, toLower, ord)
 import Data.List(intersect, nub, partition, intersperse, sort,
@@ -1345,6 +1345,13 @@ genModuleC errh flags dumpnames time0 toplevel abis =
              let full_name = getFullFilePath encoded_name
                  rel_name = getRelativeFilePath encoded_name
              writeFileCatch errh full_name ((commentC blurb) ++ file)
+             -- Remove any companion .o when rewriting a .h or .cxx file so a
+             -- subsequent link cannot reuse a stale object written in the same tick.
+             when (hasDotSuf hSuffix full_name || hasDotSuf cxxSuffix full_name) $ do
+               let o_name = dropSuf full_name ++ "." ++ objSuffix
+                   ignoreIO :: CE.IOException -> IO ()
+                   ignoreIO _ = return ()
+               CE.catch (removeFile o_name) ignoreIO
              _<- dumpStr errh flags t_start DFwriteC dumpnames name
              return rel_name
 
@@ -2257,7 +2264,7 @@ iMCheck flags symt imod desc =
 chkSizeParamSupport :: Flags -> [PProp] -> APackage -> [EMsg]
 chkSizeParamSupport flags pps apkg
     | null ps   = []
-    | otherwise = bluesimErrs ++ dpiErrs ++ bitBlastErrs ++ synthErrs ++ lcErrs ++ salErrs
+    | otherwise = dpiErrs ++ bitBlastErrs ++ synthErrs ++ lcErrs ++ salErrs
   where
     ps = apkg_size_params apkg
     pnames = map getIdBaseString ps
@@ -2265,11 +2272,6 @@ chkSizeParamSupport flags pps apkg
     attrWord = if isClassic () then "the `{-# verilog #-}' pragma" else "the synthesize attribute"
     mkErr pos what hint = (pos, ESizePolyUnsupported what pnames hint)
     isSymType = any (not . isConcreteSize) . aTypeSizes
-    bluesimErrs =
-        [ mkErr modPos "Bluesim code generation"
-                ("Compile with `-verilog', or remove " ++ attrWord ++
-                 " so the module is specialized per call site.")
-        | backend flags == Just Bluesim ]
     dpiErrs
       | useDPI flags && backend flags == Just Verilog =
           let exprCalls = [ getPosition fid
