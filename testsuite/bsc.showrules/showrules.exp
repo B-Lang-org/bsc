@@ -15,6 +15,14 @@ if {$ctest == 1} {
     vcdcheck_pass gcd_bsim_rules.vcd {-c "FIRED_RULE_main.top.gcd.CLK toggles @125000" \
 	  		              -c "BLOCKED_RULE_main.top.gcd.CLK exists" \
                                       -c "main.top.gcd.the_x equals 9 @280000"}
+
+    # The same dump with a picosecond timescale: showrules divides the
+    # time unit by 1000 for its microticks, which gives femtoseconds.
+    sed gcd_bsim.vcd gcd_bsim_ps.vcd {} {-e {s/1 us$/1 ps/}}
+    showrules mkTbGCD gcd_bsim_ps.vcd gcd_bsim_ps_rules.vcd
+    find_n_strings gcd_bsim_ps_rules.vcd {1 fs} 1
+    vcdcheck_pass gcd_bsim_ps_rules.vcd {-c "FIRED_RULE_main.top.gcd.CLK toggles @125000" \
+                                         -c "main.top.gcd.the_x equals 9 @280000"}
 }
 
 if {$vtest == 1} {
