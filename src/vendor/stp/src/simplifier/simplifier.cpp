@@ -2776,9 +2776,10 @@ namespace BEEV
             break;
           }
         unsigned int nlz=  numberOfLeadingZeroes(inputterm[0]);
+        // Keep at least one bit: a 1-bit term must not be narrowed to width 0.
+        nlz = std::min(inputValueWidth-1,nlz);
         if (nlz > 0)
           {
-            nlz = std::min(inputValueWidth-1,nlz);
             int rest = inputValueWidth-nlz;
             ASTNode low = _bm->CreateBVConst(32,rest);
             ASTNode high =_bm->CreateBVConst(32,inputValueWidth-1);
@@ -2817,9 +2818,10 @@ namespace BEEV
           }
 
         unsigned int nlz=  numberOfLeadingZeroes(inputterm[0]);
+        // Keep at least one bit, as in the bvdiv case.
+        nlz = std::min(inputValueWidth-1,nlz);
        if (nlz > 0)
          {
-           nlz = std::min(inputValueWidth-1,nlz);
            int rest = inputValueWidth-nlz;
            ASTNode low = _bm->CreateBVConst(32,rest);
            ASTNode high =_bm->CreateBVConst(32,inputValueWidth-1);

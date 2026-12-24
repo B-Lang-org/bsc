@@ -1,0 +1,41 @@
+checking package dependencies
+compiling ModZeroDividendTest_sat-stp.bsv
+code generation for sysModZeroDividendTest starts
+=== schedule (ModZeroDividendTest_sat-stp sysModZeroDividendTest):
+parallel: [esposito: [RL_aa -> [], RL_bb -> []]]
+order: [RL_aa, RL_bb]
+
+-----
+
+=== resources (ModZeroDividendTest_sat-stp sysModZeroDividendTest):
+[(ua.read, [(ua.read, 1)]),
+ (ub.read, [(ub.read, 1)]),
+ (uc.read, [(uc.read, 1)]),
+ (ud.read, [(ud.read, 1)]),
+ (ud.write, [(ud.write ud_PLUS_1___d4, 1), (ud.write ud_PLUS_2___d15, 1)])]
+
+-----
+
+=== vschedinfo (ModZeroDividendTest_sat-stp sysModZeroDividendTest):
+SchedInfo [] [] [] []
+
+-----
+
+Schedule dump file created: sysModZeroDividendTest.sched
+=== Generated schedule for sysModZeroDividendTest ===
+
+Rule schedule
+-------------
+Rule: aa
+Predicate: ub == 8'd0
+Blocking rules: (none)
+
+Rule: bb
+Predicate: (! (uc == 8'd0)) && (! (((ua - (ua | ub)) % uc) == 8'd0))
+Blocking rules: (none)
+
+Logical execution order: aa, bb
+
+======================================================
+Verilog file created: sysModZeroDividendTest.v
+All packages are up to date.
