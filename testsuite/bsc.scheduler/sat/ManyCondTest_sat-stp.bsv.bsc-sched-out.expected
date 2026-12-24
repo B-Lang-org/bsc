@@ -1,0 +1,297 @@
+checking package dependencies
+compiling ManyCondTest_sat-stp.bsv
+code generation for sysManyCondTest starts
+Warning: "ManyCondTest_sat-stp.bsv", line 9, column 8: (G0010)
+  Rule "one_value_8" was treated as more urgent than
+  "range_8_to_9". Conflicts:
+    "one_value_8" cannot fire before "range_8_to_9":
+      calls to w.wset vs. w.wset
+    "range_8_to_9" cannot fire before "one_value_8":
+      calls to w.wset vs. w.wset
+Warning: "ManyCondTest_sat-stp.bsv", line 9, column 8: (G0010)
+  Rule "one_value_9" was treated as more urgent than
+  "range_8_to_9". Conflicts:
+    "one_value_9" cannot fire before "range_8_to_9":
+      calls to w.wset vs. w.wset
+    "range_8_to_9" cannot fire before "one_value_9":
+      calls to w.wset vs. w.wset
+Warning: "ManyCondTest_sat-stp.bsv", line 9, column 8: (G0010)
+  Rule "one_value" was treated as more urgent than "range_below_5". Conflicts:
+    "one_value" cannot fire before "range_below_5": calls to w.wset vs. w.wset
+    "range_below_5" cannot fire before "one_value": calls to w.wset vs. w.wset
+Warning: "ManyCondTest_sat-stp.bsv", line 9, column 8: (G0010)
+  Rule "one_value_1" was treated as more urgent than
+  "range_below_5". Conflicts:
+    "one_value_1" cannot fire before "range_below_5":
+      calls to w.wset vs. w.wset
+    "range_below_5" cannot fire before "one_value_1":
+      calls to w.wset vs. w.wset
+Warning: "ManyCondTest_sat-stp.bsv", line 9, column 8: (G0010)
+  Rule "one_value_2" was treated as more urgent than
+  "range_below_5". Conflicts:
+    "one_value_2" cannot fire before "range_below_5":
+      calls to w.wset vs. w.wset
+    "range_below_5" cannot fire before "one_value_2":
+      calls to w.wset vs. w.wset
+Warning: "ManyCondTest_sat-stp.bsv", line 9, column 8: (G0010)
+  Rule "one_value_3" was treated as more urgent than
+  "range_below_5". Conflicts:
+    "one_value_3" cannot fire before "range_below_5":
+      calls to w.wset vs. w.wset
+    "range_below_5" cannot fire before "one_value_3":
+      calls to w.wset vs. w.wset
+Warning: "ManyCondTest_sat-stp.bsv", line 9, column 8: (G0010)
+  Rule "one_value_4" was treated as more urgent than
+  "range_below_5". Conflicts:
+    "one_value_4" cannot fire before "range_below_5":
+      calls to w.wset vs. w.wset
+    "range_below_5" cannot fire before "one_value_4":
+      calls to w.wset vs. w.wset
+Warning: "ManyCondTest_sat-stp.bsv", line 9, column 8: (G0010)
+  Rule "one_high_value_2" was treated as more urgent than
+  "range_above_13". Conflicts:
+    "one_high_value_2" cannot fire before "range_above_13":
+      calls to w.wset vs. w.wset
+    "range_above_13" cannot fire before "one_high_value_2":
+      calls to w.wset vs. w.wset
+Warning: "ManyCondTest_sat-stp.bsv", line 9, column 8: (G0010)
+  Rule "one_high_value_3" was treated as more urgent than
+  "range_above_13". Conflicts:
+    "one_high_value_3" cannot fire before "range_above_13":
+      calls to w.wset vs. w.wset
+    "range_above_13" cannot fire before "one_high_value_3":
+      calls to w.wset vs. w.wset
+=== schedule (ManyCondTest_sat-stp sysManyCondTest):
+parallel: [esposito: [RL_one_value -> [],
+		      RL_one_value_1 -> [],
+		      RL_one_value_2 -> [],
+		      RL_one_value_3 -> [],
+		      RL_one_value_4 -> [],
+		      RL_one_value_5 -> [],
+		      RL_one_value_6 -> [],
+		      RL_one_value_7 -> [],
+		      RL_one_value_8 -> [],
+		      RL_one_value_9 -> [],
+		      RL_one_value_10 -> [],
+		      RL_one_value_11 -> [],
+		      RL_range_8_to_9 -> [RL_one_value_9, RL_one_value_8],
+		      RL_range_below_5 -> [RL_one_value_4,
+					   RL_one_value_3,
+					   RL_one_value_2,
+					   RL_one_value_1,
+					   RL_one_value],
+		      RL_one_high_value -> [],
+		      RL_one_high_value_1 -> [],
+		      RL_one_high_value_2 -> [],
+		      RL_one_high_value_3 -> [],
+		      RL_range_above_13 -> [RL_one_high_value_3, RL_one_high_value_2]]]
+order: [RL_one_value,
+	RL_one_value_1,
+	RL_one_value_2,
+	RL_one_value_3,
+	RL_one_value_4,
+	RL_one_value_5,
+	RL_one_value_6,
+	RL_one_value_7,
+	RL_one_value_8,
+	RL_one_value_9,
+	RL_one_value_10,
+	RL_one_value_11,
+	RL_range_8_to_9,
+	RL_range_below_5,
+	RL_one_high_value,
+	RL_one_high_value_1,
+	RL_one_high_value_2,
+	RL_one_high_value_3,
+	RL_range_above_13]
+
+-----
+
+=== resources (ManyCondTest_sat-stp sysManyCondTest):
+[(w.wset,
+  [(if x_EQ_0___d2 then w.wset 5'd0, 1),
+   (if x_EQ_1___d3 then w.wset 5'd1, 1),
+   (if x_EQ_2___d4 then w.wset 5'd2, 1),
+   (if x_EQ_3___d5 then w.wset 5'd3, 1),
+   (if x_EQ_4___d6 then w.wset 5'd4, 1),
+   (if x_EQ_5___d7 then w.wset 5'd5, 1),
+   (if x_EQ_6___d8 then w.wset 5'd6, 1),
+   (if x_EQ_7___d9 then w.wset 5'd7, 1),
+   (if x_EQ_8___d10 then w.wset 5'd8, 1),
+   (if x_EQ_9___d11 then w.wset 5'd9, 1),
+   (if x_EQ_10___d12 then w.wset 5'd10, 1),
+   (if x_EQ_11___d13 then w.wset 5'd11, 1),
+   (if NOT_x_ULE_7_4_5_AND_x_ULT_10_6___d17 then w.wset 5'd16, 1),
+   (if x_ULT_5___d18 then w.wset 5'd17, 1),
+   (if x_EQ_12___d19 then w.wset 5'd12, 1),
+   (if x_EQ_13___d20 then w.wset 5'd13, 1),
+   (if x_EQ_14___d21 then w.wset 5'd14, 1),
+   (if x_EQ_15___d22 then w.wset 5'd15, 1),
+   (if NOT_x_ULE_13_3___d24 then w.wset 5'd18, 1)]),
+ (x.read, [(x.read, 1)])]
+
+-----
+
+=== vschedinfo (ManyCondTest_sat-stp sysManyCondTest):
+SchedInfo [] [] [] []
+
+-----
+
+Schedule dump file created: sysManyCondTest.sched
+=== Generated schedule for sysManyCondTest ===
+
+Rule schedule
+-------------
+Rule: one_value
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: one_value_1
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: one_value_2
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: one_value_3
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: one_value_4
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: one_value_5
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: one_value_6
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: one_value_7
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: one_value_8
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: one_value_9
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: one_value_10
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: one_value_11
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: range_8_to_9
+Predicate: True
+Blocking rules: one_value_9, one_value_8
+ 
+Rule: range_below_5
+Predicate: True
+Blocking rules: one_value_4, one_value_3, one_value_2, one_value_1, one_value
+ 
+Rule: one_high_value
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: one_high_value_1
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: one_high_value_2
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: one_high_value_3
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: range_above_13
+Predicate: True
+Blocking rules: one_high_value_3, one_high_value_2
+ 
+Logical execution order: one_value,
+			 one_value_1,
+			 one_value_2,
+			 one_value_3,
+			 one_value_4,
+			 one_value_5,
+			 one_value_6,
+			 one_value_7,
+			 one_value_8,
+			 one_value_9,
+			 one_value_10,
+			 one_value_11,
+			 range_8_to_9,
+			 range_below_5,
+			 one_high_value,
+			 one_high_value_1,
+			 one_high_value_2,
+			 one_high_value_3,
+			 range_above_13
+
+===============================================
+Warning: "ManyCondTest_sat-stp.bsv", line 18, column 9: (G0021)
+  According to the generated schedule, rule `range_8_to_9' can never fire.
+Warning: "ManyCondTest_sat-stp.bsv", line 22, column 9: (G0021)
+  According to the generated schedule, rule `range_below_5' can never fire.
+Warning: "ManyCondTest_sat-stp.bsv", line 31, column 9: (G0021)
+  According to the generated schedule, rule `range_above_13' can never fire.
+Verilog file created: sysManyCondTest.v
+code generation for sysManyCondTest2 starts
+Warning: "ManyCondTest_sat-stp.bsv", line 40, column 8: (G0010)
+  Rule "low" was treated as more urgent than "middle". Conflicts:
+    "low" cannot fire before "middle": calls to w.wset vs. w.wset
+    "middle" cannot fire before "low": calls to w.wset vs. w.wset
+=== schedule (ManyCondTest_sat-stp sysManyCondTest2):
+parallel: [esposito: [RL_low -> [], RL_high -> [], RL_middle -> [RL_low]]]
+order: [RL_low, RL_high, RL_middle]
+
+-----
+
+=== resources (ManyCondTest_sat-stp sysManyCondTest2):
+[(w.wset,
+  [(if y_ULT_4___d2 then w.wset 1'd0, 1),
+   (if NOT_y_ULE_11___d4 then w.wset 1'd1, 1),
+   (if NOT_y_ULE_2_AND_y_ULT_9___d8 then w.wset 1'd0, 1)]),
+ (y.read, [(y.read, 1)])]
+
+-----
+
+=== vschedinfo (ManyCondTest_sat-stp sysManyCondTest2):
+SchedInfo [] [] [] []
+
+-----
+
+Schedule dump file created: sysManyCondTest2.sched
+=== Generated schedule for sysManyCondTest2 ===
+
+Rule schedule
+-------------
+Rule: low
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: high
+Predicate: True
+Blocking rules: (none)
+ 
+Rule: middle
+Predicate: True
+Blocking rules: low
+ 
+Logical execution order: low, high, middle
+
+================================================
+Warning: "ManyCondTest_sat-stp.bsv", line 52, column 9: (G0021)
+  According to the generated schedule, rule `middle' can never fire.
+Verilog file created: sysManyCondTest2.v
+All packages are up to date.
