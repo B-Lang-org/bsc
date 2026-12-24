@@ -1,0 +1,23 @@
+checking package dependencies
+compiling NCSetsOneRule.bsv
+code generation for sysNCSetsOneRule starts
+Error: "NCSetsOneRule.bsv", line 31, column 9: (G0004)
+  Rule `RL_a_sbr' uses methods that conflict in parallel:
+    ca.m9()
+  and
+    ca.m7()
+Error: "NCSetsOneRule.bsv", line 36, column 9: (G0004)
+  Rule `RL_a_c' uses methods that conflict in parallel:
+    ca.m10()
+  and
+    ca.m11()
+Error: "NCSetsOneRule.bsv", line 41, column 9: (G0004)
+  Rule `RL_b_sbr' uses methods that conflict in parallel:
+    cb.m5()
+  and
+    cb.m9()
+Error: "NCSetsOneRule.bsv", line 46, column 9: (G0004)
+  Rule `RL_b_c' uses methods that conflict in parallel:
+    cb.m9()
+  and
+    cb.m6()
