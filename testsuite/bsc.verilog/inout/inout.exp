@@ -165,6 +165,16 @@ compare_verilog mkTwoInoutBuses.v
 compile_verilog_pass FourInoutBuses.bsv
 compare_verilog mkFourInoutBuses.v
 
+# a port passed up from a submodule under the same name is plain; a port
+# named like an instance keeps its expression
+compile_verilog_pass InoutPassUp.bsv
+if { $vtest == 1 } {
+    find_n_strings mkInoutPassUp.v {inout  [4 : 0] foo;} 1
+    find_n_strings mkInoutPassUp.v {.foo(foo)} 1
+    find_n_strings mkInoutPassUpClash.v {.x_foo(x_foo$foo)} 1
+    find_n_strings mkInoutPassUpClash.v {.foo(x_foo$foo)} 1
+}
+
 # ==========
 # Test that we fixed the bug that modarg inout and ifc inouts were
 # generating duplicate declarations, by looking for only one inout
