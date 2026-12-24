@@ -1,0 +1,9 @@
+0 put 0
+1 put 91
+2 put 144
+3 put 97
+4 swap 0 166
+5 swap 64 230
+6 add 231
+7 tick 11
+8 done 12

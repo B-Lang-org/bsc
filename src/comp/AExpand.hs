@@ -372,7 +372,7 @@ xaSRemoveUnused keepFires pkg =
                          Just _ -> [MethodEnable]
                 -- enumerate MethodArg per (argN, portM) coordinate
                 args = [ MethodArg argN portM
-                       | (argN, ports) <- zip [1..] (vf_inputs m)
+                       | (argN, ports) <- numberArgPorts (vf_inputs m)
                        , (portM, _) <- zip (splitPortNums ports) ports ]
             in  [ mkMethId v i ino part |
                   part <- en ++ args, ino <- if mult > 1

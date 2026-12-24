@@ -272,6 +272,15 @@ if { $vtest == 1 } {
 # Foldable, Traversable, Bounded, Eq, Bits, PrimSelectable, PrimUpdateable, FShow).
 test_c_veri SplitVectorOps
 
+# A method argument that has no bits has no port.  The other arguments of the
+# method must still be connected to their own ports, wherever the argument
+# without a port is in the argument list.  (The instantiating module numbered
+# the later arguments differently from the calls of the method.  That gave an
+# internal error in the path analysis or, as in the second test, no error and
+# Verilog that connected a different value.)
+test_c_veri NoPortArgs
+test_c_veri NoPortArgsConst
+
 # ----------
 
 compile_verilog_fail_error TooManyArgNames.bs S0015

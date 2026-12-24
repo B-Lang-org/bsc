@@ -99,6 +99,7 @@ module ASyntax(
         mkMethArgStr,
         mkMethResStr,
         splitPortNums,
+        numberArgPorts,
         isMethId,
         MethodPart(..),
         getParams,
@@ -1928,6 +1929,7 @@ data MethodPart =
     -- Source argument index (1-based) and, when the argument is split across
     -- several hardware ports (e.g. a SplitPorts tuple), the port index within
     -- that argument (Just 1, 2, ...).  An un-split argument has Nothing.
+    -- Arguments with no ports are not counted (see numberArgPorts).
     MethodArg Integer (Maybe Integer) |
     -- return value: Nothing for a single (un-split) result, Just 1, 2, ...
     -- when the result is split across multiple output ports
@@ -2009,6 +2011,13 @@ portSuffix (Just n) = if (n == 0)
 splitPortNums :: [a] -> [Maybe Integer]
 splitPortNums [_] = [Nothing]
 splitPortNums xs  = zipWith (\ _ n -> Just n) xs [1..]
+
+-- The port groups of a method's arguments, each with its argument number.
+-- An argument with no ports gets no number: AConv drops such arguments
+-- from the calls of the method, so counting them here would number the
+-- later arguments differently from the calls.
+numberArgPorts :: [[a]] -> [(Integer, [a])]
+numberArgPorts groups = zip [1..] (filter (not . null) groups)
 
 -- #############################################################################
 -- #

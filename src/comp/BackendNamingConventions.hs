@@ -583,7 +583,7 @@ createMapForOneMeth meth_id mult ins outs me = if check then
       method_input_names =
           [ mkMethArgStr meth_n argN portM
           | meth_n <- meth_mult
-          , (argN, ports) <- zip [1 :: Integer ..] ins
+          , (argN, ports) <- numberArgPorts ins
           , (portM, _)    <- zip (splitPortNums ports) ports ]
       -- the Verilog port names for the above
       verilog_input_names = map getFStringForVerilogPair (concat ins)
