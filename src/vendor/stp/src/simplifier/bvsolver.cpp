@@ -430,6 +430,12 @@ namespace BEEV
 		rhs = eq[0];
 		eq = _bm->CreateNode(EQ, lhs, rhs); // If "return eq" is called, return the arguments in the correct order.
 		assert(BVTypeCheck(eq));
+
+		// The node factory may simplify the new node. If the result is
+		// not the equation of these two sides, it cannot be solved here.
+		if (EQ != eq.GetKind()
+				|| !((eq[0] == lhs && eq[1] == rhs) || (eq[0] == rhs && eq[1] == lhs)))
+			return eq;
 	}
 
     if (CheckAlreadySolvedMap(eq, output))
@@ -667,7 +673,13 @@ namespace BEEV
 
         if (BVCONST == itk)
           {
-            assert(savetheconst == rhs); // Returns the wrong result if there are >1 constants.
+            // With more than one constant the parity of their sum is
+            // not known here, so the equation cannot be decided.
+            if (savetheconst != rhs)
+              {
+                evenflag = false;
+                return eq;
+              }
 
             //check later if the constant is even or not
             savetheconst = aaa;

@@ -1,0 +1,60 @@
+checking package dependencies
+compiling AddConstTest_sat-stp.bsv
+code generation for sysAddConstTest starts
+Warning: "AddConstTest_sat-stp.bsv", line 8, column 8: (G0010)
+  Rule "aa" was treated as more urgent than "bb". Conflicts:
+    "aa" cannot fire before "bb": calls to ud.write vs. ud.read
+    "bb" cannot fire before "aa": calls to ud.write vs. ud.read
+Warning: "AddConstTest_sat-stp.bsv", line 8, column 8: (G0010)
+  Rule "cc" was treated as more urgent than "dd". Conflicts:
+    "cc" cannot fire before "dd": calls to uf.write vs. uf.read
+    "dd" cannot fire before "cc": calls to uf.write vs. uf.read
+=== schedule (AddConstTest_sat-stp sysAddConstTest):
+parallel: [esposito: [RL_aa -> [], RL_bb -> [RL_aa], RL_cc -> [], RL_dd -> [RL_cc]]]
+order: [RL_aa, RL_bb, RL_cc, RL_dd]
+
+-----
+
+=== resources (AddConstTest_sat-stp sysAddConstTest):
+[(ua.read, [(ua.read, 1)]),
+ (ub.read, [(ub.read, 1)]),
+ (uc.read, [(uc.read, 1)]),
+ (ud.read, [(ud.read, 1)]),
+ (ud.write, [(ud.write ud_PLUS_1___d4, 1), (ud.write ud_PLUS_2___d11, 1)]),
+ (ue.read, [(ue.read, 1)]),
+ (uf.read, [(uf.read, 1)]),
+ (uf.write, [(uf.write uf_4_PLUS_1___d15, 1), (uf.write uf_4_PLUS_2___d21, 1)])]
+
+-----
+
+=== vschedinfo (AddConstTest_sat-stp sysAddConstTest):
+SchedInfo [] [] [] []
+
+-----
+
+Schedule dump file created: sysAddConstTest.sched
+=== Generated schedule for sysAddConstTest ===
+
+Rule schedule
+-------------
+Rule: aa
+Predicate: ua == 8'd255
+Blocking rules: (none)
+
+Rule: bb
+Predicate: ((ub - 8'd1) <= (ua + 8'd1)) && (ub <= 8'd7)
+Blocking rules: aa
+
+Rule: cc
+Predicate: ~ uc
+Blocking rules: (none)
+
+Rule: dd
+Predicate: ((~ ue) | (~ uc)) <= (ue + uc)
+Blocking rules: cc
+
+Logical execution order: aa, bb, cc, dd
+
+===============================================
+Verilog file created: sysAddConstTest.v
+All packages are up to date.
