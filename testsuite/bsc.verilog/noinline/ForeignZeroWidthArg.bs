@@ -1,0 +1,16 @@
+package ForeignZeroWidthArg(sysForeignZeroWidthArg) where
+
+-- A foreign function that is bound to a Verilog module.  An argument of
+-- zero bits has no port connection in the instance.
+foreign vwidths :: Bit n -> Bit m -> Bit 16 = "ForeignZeroWidthArgMod",("a" "b","o")
+
+{-# verilog sysForeignZeroWidthArg #-}
+sysForeignZeroWidthArg :: Module Empty
+sysForeignZeroWidthArg =
+  module
+    rules
+      when True ==>
+        action
+          $display "zero  %h" (vwidths (0 :: Bit 0) (5 :: Bit 4))
+          $display "three %h" (vwidths (6 :: Bit 3) (5 :: Bit 4))
+          $finish 0
