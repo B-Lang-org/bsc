@@ -2,6 +2,10 @@
 # Test extractions to and from various size data
 test_c_veri_bsv ExtractSizes
 
+# A 31-bit field occupies part of a Bluesim word, including the top word of
+# a value built in recycled storage.
+test_c_veri_bsv WideDataMask
+
 # Test those extractions but with out of bounds extractions (should return 0)
 test_c_veri_bsv ExtractBounds "" 1548 1575
 
