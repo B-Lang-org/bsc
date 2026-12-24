@@ -67,6 +67,9 @@ clean:
 	@rm -f smoke_test_verilog.out smoke_test_bluesim.out
 	@rm -rf csrc INCA_libs simv.daidir vfastLog/  nWaveLog/ work_mkFibOne/
 
+## smoke_test_verilog and smoke_test_bluesim both use mk$(SMOKENAME).ba.
+.NOTPARALLEL:
+
 ## A target to check the installation of bsc
 .PHONY: smoke_test
 smoke_test: smoke_test_verilog smoke_test_bluesim
