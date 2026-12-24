@@ -4,7 +4,6 @@ import ASyntax
 import ASyntaxUtil
 import Data.List(partition)
 import PFPrint
-import IntLit(IntLit(..))
 import qualified Data.Map as M
 import qualified Data.Set as S
 import BackendNamingConventions
@@ -129,16 +128,16 @@ aInlineWires flags pkg@(ASPackage { aspkg_state_instances = vs,
         mkRW0 (AVInst { avi_vname=i }) = rw_defs i (SizeConst 0) True False
 
         mkRW :: AVInst  -> (AId,[AId],[ADef],[(AId,AId)],[WMsg],[EMsg])
-        mkRW (AVInst { avi_vname=i,
-                       avi_iargs=(ASInt _ _ (IntLit _ _ n) : _) }) = rw_defs i (SizeConst n) False False
+        mkRW avi@(AVInst { avi_vname=i })
+            | Just n <- getInstDataWidth avi = rw_defs i n False False
         mkRW (x@(_)) = internalError ("aRWire.mkRW: " ++ ppReadable x)
 
         mkBW0 :: AVInst  -> (AId,[AId],[ADef],[(AId,AId)],[WMsg],[EMsg])
         mkBW0 (AVInst { avi_vname=i }) = rw_defs i (SizeConst 0) False True
 
         mkBW :: AVInst  -> (AId,[AId],[ADef],[(AId,AId)],[WMsg],[EMsg])
-        mkBW (AVInst { avi_vname=i,
-                       avi_iargs=(ASInt _ _ (IntLit _ _ n) : _) }) = rw_defs i (SizeConst n) False True
+        mkBW avi@(AVInst { avi_vname=i })
+            | Just n <- getInstDataWidth avi = rw_defs i n False True
         mkBW (x@(_)) = internalError ("aRWire.mkBW: " ++ ppReadable x)
 
         -- take in the base module identifier

@@ -1,14 +1,17 @@
 module ACheck(aMCheck, aSMCheck, aSignalCheck, aSMethCheck) where
 
-import Util(allSame)
 import PPrint
 import IntLit
 import ErrorUtil(internalError)
 import Prim
 import ASyntax
 import ASyntaxUtil
-import Params(isConstAExpr)
+import Pragma(defPropsIsLocalParam)
+import VModInfo(VArgInfo(..), VName(..), isParam, vArgs)
+import BackendNamingConventions(isRegInst)
+import Params(isConstAExpr, isConstOp)
 import Data.Maybe(isNothing)
+import qualified Data.Map as M
 import qualified Data.Set as S
 import qualified Data.List as L
 import Data.List(genericLength)
@@ -18,30 +21,24 @@ import Debug.Trace
 -- type check the the state elements, definitions, rules and interface
 aMCheck :: APackage -> Bool
 aMCheck apkg =
-        all chkAVInst (apkg_state_instances apkg)
+        all (chkAVInst defMap hasSizeParams) (apkg_state_instances apkg)
         && all chkADef (apkg_local_defs apkg)
         && all chkARule (apkg_rules apkg)
         && all chkAIface (apkg_interface apkg)
-
-        -- XXX when module parameters carry an expr for default value,
-        -- XXX check that here
-
-        -- XXX if we wanted, we could check that the port list and
-        -- XXX the VArgInfo at the top-level agree on types
-        -- XXX (e.g., clock to clock, reset to reset)
-
+  where hasSizeParams = not (null (apkg_size_params apkg))
+        defMap = M.fromList [ (i, d) | d@(ADef i _ _ _) <- apkg_local_defs apkg ]
 
 -- type check the state elements, definitions and foreign function calls
 -- scheduled package
 aSMCheck :: ASPackage -> Bool
 aSMCheck asp =
-        all chkAVInst (aspkg_state_instances asp)
+        all (chkAVInst defMap hasSizeParams) (aspkg_state_instances asp)
         && all chkADef (aspkg_values asp)
         && all chkADef (aspkg_inout_values asp)
         && all chkAForeignBlock (aspkg_foreign_calls asp)
         && chkDupWires asp
-        -- XXX when module parameters carry an expr for default value,
-        -- XXX check that here
+  where hasSizeParams = not (null (aspkg_size_params asp))
+        defMap = M.fromList [ (i, d) | d@(ADef i _ _ _) <- aspkg_values asp ]
 
 -- make sure a wire is never defined twice in an ASPackage
 chkDupWires :: ASPackage -> Bool
@@ -51,20 +48,37 @@ chkDupWires asp = tracePP "chkDupWires" dup_set (S.null dup_set)
                                         | otherwise = (dup_set, S.insert i name_set)
         def_names  = [ i | ADef i _ _ _ <- aspkg_values asp ]
         state_outs = map fst (aspkg_state_outputs asp)
-        params     = map fst (aspkg_parameters asp)
+        params     = aspkg_size_params asp ++ map fst (aspkg_parameters asp)
         inputs     = map fst (aspkg_inputs asp)
         inouts     = map fst (aspkg_inouts asp)
         all_names  = def_names ++ state_outs ++ params ++ inputs ++ inouts
 
 -----
 
-chkAVInst :: AVInst -> Bool
-chkAVInst aa =
+chkAVInst :: M.Map AId ADef -> Bool -> AVInst -> Bool
+chkAVInst defMap hasSizeParams aa =
   let
-      chkParam e = let t = chkAExpr e
-                   in  isConstAExpr [] e && (isBit t || isString t || isReal t)
+      -- Verify a parameter expression is constant, resolving DefP_LocalParam
+      -- helpers (and, for inlined register init values in size-parameterized
+      -- modules, wire helpers) cycle-safely against defMap.
+      isConstViaDefs allowWireDef vis e = case e of
+          ASDef _ i
+            | S.member i vis -> False
+            | Just (ADef _ _ rhs props) <- M.lookup i defMap
+            , defPropsIsLocalParam props || allowWireDef ->
+                isConstViaDefs allowWireDef (S.insert i vis) rhs
+            | otherwise -> not allowWireDef && isConstAExpr [] e
+          APrim _ _ op es -> isConstOp op && all (isConstViaDefs allowWireDef vis) es
+          AFunCall _ _ fn False es | fn == clog2FunName -> all (isConstViaDefs allowWireDef vis) es
+          _ -> isConstAExpr [] e
+
+      chkParam (ai, e) =
+          let t = chkAExpr e
+              allowWireDef = isRegInst aa && hasSizeParams && ai == Param (VName "init")
+          in  isConstViaDefs allowWireDef S.empty e && (isBit t || isString t || isReal t)
+      paramArgs = [ p | p@(ai, _) <- zip (vArgs (avi_vmi aa)) (avi_iargs aa), isParam ai ]
   in
-    (tracePP "chkAVInst Params" aa $ all chkParam (getParams aa)) &&
+    (tracePP "chkAVInst Params" aa $ all chkParam paramArgs) &&
     (tracePP "chkAVInst Ports"  aa $ all (isBitOrInout_ . chkAExpr) (getPorts aa)) &&
     (tracePP "chkAVInst Clocks" aa $ all (isClock . chkAExpr) (getClocks aa)) &&
     (tracePP "chkAVInst Resets" aa $ all (isReset . chkAExpr) (getResets aa)) &&
@@ -74,7 +88,7 @@ chkAVInst aa =
 chkADef :: ADef -> Bool
 chkADef aa@(ADef _ t e _) =
     let et = chkAExpr e
-    in if t == et
+    in if eqAType t et
         then True
         else internalError ("chkADef "
                 ++ ppReadable aa
@@ -155,7 +169,7 @@ chkAExpr e@(APrim _ t PrimQuot es) =
         let ts = map chkAExpr es
             getBit (ATBit n) = n
             getBit _ = internalError("ACheck checkAExpr.getBit" ++ (show e))
-        in  if all isBit ts && isBit t && (getBit t == getBit (ts!!0))
+        in  if all isBit ts && isBit t && eqASize (getBit t) (getBit (ts!!0))
             then
                 t
             else
@@ -164,7 +178,7 @@ chkAExpr e@(APrim _ t PrimRem es) =
         let ts = map chkAExpr es
             getBit (ATBit n) = n
             getBit _ = internalError("ACheck checkAExpr.getBit" ++ (show e))
-        in  if all isBit ts && isBit t && (getBit t == getBit (ts!!1))
+        in  if all isBit ts && isBit t && eqASize (getBit t) (getBit (ts!!1))
             then
                 t
             else
@@ -174,7 +188,7 @@ chkAExpr e@(APrim _ t PrimConcat es) =
             getBit (ATBit n) = n
             getBit _ = internalError("ACheck checkAExpr.getBit" ++ (show e))
             sumBits = L.foldl' aSizeAdd (SizeConst 0) (map getBit ts)
-        in  if all isBit ts && isBit t && sumBits == getBit t
+        in  if all isBit ts && isBit t && eqASize sumBits (getBit t)
             then
                 t
             else
@@ -183,12 +197,13 @@ chkAExpr e@(APrim _ t PrimConcat es) =
                 else internalError ("chkAExpr ++: expression bitsize (" ++ ppString (getBit t) ++ ") does not match sum of args bitsizes (" ++ ppString sumBits ++ ") from (" ++ ppString ts ++ "): " ++ ppReadable e)
 chkAExpr e@(APrim _ t op es) | isRelOp op =
         let ts = map chkAExpr es
-        in  if t == aTBool && all isBit ts && allSame ts
+        in  if t == aTBool && all isBit ts && allSameAType ts
                 then t
                 else internalError ("chkAExpr: relop " ++ ppReadable (e, t, ts))
 chkAExpr e@(APrim _ t op [v]) | op == PrimSignExt || op == PrimZeroExt =
         case (chkAExpr v, t) of
         (ATBitC n, ATBitC m) | n <= m -> t
+        (ATBit s1, ATBit s2) | not (isConcreteSize s1 && isConcreteSize s2) -> t
         _ -> internalError ("chkAExpr: " ++ ppReadable (e, chkAExpr v, t))
 chkAExpr e@(APrim _ t PrimIf (c:es)) =
     if all ((compatTypesWthStr t) . chkAExpr) es && chkAExpr c == aTBool
@@ -207,7 +222,7 @@ chkAExpr e@(APrim _ t PrimCase (x:v:ces)) =
                 then t
                 else internalError ("chkAExpr: case " ++ ppReadable e)
   where chk [] = True
-        chk (c:e:ces) = chkAExpr c == te && compatTypesWthStr (chkAExpr e) t && chk ces
+        chk (c:e:ces) = eqAType (chkAExpr c) te && compatTypesWthStr (chkAExpr e) t && chk ces
         chk _ = False
         te = chkAExpr x
 
@@ -217,7 +232,7 @@ chkAExpr e@(APrim _ t PrimExtract es) =
                 then t
                 else internalError ("chkAExpr: extract " ++ ppReadable e)
 chkAExpr e@(APrim _ t op [e1, e2]) | isShift op =
-        if chkAExpr e1 == t {- XXX && chkAExpr e2 == aTNat-}
+        if eqAType (chkAExpr e1) t {- XXX && chkAExpr e2 == aTNat-}
                 then t
                 else internalError ("chkAExpr: shift " ++ ppReadable e)
 
@@ -268,7 +283,7 @@ chkAExpr e@(APrim _ t PrimStringConcat es)
 
 -- all other primitives
 chkAExpr e@(APrim _ t op es) =
-        if all ((== t) . chkAExpr) es
+        if all (eqAType t . chkAExpr) es
                 then t
                 else internalError ("chkAExpr: other " ++ ppReadable (e, t, map chkAExpr es))
 
@@ -281,7 +296,7 @@ chkAExpr e@(AFunCall { ae_type = t, ae_args = es }) =
                 then t
                 else internalError ("chkAExpr: funcall " ++ ppReadable e)
 
-chkAExpr (ASInt _ _ (IntLit _ _ i)) | i < 0 =
+chkAExpr (ASInt _ (ATBitC _) (IntLit _ _ i)) | i < 0 =
         internalError ("chkAExpr: negative constant: " ++ show i)
 chkAExpr (ASInt _ t@(ATBitC sz) (IntLit _ _ i)) =
         -- check that "log2(i+1) <= sz"
@@ -358,11 +373,23 @@ isForeignArg  e = isBit e || isString e || isReal e
 isBitOrInout_ :: AType -> Bool
 isBitOrInout_ e = isBit e || isInout_ e
 
--- compare 2 types considering string sizes
+-- compare 2 types considering string sizes and algebraic ASize equality
+eqAType :: AType -> AType -> Bool
+eqAType (ATBit s1) (ATBit s2)               = eqASize s1 s2
+eqAType (ATArray n1 t1) (ATArray n2 t2)     = eqASize n1 n2 && eqAType t1 t2
+eqAType (ATTuple ts1) (ATTuple ts2)         = length ts1 == length ts2 && and (zipWith eqAType ts1 ts2)
+eqAType (ATAbstract i1 ns1) (ATAbstract i2 ns2) =
+    i1 == i2 && length ns1 == length ns2 && and (zipWith eqASize ns1 ns2)
+eqAType t1 t2                               = t1 == t2
+
+allSameAType :: [AType] -> Bool
+allSameAType []     = True
+allSameAType (t:ts) = all (eqAType t) ts
+
 compatTypesWthStr :: AType -> AType -> Bool
 compatTypesWthStr (ATString ms1) (ATString ms2) = isNothing ms1 || isNothing ms2 || ms1 == ms2
-compatTypesWthStr (ATArray sz1 t1) (ATArray sz2 t2) = (sz1 == sz2) && (compatTypesWthStr t1 t2)
-compatTypesWthStr t1 t2                         = t1 == t2
+compatTypesWthStr (ATArray sz1 t1) (ATArray sz2 t2) = eqASize sz1 sz2 && compatTypesWthStr t1 t2
+compatTypesWthStr t1 t2                         = eqAType t1 t2
 
 
 isRelOp :: PrimOp -> Bool
@@ -391,9 +418,9 @@ tracePP s x False = trace ("acheck:" ++ s ++ "\n" ++ show x) False
 -- Returns any names that are used but not defined.
 --
 aSignalCheck :: ASPackage -> [AId]
-aSignalCheck (ASPackage _ fmod ps _ is ios insts souts ds iods fs _ _ _) =
+aSignalCheck (ASPackage _ fmod sps ps _ is ios insts souts ds iods fs _ _ _) =
     let
-        pnames = [ i | (i,_) <- ps ]
+        pnames = sps ++ [ i | (i,_) <- ps ]
         inames = [ i | (i,_) <- is ]
         ionames= [ i | (i,_) <- ios ]
         dnames = [ i | ADef i _ _ _ <- ds ]
@@ -466,7 +493,7 @@ checkUse ds is ps (AMGate _ i c) = []  -- XXX check i and c ?
 -- connections.
 
 aSMethCheck :: ASPackage -> Bool
-aSMethCheck (ASPackage _ _ _ _ _ _ ss _ ds iods fs _ _ _) =
+aSMethCheck (ASPackage _ _ _ _ _ _ _ ss _ ds iods fs _ _ _) =
     all chkMethAVInst ss  &&
     all chkMethADef ds    &&
     all chkMethADef iods  &&

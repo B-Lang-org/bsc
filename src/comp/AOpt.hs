@@ -40,7 +40,7 @@ import Flags(Flags,
              keepFires,
              optSched,
              optJoinDefs)
-import VModInfo(VArgInfo(..), vArgs)
+import VModInfo(VArgInfo(..), isParam, vArgs)
 import Position(noPosition)
 import FStringCompat(mkFString)
 import Id
@@ -96,7 +96,8 @@ aOpt errh flags pkg0 | not (optATS flags) =
 -- when optATS is specified
 aOpt errh flags pkg0 = do
     let
-        bflags = flagsToBFlags flags
+        spset = S.fromList (aspkg_size_params pkg0)
+        bflags = (flagsToBFlags flags) { ao_sizeParams = spset }
 
         keepF = keepFires flags -- F
         optsch = optSched flags -- T
@@ -206,7 +207,8 @@ data BFlags = BFlags  { ao_ifmux        :: Bool,
                         ao_keepfires    :: Bool,
                         ao_keepMethIO   :: Bool,
                         ao_aggInline    :: Bool,
-                        ao_ifsToPrimPri :: Bool
+                        ao_ifsToPrimPri :: Bool,
+                        ao_sizeParams   :: S.Set AId
                         }
 
 flagsToBFlags :: Flags -> BFlags
@@ -223,7 +225,8 @@ flagsToBFlags flags = BFlags {
                               ao_aggInline    = optAggInline flags, -- T
                               ao_keepfires    = keepFires flags, -- False
                               ao_keepMethIO   = keepFires flags,
-                              ao_ifsToPrimPri = True
+                              ao_ifsToPrimPri = True,
+                              ao_sizeParams   = S.empty
                              }
 
 optFlagsOff :: BFlags -> BFlags
@@ -248,6 +251,7 @@ optExprBFlag = BFlags {
   ,ao_keepfires    = False
   ,ao_keepMethIO   = False
   ,ao_ifsToPrimPri = False
+  ,ao_sizeParams   = S.empty
                              }
 -----
 
@@ -417,7 +421,7 @@ aOptInstDefs bflgs inst =
       return inst {avi_iargs = newArgs}
 
 aOptInstArg :: BFlags -> VArgInfo -> AExpr -> O AExpr
-aOptInstArg bflgs (Param _) =
+aOptInstArg bflgs ai | isParam ai =
     -- We used to do no optimization on parameters, but we should at least
     -- do constant propagation because don't-care values might have been
     -- replaced with constants; we just need to avoid any opts that might
@@ -692,9 +696,11 @@ aExp bflags etop@(ASDef t aid) =
     do mexpr <- lookupDef aid
        let e = fromMaybe (internalError("AOpt::aExp ADef lookup failed " ++ ppReadable aid)) mexpr
            aggInline = ao_aggInline bflags
+           spset = ao_sizeParams bflags
        return $
          case (aggInline, e ) of
-           (True,  el@(APrim _ _ PrimExtract [ _, (ASInt {} ), (ASInt {} ) ]))
+           (True,  el@(APrim _ ety PrimExtract [ _, h, l ]))
+             | isExactPartSelectIn spset ety h l
                                         -> el
            (True,  el@(AMethValue {} )) -> el
            (True,  el@(ASPort {} ))     -> el
@@ -772,7 +778,9 @@ aPrim bflags aid t@(ATBitC 1) op es
 -- turn if into a mux
 -- (if optIfMux flag is True)
 -- Note: this can inline
-aPrim bflags aid t PrimIf [cnd, x, y]  | ao_ifmux bflags && not (isStringType t) = do
+aPrim bflags aid t PrimIf [cnd, x, y]
+    | ao_ifmux bflags && not (isStringType t) &&
+      not (any (hasSizeParamExpr spset) [cnd, x, y] && all (isConstOrSizeParamExpr spset) [cnd, x, y]) = do
     let muxSize = ao_ifmuxsize bflags
     c' <- mkDefS cnd
     findD <- findDef
@@ -803,13 +811,15 @@ aPrim bflags aid t PrimIf [cnd, x, y]  | ao_ifmux bflags && not (isStringType t)
     let es' = addToMux c' x' ++ addToMux otherCond y'
     when debug2 $ traceM("optIfMux size: " ++ show (length es'))
     aPrim bflags aid t op es'
+  where spset = ao_sizeParams bflags
 
 
 -- fill case expressions or optimize
 -- is
 -- Optimize if the selection is a const, and all arm conditions are const
+-- (only at concrete width, where literal values denote unique bit patterns).
 aPrim _ aid t PrimCase args@(v:d:ces)
-    | (isConst v) && all (isConst . fst) armpairs =
+    | isConcreteSize (aSize (aType v)) && (isConst v) && all (isConst . fst) armpairs =
         do when debug2 $ traceM ("aPrim PrimCase 1: " ++ ppReadable args )
            return $ fromMaybe d (lookup v armpairs)
     where armpairs = makePairs ces
@@ -869,15 +879,26 @@ aPrim bflags aid dty op [x,y]
       -- let the chips (e.g. -unspecified-to) fall where they may.
       -- | op == PrimEQ3 && any isASAny [x,y] = return aFalse
       | op `elem` [ PrimEQ, PrimEQ3 ]  && all isConst [x,y] =
-          return $ if (x == y) then aTrue else aFalse
+          if x == y then return aTrue
+          else if isConcreteSize (aSize (aType x)) && isConcreteSize (aSize (aType y))
+               then return aFalse
+               else return $ aPrimBool aid dty op [x, y]
 
 -- extract of a const can be simplified
-aPrim bflags aid dty PrimExtract [e@(ASInt _ _ c), h@(ASInt _ _ hi), l@(ASInt _ _ lo)]  = do
+aPrim bflags aid dty PrimExtract [e@(ASInt _ _ c), h@(ASInt _ _ hi), l@(ASInt _ _ lo)]
+    | isExactPartSelectIn (ao_sizeParams bflags) dty h l = do
     let
         vhi = ilValue hi
         vlo = ilValue lo
-        finalSize = vhi - vlo + 1
-    return (ASInt aid (ATBitC finalSize) (truncateInteger (ilValue c) vhi vlo))
+    return (ASInt aid dty (truncateInteger (ilValue c) vhi vlo))
+aPrim _ _ dty PrimExtract [ASAny _ _, _, _] = return (ASAny dty Nothing)
+aPrim _ aid dty PrimExtract [ASInt _ _ (IntLit _ b 0), _, _] = return (ASInt aid dty (IntLit Nothing b 0))
+aPrim bflags aid dty PrimExtract [e, h, l]
+    | let spset = ao_sizeParams bflags
+    , isExactPartSelectIn spset dty h l
+    , Just (SizeConst 0) <- aExprToSizeExprIn spset l
+    , Just hi <- aExprToSizeExprIn spset h
+    , eqASize (aSizeAdd hi (SizeConst 1)) (aSize e) && aType e == dty = return e
 
 -- Always do bool simplification for 1 bit opt!?
 aPrim _ aid t p es = return $ aPrimBool aid t p es
@@ -1121,6 +1142,7 @@ complete t@(ATBitC nx) d cepairs =
      else
          sortedPairs
 
+complete (ATBit _) _ cepairs = sortBy (\(x,_) (y,_) -> cmpASInt x y) cepairs
 complete _ _ _ = internalError( "AOpt::complete" )
 
 rmDupsInCasePairs :: [(AExpr,AExpr)] ->  [(AExpr,AExpr)]
@@ -1243,7 +1265,7 @@ muxOpt bflgs aid dty op esIn | ao_muxExpand bflgs && isAnyExprAString esIn =
 
 -- (if optMux flag is True)
 -- this is not used by default since it leads to bad QOR.
-muxOpt bflgs aidx dty op esIn | ao_muxExpand bflgs  = do
+muxOpt bflgs aidx dty op esIn | ao_muxExpand bflgs && isConcreteSize (aSize dty) = do
     when debug2 $ traceM ("--------------------------------------------------------------------------------------" )
     when debug2 $ traceM ("Type: " ++ ppReadable dty)
     when debug2 $ traceM ("muxOpt " ++ ppReadable (APrim aidx dty op esIn))
@@ -1416,10 +1438,11 @@ aSelect (APrim aid _ PrimExtract [e, (ASInt _ _ _), ASInt _ _ (IntLit _ _ lo)]) 
         APrim aid (ATBitC d) PrimExtract [e, aNat (offs+d-1+lo), aNat (offs+lo)]
 aSelect e0@(APrim aid _ PrimConcat exs) offs dx =
     let (es', offs') = chopL (reverse exs) offs
-                        where chopL (e:es) o | s <= o = chopL es (o-s) where s = aSizeC "AOpt.aSelect" e
+                        where chopL (e:es) o | SizeConst s <- aSize e, s <= o = chopL es (o-s)
                               chopL es o = (es, o)
         es'' = chopH es' (dx+offs')
-                        where chopH (e:es) d | d > 0 = e : chopH es (d - aSizeC "AOpt.aSelect" e)
+                        where chopH (e:es) d | d > 0, SizeConst s <- aSize e = e : chopH es (d - s)
+                              chopH (e:es) d | d > 0 = e:es
                               chopH _ _ = []
     in  case reverse es'' of
         [] -> internalError ("aSelect PrimConcat " ++ ppReadable (e0, offs, dx))
@@ -1452,8 +1475,8 @@ aMakeMux aid t op pexs =
     in  APrim aid t op (flattenPairs pexs')
 
 aIf :: AType -> AExpr -> AExpr -> AExpr -> AExpr
-aIf ty c (ASInt _ _ (IntLit _ _ 1)) (ASInt _ _ (IntLit _ _ 0)) = aZeroExt ty c
-aIf ty c (ASInt _ _ (IntLit _ _ 0)) (ASInt _ _ (IntLit _ _ 1)) =
+aIf ty@(ATBitC n) c (ASInt _ _ (IntLit _ _ 1)) (ASInt _ _ (IntLit _ _ 0)) | n >= 1 = aZeroExt ty c
+aIf ty@(ATBitC n) c (ASInt _ _ (IntLit _ _ 0)) (ASInt _ _ (IntLit _ _ 1)) | n >= 1 =
         aZeroExt ty (aBoolSimp (APrim dummy_id aTBool PrimBNot [c]))
 aIf ty@(ATBitC 1) c t e = aBoolSimp (APrim dummy_id ty PrimIf [c, t, e])
 aIf ty c t e = APrim dummy_id ty PrimIf [c, t, e]

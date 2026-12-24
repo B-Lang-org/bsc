@@ -10,15 +10,37 @@ import Prim
 import PPrint
 import IntLit
 import SCC(tsort)
-import Util(separate)
+import Util(separate, makePairs)
 import qualified Data.List as L
 import Data.List(nub, genericIndex, genericDrop)
-import Data.Maybe(mapMaybe, fromMaybe)
+import Data.Maybe(mapMaybe, fromMaybe, isNothing)
 import Id(Id)
+import IType(IType(..))
 import Control.Monad(liftM)
-import PreIds(idInout_)
+import PreIds(idInout_, idTAdd, idTSub, idTMul, idTDiv, idTLog, idTExp, idTMax, idTMin)
 
 -- ---------------
+
+-- Lower a PrimCase / PrimPriMux / PrimMux into nested PrimIf expressions
+-- for Verilog-2001 constant-expression contexts (localparam / parameter args)
+-- and parameter-only combinational defs (which cannot use always @(param)).
+aCaseMuxToIf :: AExpr -> AExpr
+aCaseMuxToIf (APrim aid t PrimCase (x : defarm : ces)) =
+    let fullcase = case aSize x of { SizeConst n -> (2^n * 2) == length ces; _ -> False }
+        go [] = defarm
+        go [(_, e)] | fullcase = e
+        go ((c, e) : rest) = APrim aid t PrimIf [APrim aid aTBool PrimEQ [x, c], e, go rest]
+    in  go (makePairs ces)
+aCaseMuxToIf (APrim aid t op es) | op == PrimPriMux || op == PrimMux =
+    let go [] = ASAny t Nothing
+        go [(_, e)] = e
+        go ((c, e) : rest) = APrim aid t PrimIf [c, e, go rest]
+    in  go (makePairs es)
+aCaseMuxToIf e = e
+
+aAllOnesBase :: AId -> Integer -> ASize -> AExpr
+aAllOnesBase aid base (SizeConst w) = ASInt aid (ATBitC w) (IntLit Nothing base (2 ^ w - 1))
+aAllOnesBase aid base sz            = ASInt aid (ATBit sz) (IntLit Nothing base (-1))
 
 -- IsLiteral is a class to check if A or AX expressions are integer or string literals or not
 -- _ is counted as a literal for convenience
@@ -38,6 +60,125 @@ isConst :: AExpr -> Bool
 isConst (ASInt _ _ (IntLit {})) = True
 isConst (ASAny {}) = True
 isConst _ = False
+
+clog2FunName :: String
+clog2FunName = "$clog2"
+
+mkClog2AExpr :: AType -> AId -> AExpr -> AExpr
+mkClog2AExpr ty cid arg = AFunCall ty cid clog2FunName False [arg]
+
+isClog2AExpr :: AExpr -> Maybe (AType, AExpr)
+isClog2AExpr (AFunCall ty _ fn False [arg]) | fn == clog2FunName = Just (ty, arg)
+isClog2AExpr _ = Nothing
+
+-- True when e is a Verilog constant expression built strictly from literals
+-- and size parameters in `spset` (excluding ordinary value parameters).
+isConstOrSizeParamExpr :: S.Set AId -> AExpr -> Bool
+isConstOrSizeParamExpr spset = go
+  where
+    go e | isConst e = True
+    go (ASParam _ i) = S.member i spset
+    go (AFunCall _ _ fn False es) | fn == clog2FunName = all go es
+    go (APrim _ _ _ es) = all go es
+    go _ = False
+
+hasSizeParamExpr :: S.Set AId -> AExpr -> Bool
+hasSizeParamExpr spset = go
+  where
+    go (ASParam _ i)         = S.member i spset
+    go (AFunCall _ _ _ _ es) = any go es
+    go (APrim _ _ _ es)      = any go es
+    go _                     = False
+
+sizeToAExpr :: ASize -> AExpr
+sizeToAExpr (ASize t0) = go t0
+  where
+    bin op a b = APrim defaultAId aTSize op [go a, go b]
+    mm isMax a b =
+        let (ea, eb) = (go a, go b)
+        in  APrim defaultAId aTSize PrimIf
+              [APrim defaultAId aTBool PrimULT [ea, eb],
+               if isMax then eb else ea, if isMax then ea else eb]
+    go (ITNum n) = aSizeNat n
+    go (ITVar v) = ASParam aTSize v
+    go (ITAp (ITAp (ITCon op _ _) a) b)
+        | op == idTAdd = bin PrimAdd a b
+        | op == idTSub = bin PrimSub a b
+        | op == idTMul = bin PrimMul a b
+        -- TDiv#(a, b) is ceiling division: (a + b - 1) / b
+        | op == idTDiv =
+            let num = aSizeSub (aSizeAdd (ASize a) (ASize b)) (SizeConst 1)
+            in  APrim defaultAId aTSize PrimQuot [sizeToAExpr num, go b]
+        | op == idTMax = mm True a b
+        | op == idTMin = mm False a b
+    go (ITAp (ITCon op _ _) a)
+        | op == idTLog = mkClog2AExpr aTSize defaultAId (go a)
+        | op == idTExp = APrim defaultAId aTSize PrimSL [aSizeNat 1, go a]
+    go t = internalError ("ASyntaxUtil.sizeToAExpr: unexpected numeric IType: " ++ ppReadable t)
+
+aExprToSizeExpr :: AExpr -> Maybe ASize
+aExprToSizeExpr = aExprToSizeExprCore Nothing
+
+-- Recover a symbolic ASize strictly from a sizeToAExpr expression whose
+-- ASParam variables belong to the module's size parameter set `spset` and
+-- whose compound operators carry aTSize.
+aExprToSizeExprIn :: S.Set AId -> AExpr -> Maybe ASize
+aExprToSizeExprIn spset = aExprToSizeExprCore (Just spset)
+
+aExprToSizeExprCore :: Maybe (S.Set AId) -> AExpr -> Maybe ASize
+aExprToSizeExprCore mSpset = go
+  where
+    okTy ty = maybe True (const (ty == aTSize)) mSpset
+    isBitTy (ATBit _) = True
+    isBitTy _         = False
+
+    go (ASInt _ ty (IntLit _ _ n)) | isNothing mSpset || isBitTy ty = Just (SizeConst n)
+    go (ASParam ty v)
+      | maybe True (\sp -> ty == aTSize && S.member v sp) mSpset = Just (SizeVar v)
+    go (APrim _ ty op (e:es))
+      | okTy ty, Just f <- lookup op [(PrimAdd, aSizeAdd), (PrimMul, aSizeMul)] =
+          L.foldl' f <$> go e <*> mapM go es
+    go (APrim _ ty PrimSub [a, b]) | okTy ty = aSizeSub <$> go a <*> go b
+    -- Inverse of sizeToAExpr's ceiling-division encoding:
+    -- floor(num / den) = ceil((num + 1 - den) / den)
+    go (APrim _ ty PrimQuot [a, b]) | okTy ty =
+        (\n d -> aSizeDiv (aSizeSub (aSizeAdd n (SizeConst 1)) d) d) <$> go a <*> go b
+    go e | Just (ty, a) <- isClog2AExpr e, okTy ty = aSizeLog2 <$> go a
+    go (APrim _ ty PrimSL [a, b]) | okTy ty =
+        case (a, b) of
+          (ASInt _ _ (IntLit _ _ 1), _)          -> aSizeExp2 <$> go b
+          (_, ASInt _ _ (IntLit _ _ k)) | k >= 0 -> (`aSizeMul` SizeConst (2 ^ k)) <$> go a
+          _                                      -> Nothing
+    go (APrim _ ty PrimIf [cond, et, ef]) | okTy ty =
+        let (c, et', ef') = case cond of
+                              APrim _ _ PrimBNot [c2] -> (c2, ef, et)
+                              c1                      -> (c1, et, ef)
+        in  case c of
+              APrim _ _ op [ea, eb] | op == PrimULT || op == PrimULE -> do
+                (sa, sb, st, sf) <- (,,,) <$> go ea <*> go eb <*> go et' <*> go ef'
+                if eqASize st sb && eqASize sf sa then Just (aSizeMax sa sb)
+                else if eqASize st sa && eqASize sf sb then Just (aSizeMin sa sb)
+                else Nothing
+              _ -> Nothing
+    go (APrim _ ty PrimZeroExt [a]) | okTy ty = go a
+    go _ = Nothing
+
+extractBoundsIn :: S.Set AId -> AExpr -> AExpr -> Maybe (ASize, ASize)
+extractBoundsIn spset h l = (,) <$> aExprToSizeExprIn spset h <*> aExprToSizeExprIn spset l
+
+isExactPartSelectIn :: S.Set AId -> AType -> AExpr -> AExpr -> Bool
+isExactPartSelectIn spset (ATBit k) h l =
+    maybe False (\(hi, lo) -> eqASize k (aSizeAdd (aSizeSub hi lo) (SizeConst 1)))
+                (extractBoundsIn spset h l)
+isExactPartSelectIn _ _ _ _ = False
+
+aTypeSizes :: AType -> [ASize]
+aTypeSizes (ATBit sz)        = [sz]
+aTypeSizes (ATString msz)    = maybe [] (: []) msz
+aTypeSizes ATReal            = []
+aTypeSizes (ATArray len ety) = len : aTypeSizes ety
+aTypeSizes (ATTuple tys)     = concatMap aTypeSizes tys
+aTypeSizes (ATAbstract _ ns) = ns
 
 isASAny :: AExpr -> Bool
 isASAny (ASAny {}) = True

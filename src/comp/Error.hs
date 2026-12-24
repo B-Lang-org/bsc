@@ -822,7 +822,7 @@ data ErrMsg =
         | EMissingFileArgument String String String
         | EBadVeriType String
 
-        | EInvalidLiteral String Integer String
+        | EInvalidLiteral String String String
         | EInvalidSizedLiteral String Integer
 
         | ETooManySteps String String
@@ -1002,6 +1002,7 @@ data ErrMsg =
         | WRuleAlwaysFalse String Bool
         | WRuleNoActions String Bool
         | WRuleUndetPred Bool String [Position]
+        | ESizePolyUnsupported String [String] String
         | WMethodNeverReady String
         | WNoScheduleDump String [String]
 
@@ -2161,7 +2162,7 @@ getErrorText (EBadVeriType t) =
     (Type 50, empty, s2par ("Bad type in module for code-generation: " ++ t))
 getErrorText (EInvalidLiteral tid s il) =
     (Type 51, empty,
-     s2par ("Literal " ++ il ++ " is not a valid " ++ tid ++ "#(" ++ show s ++ ")."))
+     s2par ("Literal " ++ il ++ " is not a valid " ++ tid ++ "#(" ++ s ++ ")."))
 
 -- Error 52 is really a generation error bug 500
 
@@ -3998,6 +3999,16 @@ getErrorText (WRuleUndetPred is_meth rule poss) =
               s2par ("Don't-care values were introduced at the following positions:") $$
               nest 4 (vcat (map (text . prPosition) poss))
     )
+
+getErrorText (ESizePolyUnsupported what pnames hint) =
+    (Generate 129, empty,
+     let pdesc = case pnames of
+                   []  -> "synthesized numeric size parameters"
+                   [p] -> "synthesized numeric size parameter " ++ quote p
+                   ps  -> "synthesized numeric size parameters " ++
+                          intercalate ", " (map quote ps)
+     in  s2par (what ++ " is not supported in a module with " ++ pdesc ++ "." ++
+                if null hint then "" else "  " ++ hint))
 
 
 ---------------------------------------------------------------------------

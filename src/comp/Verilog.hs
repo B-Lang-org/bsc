@@ -37,6 +37,7 @@ module Verilog(
                getVIdString,
                mkVEOp,
                mkVEUnOp,
+               mkVEAAAA, mkVEAAAASym,
                mkEqualsReset, mkNotEqualsReset, mkEdgeReset,
                mkReset, mkNotReset,
                defaultVId,
@@ -54,7 +55,7 @@ import Eval
 import PPrint
 import Fixity(Fixity(..))
 import IntegerUtil(integerFormat, aaaa)
-import Util(itos, to_quoted_string)
+import Util(itos, log2, to_quoted_string)
 import ErrorUtil(internalError)
 import Id
 import Position
@@ -655,9 +656,13 @@ vSeq ss = VSeq ss
 data VVDecl
         = VVDecl VDType (Maybe VRange) [VVar]
         | VVDWire (Maybe VRange) VVar VExpr
+        | VVLocalParam (Maybe VRange) VId VExpr
         deriving (Eq, Show, Generic.Data, Generic.Typeable)
 
 instance Ord VVDecl where
+         compare (VVLocalParam _ l _) (VVLocalParam _ r _) = compare l r
+         compare (VVLocalParam _ _ _) _                    = LT
+         compare _                    (VVLocalParam _ _ _) = GT
          compare (VVDecl _ _ _)  (VVDWire _ _ _)       = LT
          compare (VVDWire _ _ _) (VVDecl _ _ _)        = GT
          compare (VVDecl tl mrl vvl) (VVDecl tr mrr vvr)= compare (tl,mrr,vvl) (tr,mrl,vvr) -- vars with range are first, the mmr mrl swap is not a typo
@@ -676,9 +681,17 @@ instance PPrint VVDecl where
             sep [text "wire" <+> pPrint d 0 i <+> text "=",
                       nest 4 (pPrint d 0 e <> text ";")]
 
+        pPrint d p (VVLocalParam (Just (h, l)) i e) =
+            sep [text "localparam" <+> ppRange d h l <+> pPrint d 0 i <+> text "=",
+                      nest 4 (pPrint d 0 e <> text ";")]
+        pPrint d p (VVLocalParam Nothing i e) =
+            sep [text "localparam" <+> pPrint d 0 i <+> text "=",
+                      nest 4 (pPrint d 0 e <> text ";")]
+
 instance NFData VVDecl where
     rnf (VVDecl dtype mrange vars) = rnf3 dtype mrange vars
     rnf (VVDWire mrange var expr) = rnf3 mrange var expr
+    rnf (VVLocalParam mrange vid expr) = rnf3 mrange vid expr
 
 -- A short cut constructor
 vVDecl :: VDType -> Maybe VRange -> VVar -> VVDecl
@@ -814,6 +827,9 @@ data VExpr
         | VEIf VExpr VExpr VExpr
         | VEFctCall VId [VExpr]
         | VEMacro String
+        -- Width-parameterized constant and unspecified value (for symbolic ASize):
+        | VEWConstSym VExpr Integer Integer -- symbolic_width base value
+        | VEUnknownSym VExpr String
         deriving (Eq, Ord, Show, Generic.Data, Generic.Typeable)
 
 -- vVar :: String -> VExpr
@@ -823,26 +839,48 @@ instance PPrint VExpr where
         pPrint d p (VEConst i) = text (itos i)
         pPrint d p (VEReal r) = text (show r)
         pPrint d p v@(VEWConst _ w b i) = text (createVEWConstString w b i)
+        pPrint d p (VEWConstSym w b i)
+          | i == 0    = pPrint d p (VERepeat w (veBit 0))
+          | i == -1   = pPrint d p (VERepeat w (veBit 1))
+          | otherwise =
+              let (k, fill, b', m)
+                    | i == 1    = (1, 0, 2, 1)
+                    | i < -1    = let k' = max 1 (log2 (-i)) in (k', 1, b, i `mod` (2 ^ k'))
+                    | otherwise = (max 1 (log2 (i + 1)), 0, b, i)
+              in  pPrint d p (VEConcat [VERepeat (subSymWidth w k) (veBit fill), VEWConst (mkVId (itos m)) k b' m])
+          where veBit n = VEWConst (mkVId (itos n)) 1 2 n
 
 --        pPrint d p (VEUnknown w) = text (itos w ++"'b0/*x*/")
         pPrint d p (VEUnknown w val) = pPrint d p v <> text " /* unspecified value */ "
             where wint = fromInteger w
                   v = case val of
-                        "A" -> (VEWConst (mkVId (itos (aaaa w)))
-                                         w 2 (aaaa w))
+                        "A" -> mkVEAAAA 2 w
                         "0" ->  (VEWConst (mkVId (itos (0::Integer)))
                                          w 2 (0))
                         "1" ->  VETriConst (replicate wint V1)
                         "X" ->  VETriConst (replicate wint Vx)
                         "Z" ->  VETriConst (replicate wint Vz)
                         _   ->  internalError( "Verilog::pPrint: " ++ ppReadable val)
+        pPrint d p (VEUnknownSym w val) = pPrint d p v <> text " /* unspecified value */ "
+            where v = case val of
+                        "A" -> mkVEAAAASym w
+                        "0" -> VERepeat w (VEWConst (mkVId "0") 1 2 0)
+                        "1" -> VERepeat w (VETriConst [V1])
+                        "X" -> VERepeat w (VETriConst [Vx])
+                        "Z" -> VERepeat w (VETriConst [Vz])
+                        _   -> internalError ("Verilog::pPrint VEUnknownSym: " ++ ppReadable val)
         pPrint d p (VEString s) = text $ to_quoted_string s
         pPrint d p (VEMacro s)  = text ("`" ++ s)
         pPrint d p (VETriConst ts) = text (itos (length ts) ++ "'b") <> foldr (<>) (text "") (map (pPrint d 0) ts)
         pPrint d p (VEUnOp _ op e) = pparen (p>11) (pPrint d 0 op <> pPrint d 100 e)
         pPrint d p (VEOp vid e1 op e2) = ppOp d p vid e1 op e2
         pPrint d p (VEVar i) = pPrint d p i
-        pPrint d p (VEConcat es) = text "{ " <> commaList d es <> text " }"
+        pPrint d p (VEConcat es) = text "{ " <> commaList d (concatMap flattenElem es) <> text " }"
+          where
+            -- Flatten symbolic "A" unknown patterns directly into an enclosing
+            -- concatenation so w = 0 does not form a zero-width inner concat.
+            flattenElem (VEUnknownSym w "A") = veAAAASymElems w
+            flattenElem e = [e]
         pPrint d p (VEIndex i e) = pPrint d 100 i <> text "[" <> pPrint d 0 e <> text "]"
         pPrint d p (VESelect e h l) = pPrint d 100 e <> text "[" <> pPrint d 0 h <> text ":" <> pPrint d 0 l <> text "]"
         pPrint d p (VESelect1 e pos) = pPrint d 100 e <> text "[" <> pPrint d 0 pos <> text "]"
@@ -876,6 +914,8 @@ instance NFData VExpr where
     rnf (VEIf e1 e2 e3) = rnf3 e1 e2 e3
     rnf (VEFctCall vid exprs) = rnf2 vid exprs
     rnf (VEMacro s) = rnf s
+    rnf (VEWConstSym w b i) = rnf3 w b i
+    rnf (VEUnknownSym w val) = rnf2 w val
 
 createVEWConstString :: Integer -> Integer -> Integer -> String
 createVEWConstString width base 0 =
@@ -1167,6 +1207,25 @@ commonDeclTypes _ _                                     = False
 
 mkVEOp :: VExpr -> VOp -> VExpr -> VExpr
 mkVEOp vexpr_0 vop vexpr_1 = VEOp defaultVId vexpr_0 vop vexpr_1
+
+subSymWidth :: VExpr -> Integer -> VExpr
+subSymWidth w 0 = w
+subSymWidth (VEOp _ e VAdd (VEConst c)) k
+    | c == k    = e
+    | otherwise = mkVEOp e (if c > k then VAdd else VSub) (VEConst (abs (c - k)))
+subSymWidth (VEOp _ e VSub (VEConst c)) k = mkVEOp e VSub (VEConst (c + k))
+subSymWidth w k                           = mkVEOp w VSub (VEConst k)
+
+mkVEAAAA :: Integer -> Integer -> VExpr
+mkVEAAAA base w = let v = aaaa w in VEWConst (mkVId (itos v)) w base v
+
+veAAAASymElems :: VExpr -> [VExpr]
+veAAAASymElems w =
+    [ VERepeat (mkVEOp w VRem  (VEConst 2)) (VEWConst (mkVId "0") 1 2 0)
+    , VERepeat (mkVEOp w VQuot (VEConst 2)) (VEWConst (mkVId "2") 2 2 2) ]
+
+mkVEAAAASym :: VExpr -> VExpr
+mkVEAAAASym = VEConcat . veAAAASymElems
 
 mkVEUnOp :: VOp -> VExpr -> VExpr
 mkVEUnOp vop vexpr = VEUnOp defaultVId vop vexpr

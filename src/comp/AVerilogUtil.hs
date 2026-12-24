@@ -26,6 +26,10 @@ module AVerilogUtil (
 
                      -- size routine
                      vSize,
+                     sizeToVExpr,
+                     sizeToVRange,
+                     vWConst,
+                     vUnknown,
                      isNotZeroSized,
                      flagsToVco,
                      VConvtOpts(..)
@@ -41,12 +45,14 @@ import Flags(Flags, readableMux, unSpecTo, v95, systemVerilogTasks, useDPI)
 import PPrint
 import IntLit
 import Id
-import PreIds( idInout_, idSVA )
+import IType(IType(..))
+import PreIds( idInout_, idSVA, idTAdd, idTSub, idTMul, idTDiv, idTLog, idTExp, idTMax, idTMin )
 import Position( Position )
 
 import VModInfo(vArgs, vName, vFields, VName(..), VeriPortProp(..),
                 getIfcIdPosition, VArgInfo(..), VFieldInfo(..))
 import Prim
+import Pragma(defPropsIsLocalParam)
 import ASyntax
 import ASyntaxUtil
 import Verilog
@@ -75,7 +81,9 @@ data VConvtOpts = VConvtOpts {
                               vco_v95_tasks   :: [String],
                               vco_readableMux :: Bool,
                               vco_sv_tasks    :: Bool,
-                              vco_use_dpi     :: Bool
+                              vco_use_dpi     :: Bool,
+                              vco_size_params :: S.Set AId,
+                              vco_const_defs  :: S.Set AId
                               }
 
 
@@ -86,7 +94,9 @@ flagsToVco flags = VConvtOpts {
                                vco_v95_tasks = ["$signed", "$unsigned"],
                                vco_readableMux = readableMux flags,
                                vco_sv_tasks = systemVerilogTasks flags,
-                               vco_use_dpi = useDPI flags
+                               vco_use_dpi = useDPI flags,
+                               vco_size_params = S.empty,
+                               vco_const_defs = S.empty
                               }
 
 -- This has been abolished from the compiler everywhere but the Verilog backend
@@ -450,72 +460,81 @@ isAFunCallWithRetAsArg vco ffmap fn@(AFunCall { ae_isC = True }) =
 isAFunCallWithRetAsArg _ _ _ = False
 
 
-vDefMpd :: VConvtOpts -> ADef -> ForeignFuncMap
-              -> [VMItem]
--- special case for two input mux, for readability
-{-
-vDefMpd _ (ADef i t (APrim _ _ PrimPriMux [ce,te,_,ee])) =
-        [ VMDecl $ VVDecl VDWire (vSize t) [VVar (vId i)],
-          VMAssign (VLId (vId i)) (VEIf (vExpr vco ce) (vExpr vco te) (vExpr vco ee)) ]
--}
-vDefMpd vco (ADef i t (APrim _ _ PrimPriMux []) _) _ = internalError("vDefMpd 11" )
+vWireAssign :: VConvtOpts -> VId -> AType -> AExpr -> [VMItem]
+vWireAssign vco vid ty expr =
+    [ VMDecl $ VVDecl VDWire (vSize ty) [VVar vid]
+    , VMAssign (VLId vid) (vExpr vco (aCaseMuxToIf expr)) ]
 
-vDefMpd vco (ADef i t (APrim _ _ PrimPriMux [e]) _) _ = internalError("vDefMpd 12" )
+vMuxSensitivity :: VConvtOpts -> String -> ADef -> [AExpr] -> Maybe VEventExpr
+vMuxSensitivity vco tag def0 es0
+    | not (any (`S.notMember` constVIds) allIds) = Nothing
+    | otherwise = Just (mkOr allIds)
+  where
+    allIds    = nub (concatMap aIds es0)
+    constVIds = S.map vId (S.union (vco_size_params vco) (vco_const_defs vco))
+    mkOr []     = internalError ("AVerilogUtil:: null sensitivity list for " ++ tag ++ ppReadable def0)
+    mkOr [v]    = VEE (VEVar v)
+    mkOr (v:vs) = VEEOr (VEE (VEVar v)) (mkOr vs)
 
-vDefMpd vco  def@(ADef i t (APrim _ _ PrimPriMux es) _) _ =
-    if (not (vco_readableMux vco)) then
-        [ VMDecl $ VVDecl VDWire (vSize t) [VVar (vId i)],
-          muxInst vco True (aSizeC "AVerilogUtil.vDefMpd" t) (vPrimInstId "priorityMux_" i) (VEVar (vId i) : map (vExpr vco) es) ]
-    else
-        [ VMDecl $ VVDecl VDReg (vSize t) [VVar vi],
-          VMStmt { vi_translate_off = False,
-                   vi_body =
-                       Valways $ VAt ev $
-                       Vcase { vs_case_expr = one,
-                               vs_case_arms = arms (makePairs es),
-                               vs_parallel = False,
-                               vs_full = False
-                             }
-                 }
-        ]
+vDefMpd :: VConvtOpts -> ADef -> ForeignFuncMap -> [VMItem]
+vDefMpd vco (ADef i t e props) _ | defPropsIsLocalParam props =
+    let rng = case t of { ATBit sz -> Just (sizeToVRange sz); _ -> Nothing }
+    in  [VMDecl $ VVLocalParam rng (vId i) (vExpr vco (aCaseMuxToIf e))]
+vDefMpd _ (ADef _ _ (APrim _ _ PrimPriMux []) _) _  = internalError "vDefMpd 11"
+vDefMpd _ (ADef _ _ (APrim _ _ PrimPriMux [_]) _) _ = internalError "vDefMpd 12"
+
+vDefMpd vco def@(ADef i t e_orig@(APrim _ _ PrimPriMux es) _) _ =
+    case vMuxSensitivity vco "PrimPriMux" def es of
+      Nothing -> vWireAssign vco vi t e_orig
+      Just ev
+        | not (vco_readableMux vco) ->
+            [ VMDecl $ VVDecl VDWire (vSize t) [VVar vi],
+              muxInst vco True (aSize t) (vPrimInstId "priorityMux_" i) (VEVar vi : map (vExpr vco) es) ]
+        | otherwise ->
+            [ VMDecl $ VVDecl VDReg (vSize t) [VVar vi],
+              VMStmt { vi_translate_off = False,
+                       vi_body =
+                           Valways $ VAt ev $
+                           Vcase { vs_case_expr = one,
+                                   vs_case_arms = arms (makePairs es),
+                                   vs_parallel = False,
+                                   vs_full = False
+                                 }
+                     }
+            ]
   where vi = vId i
         one = VEWConst (mkVId "1") 1 2 1
         arms [] = []  -- shouldn't happen
-        arms [(c,e)] = [VDefault (VAssign (VLId vi) (vExpr vco e))]
+        arms [(_,e)] = [VDefault (VAssign (VLId vi) (vExpr vco e))]
         arms ((c,e) : ces) =
             (VCaseArm [vExpr vco c] (VAssign (VLId vi) (vExpr vco e)) : arms ces)
-        sensitivityList = nub (concatMap aIds es)
-        ev = if (null sensitivityList)
-             then (internalError("AVerilogUtil:: null sensitivity list for PrimPriMux" ++ ppReadable def))
-             else foldr1 VEEOr (map (VEE . VEVar) sensitivityList)
 
-vDefMpd vco def@(ADef i t (APrim _ _ PrimMux es) _) _ =
-    if (not (vco_readableMux vco)) then
-        [ VMDecl $ VVDecl VDWire (vSize t) [VVar (vId i)],
-          muxInst vco False (aSizeC "AVerilogUtil.vDefMpd" t) (vPrimInstId "mux_" i) (VEVar (vId i) : map (vExpr vco) es) ]
-    else
-        [ VMDecl $ VVDecl VDReg (vSize t) [VVar vi],
-          VMStmt { vi_translate_off = False,
-                   vi_body =
-                       Valways $ VAt ev $
-                       VSeq [ -- VAssign (VLId vi) (VEConst 0), -- no need to put default assignment
-                              Vcase { vs_case_expr = one,
-                                      vs_case_arms = map arm (init armpairs) ++ defaultArm (last armpairs),
-                                      vs_parallel = True,
-                                      vs_full = False
-                                    }
-                            ]
-                 }
-        ]
+vDefMpd vco def@(ADef i t e_orig@(APrim _ _ PrimMux es) _) _ =
+    case vMuxSensitivity vco "PrimMux" def es of
+      Nothing -> vWireAssign vco vi t e_orig
+      Just ev
+        | not (vco_readableMux vco) ->
+            [ VMDecl $ VVDecl VDWire (vSize t) [VVar vi],
+              muxInst vco False (aSize t) (vPrimInstId "mux_" i) (VEVar vi : map (vExpr vco) es) ]
+        | otherwise ->
+            [ VMDecl $ VVDecl VDReg (vSize t) [VVar vi],
+              VMStmt { vi_translate_off = False,
+                       vi_body =
+                           Valways $ VAt ev $
+                           VSeq [ Vcase { vs_case_expr = one,
+                                          vs_case_arms = map arm (initOrErr "vDefMpd PrimMux" armpairs) ++
+                                                         defaultArm (lastOrErr "vDefMpd PrimMux" armpairs),
+                                          vs_parallel = True,
+                                          vs_full = False
+                                        }
+                                ]
+                     }
+            ]
   where vi = vId i
         one = VEWConst (mkVId "1") 1 2 1
         armpairs = makePairs es
         arm (c,e) = VCaseArm [vExpr vco c] (VAssign (VLId vi) (vExpr vco e))
-        defaultArm (c,e) = [VDefault (VAssign (VLId vi) (vExpr vco e))]
-        sensitivityList = nub (concatMap aIds es)
-        ev = if (null sensitivityList)
-             then (internalError("AVerilogUtil:: null sensitivity list for PrimMux"  ++ ppReadable def))
-             else foldr1 VEEOr (map (VEE . VEVar) sensitivityList)
+        defaultArm (_,e) = [VDefault (VAssign (VLId vi) (vExpr vco e))]
 
 vDefMpd vco (ADef i t
                (ANoInlineFunCall _ _
@@ -559,7 +578,10 @@ vDefMpd vco (ADef i t
                 (wires', conns') = mkInputs (k+1) rest
             in  (wires ++ wires', conns ++ conns')
 
-vDefMpd vco defin@(ADef i t (APrim _ _ PrimCase es@(x:defarm:ces_t)) _) _ =
+vDefMpd vco defin@(ADef i t e_orig@(APrim _ _ PrimCase es@(x:defarm:ces_t)) _) _ =
+    case vMuxSensitivity vco "case" defin es of
+      Nothing -> vWireAssign vco vi t e_orig
+      Just ev ->
         [ VMDecl $ VVDecl VDReg (vSize t) [VVar vi],
           VMStmt { vi_translate_off = False,
                    vi_body =
@@ -572,17 +594,16 @@ vDefMpd vco defin@(ADef i t (APrim _ _ PrimCase es@(x:defarm:ces_t)) _) _ =
                  }
         ]
   where vi = vId i
+        concreteSelector = isConcreteSize (aSize x)
         arms [] = []
-        arms ((c,e) : ces) =
-                let (cs, ces') = partition ((== e) . snd) ces
-                in  VCaseArm (map (vExpr vco) (c:map fst cs)) (VAssign (VLId vi) (vExpr vco e)) : arms ces'
-        sensitivityList = nub (concatMap aIds es)
-        ev = if (null sensitivityList)
-             then (internalError("AVerilogUtil:: null sensitivity list for case" ++ ppReadable defin))
-             else foldr1 VEEOr (map (VEE . VEVar) sensitivityList)
-        n = aSizeC "AVerilogUtil.vDefMpd" x
-        fullcase = (2^n * 2) == (length ces_t)
-        def = if fullcase then [] else [VDefault (VAssign (VLId vi) (vExpr vco defarm))]
+        arms ((c,e) : ces)
+          | concreteSelector =
+              let (cs, ces') = partition ((== e) . snd) ces
+              in  VCaseArm (map (vExpr vco) (c:map fst cs)) (VAssign (VLId vi) (vExpr vco e)) : arms ces'
+          | otherwise =
+              VCaseArm [vExpr vco c] (VAssign (VLId vi) (vExpr vco e)) : arms ces
+        fullcase = case aSize x of { SizeConst n -> (2^n * 2) == length ces_t; _ -> False }
+        def = [ VDefault (VAssign (VLId vi) (vExpr vco defarm)) | not fullcase ]
 
 vDefMpd vco (ADef i_t t_t@(ATBit _) (ATaskValue {}) _) _ =
     [VMDecl $ VVDecl VDReg (vSize t_t) [VVar (vId i_t)]]
@@ -728,36 +749,43 @@ vExpr vco e@(APrim _ _ PrimCase _) = internalError ("vExpr vco CASE " ++ ppReada
 vExpr vco e@(APrim _ _ PrimMux es) = internalError ("vExpr vco MUX " ++ ppReadable e)
 vExpr vco e@(APrim _ _ PrimPriMux es) = internalError ("vExpr vco MUX " ++ ppReadable e)
 vExpr vco (APrim _ _ PrimResetUnassertedVal []) = mkNotReset
-vExpr vco (APrim _ _ PrimConcat es@(e:_)) | allSame es = VERepeat (VEConst (genericLength es)) (vExpr vco e)
-vExpr vco (APrim _ _ PrimConcat es) = VEConcat (map (vExpr vco) es)
+vExpr vco (APrim _ _ PrimConcat es) =
+    case filter ((/= SizeConst 0) . aSize) es of
+      [e] -> vExpr vco e
+      es'@(e:_) | allSame es' -> VERepeat (VEConst (genericLength es')) (vExpr vco e)
+      es' -> VEConcat (map (vExpr vco) es')
 -- Avoid repetition syntax for strings
 vExpr vco (APrim _ _ PrimStringConcat es) = VEConcat (map (vExpr vco) es)
-vExpr vco (APrim _ _ PrimExtract [e1, e2, e3]) | e2 == e3 = VESelect1 (vExpr vco e1) (vExprC vco e2)
-vExpr vco (APrim _ _ PrimExtract [e1, e2, e3]) | isConst e2 && isConst e3 = VESelect (vExpr vco e1) (vExprC vco e2) (vExprC vco e3)
+vExpr vco (APrim _ t PrimExtract [e1, e2, e3])
+    | let exact = isExactPartSelectIn (vco_size_params vco) t e2 e3
+    , aSize (aType e1) == SizeConst 1, aSize t == SizeConst 1, e2 == e3 || exact = vExpr vco e1
+    | e2 == e3 && aSize t == SizeConst 1 = VESelect1 (vExpr vco e1) (vExprC vco e2)
+    | isExactPartSelectIn (vco_size_params vco) t e2 e3 =
+        VESelect (vExpr vco e1) (vExprC vco e2) (vExprC vco e3)
 vExpr vco (APrim _ _ PrimIf [e1, e2, e3]) = VEIf (vExpr vco e1) (vExpr vco e2) (vExpr vco e3)
 vExpr vco (APrim _ _ PrimBNot [e]) = vNot (vExpr vco e)
 vExpr vco (APrim _ _ PrimRange [_,_,e]) = vExpr vco e
 vExpr vco (APrim _ t PrimZeroExt [e]) =
-            VEConcat [VEWConst
-                        (mkVId "0")
-                        (aSizeC "AVerilogUtil.vExpr" t - aSizeC "AVerilogUtil.vExpr" e)
-                        10
-                        0,
-                    vExpr vco e]
-vExpr vco (APrim _ t PrimSignExt [e]) | aSize e == SizeConst 1 && aSizeC "AVerilogUtil.vExpr" t > 0 = VERepeat (VEConst (aSizeC "AVerilogUtil.vExpr" t)) (vExpr vco e)
+    case aSizeSub (aSize t) (aSize e) of
+      SizeConst 0 -> vExpr vco e
+      pad         -> VEConcat [vWConst (mkVId "0") pad 10 0, vExpr vco e]
+vExpr vco (APrim _ t PrimSignExt [e]) | aSize e == SizeConst 1 =
+    VERepeat (sizeToVExpr (aSize t)) (vExpr vco e)
 -- Replicate the sign bit.
-vExpr vco e0@(APrim _ t PrimSignExt [e]) = VEConcat [vERepeat fill (VESelect1 vexp (VEConst (j-1))), vexp]
-    where fill = if (j >= i) then
-                   internalError("AVerilogUtil.broken SignExtend: " ++ ppReadable e0)
-                 else i-j
+vExpr vco e0@(APrim _ t PrimSignExt [e]) = VEConcat [vERepeat fill (VESelect1 vexp (sizeToVExpr (aSizeSub j (SizeConst 1)))), vexp]
+    where i = aSize t
+          j = aSize e
+          fill = case (i, j) of
+                   (SizeConst ic, SizeConst jc) | jc >= ic ->
+                     internalError("AVerilogUtil.broken SignExtend: " ++ ppReadable e0)
+                   _ -> aSizeSub i j
           vexp = vExpr vco e
-          i = aSizeC "AVerilogUtil.vExpr" t
-          j = aSizeC "AVerilogUtil.vExpr" e
-          vERepeat 1 x = x
-          vERepeat n x = VERepeat (VEConst n) x
-vExpr vco (APrim aid t p [e1, e2]) | isSignedCmp p = VEOp (idToVId aid) (flip_t (vExpr vco e1)) (unsOp p) (flip_t (vExpr vco e2))
-  where flip_t e = vXor e (VEWConst (mkVId (show ((2 :: Integer)^(s-1)))) s 16 (2^(s-1)))
-        s = aSizeC "AVerilogUtil.vExpr" (aType e1)
+          vERepeat (SizeConst 1) x = x
+          vERepeat n x = VERepeat (sizeToVExpr n) x
+vExpr vco (APrim aid _ p [e1, e2]) | isSignedCmp p = VEOp (idToVId aid) (flip_t (vExpr vco e1)) (unsOp p) (flip_t (vExpr vco e2))
+  where flip_t e = case aSize (aType e1) of
+                     SizeConst s -> vXor e (VEWConst (mkVId (show ((2 :: Integer)^(s-1)))) s 16 (2^(s-1)))
+                     s           -> vXor e (mkVEOp (VEWConst (mkVId "1") 1 2 1) VShL (sizeToVExpr (aSizeSub s (SizeConst 1))))
 vExpr vco (APrim aid _ p [e]) = VEUnOp (idToVId aid) (toVOp p) (vExpr vco e)
 vExpr vco (APrim aid _ p [e1,e2]) | p == PrimSL || p == PrimSRL = VEOp (idToVId aid) (vExpr vco e1) (toVOp p) (vExprC vco e2)
 vExpr vco (APrim aid _ p [e1,e2]) = VEOp (idToVId aid) (vExpr vco e1) (toVOp p) (vExpr vco e2)
@@ -769,18 +797,18 @@ vExpr vco (APrim aid t p es) = VEOp (idToVId aid) (vExpr vco (APrim aid t p (ini
 vExpr vco (AFunCall _ _ n isC es) =
   let name = vCommentTaskName vco (if isC then vNameToTask (vco_use_dpi vco) n else n)
   in VEFctCall (mkVId name) (map (vExpr vco) es)
-vExpr vco (ASInt idt (ATBitC w) (IntLit _ b i))  = VEWConst (idToVId idt) w b i
-vExpr vco (ASReal _ _ r)                        = VEReal r
-vExpr vco (ASStr _ _ s)                         = VEString s
+vExpr _   (ASInt idt (ATBit w) (IntLit _ b i))  = vWConst (idToVId idt) w b i
+vExpr _   (ASReal _ _ r)                        = VEReal r
+vExpr _   (ASStr _ _ s)                         = VEString s
 -- The only ATuple nodes are built during I->A conversion from tuples of port values.
 -- Every such ATuple is consumed by element selection or split into one wire per element
 -- (vDefMpd), so a whole tuple never reaches vExpr as a value.
-vExpr vco (ASDef (ATTuple ts) i) =
+vExpr _   (ASDef (ATTuple ts) i) =
     internalError ("vExpr: whole tuple def reached codegen: " ++ ppReadable (i, ts))
-vExpr vco (ASDef _ i)                           = VEVar (vId i)
-vExpr vco (ASPort _ i)                          = VEVar (vId i)
-vExpr vco (ASParam _ i)                         = VEVar (vId i)
-vExpr vco (ASAny (ATBitC w) _)                   = VEUnknown w (vco_unspec vco)
+vExpr _   (ASDef _ i)                           = VEVar (vId i)
+vExpr _   (ASPort _ i)                          = VEVar (vId i)
+vExpr _   (ASParam _ i)                         = VEVar (vId i)
+vExpr vco (ASAny (ATBit w) _)                   = vUnknown w (vco_unspec vco)
 
 -- See above: a reassembled ATuple is always element-selected or split into
 -- per-element wires, so a whole ATuple never reaches vExpr -- this is an
@@ -803,10 +831,10 @@ vXor e1 e2 = mkVEOp e1 VXor e2
 -- need to understand what vExprC is used for
 -- emitting VEConst seems dangerous in some cases
 vExprC :: VConvtOpts -> AExpr -> VExpr
-vExprC vco e@(ASInt _ (ATBit _) (IntLit _ _ i)) = -- trace ("vExprC: " ++ (ppReadable e)) $
-  VEConst i
-vExprC vco e = -- trace ("vExprC: " ++ (ppReadable e)) $
-  dropLeadingZeroes (vExpr vco e)
+vExprC _ (ASInt _ (ATBit _) (IntLit _ _ i)) = VEConst i
+vExprC vco e
+  | Just sz <- aExprToSizeExprIn (vco_size_params vco) e = sizeToVExpr sz
+vExprC vco e = dropLeadingZeroes (vExpr vco e)
 
 vNot :: VExpr -> VExpr
 vNot (VEOp vid e1 VULT e2) = VEOp vid e1 VUGE e2
@@ -860,7 +888,7 @@ dropLeadingZeroes' e = e
 
 -- ------------------------------
 
-muxInst :: VConvtOpts -> Bool -> Integer -> VId -> [VExpr] -> VMItem
+muxInst :: VConvtOpts -> Bool -> ASize -> VId -> [VExpr] -> VMItem
 muxInst vco pri s i es =
     VMInst {
             vi_module_name  = mkVId ((if pri then "Pri" else "")
@@ -868,8 +896,8 @@ muxInst vco pri s i es =
                                      ++ itos (length es `div` 2)),
             vi_inst_name    = i,
             vi_inst_params  = if ( vco_v95 vco )
-                              then Left [(Just $ getVIdString viWidth ,VEConst s)]
-                              else Right [(viWidth, Just (VEConst s))],
+                              then Left [(Just $ getVIdString viWidth, sizeToVExpr s)]
+                              else Right [(viWidth, Just (sizeToVExpr s))],
             vi_inst_ports   = zip muxInputs (map Just es)
            }
 
@@ -913,10 +941,9 @@ wiredInstance item = internalError ("wiredInstance - not instance: " ++ ppReadab
 --    * a list of method input port signals, and
 --    * a list of method output port signals
 -- XXX this function is too big
-vState :: Flags -> M.Map AId AId -> AVInst -> (AId, VMItem, InstInfo)
-vState  flags rewire_map avinst =
-    let vco = flagsToVco flags
-        v_inst_name = avi_vname avinst
+vState :: Flags -> VConvtOpts -> M.Map AId AId -> AVInst -> (AId, VMItem, InstInfo)
+vState flags vco rewire_map avinst =
+    let v_inst_name = avi_vname avinst
         mts = avi_meth_types avinst
         vi = avi_vmi avinst
         es = avi_iargs avinst
@@ -949,9 +976,12 @@ vState  flags rewire_map avinst =
         -- make sure to filter-out 0-width ports and parameters
         -- we also rewire inout ports that might have been renamed
         -- because of a connection
-        arges = [(vai, vExpr vco e') | (vai, e) <- zip (vArgs vi) es,
-                                       let e' = rewire_inout e,
-                                       isNotZeroSized (aType e) ]
+        mkArg :: (VArgInfo, AExpr) -> Maybe (VArgInfo, VExpr)
+        mkArg (vai@(SizeParam _), e) = Just (vai, vExprC vco e)
+        mkArg (vai, e)
+            | isNotZeroSized (aType e) = Just (vai, vExpr vco (rewire_inout e))
+            | otherwise                = Nothing
+        arges = mapMaybe mkArg (zip (vArgs vi) es)
 
         -- Below, we construct info on the method:
         --   arguments, return values, and enables
@@ -1072,7 +1102,12 @@ vState  flags rewire_map avinst =
             -- except maybe for readability (where we could drop the 32 if
             -- it's size 32, but only if the value isn't so large that we
             -- want to display it in hex).
-            [ (vIdV vn, {-vDropSize-} ve) | (Param vn, ve) <- arges ]
+            [ (vIdV vn, {-vDropSize-} ve)
+            | (ai, ve) <- arges
+            , vn <- case ai of
+                      Param n     -> [n]
+                      SizeParam n -> [n]
+                      _           -> [] ]
 
         -- dynamic module arguments
         port_ps = [ (vIdV vn, ve) | (Port (vn,_) _ _, ve) <- arges ]
@@ -1142,15 +1177,53 @@ updateArgPosition pos arg = arg
 isNotZeroSized :: AType -> Bool
 isNotZeroSized = isNonZeroSizedAType
 
+sizeToVExpr :: ASize -> VExpr
+sizeToVExpr (ASize t0) = go t0
+  where
+    go (ITNum n)
+      | n > 2147483647 = VEWConst (mkVId (itos n)) (max 64 (log2 (n + 1))) 10 n
+      | otherwise      = VEConst n
+    go (ITVar v) = VEVar (vId v)
+    go (ITAp (ITAp (ITCon op _ _) a) b)
+      | op == idTAdd = mkVEOp (go a) VAdd (go b)
+      | op == idTSub = mkVEOp (go a) VSub (go b)
+      | op == idTMul = mkVEOp (go a) VMul (go b)
+      -- TDiv#(a, b) is ceiling division: (a + b - 1) / b
+      | op == idTDiv =
+          let num = aSizeSub (aSizeAdd (ASize a) (ASize b)) (SizeConst 1)
+          in  mkVEOp (sizeToVExpr num) VQuot (go b)
+      | op == idTMax = let (va, vb) = (go a, go b) in VEIf (mkVEOp va VUGE vb) va vb
+      | op == idTMin = let (va, vb) = (go a, go b) in VEIf (mkVEOp va VULE vb) va vb
+    go (ITAp (ITCon op _ _) a)
+      | op == idTLog = VEFctCall (mkVId clog2FunName) [go a]
+      | op == idTExp = mkVEOp (VEWConst (mkVId "1") 64 10 1) VShL (go a)
+    go ty = internalError ("AVerilogUtil.sizeToVExpr: unexpected numeric IType: " ++ ppReadable ty)
+
+-- The range [n-1:0] of a value of n bits. Unlike vSize, which gives no
+-- range for a single bit, this always gives a range, as needed for a
+-- parameter declaration (parameter [0:0] p).
+sizeToVRange :: ASize -> VRange
+sizeToVRange n = (sizeToVExpr (aSizeSub n (SizeConst 1)), VEConst 0)
+
+-- A literal of type Bit n. For a concrete size this is the usual sized
+-- literal. For a symbolic size it is a VEWConstSym.
+vWConst :: VId -> ASize -> Integer -> Integer -> VExpr
+vWConst vi (SizeConst w) b v = VEWConst vi w b v
+vWConst _  n             b v = VEWConstSym (sizeToVExpr n) b v
+
+-- The unspecified value of type Bit n, in the -unspecified-to style s.
+vUnknown :: ASize -> String -> VExpr
+vUnknown (SizeConst w) s = VEUnknown w s
+vUnknown n             s = VEUnknownSym (sizeToVExpr n) s
+
 vSize :: AType -> Maybe VRange
-vSize (ATBitC 1) = Nothing
-vSize (ATBitC n) = Just (VEConst (n-1), VEConst 0)
-vSize (ATAbstract i [SizeConst 1]) | i==idInout_ = Nothing
-vSize (ATAbstract i [SizeConst n]) | i==idInout_ = Just (VEConst (n-1), VEConst 0)
-vSize t@(ATString (Just _)) = Just (VEConst ((aSizeC "AVerilogUtil.vSize" t)-1::Integer), VEConst 0)
+vSize (ATBit (SizeConst 1)) = Nothing
+vSize (ATBit n) = Just (sizeToVRange n)
+vSize (ATAbstract i [n]) | i == idInout_ = if n == SizeConst 1 then Nothing else Just (sizeToVRange n)
+vSize t@(ATString (Just _)) = Just (sizeToVRange (aSize t))
 vSize (ATString Nothing)  = Just (VEConst (dummy_string_size - 1::Integer), VEConst 0)
 -- A tuple is represented as a bit-concat of its elements.
-vSize t@(ATTuple _) = Just (VEConst (aSizeC "AVerilogUtil.vSize" t - 1), VEConst 0)
+vSize t@(ATTuple _) = Just (sizeToVRange (aSize t))
 vSize t = internalError("Attempt to get size of non-Bit type: " ++ ppReadable t)
 
 -- Looks at VRange to determine if Verilog expression is 0 size [-1:0]  yuck.

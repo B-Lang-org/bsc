@@ -814,6 +814,7 @@ ppVeriPort d (s, prs) = t s <> t"{" <> sepList (map (pvPrint d 0) prs) (t",") <>
 
 ppVeriArg :: PDetail -> (VArgInfo, CExpr) -> Doc
 ppVeriArg d (Param (VName s), e) = t("parameter " ++ s ++ " = ")<> pvPrint d 0 e
+ppVeriArg d (SizeParam (VName s), e) = t("parameter " ++ s ++ " = ")<> pvPrint d 0 e
 ppVeriArg d (Port ((VName s), pps) mclk mrst, e) =
     let clk_name = case mclk of
                        Nothing  -> t "no_clock"

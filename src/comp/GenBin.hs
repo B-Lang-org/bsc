@@ -26,7 +26,7 @@ doTrace = elem "-trace-genbin" progArgs
 -- .bo file tag -- change this whenever the .bo format changes
 -- See also GenABin.header
 header :: [Byte]
-header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-bo-20261220-1"
+header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-bo-20261221-1"
 
 headerBS :: B.ByteString
 headerBS = B.pack header
@@ -658,6 +658,8 @@ instance Bin (IConInfo a) where
         internalError "GenBin.Bin(IConInfo).writeBytes: ICHandle"
     writeBytes (ICMethod { }) =
         internalError "GenBin.Bin(IConInfo).writeBytes: ICMethod"
+    writeBytes (ICSize { }) =
+        internalError "GenBin.Bin(IConInfo).writeBytes: ICSize"
     readBytes = do tag <- getI
                    t <- fromBin
                    case tag of

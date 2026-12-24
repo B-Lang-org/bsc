@@ -32,6 +32,7 @@ aRenameIO :: Flags -> ASPackage -> ASPackage
 aRenameIO flags pkg =
     let mi    = aspkg_name pkg
         fmod  = aspkg_is_wrapped pkg
+        sps   = aspkg_size_params pkg
         ps    = aspkg_parameters pkg
         exps  = aspkg_outputs pkg
         imps  = aspkg_inputs pkg
@@ -52,6 +53,7 @@ aRenameIO flags pkg =
         new_pkg =
             ASPackage mi
                       fmod
+                      sps
                       ps
                       exps
                       imps

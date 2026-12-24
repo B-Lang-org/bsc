@@ -31,7 +31,7 @@ data IOIO = INPUT | OUTPUT | INOUT deriving (Eq)
 instance NFData IOIO where rnf x = seq x ()
 
 --   (name, input(T)/output(F), width, properties)
-newtype VIOProps = VIOProps [(AId, IOIO, Integer, [VeriPortProp])]
+newtype VIOProps = VIOProps [(AId, IOIO, ASize, [VeriPortProp])]
         deriving (Eq)
 
 instance NFData VIOProps where
@@ -44,7 +44,9 @@ instance PPrint VIOProps where
         where pp (i, io, sz, ps) =
                 let s = getIdString i
                     si = s ++ replicate (29 - length s) ' '
-                    n = itos sz
+                    n = case sz of
+                          SizeConst k -> itos k
+                          _           -> ppString sz
                     sn = replicate (5 - length n) ' ' ++ n
                     iotxt = case (io) of
                               INPUT -> " I"
@@ -55,7 +57,7 @@ instance PPrint VIOProps where
 
 -- assuming foreign functions do not affect the IO properties
 getIOProps :: Flags -> ASPackage -> (VIOProps, [VPort])
-getIOProps flags ppp@(ASPackage _ _ _ os is ios vs _ ds io_ds fs _ _ _) =
+getIOProps flags ppp@(ASPackage _ _ _ _ os is ios vs _ ds io_ds fs _ _ _) =
         -- returns the VIOProps structure
         -- and a mapping of Verilog port names to their port properties
         (VIOProps ais, [(VName (getIdString i), ps) | (i, _, _, ps) <- ais ])
@@ -68,18 +70,18 @@ getIOProps flags ppp@(ASPackage _ _ _ os is ios vs _ ds io_ds fs _ _ _) =
         iois = map getIOInfo ios
         -- VIOProps for all ports (but only nonzero sized)
         ais = filter nonZero (ois ++ iis ++ iois)
-                where nonZero (_, _, sz, _) = sz /= 0
+                where nonZero (_, _, sz, _) = sz /= SizeConst 0
 
         -- construct VIOProps for an output
-        getOInfo :: (AId,AType) -> (AId, IOIO, Integer, [VeriPortProp])
+        getOInfo :: (AId,AType) -> (AId, IOIO, ASize, [VeriPortProp])
         getOInfo (i, t) = (i, OUTPUT, size t, getOProp i)
 
         -- construct VIOProps for an input
-        getIInfo :: (AId,AType) -> (AId, IOIO, Integer, [VeriPortProp])
+        getIInfo :: (AId,AType) -> (AId, IOIO, ASize, [VeriPortProp])
         getIInfo (i, t) = (i, INPUT, size t, getIProp i)
 
         -- construct VIOProps for an inout
-        getIOInfo :: (AId,AType) -> (AId, IOIO, Integer, [VeriPortProp])
+        getIOInfo :: (AId,AType) -> (AId, IOIO, ASize, [VeriPortProp])
         getIOInfo (i, t) = (i, INOUT, size t, getIOProp i)
 
         -- lookup the definition for an id
@@ -279,6 +281,7 @@ getIOProps flags ppp@(ASPackage _ _ _ os is ios vs _ ds io_ds fs _ _ _) =
                                  case a of
                                    (Port (_,pps) _ _) -> pps
                                    (Param _) -> [VPconst] -- XXX?
+                                   (SizeParam _) -> [VPconst]
                                    arg -> internalError
                                               ("VIOProps wireMap_in: " ++
                                                "unexpected arg: " ++
@@ -428,11 +431,11 @@ noUse i (ASDef _ i')         = i /= i'
 noUse _ _                    = True
 
 -- compute the size of a port
-size :: AType -> Integer
-size (ATBitC n) = n
-size (ATTuple ts) = sum (map size ts)
-size (ATAbstract a _) | a == idPrimAction = 1
-size (ATAbstract a [SizeConst n]) | a == idInout_ = n
-size (ATAbstract a _) | a == idPrimUnit = 0
-size (ATString _ ) = 0
+size :: AType -> ASize
+size (ATBit n) = n
+size (ATTuple ts) = foldr aSizeAdd (SizeConst 0) (map size ts)
+size (ATAbstract a _) | a == idPrimAction = SizeConst 1
+size (ATAbstract a [n]) | a == idInout_ = n
+size (ATAbstract a _) | a == idPrimUnit = SizeConst 0
+size (ATString _ ) = SizeConst 0
 size t = internalError ("getIOProps.size: " ++ show t)

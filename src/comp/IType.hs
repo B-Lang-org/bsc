@@ -18,7 +18,7 @@ import ErrorUtil(internalError)
 import Id(Id)
 import PreIds(idArrow)
 import CType(Type(..), CType, TyCon(..), Kind(..),
-             TISort, cTApplys, cTVar, cTCon, cTNum, cTStr)
+             TISort, cTApplys, cTVar, cTVarKind, cTCon, cTNum, cTStr)
 import StdPrel(tiArrow)
 import Eval(NFData(..), rnf3, rnf2, rnf)
 import PPrint
@@ -157,7 +157,7 @@ ppQuant s d p i t e =
 iToCT :: IType -> CType
 iToCT (ITForAll _ _ _) = internalError "IConv.iToCT: ITForAll"
 iToCT (ITAp t1 t2) = TAp (iToCT t1) (iToCT t2)
-iToCT (ITVar i) = internalError "IConv.iToCT: ITVar"
+iToCT (ITVar i) = cTVarKind i KNum
 iToCT (ITCon i k s) = TCon (TyCon i (Just (iToCK k)) s)
 iToCT (ITNum n) = TCon (TyNum n noPosition)
 iToCT (ITStr s) = TCon (TyStr s noPosition)
