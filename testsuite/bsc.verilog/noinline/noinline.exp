@@ -50,6 +50,41 @@ compile_verilog_pass NoInline_LessPatternsThanArgs_BSV_TypeDef.bsv
 test_c_veri_bsv_modules NoInlineInSched {module_inv}
 
 # -----
+# The two enables of the same rule expose duplicated instances even
+# with default flags. Kept conditions and disabled joining expose more.
+set multiuse_mods [list module_multiUseEncode module_multiUsePick \
+                       module_multiUseFold mkNoInlineMultiUse_Sub]
+test_c_veri_bsv_modules NoInlineMultiUse $multiuse_mods
+
+if { $vtest == 1 } {
+    foreach multiuse_opts { {} {-keep-method-conds} {-no-opt-join-defs}
+                            {-keep-fires -keep-method-conds -no-opt-join-defs} } {
+        if { $multiuse_opts ne "" } {
+            # Force a new compile for each set of flags.
+            erase NoInlineMultiUse.bo
+            erase sysNoInlineMultiUse.v
+            erase mkNoInlineMultiUse_Sub.v
+            test_veri_only_bsv_modules_options NoInlineMultiUse $multiuse_mods $multiuse_opts
+        }
+
+        # Distinct calls need separate instances, shared results only one.
+        find_n_strings sysNoInlineMultiUse.v \
+            {module_multiUseEncode instance_multiUseEncode_} 2
+        find_n_strings sysNoInlineMultiUse.v \
+            {module_multiUsePick instance_multiUsePick_} 2
+        find_n_strings mkNoInlineMultiUse_Sub.v \
+            {module_multiUseFold instance_multiUseFold_} 1
+    }
+
+    foreach multiuse_opts { {} {-no-opt-join-defs} } {
+        erase ForeignMultiUse.bo
+        erase sysForeignMultiUse.v
+        compile_verilog_pass ForeignMultiUse.bs {} $multiuse_opts
+        find_n_strings sysForeignMultiUse.v {Dup instance_vdup_} 1
+    }
+}
+
+# -----
 
 # Test for error conditions when trying to synthesize functions
 # whose types cannot be synthesized.
