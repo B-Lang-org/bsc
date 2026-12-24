@@ -37,7 +37,16 @@ test_c_veri_bsv MulTest
 test_c_veri_bsv SignedWideLiteral
 
 # Regress a primitive op implementation bug
-test_c_veri_bsv ArithShift
+# Verilator 5.048 prints stray high bits for the $signed operands that
+# this test displays (e.g. "2c >> 0 == ec" for a 6-bit 2c): the display
+# bug described in ../../bsc.lib/Complex/Complex.exp.  The Verilog
+# output is wrong there, so its comparison is an expected failure under
+# that release only (Verilator 5.032 prints the reference output).
+set verilator_signed_sel_bug {}
+if { $verilog_compiler == "verilator" && $verilog_compiler_version == "5.048" } {
+    set verilator_signed_sel_bug $verilog_compiler
+}
+test_c_veri_bsv ArithShift {} {} $verilator_signed_sel_bug
 
 # Make sure that we catch the use of a module argument or parameter at
 # the top-level.

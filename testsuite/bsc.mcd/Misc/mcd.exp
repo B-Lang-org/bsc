@@ -32,12 +32,14 @@ find_n_warning [make_bsc_vcomp_output_name ClockOfUnevalInterfaceBad.bsv] \
 }
 
 # test support for mkClock
+# (under Verilator the counter on the made clock starts unreset: see
+# verilator_no_reset_edge_bug in config/unix.exp)
 test_c_only_bsv TestMkClock sysTestMkClock.c.out.expected
-test_veri_only_bsv TestMkClock sysTestMkClock.v.out.expected
+test_veri_only_bsv TestMkClock sysTestMkClock.v.out.expected [verilator_no_reset_edge_bug]
 
 # test support for mkUngatedClock (same output as above)
 test_c_only_bsv TestMkUngatedClock sysTestMkClock.c.out.expected
-test_veri_only_bsv TestMkUngatedClock sysTestMkClock.v.out.expected
+test_veri_only_bsv TestMkUngatedClock sysTestMkClock.v.out.expected [verilator_no_reset_edge_bug]
 
 # ----------
 

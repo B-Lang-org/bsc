@@ -5,6 +5,15 @@ proc link_verilog_pass { objects toplevel {options ""}} {
     global vtest
 
     if {$vtest == 1} {
+      # each link starts a fresh evaluation of the automatic interlock
+      verinorun_auto_clear
+      if { ! [verinorun_active] } {
+          verinorun_auto_check $objects $toplevel $options
+      }
+      if { [verinorun_active $toplevel] } {
+          verinorun_skip $toplevel "`$objects' link to executable `$toplevel'"
+          return
+      }
       incr_stat "link_verilog_pass"
 
       if [bsc_link_verilog $objects $toplevel $options] then {
@@ -31,6 +40,14 @@ proc link_verilog_fail { objects toplevel {options ""}} {
     global vtest
 
     if {$vtest == 1} {
+      verinorun_auto_clear
+      if { ! [verinorun_active] } {
+          verinorun_auto_check $objects $toplevel $options
+      }
+      if { [verinorun_active $toplevel] } {
+          verinorun_skip $toplevel "`$objects' do not link to executable `$toplevel'"
+          return
+      }
       incr_stat "link_verilog_fail"
 
       if [bsc_link_verilog $objects $toplevel $options] then {
@@ -54,7 +71,7 @@ proc bsc_link_verilog { objects toplevel { options "" } } {
     cd [file join $here $subdir]
     set output [make_bsc_vcomp_output_name $toplevel]
     set vexename [make_vexe_name $toplevel]
-    set link_options "-verilog -vsim $verilog_compiler -e $toplevel -o $vexename $vcomp_flags"
+    set link_options "-verilog -vsim $verilog_compiler -e $toplevel -o $vexename [vsim_implied_bsc_flags] $vcomp_flags"
     set cmd "$bsc $link_options $options $objects >& $output"
     verbose "Executing: $cmd" 4
     set status [exec_with_log "def_link_verilog" $cmd 2]
@@ -70,6 +87,14 @@ proc link_verilog_no_main_pass { objects toplevel { options "" } } {
     global vtest
 
     if {$vtest == 1} {
+      verinorun_auto_clear
+      if { ! [verinorun_active] } {
+          verinorun_auto_check $objects $toplevel $options
+      }
+      if { [verinorun_active $toplevel] } {
+          verinorun_skip $toplevel "`$objects' link to executable `$toplevel'"
+          return
+      }
       incr_stat "link_verilog_no_main_pass"
 
       if [link_verilog_no_main $objects $toplevel $options] then {
@@ -138,6 +163,10 @@ proc sim_verilog { sim {options ""} } {
     global lasterr
 
     if { $vtest == 1 } {
+        if { [verinorun_active $sim] } {
+            verinorun_skip $sim "Verilog simulation `$sim' executes"
+            return
+        }
         set status [sim_verilog_int $sim $options 0]
         incr_stat "sim_verilog"
         if { $status == 0 } then {
@@ -154,6 +183,10 @@ proc sim_verilog_vcd { sim {options ""} } {
     global lasterr
 
     if { $vtest == 1 } {
+        if { [verinorun_active $sim] } {
+            verinorun_skip $sim "Verilog simulation `$sim' executes with VCD dump"
+            return
+        }
         set status [sim_verilog_int $sim $options 1]
         incr_stat "sim_verilog_vcd"
         if { $status == 0 } then {
@@ -169,6 +202,10 @@ proc sim_verilog_status { sim expstatus {options ""} } {
     global lasterr
 
     if { $vtest == 1 } {
+        if { [verinorun_active $sim] } {
+            verinorun_skip $sim "Verilog simulation `$sim' exits with expected status"
+            return
+        }
         set status [sim_verilog_int $sim $options 0]
         incr_stat "sim_verilog_status"
 
@@ -182,6 +219,9 @@ proc sim_verilog_status { sim expstatus {options ""} } {
     }
 }
 
+## The status of the last run of sim_verilog_int (0: exited normally)
+set vsim_last_status 0
+
 ## This is where the compiled simulator is executed.
 proc sim_verilog_int { sim {options ""} {vcd 0} } {
     global srcdir
@@ -191,6 +231,7 @@ proc sim_verilog_int { sim {options ""} {vcd 0} } {
     global vrun_vcd_flags
     global verilog_compiler
     global lasterr
+    global vsim_last_status
 
     set output "$sim.out"
 
@@ -208,7 +249,8 @@ proc sim_verilog_int { sim {options ""} {vcd 0} } {
     } else {
         perror "sim_verilog_int called with invalid vcd argument: $vcd"
     }
-    set status [exec_with_log_and_return $sim_name "$sim_exec $sim_flags $options >& $output" lasterr 2]
+    set status [exec_with_log_and_return $sim_name "[vsim_run_timeout_prefix]$sim_exec $sim_flags $options [vsim_run_output_to $output]" lasterr 2]
+    set vsim_last_status $status
 
     # Pop back up, because
     # the commands after this point will also cd to the subdir
@@ -309,7 +351,14 @@ proc clean_verilator_output { infile outfile } {
     # after the finish (such as $display in the same block)
     set finish_script {-e {/\$finish/,$d}}
 
-    sed $infile $outfile {} $finish_script
+    # Verilator reports a memory file that is shorter than the memory,
+    # and a $dumpvars without a $dumpfile, on the simulation's output.
+    # Like the $readmem warnings and VCD notes of iverilog, they are not
+    # output of the design.
+    set readmem_script {-e {/^%Warning: .*\$readmem file ended before specified final address/d}}
+    set dumpvar_script {-e {/^%Warning: \$dumpvar ignored as not preceded by \$dumpfile/d}}
+
+    sed $infile $outfile {} "$readmem_script $dumpvar_script $finish_script"
 }
 
 # -------------------------
@@ -324,6 +373,14 @@ proc get_verilog_compiler_version {} {
 	    set verilog_compiler_version {}
 	} elseif { ! [regexp -- {^Icarus Verilog version ([^ ]+).*$} $line1 tmp verilog_compiler_version] } {
 	    # If we can't parse the first line, use an empty string
+	    set verilog_compiler_version {}
+	}
+
+    } elseif { [string match $verilog_compiler "verilator"] } then {
+	# "Verilator 5.048 2026-04-26 rev v5.048" gives "5.048"
+	if { [catch "exec $verilog_compiler --version 2>/dev/null | head -1" line1] } {
+	    set verilog_compiler_version {}
+	} elseif { ! [regexp -- {^Verilator ([0-9][0-9.]*)} $line1 tmp verilog_compiler_version] } {
 	    set verilog_compiler_version {}
 	}
 

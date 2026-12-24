@@ -209,6 +209,80 @@ environment variable:
 
 The default value is `iverilog`.
 
+#### Simulator-specific behavior
+
+Some designs cannot run under some simulators, and some produce
+legitimately different output.  The harness provides these mechanisms
+(all inert under simulators they do not name).  The Verilator
+expectations in the suite (spans, expected files, known-bug marks) were
+recorded with Verilator 5.048; a mark for a bug of one release is keyed
+on that release (`verilog_compiler_version`), and an expected file can
+depend on it (for example on its `$random` sequence).
+
+* Automatic refusal: under Verilator, the link step scans the design
+  (the modules that its `.v` files instantiate, also those in a `-vdir`
+  or `-vsearch` directory of the link) for constructs Verilator cannot
+  run (derived-clock generator primitives such as `ClockGen`, which
+  need `--timing`, and inout aliasing, which Verilator rejects as
+  unsupported "complex ports").  The link, the runs and the output
+  comparison of that executable are reported as `UNSUPPORTED:` lines,
+  with the reason, instead of being attempted.  See
+  `verilator_unsupported_mods` and `vsim_design_unsupported` in
+  `config/unix.exp`.
+
+* `verinorun SIMS REASON` ... `verinorun_end` in an `.exp` file marks
+  the enclosed verilog link/sim/compare checks as un-runnable under the
+  listed simulators (e.g. designs that spin forever at runtime under
+  Verilator).  The checks report `UNSUPPORTED:` with the mandatory
+  REASON.  The BSC compile to Verilog still runs and is still checked,
+  and so is every other check: a comparison is skipped only when its
+  file is missing and is the output of a skipped simulation (`NAME.out`
+  or `NAME.v.out`).
+  Keep a span as small as the checks that cannot run.  Audit all sites
+  with `grep -rnE '^[[:space:]]*verinorun ' --include='*.exp'`.
+
+* Simulator-specific goldens: a comparison routed through
+  `check_verilog_output OUT EXPECTED VERIBUG` prefers
+  `EXPECTED.<simulator>` (e.g. `sysFoo.v.out.expected.verilator`) when
+  that file exists, so benign per-simulator output divergence
+  (2-state X initialization, `$random` implementation, z-display) is
+  validated exactly rather than excused.  Review every such golden
+  against the reference simulator's when creating it.  Such a file
+  never holds output that is known to be wrong: output that is wrong
+  because of a bug (of the simulator, or of bsc's driver for it) is an
+  expected failure, see the next item.  Check the file in unsorted: for
+  a test with sorted output the harness sorts it like the reference.
+
+* The `veribug` argument accepted by many test procedures may be a
+  list of simulator names: the output comparison becomes an expected
+  failure (`XFAIL`) under those simulators only.  Under Verilator the
+  simulation itself is still checked: it has to link, run and exit
+  normally (a design that cannot run belongs in a `verinorun` span).
+  Under the other simulators an entry can also switch off the check of
+  the run's exit status (see `test_c_veri_worker_int`).
+
+* Under Verilator, each simulation run is bounded by a timeout
+  (default 300 seconds; override with the `VSIM_RUN_TIMEOUT`
+  environment variable, a positive number of seconds), so an unknown
+  runtime spinner becomes an ordinary bounded failure instead of a hung
+  run.  The output of a run is cut off at 64 MB.  Where neither a
+  `timeout` nor a `gtimeout` command is found, the runs have no time
+  limit and the harness says so once.
+
+Two more variables matter for large Verilator runs:
+
+* `TESTDIRS` restricts a parallel run (`checkparallel`,
+  `fullparallel`) to the tests under the listed directory prefixes,
+  e.g. `TESTDIRS="bsc.mcd bsc.lib/BRAM"`.  A prefix that selects no
+  test is an error: it is reported and the run stops before any test
+  starts.  `check` and `localcheck` ignore the variable.
+
+* `VSIM_BUILD_JOBS` bounds the parallelism of the C++ compile of one
+  Verilator simulator (`make -jN`).  It is read by
+  `bsc_build_vsim_verilator`, so it acts on every Verilator link of
+  `bsc`, not only in the testsuite.  Unset, the compile is unbounded
+  (`make -j`), as before.
+
 ### Providing additonal options to BSC
 
 If you want to provide additional options on the command line for all

@@ -250,7 +250,11 @@ fi
 
 cp -p $BLUESPECDIR/Verilator/sim_main.cpp $OBJDIR/sim_main.cpp
 
-make -C $OBJDIR -j -f ${TOPCLASS}.mk ${TOPCLASS}
+# VSIM_BUILD_JOBS bounds the parallelism of this compile (empty or unset =
+# unbounded, as before).  Set it where many links run at once, for example to
+# 1 under a parallel testsuite run: the tests already use every core there,
+# and several unbounded compiles together can exhaust the memory.
+make -C $OBJDIR -j$VSIM_BUILD_JOBS -f ${TOPCLASS}.mk ${TOPCLASS}
 
 status=$?
 if [ "$status" != "0" ]; then
