@@ -1,0 +1,45 @@
+package UseCondPredBody where
+
+-- "reader" reads r in its predicate (always) and in its body (under sel),
+-- so it always uses r._read, and conflicts with "writer"
+-- (r._read SB r._write, but y._read SB y._write).
+
+type Data = Bit 8
+
+newVal :: Data
+newVal = 99
+
+{-# synthesize sysUseCondPredBody #-}
+sysUseCondPredBody :: Module Empty
+sysUseCondPredBody =
+  module
+    cycle :: Reg (UInt 4) <- mkReg 0
+    sel :: Reg Bool <- mkReg False
+    r :: Reg Data <- mkReg 10
+    y :: Reg Data <- mkReg 0
+    out :: Reg Data <- mkReg 0
+    seen :: Reg Data <- mkReg 0
+    wFired :: Reg Bool <- mkReg False
+    rFired :: Reg Bool <- mkReg False
+
+    rules
+      "count": when True ==> cycle := cycle + 1
+
+      "writer": when cycle == 1 && not sel ==> do
+        r := newVal
+        wFired := True
+        seen := y
+
+      "reader": when cycle == 1 && r /= newVal ==> do
+        rFired := True
+        y := 7
+        if sel then out := r else noAction
+
+      "check": when cycle == 2 ==> do
+        -- In bsc's order (writer, reader), the predicate of reader is false
+        -- once writer has fired.
+        if wFired && rFired
+          then $display "UNSOUND: reader fired after writer stored %0d in r" newVal
+          else $display "writer fired: %b, reader fired: %b (not together; conflict respected)"
+                 wFired rFired
+        $finish 0

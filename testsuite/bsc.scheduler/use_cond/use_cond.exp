@@ -75,3 +75,17 @@ link_objects_pass "" mkBug1741_Not
 
 # -------------------------
 
+# Calls of rf.sub under sel and under !sel: the rule always uses rf.sub,
+# so its conflict with "writer" is kept (G0010) and they never fire together
+compile_verilog_pass_warning UseCondMultiUse.bs G0010
+test_c_veri UseCondMultiUse
+
+# The same read in the predicate and, under sel, in the body: the rule
+# always uses r._read, so its conflict with "writer" is kept (G0010)
+compile_verilog_pass_warning UseCondPredBody.bs G0010
+test_c_veri UseCondPredBody
+
+# The same calls in a value method: "get" always uses rf.sub, so it is
+# sequenced before "put" and not conflict-free with it
+compile_backend_pass UseCondMethSched.bs "-dvschedinfo"
+find_n_strings [make_bsc_output_name UseCondMethSched.bs] {get SB put} 1
