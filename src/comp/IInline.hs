@@ -104,9 +104,16 @@ iInlineUseLimit use_limit
              ++ [ i | (IDef i _ _ _) <- ds, keepEvenUnused i]
         keepEvenUnused :: Id -> Bool
         keepEvenUnused i = hasIdProp i IdP_keepEvenUnused
-        defids = S.fromList [ i | IDef i _ _ _ <- ds ]
-        dm = M.fromList ([(i, e) | IDef i _ e _ <- ds ] ++
-                         [ (i, e) | (IEFace i _ (Just (e,_)) _ _ _) <- ifc ])
+        -- One map of the defs serves dm and dmap, so the def Ids are sorted
+        -- once.  ds' has the defs of ds in the same order.
+        dboth = M.fromList [ (i, (e, e')) | (IDef i _ e _, IDef _ _ e' _) <- zip ds ds' ]
+        -- mapMaybe stores the expressions themselves, where M.map would
+        -- store a thunk per entry that holds the pair.
+        dm0 = M.mapMaybe (\ (e, _) -> Just e) dboth
+        -- An interface entry replaces a def with the same Id.  dmap is forced
+        -- here so that dboth, which holds both expressions of every def, is
+        -- garbage once dm exists.
+        dm = dmap `seq` M.union (M.fromList [ (i, e) | (IEFace i _ (Just (e,_)) _ _ _) <- ifc ]) dm0
         get i = case M.lookup i dm of (Just e) -> e; _-> internalError ("iInlineUseLimit " ++ ppString use_limit ++ ": " ++ ppReadable i)
         step allIds done [] = allIds
         step allIds done (i:pend) =
@@ -117,7 +124,7 @@ iInlineUseLimit use_limit
                     in  -- trace ("add " ++ ppReadable (i, is)) $
                         step (is ++ allIds) (S.insert i done) (nub is ++ pend)
         dis = step is S.empty (remOrdDup (sort is))
-        ics = [ (i, length is) | is@(i:_) <- group (sort dis), i `S.member` defids ]
+        ics = [ (i, length is) | is@(i:_) <- group (sort dis), i `M.member` dm0 ]
         onemap = M.fromList [ (i, iSubst onemap dmap (get i))
                              | (i, n_uses) <- ics, not (isKeepId i),
                                n_uses <= use_limit ]
@@ -131,7 +138,7 @@ iInlineUseLimit use_limit
                         let uses = getc i in
                         (keepEvenUnused i || uses > 0 && isKeepId i)
                         || uses > use_limit) ds'
-        dmap = M.fromList [(i, e) | IDef i t e _ <- ds']
+        dmap = M.mapMaybe (\ (_, e') -> Just e') dboth
         state_vars' = [ (name, sv { isv_iargs = es' })
                       | (name, sv@(IStateVar { isv_iargs = es }))
                             <- imod_state_insts imod,
