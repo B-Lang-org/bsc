@@ -1,8 +1,10 @@
 # Needed to initialize $showrules when checking locally
 bsc_initialize
 
-if { ! [file exists "$showrules"] } {
+if { ![file isfile "$showrules"] || ![file executable "$showrules"] } {
     note "showrules is NOT available"
+    # A note alone leaves no test result in testrun.sum for this directory.
+    unsupported "showrules: tool not available (build with install-extra)"
 } else {
 
 # Execute the GCD test
