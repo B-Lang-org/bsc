@@ -243,6 +243,18 @@ compile_verilog_pass PolymorphicTaskInPolymorphicFunc.bsv
 # Test $swriteAV with 64-bit destinations
 test_c_veri_bsv SWrite64 sysSWrite64.out.expected
 
+# Test $swriteAV with characters that have the top bit set
+test_c_veri_bsv SWriteNonAscii
+
+# Test $swriteAV with destinations whose width is not a multiple of 8.
+# Verilator (5.048) leaves the bits that do not fit set, as Bluesim did.
+set verilator_bug {}
+if { $verilog_compiler == "verilator" } {
+    # add 'verilator' to the list of simulators to exempt
+    set verilator_bug $verilog_compiler
+}
+test_c_veri_bsv SWriteOddWidth {} {} $verilator_bug
+
 # ---
 
 # Google issue #73293173: translate_off pragma around foreign function defs
