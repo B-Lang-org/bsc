@@ -605,6 +605,7 @@ data ErrMsg =
         | EBadSpecialArgs
         | EBadMethodConflictOp
         | EBadMethodConflictOpList
+        | EUnsupportedMethodConflictOp String
         | WNoSchedulingAnnotation [String] String [String]
         | ENestedModulePragma -- ^ pragmas not allowed in nested modules
         | ETerminalAction -- ^ action ends a block that requires a return value
@@ -654,7 +655,7 @@ data ErrMsg =
         | EUndeterminedRules
         | EReservedClock String
         | EReservedReset String
-        | EBVIDuplicateSchedule Position String [String] [String]
+        | EBVIDuplicateSchedule (Maybe Position) String [String] [String]
         | EBVISeparated
         | EBVIInvalidResets
         | EBVIMultipleOpts String
@@ -1814,10 +1815,15 @@ getErrorText (WNoSchedulingAnnotation ms1 op ms2) =
         str_ms2 = if manyMs2 then "methods" else "method"
         ms1' = map (text . quote) ms1
         ms2' = map (text . quote) ms2
-getErrorText (EBVIDuplicateSchedule pos op as bs) =
+-- the position is that of the earlier specification, or Nothing when
+-- one specification disagrees with itself
+getErrorText (EBVIDuplicateSchedule mpos op as bs) =
     (Parse 201, empty,
-     s2par ("Schedule specification overlaps with previous specification " ++
-            "at " ++ prPosition pos) $+$
+     s2par (case mpos of
+              Just pos -> "Schedule specification overlaps with previous " ++
+                          "specification at " ++ prPosition pos
+              Nothing -> "Schedule specification relates the following " ++
+                         "methods in both orders") $+$
      nest 2 (fsep [text "(" <> sepList (map text as) comma <> text ")",
                    text op,
                    text "(" <> sepList (map text bs) comma <> text ")"]))
@@ -1892,6 +1898,10 @@ getErrorText (WUnusedDef i) =
      s2par ("Definition of " ++ quote i ++ " is not used."))
 getErrorText ENotUTF8 =
     (Parse 224, empty, s2par "File encoding is not UTF-8")
+getErrorText (EUnsupportedMethodConflictOp op) =
+    (Parse 226, empty,
+     s2par ("The scheduling operator " ++ quote op ++
+            " is not supported for imported modules"))
 
 -- Type check and elaboration errors
 

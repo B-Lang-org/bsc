@@ -1885,30 +1885,38 @@ Extract each type of statement, making sure to preserve the order
 >                                         sbReadActionSameFam''))
 >        mapM_ (checkScheduleClocks fams) schedules'
 >        let checkScheduleDups ss =
->                let check i1 i2 = nub (checkForw i1 i2 ++ checkBack i1 i2)
+>                let check i1 i2 = nub (checkForw i1 i2 ++ checkBack Just i1 i2)
 >                    checkForw (p1,(xs,r1,ys)) (p2,(as,r2,bs)) =
 >                        if (r1 /= r2) && (commonEl as xs) && (commonEl bs ys)
 >                        then let as_x = filter (\x -> x `elem` xs) as
 >                                 bs_y = filter (\y -> y `elem` ys) bs
->                             in  [(p2, EBVIDuplicateSchedule p1 (show r1)
+>                             in  [(p2, EBVIDuplicateSchedule (Just p1) (show r1)
 >                                           (map getIdString as_x)
 >                                           (map getIdString bs_y))]
 >                        else []
+>                    -- a reversed pair repeats the relationship if it is
+>                    -- symmetric or relates a method to itself; else a conflict
 >                    isRevOp C = True
 >                    isRevOp CF = True
->                    isRevOp SB = True
->                    isRevOp SBR = True
+>                    isRevOp P = True
+>                    isRevOp SB = False
+>                    isRevOp SBR = False
 >                    isRevOp op = internalError ("isRevOp: " ++ show op)
->                    checkBack (p1,(xs,r1,ys)) (p2,(as,r2,bs)) =
->                        if ((r1 /= r2) || not (isRevOp r1)) &&
->                           (commonEl as ys) && (commonEl bs xs)
->                        then let as_y = filter (\y -> y `elem` ys) as
->                                 bs_x = filter (\x -> x `elem` xs) bs
->                             in  [(p2, EBVIDuplicateSchedule p1 (show r1)
+>                    -- mkPrev p1 is reported as the earlier statement, if any
+>                    checkBack mkPrev (p1,(xs,r1,ys)) (p2,(as,r2,bs)) =
+>                        let as_y = filter (\y -> y `elem` ys) as
+>                            bs_x = filter (\x -> x `elem` xs) bs
+>                            isDup a b = (r1 == r2) && (a == b)
+>                        in  if ((r1 /= r2) || not (isRevOp r1)) &&
+>                               or [ not (isDup a b) | a <- as_y, b <- bs_x ]
+>                            then [(p2, EBVIDuplicateSchedule (mkPrev p1) (show r1)
 >                                           (map getIdString bs_x)
 >                                           (map getIdString as_y))]
->                        else []
+>                            else []
+>                    -- also check a statement against itself,
+>                    -- for (a, b) SB (a, b)
 >                    checkList (s:rest) =
+>                        checkBack (const Nothing) s s ++
 >                        concatMap (check s) rest ++ checkList rest
 >                    checkList [] = []
 >                    errs = checkList ss

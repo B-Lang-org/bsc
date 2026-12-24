@@ -1,0 +1,4 @@
+checking package dependencies
+Error: "ImportForeignModule_DupScheduleOneStmt.bsv", line 9, column 4: (P0201)
+  Schedule specification relates the following methods in both orders
+    (_read, _write) SBR (_read, _write)
