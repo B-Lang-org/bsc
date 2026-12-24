@@ -4836,7 +4836,11 @@ doAnd2 f as@[E e1, E e2] pe1@(P p1 ie1) = do
     (ee2, P p e2') <- evalUH e2
     case e2' of
       ICon _ (ICInt { iVal = IntLit { ilValue = 0 } }) -> return $ P p iFalse
-      ICon _ (ICInt { iVal = IntLit { ilValue = 1 } }) -> return $ P (pConj p1 p) ie1 -- don't reevaluate
+      ICon _ (ICInt { iVal = IntLit { ilValue = 1 } }) -> do
+          -- don't reevaluate; the second argument's implicit condition
+          -- applies only when the first argument is True (as in walkNF)
+          p_if <- pIf e1 p pTrue
+          return $ P (pConj p1 p_if) ie1
       _ -> bldAp' "PrimBAnd" f [E e1, E ee2] -- e1 and ee2 have the implicit conditions
 
 doAnd2 f as pe = internalError("IExpand.doAnd2 : " ++ ppReadable f ++ ppReadable as ++ ppReadable pe)
@@ -4856,7 +4860,11 @@ doOr2 :: HExpr -> [Arg] -> PExpr -> G PExpr
 doOr2 f as@[E e1, E e2] pe1@(P p1 ie1) = do
     (ee2, P p e2') <- evalUH e2
     case e2' of
-      ICon _ (ICInt { iVal = IntLit { ilValue = 0 } }) -> return $ P (pConj p1 p) ie1 -- don't reevaluate
+      ICon _ (ICInt { iVal = IntLit { ilValue = 0 } }) -> do
+          -- don't reevaluate; the second argument's implicit condition
+          -- applies only when the first argument is False (as in walkNF)
+          p_if <- pIf e1 pTrue p
+          return $ P (pConj p1 p_if) ie1
       ICon _ (ICInt { iVal = IntLit { ilValue = 1 } }) -> return $ P p iTrue
       _ -> bldAp' "PrimBOr" f [E e1, E ee2] -- e1 and ee2 have the implicit conditions
 doOr2 f as pe = internalError("IExpand.doOr : " ++ ppReadable f ++ ppReadable as ++ ppReadable pe)

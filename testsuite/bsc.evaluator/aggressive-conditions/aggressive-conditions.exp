@@ -57,6 +57,16 @@ compare_file sysCanLift_DefExp.sched
 
 # -----
 
+# Test that the implicit condition of the second argument of && or || is
+# needed only when the first argument does not decide the result, also when
+# the second argument evaluates to a constant
+compile_verilog_pass AndOrGuardedConst.bs {} {-aggressive-conditions -show-schedule}
+if { $vtest == 1 } {
+compare_file sysAndOrGuardedConst.sched
+}
+
+# -----
+
 # Example for Bug 900
 # XXX Could check the resulting rule predicates to confirm no lifting
 

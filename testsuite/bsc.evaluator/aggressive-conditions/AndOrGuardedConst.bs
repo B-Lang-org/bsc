@@ -1,0 +1,83 @@
+package AndOrGuardedConst where
+
+-- The second argument of "&&" or "||" has an implicit condition ("gb").
+-- It is needed only when the first argument does not decide the result,
+-- also when the second argument evaluates to a constant.
+
+interface Guarded a =
+    val :: a
+
+guarded :: Bool -> a -> Guarded a
+guarded c x =
+    interface Guarded
+        val = x when c
+
+interface Ifc =
+    marg :: Bool -> Bool
+
+{-# verilog sysAndOrGuardedConst #-}
+sysAndOrGuardedConst :: Module Ifc
+sysAndOrGuardedConst =
+  module
+    selr :: Reg Bool <- mkReg False
+    dr   :: Reg Bool <- mkReg False
+    gb   :: Reg Bool <- mkReg False
+    crdy :: Reg Bool <- mkReg False
+    drdy :: Reg Bool <- mkReg False
+    s2   :: Reg Bool <- mkReg False
+    let gT :: Guarded Bool
+        gT = guarded gb True
+        gF :: Guarded Bool
+        gF = guarded gb False
+        gD :: Guarded Bool
+        gD = guarded gb dr
+        gc :: Guarded Bool
+        gc = guarded crdy selr
+        gd :: Guarded Bool
+        gd = guarded drdy dr
+    rules
+      -- the second argument is the identity of the operator
+      "andTrue": when True ==>
+        let v = selr && gT.val
+        in  $display "andTrue %d" v
+
+      "orFalse": when True ==>
+        let v = selr || gF.val
+        in  $display "orFalse %d" v
+
+      -- the second argument is not a constant
+      "andDyn": when True ==>
+        let v = selr && gD.val
+        in  $display "andDyn %d" v
+
+      "orDyn": when True ==>
+        let v = selr || gD.val
+        in  $display "orDyn %d" v
+
+      -- the first argument has an implicit condition, too
+      "andTrueG": when True ==>
+        let v = gc.val && gT.val
+        in  $display "andTrueG %d" v
+
+      "orFalseG": when True ==>
+        let v = gc.val || gF.val
+        in  $display "orFalseG %d" v
+
+      -- the first argument's implicit condition is under a dynamic "if"
+      "andTrueN": when True ==>
+        let c = if s2 then gc.val else gd.val
+            v = c && gT.val
+        in  $display "andTrueN %d" v
+
+      -- the second argument decides the result
+      "andFalse": when True ==>
+        let v = selr && gF.val
+        in  $display "andFalse %d" v
+
+      "orTrue": when True ==>
+        let v = selr || gT.val
+        in  $display "orTrue %d" v
+
+    interface
+      -- a method argument cannot be lifted into the ready signal
+      marg s = s && gT.val
