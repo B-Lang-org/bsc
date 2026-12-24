@@ -1,0 +1,13 @@
+package EForeignNotBitModuleAction () where
+
+-- A foreign function that is bound to a module (it has a port list) is
+-- instantiated as a combinational module, so it cannot return an action.
+foreign vactionvalue :: Bit n -> ActionValue_ (Bit m) = "Mod",("i","o")
+
+foreign vaction :: Bit n -> PrimAction = "Mod",("i","o")
+
+-- Without a port list the function is not bound to a module, and an
+-- action result is accepted.
+foreign cactionvalue :: Bit n -> ActionValue_ (Bit m) = "c_action_value"
+
+foreign caction :: Bit n -> PrimAction = "c_action"

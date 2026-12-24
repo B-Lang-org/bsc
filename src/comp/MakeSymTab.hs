@@ -692,9 +692,12 @@ chkTopDef r mi src_pkg isDep (Cforeign i qt on ops ni) = do
         -- We accept functions whose arguments are bits/string and whose
         -- return result is either bits/string or is a
         -- primitive action/actionvalue
+        -- (a function bound to a module, with a port list, is instantiated
+        -- as a combinational module, so it cannot return an action)
         isGoodResult :: CType -> Bool
         isGoodResult t = (isTypeBit t) || (isTypeString t) ||
-                         (isTypeActionValue_ t) || (isTypePrimAction t)
+                         (isNothing ops &&
+                          ((isTypeActionValue_ t) || (isTypePrimAction t)))
 
         isGoodArg :: CType -> Bool
         isGoodArg t = (isTypeBit t) || (isTypeString t)
