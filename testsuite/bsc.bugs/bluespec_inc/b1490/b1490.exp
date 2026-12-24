@@ -1,22 +1,22 @@
 
-# The heap cap must comfortably clear bsc's baked-in allocation-area hint
-# (-with-rtsopts=-H256m, src/comp/Makefile): the RTS sizes its heap toward
-# the hint no matter how small the live set is, with a steady state a few
-# MB above it.  Caps at or just above 256M measure the RTS's boundary
-# accounting -- which varies by GHC version and OS -- rather than the
-# compile, and have needed repeated per-test nudges (272, 275) as CI
-# configurations shifted.  One uniform cap with real margin over the hint
-# still proves what this directory cares about: bug 1490 made these
-# compiles exhaust memory EXPONENTIALLY in the sort depth, so any fixed
-# few-hundred-MB cap separates fixed from broken by orders of magnitude.
-set rtsflags {+RTS -M288M -Sstderr -RTS}
+# Each compile below runs under its own heap cap, to catch a compile whose
+# memory grows exponentially with the size of the design (bug 1490).  bsc
+# is linked with the RTS hint -H256m, and the RTS raises any smaller -M to
+# the hint, so each cap first overrides the hint with -H1M.
+#
+# A cap is twice the smallest -M with which the compile repeatably passes
+# (the larger over GHC 9.6 and 9.14), rounded up to a power of two.  Bool,
+# MyBool and MyEnum arbitrate 32 ports: an exponential compile roughly
+# doubles its memory with each added port, so at 32 ports it cannot fit
+# under these caps.  MyUnion stays at 19 ports because its compile is
+# still exponential in the port count.
 
 # -----
 
-compile_verilog_pass Bug1490Bool.bsv {} $rtsflags
-compile_verilog_pass Bug1490MyBool.bsv {} $rtsflags
-compile_verilog_pass Bug1490MyUnion.bsv {} $rtsflags
-compile_verilog_pass Bug1490MyEnum.bsv {} $rtsflags
+compile_verilog_pass Bug1490Bool.bsv {} {+RTS -H1M -M64M -Sstderr -RTS}
+compile_verilog_pass Bug1490MyBool.bsv {} {+RTS -H1M -M64M -Sstderr -RTS}
+compile_verilog_pass Bug1490MyUnion.bsv {} {+RTS -H1M -M256M -Sstderr -RTS}
+compile_verilog_pass Bug1490MyEnum.bsv {} {+RTS -H1M -M64M -Sstderr -RTS}
 
 # -----
 
@@ -24,9 +24,9 @@ compile_verilog_pass Bug1490MyEnum.bsv {} $rtsflags
 # the evaluator's push of a negation through conditional structure
 # traversed the shared if-DAG once per path (exponential in sort depth).
 # The push is now memoized per heap cell (pushBNot in IExpand), so the
-# original design compiles within the standard limit.
-compile_verilog_pass VsortOriginal.bsv {} $rtsflags
+# original design compiles within its cap.
+compile_verilog_pass VsortOriginal.bsv {} {+RTS -H1M -M128M -Sstderr -RTS}
 
-compile_verilog_pass VsortWorkaround.bsv {} $rtsflags
+compile_verilog_pass VsortWorkaround.bsv {} {+RTS -H1M -M256M -Sstderr -RTS}
 
 # -----
