@@ -72,3 +72,60 @@ compile_verilog_pass RegFileFiveInstUses.bsv
 compile_verilog_fail_error RegFileSixInstUses.bsv G0002
 
 }
+
+# A value method has no enable, so its use of a submodule method is live
+# whenever the method is ready and cannot share a port with the use by a
+# method it conflicts with.  With enough ports the uses are separated
+# (the Verilog and Bluesim outputs agree); with one port, or a port
+# without a limit, G0002 is reported, for Bluesim as well.
+test_c_veri_bs_modules ValueMethodSharedPort {mkCountTable}
+if {$vtest == 1} {
+# each use drives the address of a port of its own
+find_regexp mkCountTable.v {assign rf\$ADDR_[1-5] = incr_1 ;}
+find_regexp mkCountTable.v {assign rf\$ADDR_[1-5] = read_1 ;}
+}
+
+# -resource-simple cannot arbitrate such a pair, so it is still an error.
+compile_verilog_fail_error ValueMethodOnePort.bs G0002
+erase ValueMethodOnePort.bo
+compile_verilog_fail_error ValueMethodOnePort.bs G0002 1 "" "-resource-simple"
+erase ValueMethodOnePort.bo
+compile_object_fail_error ValueMethodOnePort.bs G0002
+erase ValueMethodOnePort.bo
+compile_object_fail_error ValueMethodOnePort.bs G0002 1 "" "-resource-simple"
+
+compile_verilog_fail_error ValueMethodNoLimitPort.bs G0002
+erase ValueMethodNoLimitPort.bo
+compile_object_fail_error ValueMethodNoLimitPort.bs G0002
+
+# The order of the two methods in the interface does not matter.
+compile_verilog_fail_error ValueMethodPorts.bsv G0002 1 sysValueMethodActionFirst
+compile_verilog_fail_error ValueMethodPorts.bsv G0002 1 sysValueMethodNoLimitActionFirst
+
+# A port without a limit cannot be shared by one value method's uses
+# under exclusive conditions, or by a value method and an action method
+# whose uses (but not ready conditions) are exclusive.
+compile_verilog_fail_error ValueMethodPorts.bsv G0002 1 sysValueMethodNoLimitTwoUses
+compile_verilog_fail_error ValueMethodPorts.bsv G0002 1 sysValueMethodNoLimitExclusive
+
+# Two value methods, and a use that a value method and a rule have in
+# common, cannot be arbitrated either.
+compile_verilog_fail_error ValueMethodPorts.bsv G0002 1 sysValueMethodTwoGets "-resource-simple"
+compile_verilog_fail_error ValueMethodPorts.bsv G0002 1 sysValueMethodMixedUsers "-resource-simple"
+
+# A value method and a rule can be arbitrated: the rule is blocked while
+# the method is ready.  A rule that conflicts with a value method is
+# blocked in the same way without arbitration, and shares the port.
+compile_verilog_fail_error ValueMethodPorts.bsv G0002 1 sysValueMethodAndRule
+compile_verilog_pass_warning ValueMethodPorts.bsv G0003 1 sysValueMethodAndRule "-resource-simple"
+if {$vtest == 1} {
+find_n_strings sysValueMethodAndRule.v {assign c$look_x = ok ? get_x : k ;} 1
+}
+compile_verilog_pass_warning ValueMethodPorts.bsv G0010 1 sysValueMethodBlocksRule
+if {$vtest == 1} {
+find_n_strings sysValueMethodBlocksRule.v {assign c$look_x = ok ? get_x : k ;} 1
+}
+
+# With disjoint ready conditions the two uses share the port.
+test_c_veri_bsv_modules ValueMethodDisjointReady \
+    {mkValueMethodDisjoint_Look mkValueMethodDisjointOnePort mkValueMethodDisjointNoLimit}

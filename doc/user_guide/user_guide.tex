@@ -1848,6 +1848,14 @@ selection when different compilation flags or compiler versions are used),
 so this flag is not recommended for a completed design, but automatic resource
 arbitration can be useful when experimenting.
 
+Arbitration can block a rule or an action method, but not a value method
+of the module's interface: a value method has no enable signal, so its
+uses are active whenever the method is ready.  When a value method and
+another method of the same interface compete for a port, the compiler
+reports the resource error even with {\bf\tt -resource-simple}.  The two
+uses need separate ports, or the two methods need ready conditions that
+are never true together.
+
 
 % -------------------------
 
