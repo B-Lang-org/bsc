@@ -7,6 +7,112 @@ test_c_veri_bsv_modules StringConcat2 "" ""
 
 test_c_veri_bsv_modules TwoLevelString {bsvDisplayString mkStringPassThrough}
 
+# A String parameter is declared through `BSV_PARAMETER_STRING.  The file
+# header defines the macro when the tool environment has not: "parameter"
+# by default, "parameter string" under -system-verilog-output.  A default
+# that the header supplied belongs to that file alone: the end of the file
+# undefines it again, because a macro otherwise stays defined for the
+# files that the tool reads next.
+#
+# The checks read the files of a compile without the flag, so compile
+# here, whatever an earlier test in this file used
+if { $vtest == 1 } {
+    erase StringParam.bo
+}
+compile_verilog_pass StringParam.bsv
+if { $vtest == 1 } {
+    find_n_strings mkStringParamSub.v {`BSV_PARAMETER_STRING a = "";} 1
+    # the header (its `ifdef line is a prefix of the one at the end of
+    # the file, so the count is 2)
+    find_n_strings mkStringParamSub.v {`ifdef BSV_PARAMETER_STRING} 2
+    # the define line is a prefix of the -system-verilog-output spelling,
+    # so the "parameter string" count is what pins down the plain default
+    find_n_strings mkStringParamSub.v {  `define BSV_PARAMETER_STRING parameter} 1
+    find_n_strings mkStringParamSub.v {parameter string} 0
+    find_n_strings mkStringParamSub.v {  `define BSV_PARAMETER_STRING_DEFAULTED} 1
+    # the end of the file: both macros are undefined under the marker
+    find_n_strings mkStringParamSub.v {`ifdef BSV_PARAMETER_STRING_DEFAULTED} 1
+    find_n_strings mkStringParamSub.v {  `undef BSV_PARAMETER_STRING} 2
+    find_n_strings mkStringConcat1Sub.v {`BSV_PARAMETER_STRING a = "";} 1
+    find_n_strings mkStringConcat1Sub.v {`BSV_PARAMETER_STRING b = "";} 1
+    find_n_strings mkStringConcat1Sub.v {`ifdef BSV_PARAMETER_STRING} 2
+    # a file without a String parameter does not get the blocks
+    find_n_strings sysStringParam.v {BSV_PARAMETER_STRING} 0
+}
+
+# Under -system-verilog-output the default is "parameter string".  How a
+# design with that default links depends on the simulator:
+#  - Verilator accepts the typed declaration, and needs it: it displays
+#    an untyped string parameter as the decimal value of its bit vector
+#  - Icarus rejects it in its default language generation, so the link
+#    predefines the macro to "parameter" (a predefine wins over the
+#    default of every file); from version 12 on, Icarus has the type in
+#    its SystemVerilog generations, so a second link keeps the default
+#  - for any other simulator the link predefines the macro
+set plain_string_define "-D BSV_PARAMETER_STRING=parameter"
+if { $verilog_compiler == "verilator" } {
+    set typed_link_options [list ""]
+} else {
+    set typed_link_options [list $plain_string_define]
+    if { $verilog_compiler == "iverilog" } {
+        catch { exec iverilog -V 2> /dev/null } iverilog_banner
+        if { [regexp {Icarus Verilog version ([0-9]+)} $iverilog_banner \
+                  unused iverilog_major] && $iverilog_major >= 12 } {
+            lappend typed_link_options "-Xv -g2012"
+        }
+    }
+}
+foreach typed_link_option $typed_link_options {
+    if { $vtest == 1 } {
+        erase StringParam.bo
+    }
+    test_veri_only_bsv_modules_options StringParam mkStringParamSub \
+        "-system-verilog-output" "" "" $typed_link_option
+}
+if { $vtest == 1 } {
+    find_n_strings mkStringParamSub.v {`BSV_PARAMETER_STRING a = "";} 1
+    find_n_strings mkStringParamSub.v {`ifdef BSV_PARAMETER_STRING} 2
+    find_n_strings mkStringParamSub.v {  `define BSV_PARAMETER_STRING parameter string} 1
+    find_n_strings mkStringParamSub.v {`ifdef BSV_PARAMETER_STRING_DEFAULTED} 1
+    find_n_strings sysStringParam.v {BSV_PARAMETER_STRING} 0
+    # without the predefine, Icarus (in its default language generation,
+    # so only when VCOMP_FLAGS does not select e.g. -g2012) rejects
+    # "parameter string"
+    if { $verilog_compiler == "iverilog" && $vcomp_flags == "" } {
+        link_verilog_fail {sysStringParam.v mkStringParamSub.v} sysStringParam
+    }
+}
+
+# Files with different defaults in one design: mkStringParamMixedTyped is
+# compiled with -system-verilog-output (through its options attribute),
+# mkStringParamMixedPlain without it, and the simulator reads the plain
+# file first.  Each file must get its own default.
+test_c_only_bsv_modules_options StringParamMixed \
+    {mkStringParamMixedPlain mkStringParamMixedTyped} ""
+# The Verilog link takes the last of the options above: it keeps the
+# defaults of the files where the simulator accepts the typed one.
+# (Verilator displays the parameter of the typed module as a string only
+# when its declaration is typed.)
+test_veri_only_bsv_modules_options StringParamMixed \
+    {mkStringParamMixedPlain mkStringParamMixedTyped} "" "" "" \
+    [lindex $typed_link_options end]
+if { $vtest == 1 } {
+    find_n_strings mkStringParamMixedPlain.v {  `define BSV_PARAMETER_STRING parameter} 1
+    find_n_strings mkStringParamMixedPlain.v {parameter string} 0
+    find_n_strings mkStringParamMixedPlain.v {  `undef BSV_PARAMETER_STRING} 2
+    find_n_strings mkStringParamMixedTyped.v {  `define BSV_PARAMETER_STRING parameter string} 1
+    find_n_strings mkStringParamMixedTyped.v {  `undef BSV_PARAMETER_STRING} 2
+    find_n_strings sysStringParamMixed.v {BSV_PARAMETER_STRING} 0
+    # In its default language generation Icarus rejects the typed file.
+    # (If the default of the plain file were still defined when Icarus
+    # reads the typed file, the design would link.)
+    if { $verilog_compiler == "iverilog" && $vcomp_flags == "" } {
+        link_verilog_fail \
+            {sysStringParamMixed.v mkStringParamMixedPlain.v mkStringParamMixedTyped.v} \
+            sysStringParamMixed
+    }
+}
+
 # string argument without parameter keyword
 compile_object_fail_error StringParamErr1.bsv G0120
 
