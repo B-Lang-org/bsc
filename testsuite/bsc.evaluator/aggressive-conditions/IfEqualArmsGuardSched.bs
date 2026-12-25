@@ -1,0 +1,95 @@
+package IfEqualArmsGuardSched where
+
+-- Schedule check for the equal-arms shortcut of "if": the then arm has an
+-- implicit condition and evaluates to the else arm's expression.  Except
+-- in "lit", the else arms are constructor applications over shared
+-- variables, which are already in weak head normal form.
+
+interface Guarded a =
+    val :: a
+
+guarded :: Bool -> a -> Guarded a
+guarded c x =
+    interface Guarded
+        val = x when c
+
+interface Sub =
+    get :: ActionValue Bool
+
+{-# verilog mkIfEqualArmsGuardSchedSub #-}
+mkIfEqualArmsGuardSchedSub :: Module Sub
+mkIfEqualArmsGuardSchedSub =
+  module
+    r :: Reg Bool <- mkReg False
+    interface
+      get = do
+        r := not r
+        return r
+
+interface Ifc =
+    marg :: Bool -> Maybe (Bit 8)
+    mval :: Maybe (Bit 8)
+
+{-# verilog sysIfEqualArmsGuardSched #-}
+sysIfEqualArmsGuardSched :: Module Ifc
+sysIfEqualArmsGuardSched =
+  module
+    sel    :: Reg Bool    <- mkReg False
+    ready  :: Reg Bool    <- mkReg False
+    readyA :: Reg Bool    <- mkReg False
+    readyB :: Reg Bool    <- mkReg False
+    ra     :: Reg (Bit 8) <- mkReg 0
+    sub    :: Sub         <- mkIfEqualArmsGuardSchedSub
+    let x :: Bit 8
+        x = ra + 1
+        gm :: Guarded (Maybe (Bit 8))
+        gm = guarded ready (Valid x)
+        g5 :: Guarded (Bit 8)
+        g5 = guarded ready 5
+        -- y has an implicit condition of its own, shared by both arms
+        ga :: Guarded (Bit 8)
+        ga = guarded readyA ra
+        y :: Bit 8
+        y = ga.val + 1
+        gs :: Guarded (Maybe (Bit 8))
+        gs = guarded readyB (Valid y)
+    rules
+      -- "ready" is needed only when "sel" is True
+      "ctor": when True ==>
+        let v = if sel then gm.val else Valid x
+        in  $display "ctor %d" (fromMaybe 0 v)
+
+      -- a literal else arm: the same condition, whether or not the literal
+      -- is already evaluated when the arms are compared
+      "lit": when True ==>
+        let v = if sel then g5.val else 5
+        in  $display "lit %d" v
+
+      -- "readyA" is always needed, "readyB" only when "sel" is True
+      "shared": when True ==>
+        let v = if sel then gs.val else Valid y
+        in  $display "shared %d" (fromMaybe 0 v)
+
+      -- the rule attributes override the flag in both directions
+      {-# aggressive_implicit_conditions #-}
+      "attrAgg": when True ==>
+        let v = if sel then gm.val else Valid x
+        in  $display "attrAgg %d" (fromMaybe 0 v)
+
+      {-# conservative_implicit_conditions #-}
+      "attrCons": when True ==>
+        let v = if sel then gm.val else Valid x
+        in  $display "attrCons %d" (fromMaybe 0 v)
+
+      -- the value of an ActionValue method cannot be lifted into the
+      -- rule's condition, so "ready" is always needed
+      "avsel": when True ==>
+        action
+          c <- sub.get
+          let v = if c then gm.val else Valid x
+          $display "avsel %d" (fromMaybe 0 v)
+
+    interface
+      -- a method argument cannot be lifted into the ready signal
+      marg s = if s then gm.val else Valid x
+      mval = if sel then gm.val else Valid x
