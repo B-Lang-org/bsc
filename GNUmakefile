@@ -32,6 +32,14 @@ help:
 
 # -------------------------
 
+# Serialize top-level targets so multi-goal invocations (such as
+# `make -j8 clean install-src` or `make -j8 install-src check-smoke`) run in
+# order instead of racing in the shared build and install directories;
+# sub-makes still receive -j through MAKEFLAGS.
+.NOTPARALLEL:
+
+# -------------------------
+
 .PHONY: rem_inst
 rem_inst:
 	rm -fr $(PREFIX)
