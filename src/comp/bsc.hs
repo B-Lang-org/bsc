@@ -3,7 +3,9 @@ module Main_bsc(main, hmain) where
 
 -- Haskell libs
 import Prelude
-import System.Environment(getArgs, getProgName)
+import System.Environment(getArgs, getProgName, lookupEnv)
+import Text.Read(readMaybe)
+import GHC.Conc(setAllocationCounter, enableAllocationLimit)
 import System.Process(runInteractiveProcess, waitForProcess)
 import System.Process(system)
 import System.Exit(ExitCode(ExitFailure, ExitSuccess))
@@ -174,6 +176,30 @@ main = do
     hSetBuffering stderr LineBuffering
     hSetEncoding stdout utf8
     hSetEncoding stderr utf8
+    -- Optional deterministic cap on the total heap allocation of the
+    -- compile, in megabytes.  Used by the testsuite to catch
+    -- compile-time complexity regressions: wall-clock limits depend on
+    -- the machine, but a pure compiler's total allocation does not.
+    -- The cap counts the allocation of the main thread, which does the
+    -- compile.  A value which is set but is not a positive integer is
+    -- an error, so that a mistyped cap cannot leave a test unguarded.
+    m_alloc_limit <- lookupEnv "BSC_ALLOC_LIMIT_MB"
+    case m_alloc_limit of
+      Nothing -> return ()
+      Just "" -> return ()
+      Just str ->
+          case (readMaybe str) of
+            Just mb | mb > (0 :: Integer) -> do
+                -- the counter is a number of bytes in an Int64,
+                -- so it can hold at most 2^43 - 1 megabytes
+                let max_mb = 2^(43 :: Int) - 1
+                setAllocationCounter
+                    (fromInteger (min mb max_mb * 1024 * 1024))
+                enableAllocationLimit
+            _ -> do
+                hPutStr stderr ("BSC_ALLOC_LIMIT_MB must be a positive" ++
+                                " integer (megabytes): " ++ show str ++ "\n")
+                CE.throwIO (ExitFailure 1)
     args <- getArgs
     -- bsc can raise exception,  catch them here  print the message and exit out.
     bsCatch (hmain args)
