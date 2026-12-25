@@ -6,6 +6,7 @@ Usage:
   bsc [flags] -verilog -e topmodule        to link Verilog into a simulation model
   bsc [flags] -sim -g mod file.bsv         to compile to a Bluesim object
   bsc [flags] -sim -g mod -u file.bsv      to recursively compile to Bluesim objects
+  bsc [flags] -sim -c mod                  to generate Bluesim C++ for a module
   bsc [flags] -sim -e topmodule            to link objects into a Bluesim binary
   bsc [flags] -systemc -e topmodule        to link objects into a SystemC model
 
@@ -21,6 +22,7 @@ Compiler flags:
 -Xv arg                 pass argument to the Verilog link process
 -aggressive-conditions  construct implicit conditions aggressively
 -bdir dir               output directory for .bo and .ba files
+-c module               generate code for ``module'' from its elaborated .ba file
 -check-assert           test assertions with the Assert library
 -continue-after-errors  aggressively continue compilation after an error has been detected
 -cpp                    preprocess the source with the C preprocessor

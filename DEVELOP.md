@@ -121,6 +121,59 @@ The following is a running list of those writings.
 * [How Bluesim provides implementations for import-BVI](https://groups.io/g/b-lang-discuss/topic/106520424)
 * [How the Bluesim C API is imported into Bluetcl](https://groups.io/g/b-lang-discuss/message/554)
 * There is a template for making Bluesim standalone programs (without Tcl) in `bsc/util/bsim_standalone/`
+* `-c` (codegen mode): per-module byte-identity and object reuse (see below)
+
+#### `-c` (codegen mode): per-module byte-identity
+
+Terminology: a module generated as a `-e` link's *top* is in "top form" (its
+interface methods are fired by the design schedule that the link also
+generates); everywhere else -- under `-c`, or as a submodule of any design --
+it is in "block form".  Block form is the shared, reusable output; top form
+is private to the link that made it.
+
+`-sim -c M` emits `M`'s Bluesim C++ (and only `M`'s) without a runnable top, so
+`M`'s object can be built once and reused where `M` appears in a design.
+Reuse *trusts* byte-identity: `isStale` (`SimFileUtils.hs`) reuses an object on
+a version/timestamp/`codeGenOptionDescr` match, never comparing content -- so
+the object is only right for a design in which `M`'s `-c` output equals the
+C++ `M` gets as a submodule.  (A link's own top is the exception: it is
+generated in "top form", which the descriptor records as `top`, so the two
+forms are never mixed by reuse.)
+
+`-c M` writes only `M`'s files, but it still reads the `.ba` file of every
+module below `M` and runs the Bluesim back end over that hierarchy.
+
+Both are generated from the same already-elaborated `M.ba`.  Three things
+differ between the runs:
+
+* **Interned-`Id` order** varies with what else is compiled.  It only
+  *reorders* output, so each per-module emission site must take its order
+  from names (as `tsortActionsAndDefs` in `SimMakeCBlocks.hs` does), never
+  from a `Set` or `Map` keyed by `Id`.
+* **The schedule** (`M`'s own, firing-suppressed, vs the whole design's) reaches
+  per-module codegen through three channels.  *Top-ness* is `M`-intrinsic:
+  `mkScheduleStmts` drops `M`'s own interface-method firing, so DCE gives
+  submodule form, and a top interface method's readiness is reached by the
+  RDY call, as a parent would, not by a direct read.  The other two are
+  decided over the whole design: *member-vs-local* (`moveDefsOntoStack`
+  keeps a value in the module's class unless exactly one function uses it,
+  counting the schedule functions of every instance of `M`) and *VCD clock
+  annotation* (`clk_map`).  They come out as under `-c` when each instance
+  of `M` has every clock input connected to a clock of its own, the same
+  clocks for all instances.  They can differ when instances of `M` are on
+  different clocks, when two clock inputs of `M` are connected to one clock,
+  or when one is connected to `noClock`; `-c` output must not be shared with
+  such a design.
+* **Codegen-time flags** that shape the emitted bytes must be part of the
+  descriptor, or reuse would silently mix them: `keep-fires` and
+  `-unspecified-to` (ASAny is lowered at codegen time by
+  `SimPackageOpt`/`SimBlocksToC`) are recorded; a mismatch on either makes
+  `isStale` regenerate instead of reuse.
+
+`check_block_codegen_modules` (`testsuite/config/unix.exp`) checks this for
+the designs in the testsuite: after the link of a multi-module Bluesim test,
+it runs `-c` on each submodule that the test lists and compares the two
+files exactly with the ones the link generated.
 
 ### Bluetcl
 
