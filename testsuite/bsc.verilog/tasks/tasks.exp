@@ -226,7 +226,7 @@ move sysErrorTest.out sysErrorTest.c.out
 compare_file sysErrorTest.c.out sysErrorTest.out.expected
 }
 if {$vtest == 1} {
-compile_verilog_pass ErrorTest.bsv sysErrorTest "-system-verilog-tasks"
+compile_verilog_pass ErrorTest.bsv sysErrorTest "-system-verilog-output"
 link_verilog_pass sysErrorTest.v sysErrorTest
 sim_verilog_status sysErrorTest 1
 move sysErrorTest.out sysErrorTest.v.out

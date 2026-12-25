@@ -11,6 +11,7 @@ module FileNameUtil where
 
 import System.Directory
 import Numeric(showInt)
+import Data.List(stripPrefix)
 
 import Util(rTake)
 
@@ -83,6 +84,15 @@ mkVPIHName m pre s = mkPre m pre ++ "vpi_wrapper_" ++ s ++ "." ++ hSuffix
 
 mkVPIArrayCName :: Maybe String -> String -> String
 mkVPIArrayCName m pre = mkPre m pre ++ "vpi_startup_array" ++ "." ++ cSuffix
+
+-- DPI wrapper C file (for polymorphic imports over the DPI path)
+mkDPICName :: Maybe String -> String -> String -> String
+mkDPICName m pre s = mkPre m pre ++ "dpi_wrapper_" ++ s ++ "." ++ cSuffix
+
+-- the name that such a file (without directory or prefix) was made from
+getDPICName :: String -> Maybe String
+getDPICName f | hasDotSuf cSuffix f = stripPrefix "dpi_wrapper_" (dropSuf f)
+getDPICName _ = Nothing
 
 -- add prefix but no suffix
 mkNameWithoutSuffix :: Maybe String -> String -> String -> String

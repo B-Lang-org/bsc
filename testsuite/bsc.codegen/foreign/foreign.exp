@@ -98,3 +98,89 @@ copy incr64.c.keep incr64.c
 test_c_veri_bsv_multi BDPIArg64 mkBDPIArg64 {func64.ba incr64.c}
 
 # ---------------
+# Polymorphic functions over DPI (-use-dpi)
+#
+# The import of a polymorphic function is declared for each set of widths
+# that a module uses, and each such import has its own wrapper file.
+# Generating the Verilog needs no simulator.  Linking and running need a
+# simulator that supports DPI.
+
+proc test_dpi_link_and_run { topmod objects } {
+    global verilog_compiler
+
+    if { [string match $verilog_compiler "verilator"] } {
+        link_verilog_pass [concat $topmod.v $objects] $topmod "-use-dpi"
+        sim_verilog $topmod
+        move $topmod.out $topmod.dpi.out
+        compare_file $topmod.dpi.out $topmod.out.expected
+    }
+}
+
+copy dpi_poly.c.keep dpi_poly.c
+
+# two modules that use a function at different widths
+test_c_veri_bsv_multi DPIPolyWidths sysDPIPolyWidths \
+    { mkDPIPolyWidthsSub poly_add.ba poly.c }
+
+# a result of zero width (Bluesim only here: the VPI wrapper of the function
+# has no place for such a result)
+test_c_only_bsv_multi DPIPolyZeroResult sysDPIPolyZeroResult $actionvaluemods3
+
+# an operand that is passed by value, and a C function with the name of a
+# parameter of its wrapper
+test_c_veri_bsv_multi DPIPolyOperands sysDPIPolyOperands \
+    { poly_sel.ba a1.ba dpi_poly.c }
+
+if { $vtest == 1 } {
+
+erase DPIPolyWidths.bo
+compile_verilog_pass DPIPolyWidths.bsv "" "-use-dpi"
+find_n_strings mkDPIPolyWidthsSub.v \
+    {poly_add__w7_w7_w7_bs_dpi_wrapper = function void poly_add__w7_w7_w7 (} 1
+find_n_strings sysDPIPolyWidths.v \
+    {poly_add__w12_w12_w12_bs_dpi_wrapper = function void poly_add__w12_w12_w12 (} 1
+find_n_strings sysDPIPolyWidths.v \
+    {poly_add__w70_w70_w70_bs_dpi_wrapper = function void poly_add__w70_w70_w70 (} 1
+# each import has its own wrapper file, which is C and includes no header
+files_exist { dpi_wrapper_poly_add__w7_w7_w7.c \
+              dpi_wrapper_poly_add__w12_w12_w12.c \
+              dpi_wrapper_poly_add__w70_w70_w70.c }
+string_does_not_occur dpi_wrapper_poly_add__w7_w7_w7.c {#include}
+make_pass "-f convert.mk" dpi_wrapper_poly_add__w7_w7_w7.o
+test_dpi_link_and_run sysDPIPolyWidths { mkDPIPolyWidthsSub.v poly_add.ba poly.c }
+
+erase DPIPolyZeroResult.bo
+compile_verilog_pass DPIPolyZeroResult.bsv "" "-use-dpi"
+# the import for the zero-width result has no operand for the result
+find_n_strings sysDPIPolyZeroResult.v \
+    {poly_action__w0_w1_bs_dpi_wrapper = function void poly_action__w0_w1 (input bit [0:0] arg0,} 1
+find_n_strings sysDPIPolyZeroResult.v \
+    {poly_action__w12_w12_bs_dpi_wrapper = function void poly_action__w12_w12 (output bit [11:0] res,} 1
+make_pass "-f convert.mk" dpi_wrapper_poly_action__w0_w1.o
+test_dpi_link_and_run sysDPIPolyZeroResult { poly_action.ba actions.c }
+
+erase DPIPolyOperands.bo
+compile_verilog_pass DPIPolyOperands.bsv "" "-use-dpi"
+make_pass "-f convert.mk" dpi_wrapper_poly_sel__w12_w12.o
+make_pass "-f convert.mk" dpi_wrapper_a1__w12_w12.o
+test_dpi_link_and_run sysDPIPolyOperands { poly_sel.ba a1.ba dpi_poly.c }
+
+# when the Verilog has no call of the function, there is no import and no
+# wrapper file, and the design still links
+compile_verilog_pass_warning DPIPolyNoCall.bsv G0021 1 "" "-use-dpi"
+string_does_not_occur sysDPIPolyNoCall.v {DPI-C}
+test_dpi_link_and_run sysDPIPolyNoCall { poly_action.ba actions.c }
+
+# two functions that need one import name
+compile_verilog_fail_error DPIPolyNameClash.bsv S0015 1 "" "-use-dpi"
+
+# a polymorphic function is not imported under its C name, so that name
+# is free for an object of the module; other functions keep their C name
+compile_verilog_pass_warning DPIPolyStdName.bsv G0132 1 "" "-use-dpi"
+find_n_warning [make_bsc_vcomp_output_name DPIPolyStdName.bsv] G0133 1
+find_regexp_fail [make_bsc_vcomp_output_name DPIPolyStdName.bsv] {Unknown position}
+find_n_strings sysDPIPolyStdName.v {reg [11 : 0] process_;} 1
+
+}
+
+# ---------------
