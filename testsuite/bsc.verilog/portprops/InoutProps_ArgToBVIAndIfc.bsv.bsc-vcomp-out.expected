@@ -1,0 +1,15 @@
+checking package dependencies
+compiling InoutProps_ArgToBVIAndIfc.bsv
+code generation for sysInoutProps_ArgToBVIAndIfc starts
+=== IOproperties (InoutProps_ArgToBVIAndIfc sysInoutProps_ArgToBVIAndIfc):
+Name                         I/O  size props
+CLK                            I     1 clock
+RST_N                          I     1 reset
+io_arg                        IO    32 inout
+io_ifc                        IO    32 inout
+
+
+-----
+
+Verilog file created: sysInoutProps_ArgToBVIAndIfc.v
+All packages are up to date.
