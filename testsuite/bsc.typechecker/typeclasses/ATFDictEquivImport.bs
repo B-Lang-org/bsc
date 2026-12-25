@@ -1,0 +1,9 @@
+package ATFDictEquivImport where
+
+-- As ATFDictEquiv, but the class comes from an imported package, so Elem
+-- is again known under both its qualified and its unqualified name.
+
+import ATFDictEquiv
+
+get2 :: (Container f e) => f -> Elem f
+get2 x = extract x

@@ -171,6 +171,27 @@ compare_file ATFNameClashTypedef.bs.bsc-out
 compile_pass ATFQualified.bs
 compile_pass ATFQualifiedBSV.bsv
 
+# Test the equivalences that the internal typecheck derives from a class
+# dictionary: one per ATF, on the qualified tycon, whether the class is
+# local, imported, or imported qualified, and when three packages each
+# declare an ATF of the same name
+
+compile_pass ATFDictEquiv.bs {-trace-icheck}
+find_regexp ATFDictEquiv.bs.bsc-out {-> eqs: \[\(ATFDictEquiv\.Elem f, e\)\]$}
+find_n_strings ATFDictEquiv.bs.bsc-out {(Elem } 0
+compile_pass ATFDictEquivImport.bs {-trace-icheck} 1
+find_regexp ATFDictEquivImport.bs.bsc-out {-> eqs: \[\(ATFDictEquiv\.Elem f, e\)\]$}
+find_n_strings ATFDictEquivImport.bs.bsc-out {(Elem } 0
+compile_pass ATFDictEquivQualified.bs {-trace-icheck} 1
+find_regexp ATFDictEquivQualified.bs.bsc-out {-> eqs: \[\(ATFDictEquiv\.Elem f, e\)\]$}
+find_n_strings ATFDictEquivQualified.bs.bsc-out {(Elem } 0
+compile_pass ATFDictEquivOther.bs
+compile_pass ATFDictEquivClash.bs {-trace-icheck} 1
+find_regexp ATFDictEquivClash.bs.bsc-out {-> eqs: \[\(ATFDictEquiv\.Elem f, e\)\]$}
+find_regexp ATFDictEquivClash.bs.bsc-out {-> eqs: \[\(ATFDictEquivOther\.Elem g, h\)\]$}
+find_regexp ATFDictEquivClash.bs.bsc-out {-> eqs: \[\(ATFDictEquivClash\.Elem k, v\)\]$}
+find_n_strings ATFDictEquivClash.bs.bsc-out {(Elem } 0
+
 # Test ATF export scoping (matches GHC: (..) exports ATFs, no (..) does not)
 
 compile_pass ATFExportWithDots.bs

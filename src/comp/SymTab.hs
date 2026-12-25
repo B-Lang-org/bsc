@@ -216,6 +216,11 @@ addVars mkQuals (S v c t f cl) ivs =
 
 -- mkQuals applied to identifier returns a list of forms of that identifier
 -- which should be added to the symbol table (qual, unqual, re-qual)
+--
+-- NOTE: the list must include the identifier itself.  An associated type
+-- function is added under its qualified name (its ti_qual_id), and the
+-- internal typecheck (ISyntaxCheck) relies on that name being one of the
+-- keys, to find exactly one entry per type function.
 addTypes :: (Id -> [Id]) -> SymTab -> [(Id, TypeInfo)] -> SymTab
 addTypes mkQuals (S v c t f cl) its =
     S v c (foldr (uncurry (M.insertWith pickBetter)) t (addQuals mkQuals its)) f cl
