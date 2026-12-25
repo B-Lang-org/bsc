@@ -10,10 +10,10 @@ set sedCRegPosition { -e s/CReg\[0-9\]\+/CRegNNNN/g }
 
 # -------------------------
 # Test Bluetcl commands
-# in the order they appear in tclCommands in bluetcl.hs
+# in the order they appear in tclCommands in Bluetcl.hs
 
 # Test "showArg"
-# XXX No need to test, just for internal use?
+bluetcl_run_compare_pass showarg.tcl
 
 # Test "help"
 bluetcl_run_compare_pass help.tcl
@@ -89,3 +89,12 @@ bluetcl_run_compare_pass syntax_errs.tcl "" "" { -e s/Prelude.*Library/IGNORED/}
 # -------------------------
 
 bluetcl_run_compare_pass syntax.tcl
+
+# -------------------------
+# Test how bluetcl starts
+
+# Tcl is given the executable's path and the arguments unchanged
+bluetcl_run_bsv_compare_pass argv.tcl
+
+# The Bluespec directory is found from the executable's location
+bluetcl_run_bsv_compare_pass bluespecdir.tcl
