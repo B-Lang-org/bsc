@@ -31,6 +31,12 @@ OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWA
   #include <stdint.h>
 #endif
 
+// Keep this outside the namespace: on some platforms it includes other
+// system headers, and their declarations must stay at global scope.
+#if defined(__linux__)
+#include <fpu_control.h>
+#endif
+
 namespace MINISAT
 {
 using namespace MINISAT;
@@ -74,10 +80,6 @@ static inline uint64_t memUsed(void) {
 
 #else
 static inline uint64_t memUsed() { return 0; }
-#endif
-
-#if defined(__linux__)
-#include <fpu_control.h>
 #endif
 
 };
