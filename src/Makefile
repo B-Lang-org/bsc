@@ -4,6 +4,7 @@ TOP := $(PWD)/..
 include $(TOP)/platform.mk
 
 PREFIX?=$(TOP)/inst
+override PREFIX := $(abspath $(PREFIX))
 
 ifndef NO_DEPS_CHECKS
 CC_TOOLS=$(CC) $(CXX) $(LD)
@@ -23,6 +24,11 @@ SUBMODS=vendor/yices/v2.6/yices2
 # Check all the necessary build tools are present
 pathsearch=$(firstword $(wildcard $(addsuffix /$(1),$(subst :, ,$(PATH)))))
 checktool=$(if $(call pathsearch,$(1)),,$(error Tool $(1) could not be found))
+# The solver-only goal builds no Haskell, so it needs none of its tools.
+ifeq ($(MAKECMDGOALS),install-solvers)
+BSC_TOOLS=
+GHC_PKGS=
+endif
 $(foreach tool,$(TOOLS),$(call checktool,$(tool)))
 
 # Check Haskell package dependencies
@@ -52,6 +58,12 @@ endif # NO_DEPS_CHECKS
 
 .PHONY: all
 all: install
+
+# The two vendored solvers alone; install runs the same two sub-makes first.
+.PHONY: install-solvers
+install-solvers:
+	$(MAKE)  -C vendor/stp   PREFIX=$(PREFIX)  install
+	$(MAKE)  -C vendor/yices PREFIX=$(PREFIX)  install
 
 .PHONY: install clean full_clean
 install clean full_clean:
