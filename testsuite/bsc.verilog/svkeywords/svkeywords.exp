@@ -1,0 +1,102 @@
+# Identifiers that are reserved words in SystemVerilog (or std package
+# class names) but legal BSV identifiers must produce Verilog that parses
+# for SystemVerilog-mode consumers (e.g. verilator with DPI).  bsc emits
+# the reserved words as escaped identifiers (G0131) and renames the std
+# package class names, which escaping cannot protect (G0132); the design
+# must still compile, link and run identically on all backends.
+test_c_veri_bsv SvKeywords sysSvKeywords.out.expected
+
+if {$vtest == 1} {
+# escaped reserved words: global, soft, strong, weak, uwire
+find_n_strings SvKeywords.bsv.bsc-vcomp-out {(G0131)} 5
+# renamed std package class names: process, semaphore, mailbox
+find_n_strings SvKeywords.bsv.bsc-vcomp-out {(G0132)} 3
+}
+
+# Verilog-2001 keywords can reach the Verilog backend from Classic (BH)
+# source, where any keyword is a legal identifier; they must be escaped
+# too.
+test_c_veri SvKeywordsBH sysSvKeywordsBH.out.expected
+
+if {$vtest == 1} {
+find_n_strings SvKeywordsBH.bs.bsc-vcomp-out {(G0131)} 3
+}
+
+# A hand-written Verilog function (Classic `foreign') may itself be named
+# after a std package class.  The call site must keep the user's name --
+# renaming it would break the reference to the definition in the user's
+# own Verilog code -- so bsc emits the call unchanged and warns (G0133)
+# instead of renaming (G0132).  Compile-only: the function has no C
+# implementation, so only the Verilog backend applies.
+compile_verilog_pass SvKeywordsForeign.bs sysSvKeywordsForeign
+
+if {$vtest == 1} {
+# the externally determined name is reported once, not renamed
+find_n_strings SvKeywordsForeign.bs.bsc-vcomp-out {(G0133)} 1
+find_regexp_fail SvKeywordsForeign.bs.bsc-vcomp-out {\(G0132\)}
+# the call site keeps the user's name, unrenamed
+find_regexp sysSvKeywordsForeign.v {process\(}
+find_regexp_fail sysSvKeywordsForeign.v {process_}
+}
+
+# A reserved word as the name of a hand-written Verilog function is
+# escaped at the call and reported (G0131) at the position of the call.
+compile_verilog_pass SvKeywordsForeignKw.bs sysSvKeywordsForeignKw
+
+if {$vtest == 1} {
+find_n_strings SvKeywordsForeignKw.bs.bsc-vcomp-out {(G0131)} 1
+find_regexp_fail SvKeywordsForeignKw.bs.bsc-vcomp-out {Unknown position}
+find_regexp sysSvKeywordsForeignKw.v {\\soft \(}
+}
+
+# A port of an instantiated module that is named after a std package
+# class keeps its name and is reported (G0133), also when a local object
+# with the same name is renamed (G0132).
+compile_verilog_pass SvStdFormal.bsv sysSvStdFormal
+
+if {$vtest == 1} {
+find_n_strings SvStdFormal.bsv.bsc-vcomp-out {(G0132)} 1
+find_n_strings SvStdFormal.bsv.bsc-vcomp-out {(G0133)} 1
+find_regexp sysSvStdFormal.v {\.process\(}
+find_regexp sysSvStdFormal.v {reg \[7 : 0\] process_;}
+}
+
+# The new name of a renamed object avoids the names already in use.
+test_c_veri_bsv SvStdFresh sysSvStdFresh.out.expected
+
+if {$vtest == 1} {
+find_n_strings SvStdFresh.bsv.bsc-vcomp-out {(G0132)} 1
+find_regexp sysSvStdFresh.v {reg \[7 : 0\] process__;}
+}
+
+# A port of the module itself that is named after a std package class is
+# not renamed, only reported (G0133).
+compile_verilog_pass SvStdPort.bsv mkSvStdPort
+
+if {$vtest == 1} {
+find_n_strings SvStdPort.bsv.bsc-vcomp-out {(G0133)} 1
+find_regexp_fail SvStdPort.bsv.bsc-vcomp-out {\(G0132\)}
+find_regexp mkSvStdPort.v {output \[7 : 0\] mailbox;}
+}
+
+# A port named after a word that only SystemVerilog reserves is escaped,
+# in the module that declares it and in the module that connects to it.
+test_c_veri_bs_modules SvKeywordPort mkSvKeywordPortSub sysSvKeywordPort.out.expected
+
+if {$vtest == 1} {
+find_regexp mkSvKeywordPortSub.v {output \[7 : 0\] \\priority ;}
+find_regexp sysSvKeywordPort.v {\.\\priority \(}
+}
+
+# A port named after a Verilog-2001 or Verilog-2005 reserved word is an
+# error (G0105); the name is not escaped.
+compile_verilog_fail_error SvPortKeyword.bs G0105
+compile_verilog_fail_error SvPortKeywordBSV.bsv G0105
+
+# A name that only becomes a reserved word when -remove-dollar replaces
+# the $ (s$until becomes s_until) is escaped too.
+compile_verilog_pass SvKeywordDollar.bs sysSvKeywordDollar {-remove-dollar}
+
+if {$vtest == 1} {
+find_regexp sysSvKeywordDollar.v {wire \[7 : 0\] \\s_until ;}
+}
