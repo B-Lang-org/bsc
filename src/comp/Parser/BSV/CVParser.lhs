@@ -5929,7 +5929,15 @@ tokenize and parse string into CSyntax
 >                                          exitOK errh
 >
 >       start flags DFbsvlex
->       let tokens = scan initpos ppsource
+>       -- A `line directive resets the position after an `include, so
+>       -- the initial position alone cannot identify library tokens.
+>       let markStdlib tok =
+>               tok { start_position =
+>                         updatePosStdlib (start_position tok) True,
+>                     end_position =
+>                         updatePosStdlib (end_position tok) True }
+>           tokens | stdlibNames flags = map markStdlib (scan initpos ppsource)
+>                  | otherwise         = scan initpos ppsource
 >       t <- dump errh flags t DFbsvlex dumpnames tokens
 
 parsing is done after we return

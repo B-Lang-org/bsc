@@ -232,7 +232,11 @@ tclPosition  (Position fs l c pred) =
         rf = getRelativeFilePath f
         ff = getFullFilePath f
         bf = addBSDir ff
-        pf = if bf == ff then rf else bf
+        -- A relative file name needs the stdlib flag to identify a library
+        -- source.  Older files can still identify it by its build path.
+        pf | pred = "%/Libraries/" ++ baseName rf
+           | bf /= ff = bf
+           | otherwise = rf
         base_name = baseName f
         lib = dropSuf base_name
     in if l==(-2) && c<0 && f=="" then ["Command","",""] else
