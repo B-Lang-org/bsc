@@ -1,0 +1,4 @@
+package ForeignCtxLib(vdup) where
+
+-- An exported foreign function with a proviso, for use by other packages
+foreign vdup :: (Add iw iw ow) => Bit iw -> Bit ow = "Dup",("i","o")

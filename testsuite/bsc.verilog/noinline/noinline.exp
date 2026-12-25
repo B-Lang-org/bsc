@@ -68,10 +68,53 @@ compile_verilog_fail_error NoInline_ResAction.bsv T0109
 
 compile_verilog_fail_error NoInline_ResActionValue.bsv T0109
 
-compile_verilog_fail NoInline_PredNotReducible.bsv T0110
+compile_verilog_fail_error NoInline_PredNotReducible.bsv T0110
 
 compile_verilog_pass NoInline_PredReducible.bsv
 
-compile_verilog_fail NoInline_Polymorphic.bsv T0111
+compile_verilog_fail_error NoInline_Polymorphic.bsv T0111
+
+# A foreign function bound to a module must not compute a bit width from
+# a type variable (widths become instance parameters named by the type
+# variables; a type-function width has no name to pass)
+compile_verilog_fail_error BadForeignWidth.bs T0162
+
+# The numeric type variables name the instance parameters, so each must
+# be usable as a Verilog identifier (one error for each declaration)
+compile_verilog_fail_error BadForeignParamName.bs T0172 2
+
+# Numeric provisos on foreign functions are permitted (checked at each
+# application, then erased); anything else is rejected
+compile_verilog_pass ForeignCtxGood.bs
+find_regexp sysForeignCtxGood.v {Dup #\(\.iw\(8\), \.ow\(16\)\)}
+compile_verilog_fail_error ForeignCtxViolated.bs T0031
+# (one error for each declaration; the second and the third one have
+# only Bit ports)
+compile_verilog_fail_error ForeignCtxBad.bs T0163 3
+
+# The other size classes, plain Verilog functions and polymorphic callers
+compile_verilog_pass ForeignCtxClasses.bs
+find_regexp sysForeignCtxClasses.v {VMul #\(\.n\(8\), \.m\(16\)\)}
+find_regexp sysForeignCtxClasses.v {VDiv #\(\.n\(16\), \.m\(8\)\)}
+find_regexp sysForeignCtxClasses.v {VLog #\(\.n\(8\), \.m\(3\)\)}
+find_regexp sysForeignCtxClasses.v {VMax #\(\.n\(8\), \.m\(16\)\)}
+find_regexp sysForeignCtxClasses.v {VMin #\(\.n\(8\), \.m\(4\)\)}
+find_regexp sysForeignCtxClasses.v {Dup #\(\.n\(4\), \.m\(8\)\)}
+find_regexp sysForeignCtxClasses.v {Dup #\(\.n\(6\), \.m\(12\)\)}
+find_regexp sysForeignCtxClasses.v {assign getFn = vfn\(8'd165\)}
+find_regexp sysForeignCtxClasses.v {assign getEq = veq\(8'd165\)}
+
+# A local definition with the name of a foreign function that has a
+# proviso keeps all its arguments
+compile_verilog_pass_warning ForeignCtxShadow.bs P0102
+find_regexp sysForeignCtxShadow.v {Dup #\(\.iw\(8\), \.ow\(16\)\)}
+find_regexp sysForeignCtxShadow.v {assign getLocal = 8'd90}
+compile_verilog_pass ForeignCtxLib.bs
+compile_verilog_pass ForeignCtxShadowImport.bsv
+find_regexp sysForeignCtxShadowImport.v {Dup #\(\.iw\(8\), \.ow\(16\)\)}
+find_regexp sysForeignCtxShadowImport.v {assign getLocal = 8'd90}
+
+# A foreign function with a proviso and no type variable
+compile_verilog_pass ForeignCtxNoTyVar.bs
 }
 

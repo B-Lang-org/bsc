@@ -1,0 +1,22 @@
+package ForeignCtxBad(bad, bad2, bad3) where
+
+-- Only numeric provisos are permitted on foreign functions; a Bits
+-- proviso would need real dictionary content, which a foreign body
+-- cannot provide.
+foreign vbad :: (Bits a n) => a -> Bit n = "Bad",("i","o")
+
+-- The same for a declaration that has only Bit ports, so that no other
+-- check of the declaration can report it.
+foreign vbad2 :: (Eq (Bit n)) => Bit n -> Bit n = "Bad",("i","o")
+
+-- One proviso that is not numeric is enough, also after a numeric one.
+foreign vbad3 :: (Add n n m, Eq (Bit n)) => Bit n -> Bit m = "Bad",("i","o")
+
+bad :: Bit 4 -> Bit 4
+bad = vbad
+
+bad2 :: Bit 4 -> Bit 4
+bad2 = vbad2
+
+bad3 :: Bit 4 -> Bit 8
+bad3 = vbad3

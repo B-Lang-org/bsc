@@ -54,8 +54,21 @@ test_c_veri_bsv_multi BDPIActionValueIgnorePolyReturn mkBDPIActionValueIgnorePol
 # Fails due to evaluator bug
 test_c_veri_bsv_multi BDPIActionValue_ mkBDPIActionValue_ $actionvaluemods1
 
+# -----
+# Numeric provisos on BDPI imports: the width relationship is checked
+# by the typechecker at each application (and then erased); the sizes
+# reach the C side as explicit arguments, per the usual
+# polymorphic-BDPI convention.
+
+copy dupctx.c.keep dupctx.c
+test_c_veri_bsv_multi BDPICtx mkBDPICtx { bit_dup.ba dupctx.c }
+
+compile_fail_error BDPICtxViolated.bsv T0031
+
 # ---------------
 # Functions with wide data
+
+# -----
 
 copy wide.c.keep wide.c
 test_c_veri_bsv_multi BDPIBit97 mkBDPIBit97 { popcount.ba wide.c }

@@ -2,6 +2,6 @@
 
 CONFDIR = $(realpath ../..)
 
-KEEPFILES = Param.v
+KEEPFILES = Param.v ForeignParamsMod.v
 
 include $(CONFDIR)/clean.mk

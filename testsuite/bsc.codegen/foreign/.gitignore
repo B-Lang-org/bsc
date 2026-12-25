@@ -24,6 +24,7 @@ directc_mkBDPIArg64.sft
 directc_mkBDPIBit8.sft
 directc_mkBDPIBit97.sft
 directc_mkBDPIBitN.sft
+directc_mkBDPICtx.sft
 directc_mkBDPIDynamicStringArg.sft
 directc_mkBDPINonBit_Bool.sft
 directc_mkBDPIPassingStruct.sft
@@ -32,6 +33,7 @@ directc_mkBDPIStringArg.sft
 directc_mkBDPIWideResult.sft
 directc_mkBDPI_CapitalLinkName.sft
 directc_mkBug.sft
+dupctx.c
 incr64.c
 logic.c
 poly.c
