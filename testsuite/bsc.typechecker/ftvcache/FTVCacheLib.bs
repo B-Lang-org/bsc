@@ -1,0 +1,58 @@
+package FTVCacheLib where
+
+import Vector
+import GetPut
+import Connectable
+
+-- Polymorphic code whose types hold nested quantifiers and whose type
+-- variable names collide when one function instantiates another.
+
+-- A method that is polymorphic itself: the dictionary of this class has a
+-- quantified field below the class parameter.
+class Remap f where
+    remap :: (a -> b) -> f a -> f b
+
+data Opt a = None | Some a
+    deriving (Bits, Eq)
+
+instance Remap Opt where
+    remap _ None = None
+    remap g (Some x) = Some (g x)
+
+instance Remap (Vector n) where
+    remap g v = map g v
+
+-- joinBits names its type variables (a, b).  swapJoin names its own the
+-- other way round, so its call instantiates a to b below a binder named b.
+joinBits :: (Add a b c) => Bit a -> Bit b -> Bit c
+joinBits x y = x ++ y
+
+swapJoin :: (Add b a c) => Bit b -> Bit a -> Bit c
+swapJoin x y = joinBits x y
+
+-- A field that must stay polymorphic: it is used at two types below.
+struct Twice =
+    twice :: (a -> a) -> a -> a
+
+applyTwice :: Twice
+applyTwice = Twice { twice = \ g x -> g (g x) }
+
+both :: Twice -> (Bit n -> Bit n) -> (Bool -> Bool) -> Bit n -> Bool -> (Bit n, Bool)
+both t g h x y = (t.twice g x, t.twice h y)
+
+-- An instance of a class whose method is a module: with the cache the
+-- compiler keeps one quantifier binder name here that the uncached walk
+-- renames, so the .bo file of this package differs between the two states.
+interface Chan a b =
+    req  :: Get a
+    resp :: Put b
+
+interface ChanRev a b =
+    req  :: Put a
+    resp :: Get b
+
+instance Connectable (Chan a b) (ChanRev a b) where
+    mkConnection c s =
+        module
+            mkConnection c.req s.req
+            mkConnection s.resp c.resp
