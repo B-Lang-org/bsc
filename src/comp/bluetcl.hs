@@ -73,6 +73,7 @@ import AUses(MethodId(..))
 import VModInfo
 import ADumpSchedule
 import BackendNamingConventions
+import WireAnalysis(getWireTypeMap)
 
 import TclParseUtils
 
@@ -979,7 +980,8 @@ moduleGrammar = (tclcmd "module" namespace helpStr "") .+.
                 (oneOf [ loadGrammar, clearGrammar, submodsGrammar
                        , rulesGrammar, ifcGrammar, methodsGrammar
                        , bflagsGrammar
-                       , portsGrammar, porttypesGrammar, listGrammar
+                       , portsGrammar, porttypesGrammar, wiretypemapGrammar
+                       , listGrammar
                        , methodConditionsGrammar
                        ])
     where helpStr = "Load and query information on a module"
@@ -1002,6 +1004,11 @@ moduleGrammar = (tclcmd "module" namespace helpStr "") .+.
           listGrammar = (kw "list" "List the loaded modules" "")
           porttypesGrammar =
               (kw "porttypes" "Show the types of the ports of a module" "") .+.
+              (arg "module" StringArg "module name")
+          wiretypemapGrammar =
+              (kw "wiretypemap"
+                  "Map wire names to source types, for VCD correlation"
+                  "") .+.
               (arg "module" StringArg "module name")
 
 
@@ -1191,6 +1198,26 @@ tclModule ["porttypes",modname] = do
            let h_arg_types = concatMap dispPortsModArg arginfo
                h_ifc_types = concatMap dispPortsIfc ifcinfo
            return $ TLst $ nub (h_arg_types ++ h_ifc_types)
+------
+tclModule ["wiretypemap",modname] = do
+  if (isPrimitiveModule modname)
+   then return $ TLst []
+   else do
+     minfo <- findModule modname
+     case minfo of
+       Nothing -> return $ TLst []
+       Just abmi -> do
+           let apkg = abemi_apkg abmi
+               entries = getWireTypeMap apkg
+           -- render each distinct type once, as one Tcl object that its
+           -- entries share: a large module has many wires but few
+           -- distinct types
+           typeObjs <- mapM (toTclObj . pfpString)
+                           (M.fromList [ (t, t) | (_, t) <- entries ])
+           let mkEntryObj (name, t) =
+                   TLst [TStr name,
+                         maybe (TStr (pfpString t)) TCL (M.lookup t typeObjs)]
+           return $ TLst $ map mkEntryObj entries
 ------
 tclModule ["flags",modname] = do
   if (isPrimitiveModule modname)

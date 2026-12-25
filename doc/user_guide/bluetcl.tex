@@ -348,6 +348,20 @@ output ports). \\
 {\bf module} {\bf porttypes} {\em modname}& Returns a list of  the types of the ports in
 the module. \\
 \hline
+{\bf module} {\bf wiretypemap} {\em modname}& Returns a list of pairs of a
+signal name and its type, for showing the signals of a waveform dump with
+their source types.  The names are candidates: the list can hold a name
+that the Verilog or the Bluesim model of the module does not have (the
+name of a port of width 0, for example), so a tool looks up the names
+that it finds in the dump.  A port of a submodule instance is listed as
+\te{inst\$port} (its name in the Verilog) and as \te{inst.port} (its name
+in the Bluesim dump, relative to the scope of the module).  The value of a
+register, wire or counter is also listed under the name of the instance:
+a register \te{r} has \te{r\$Q\_OUT}, \te{r.Q\_OUT} and \te{r}.  A name
+can have more than one type; the width of the signal in the dump then
+shows which type applies.  The lists of a Verilog build and of a Bluesim
+build of one module can differ, and every call computes the list again. \\
+\hline
 {\bf module} {\bf list}& Returns a list of all loaded modules.\\
 \hline
 \hline
