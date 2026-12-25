@@ -19,3 +19,16 @@ test_veri_only_bsv CFSwitch sysCFSwitch.v.out.expected
 
 # test how trivial attributes are handled
 compile_verilog_pass_warning CFSingleton.bsv G0010
+
+# -sva-runtime-checks adds an assertion for the runtime check
+compile_verilog_pass ConflictFreeSVA.bs sysConflictFreeSVA -sva-runtime-checks
+compare_verilog sysConflictFreeSVA.v
+
+# A check whose condition depends on the result of a system task gets a
+# comment instead of an assertion; the other check of the module is asserted
+compile_verilog_pass ConflictFreeSVATask.bsv sysConflictFreeSVATask -sva-runtime-checks
+if { $vtest == 1 } {
+find_n_strings sysConflictFreeSVATask.v {assert property} 1
+find_n_strings sysConflictFreeSVATask.v {assert property (!(!c[0] && c[2]));} 1
+find_n_strings sysConflictFreeSVATask.v {No assertion: the condition depends on the result of a system} 1
+}
