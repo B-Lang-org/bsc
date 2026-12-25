@@ -23,6 +23,10 @@ on:
         required: false
         default: false
         type: boolean
+      verilator_testsuite:
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   build-ubuntu:
@@ -204,6 +208,120 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: test-logs-${{ inputs.os }}-ghc-${{ inputs.ghc_version }}
+          path: logs.tar.gz
+
+  # Run the Verilog testsuite with Verilator in place of iverilog.
+  # Informational for now (continue-on-error at the job level): a failure
+  # reports Verilator compatibility without failing the workflow or
+  # blocking the merge.  ci.yml does not request the job on
+  # ubuntu-22.04: its Verilator (4.038) predates several fixes the
+  # suite relies on, so a run there cannot come out clean.  CTEST=0
+  # SYSTEMCTEST=0 makes the run Verilog-only: the Bluesim and SystemC
+  # backends are already covered by the main testsuite job.
+  test-ubuntu-verilator:
+    name: "Test Verilator ${{ inputs.os }} ghc-${{ inputs.ghc_version }}"
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 360
+    needs: build-ubuntu
+    if: inputs.verilator_testsuite
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install dependencies
+        shell: bash
+        # verilator is installed here rather than in the shared script,
+        # so the jobs that don't run it don't pay for it
+        run: |
+          sudo .github/workflows/install_dependencies_testsuite_ubuntu.sh
+          sudo apt-get install -y verilator
+
+      - name: Download bsc
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.os }} ghc-${{ inputs.ghc_version }} build
+      - name: Install bsc
+        run: "tar xzf inst.tar.gz"
+
+      # Restore previous ccache cache of compiled object files. Use a SHA
+      # in the key so that a new cache file is generated after every
+      # run, and have the restore-key use the most recent.  A step below
+      # saves the cache: actions/cache would save it only when the job
+      # succeeds, and this job is not expected to succeed yet.
+      - name: Restore ccache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ GITHUB.WORKSPACE }}/ccache
+          key: test-verilator-${{ inputs.os }}-ghc-${{ inputs.ghc_version }}-ccache-${{ github.sha }}
+          restore-keys: |
+            test-verilator-${{ inputs.os }}-ghc-${{ inputs.ghc_version }}-ccache-
+
+      - name: Run testsuite with Verilator
+        env:
+          CCACHE_DIR: ${{ GITHUB.WORKSPACE }}/ccache
+        run: |
+          # Use ccache to avoid recompiling generated .cxx every run.
+          ccache --zero-stats --max-size 500M
+          export PATH=/usr/lib/ccache:$PATH
+
+          # Use the LLVM linker as the C++ linker
+          # for a moderate build-time speedup over ld.bfd
+          export LINKER=lld
+          export LDFLAGS="-Wl,-fuse-ld=$LINKER"
+
+          # Use -O0 for significantly faster C++ compiles (which more
+          # than make up for slower simulations).  Only Verilator 5
+          # honours it: Verilator 4 puts its own -Os after CXXFLAGS.
+          export CXXFLAGS="-O0"
+
+          # The suite already runs one test per core, so ask for one
+          # C++ compile at a time in each test's Verilator build.  A
+          # link script that does not read VSIM_BUILD_JOBS runs its
+          # make with a bare -j.
+          export VSIM_BUILD_JOBS=1
+
+          # A simulation that never ends can also print without end.
+          # End any process that writes more than 512 MiB to one file
+          # (ulimit counts in units of 1024 bytes), so that the
+          # runner's disk cannot fill up.
+          ulimit -f 524288
+
+          # Always archive logs, even if make fails (and terminates this script
+          # because it's invoked with :set -eo pipefile)
+          trap ./testsuite/archive_logs.sh EXIT
+
+          CORES=$(nproc)
+          echo "Cores: ${CORES}"
+          verilator --version
+
+          # Stop the run before the job's own limit, so that it ends as
+          # a failure with its logs and its cache saved, not as a
+          # cancelled job
+          timeout -k 60 330m \
+              make -j ${CORES} -C testsuite checkparallel \
+                   TEST_BSC_VERILOG_SIM=verilator CTEST=0 SYSTEMCTEST=0
+
+      # Show ccache stats so we can see what the hit-rate is like.
+      - name: CCache stats
+        if: always()
+        env:
+          CCACHE_DIR: ${{ GITHUB.WORKSPACE }}/ccache
+        run: ccache --show-stats
+
+      # A failed run has compiled the same generated C++ as a passing one
+      - name: Save ccache
+        if: always()
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ GITHUB.WORKSPACE }}/ccache
+          key: test-verilator-${{ inputs.os }}-ghc-${{ inputs.ghc_version }}-ccache-${{ github.sha }}
+
+      # Save test logs on failure so we can diagnose
+      - name: Archive test logs
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-logs-verilator-${{ inputs.os }}-ghc-${{ inputs.ghc_version }}
           path: logs.tar.gz
 
   test-toooba-ubuntu:
