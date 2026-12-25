@@ -244,3 +244,33 @@ compile_verilog_pass VecOfRegFile_Sub.bsv
 compile_verilog_pass PrimBNot_DynArrSelect.bsv
 
 # ---------------
+
+# Test that dynamic selections into arrays that are built separately, but
+# have equal elements, are identified by the CSE at the end of elaboration.
+# Later stages can merge such selections too, so the generated Verilog does
+# not show the difference; the tests count the selections in the dump of
+# the elaborated module.  (GitHub PR #1030)
+
+if { $vtest == 1 } {
+
+# Two selections with the same index become one
+compile_verilog_pass DynSelEqualArrays.bsv {} {-dexpanded}
+find_n_strings DynSelEqualArrays.bsv.bsc-vcomp-out {PrimArrayDynSelect} 1
+
+# With nested arrays, each of the two selections is one selection over
+# the results of two inner selections; the six selections become three
+compile_verilog_pass DynSelEqualArrays2D.bsv {} {-dexpanded}
+find_n_strings DynSelEqualArrays2D.bsv.bsc-vcomp-out {PrimArrayDynSelect} 3
+
+# Arrays with the same elements in a different order are different, so
+# both selections remain
+compile_verilog_pass DynSelPermutedArrays.bsv {} {-dexpanded}
+find_n_strings DynSelPermutedArrays.bsv.bsc-vcomp-out {PrimArrayDynSelect} 2
+
+}
+
+test_c_veri_bsv DynSelEqualArrays
+test_c_veri_bsv DynSelEqualArrays2D
+test_c_veri_bsv DynSelPermutedArrays
+
+# ---------------
