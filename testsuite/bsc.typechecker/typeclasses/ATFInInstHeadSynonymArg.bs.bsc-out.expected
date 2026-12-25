@@ -1,0 +1,4 @@
+checking package dependencies
+compiling ATFInInstHeadSynonymArg.bs
+Error: "ATFInInstHeadSynonymArg.bs", line 16, column 20: (T0156)
+  Type function `Elem' cannot be used in an instance head

@@ -1,0 +1,18 @@
+package ATFInInstHeadSynonymPartial where
+
+-- A type synonym without all its arguments in an instance head is an
+-- error of the instance head.  The search for type functions behind
+-- synonyms must leave it to the ordinary check, which reports it at
+-- the use of the synonym (the instance line), not at its definition.
+
+data Pair a b = Pair a b
+type Syn a b = Pair a b
+
+data Wrap f = Wrap (f Bool)
+type W f = Wrap f
+
+class Foo a where
+  foo :: a -> Bool
+
+instance Foo (W (Syn Bool)) where
+  foo _ = True

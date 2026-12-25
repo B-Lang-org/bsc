@@ -1,0 +1,18 @@
+package ATFInInstHeadSynonymNested where
+
+-- Like ATFInInstHeadSynonym, but the type function is behind three
+-- synonyms.  It is reported at the synonym use in the instance head.
+
+class Container f e | f -> e where
+  type Elem f = e
+  wrap :: e -> f
+
+type ElemSyn f = Elem f
+type E1 f = ElemSyn f
+type E2 f = E1 f
+
+class Foo a where
+  foo :: a -> Bool
+
+instance Foo (E2 f) where
+  foo _ = True

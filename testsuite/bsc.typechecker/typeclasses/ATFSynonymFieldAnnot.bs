@@ -1,0 +1,27 @@
+package ATFSynonymFieldAnnot where
+
+-- Companion to ATFSynonymFieldAmbig: with a type annotation on the
+-- struct value the same code compiles.
+
+class Container f e | f -> e where
+  type Elem f = e
+  extract :: f -> e
+
+type ElemSyn f = Elem f
+
+data Box a = Box a
+
+instance Container (Box a) a where
+  extract (Box x) = x
+
+struct SBox f =
+  field :: ElemSyn f
+
+class Describe a where
+  describe :: a -> Bool
+
+instance Describe (SBox (Box Bool)) where
+  describe _ = True
+
+test :: SBox (Box Bool) -> Bool
+test s = describe ((SBox { field = s.field }) :: SBox (Box Bool))

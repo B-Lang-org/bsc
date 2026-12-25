@@ -1,8 +1,12 @@
 {-# LANGUAGE PatternGuards #-}
 module Unify(Unify(..), matchList) where
+import Data.List(genericLength, genericSplitAt)
+import Data.Maybe(fromMaybe, isJust)
+import Id(getIdPosition)
 import Type
 import Subst
 import CType
+import Pred(Instantiate(..))
 import ErrorUtil(internalError)
 import Util(fastNub)
 
@@ -24,8 +28,16 @@ class Unify t where
 instance Unify Type where
     -- an unreducable ATF application: identical types unify cleanly (reflexivity);
     -- different types generate a deferred equality constraint.
+    -- A type synonym is expanded when (and only when) that exposes an ATF
+    -- application, so that a synonym-hidden ATF unifies exactly like the
+    -- direct ATF application, instead of a variable being structurally
+    -- bound to the unexpanded synonym (which pins a fundep-determined
+    -- variable and makes derived-instance schemes spuriously mismatch).
     mgu bound_tyvars t1 t2
-        | isATFAp t1 || isATFAp t2 = atfUnify bound_tyvars t1 t2
+        | isJust m1 || isJust m2 =
+            atfUnify bound_tyvars (fromMaybe t1 m1) (fromMaybe t2 m2)
+      where m1 = asATFAp t1
+            m2 = asATFAp t2
     mgu bound_tyvars t1 t2
         | kind t1 == KNum =
       case kind t2 of
@@ -41,6 +53,51 @@ instance Unify Type where
     mgu bound_tyvars t (TVar u)        = varBindWithEqs u t
     mgu bound_tyvars (TCon tc1) (TCon tc2) | tc1==tc2 = Just (nullSubst, [])
     mgu bound_tyvars _ _ = Nothing
+
+-- Return the type as a fully applied type-function (ATF) application,
+-- if it is one -- either directly, or behind type synonyms at its head.
+-- Only the head is expanded, one synonym at a time, and never with
+-- expandSyn:
+--  * unification is a hot path, so a type whose head is neither a type
+--    function nor a synonym costs only the walk to its head, and a
+--    synonym whose body is headed by an ordinary type constructor (the
+--    common case) is answered from that head alone;
+--  * this function is also applied to the prefixes of a type
+--    application, and there a synonym need not have all its arguments:
+--    with `type Id g = g', the prefix `Id Syn' of `Id Syn Bool' expands
+--    to the bare synonym `Syn'.  expandSyn reports that as an error;
+--    here it only means that the prefix is not an ATF application; and
+--  * a synonym whose expansion is not an ATF application must keep the
+--    existing structural unification of the unexpanded synonym, which
+--    existing code relies on (e.g. synonyms that drop some of their
+--    parameters; see GitHub issue #311).
+-- The arguments are left as written, as for a direct ATF application.
+asATFAp :: Type -> Maybe Type
+asATFAp t =
+    case tyHead t of
+      TCon (TyCon _ _ (TIatf {})) | isATFAp t -> Just t
+      TCon (TyCon _ _ (TItype _ body)) | mayReachATF (tyHead body) -> expandHead [] t
+      _ -> Nothing
+  where tyHead (TAp f _) = tyHead f
+        tyHead x = x
+        -- the head of a synonym body from which expansion can still
+        -- reach a type function: a type function, another synonym, or
+        -- a parameter of the synonym
+        mayReachATF (TCon (TyCon _ _ (TIatf {}))) = True
+        mayReachATF (TCon (TyCon _ _ (TItype _ _))) = True
+        mayReachATF (TGen _ _) = True
+        mayReachATF _ = False
+        -- as the head loop of expandSyn (the position of the synonym use
+        -- is put on its body), but total
+        expandHead syns t' =
+            case splitTAp t' of
+              (TCon (TyCon i _ (TItype n body)), as)
+                  | i `notElem` syns, genericLength as >= n ->
+                      let (as1, as2) = genericSplitAt n as
+                          body' = setTypePosition (getIdPosition i) body
+                      in  expandHead (i:syns) (foldl TAp (inst as1 body') as2)
+              (TCon (TyCon _ _ (TIatf {})), _) | isATFAp t' -> Just t'
+              _ -> Nothing
 
 atfUnify :: [TyVar] -> Type -> Type -> Maybe (Subst, [(Type, Type)])
 atfUnify bound_tyvars t1 t2

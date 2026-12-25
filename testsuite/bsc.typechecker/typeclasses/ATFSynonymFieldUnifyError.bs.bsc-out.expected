@@ -1,0 +1,10 @@
+checking package dependencies
+compiling ATFSynonymFieldUnifyError.bs
+Error: "ATFSynonymFieldUnifyError.bs", line 23, column 0: (T0030)
+  The contexts for this expression are too general.
+  Given type:
+    ATFSynonymFieldUnifyError.Holder a -> Prelude.Bool
+  The following contexts are needed:
+    ATFSynonymFieldUnifyError.Container a Prelude.Bool
+      Introduced at the following locations:
+	"ATFSynonymFieldUnifyError.bs", line 24, column 12

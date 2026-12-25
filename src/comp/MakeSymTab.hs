@@ -464,10 +464,63 @@ checkNoTypeFunInHead errh r mi clsId args =
             | otherwise = []
         findTypeFun (TAp f a) = findTypeFun f ++ findTypeFun a
         findTypeFun _ = []
+        -- A type function can also be hidden behind a type synonym.
+        -- hidesTypeFun says whether expansion can bring a type function
+        -- into an argument: a synonym that the argument mentions has
+        -- one in its body, directly or through further synonyms.  Each
+        -- synonym is visited once, so that an argument without hidden
+        -- type functions costs no expansion.
+        synBodies (TCon (TyCon i _ _))
+            | Just (TypeInfo { ti_sort = TItype _ body }) <- findType r i = [(i, body)]
+        synBodies (TAp f a) = synBodies f ++ synBodies a
+        synBodies _ = []
+        hidesTypeFun a = go S.empty (synBodies a)
+          where go _ [] = False
+                go seen ((i, body) : rest)
+                    | S.member i seen = go seen rest
+                    | not (null (findTypeFun body)) = True
+                    | otherwise = go (S.insert i seen) (synBodies body ++ rest)
+        -- Convert such an argument (the conversion keeps the written
+        -- positions and checks that every synonym is applied to enough
+        -- arguments, so that the expansion cannot fail), expand it, and
+        -- reject any type function application in the expansion whose
+        -- own arguments are missing or mention a type variable: such an
+        -- application can neither be reduced away nor used for instance
+        -- matching.  Arguments beyond the type function's own do not
+        -- matter: its result can be a type constructor that is applied
+        -- further.
+        -- A type function application to ground arguments is left
+        -- alone, as before: context reduction replaces it by the type
+        -- that its instance gives (Bug 1729, GitHub issue #311; see
+        -- ExpSizeOf_InstancesBaseSyn in the testsuite).  Whether such an
+        -- instance exists is not checked here.
+        -- An argument that does not convert is not reported here; the
+        -- conversion of the whole instance type reports it, at the use.
+        -- A type function from a synonym body is reported at the
+        -- position of the synonym use that it comes from.
+        hiddenTypeFuns a
+            | hidesTypeFun a, Right t <- convCType r a =
+                [ (getPosition i, i) | i <- varTypeFuns (expandSyn t) ]
+            | otherwise = []
+        varTypeFuns t =
+            case splitTAp t of
+              (TCon (TyCon i _ (TIatf { atf_param_idxs = pIdxs })), as)
+                | let n = length pIdxs
+                , length as < n || not (null (tv (take n as))) ->
+                    i : concatMap varTypeFuns as
+              (_, as) -> concatMap varTypeFuns as
         -- Only check non-determined positions
         nonDetArgs = [ arg | (idx, arg) <- zip [0..] args
                      , not (S.member idx determinedIdxs) ]
-        found = concatMap findTypeFun nonDetArgs
+        -- Report both the directly-written type functions and the ones
+        -- hidden behind synonyms.  A directly-written type function
+        -- inside a synonym's argument also appears in the synonym's
+        -- expansion, with its written position; it is reported once.
+        checkArg a = direct ++ stableOrdNub [ h | h@(pos, _) <- hiddenTypeFuns a
+                                                , not (S.member pos directPos) ]
+          where direct = findTypeFun a
+                directPos = S.fromList (map fst direct)
+        found = concatMap checkArg nonDetArgs
     in if null found then ()
        else bsErrorUnsafe errh
                 [ (pos, EATFInInstanceHead (pfpString tfId))

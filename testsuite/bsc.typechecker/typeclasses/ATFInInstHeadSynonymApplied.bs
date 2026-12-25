@@ -1,0 +1,32 @@
+package ATFInInstHeadSynonymApplied where
+
+-- The result of a type function can be a type constructor that is
+-- applied further.  Behind a synonym such a use has more arguments
+-- than the type function has parameters.  It reduces to an ordinary
+-- type when the type function's own arguments are ground, whatever
+-- the further arguments are, so it is allowed in an instance head.
+
+class (Container :: * -> (* -> *) -> *) a s | a -> s where
+  type Elem a = s
+
+instance Container Bool Maybe where {}
+
+type Hidden a = Elem a
+
+class Foo a where
+  foo :: a -> Bool
+
+instance Foo (Hidden Bool Bool) where
+  foo _ = True
+
+class Bar a where
+  bar :: a -> Bool
+
+instance Bar (Hidden Bool x) where
+  bar _ = False
+
+useFoo :: Maybe Bool -> Bool
+useFoo x = foo x
+
+useBar :: Maybe Integer -> Bool
+useBar x = bar x

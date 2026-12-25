@@ -1,0 +1,19 @@
+package ATFInInstHeadSynonymTwice where
+
+-- Two uses of a synonym that hides a type function, inside the
+-- argument of another synonym: each use is reported, at its position.
+
+class Container f e | f -> e where
+  type Elem f = e
+  wrap :: e -> f
+
+data Pair a b = Pair a b
+
+type Keep a = a
+type ElemSyn f = Elem f
+
+class Foo a where
+  foo :: a -> Bool
+
+instance Foo (Keep (Pair (ElemSyn f) (ElemSyn g))) where
+  foo _ = True

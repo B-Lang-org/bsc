@@ -1,0 +1,5 @@
+checking package dependencies
+compiling ATFInInstHeadSynonymBiDirectional.bs
+Error: "ATFInInstHeadSynonymBiDirectional.bs", line 22, column 22: (T0156)
+  Type function `ATFInInstHeadSynonymBiDirectional.Elem' cannot be used in an
+  instance head

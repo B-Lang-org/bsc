@@ -1,0 +1,12 @@
+package ATFInInstHeadSynonymNumeric where
+
+-- Like ATFInInstHeadSynonym, with a numeric type function (SizeOf)
+-- behind the synonym.
+
+type Size a = SizeOf a
+
+class Foo n where
+  foo :: Bit n -> Bool
+
+instance Foo (Size a) where
+  foo _ = True

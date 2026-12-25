@@ -1,0 +1,9 @@
+package ATFInInstHeadSynonymLib where
+
+-- Helper package for ATFInInstHeadSynonymQualified
+
+class Container f e | f -> e where
+  type Elem f = e
+  wrap :: e -> f
+
+type ElemSyn f = Elem f

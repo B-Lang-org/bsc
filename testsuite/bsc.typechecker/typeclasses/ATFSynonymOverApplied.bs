@@ -1,0 +1,73 @@
+package ATFSynonymOverApplied where
+
+-- A type synonym can be applied to more arguments than it has
+-- parameters, and can be passed without arguments to another synonym:
+-- `Id1 Wrap Bool' is `Wrap Bool' is `Maybe Bool'.  A prefix of such a
+-- type expands to a synonym without its arguments (`Id1 Wrap' is the
+-- bare synonym `Wrap').  The unifier's test for a type function behind
+-- a synonym looks at such prefixes, so it must expand the head of a
+-- type only and must not fail on them.
+
+class Container f e | f -> e where
+  type Elem f = e
+  extract :: f -> e
+
+data Box a = Box a
+
+instance Container (Box a) a where
+  extract (Box x) = x
+
+type ElemSyn f = Elem f
+
+type Wrap a = Maybe a
+type Pair a b = Tuple2 a b
+
+-- identity synonyms, with a declared kind and with an inferred kind
+type (Id1 :: (* -> *) -> * -> *) g = g
+type Id2 g = g
+type (Ap1 :: (* -> * -> *) -> * -> * -> *) g a = g a
+
+-- as field types
+
+struct S1 =
+    f1 :: Id1 Wrap Bool
+
+struct S2 =
+    f2 :: Id2 Wrap Bool
+
+struct S3 =
+    f3 :: Ap1 Pair Bool Integer
+
+get1 :: S1 -> Maybe Bool
+get1 s = s.f1
+
+mk1 :: Maybe Bool -> S1
+mk1 x = S1 { f1 = x }
+
+get2 :: S2 -> Maybe Bool
+get2 s = s.f2
+
+get3 :: S3 -> Tuple2 Bool Integer
+get3 s = s.f3
+
+conv12 :: S1 -> S2
+conv12 s = S2 { f2 = s.f1 }
+
+-- in signatures
+
+h :: Id1 Wrap Bool -> Maybe Bool
+h x = x
+
+k :: Maybe Bool -> Id1 Wrap Bool
+k x = x
+
+-- a synonym with one of its two arguments, passed to another synonym
+p :: Id1 (Pair Bool) (Bit 8) -> Tuple2 Bool (Bit 8)
+p x = x
+
+-- the same shape, with a type function behind the inner synonym
+struct S4 f =
+    f4 :: Id1 ElemSyn f
+
+get4 :: S4 (Box Bool) -> Bool
+get4 s = s.f4

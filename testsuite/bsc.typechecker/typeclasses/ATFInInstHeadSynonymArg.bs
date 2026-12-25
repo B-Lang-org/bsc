@@ -1,0 +1,17 @@
+package ATFInInstHeadSynonymArg where
+
+-- A type function written in the argument of a type synonym is found
+-- as written and again in the expansion of the synonym.  It is one use
+-- and is reported once, at its own position.
+
+class Container f e | f -> e where
+  type Elem f = e
+  wrap :: e -> f
+
+type Keep a = a
+
+class Foo a where
+  foo :: a -> Bool
+
+instance Foo (Keep (Elem f)) where
+  foo _ = True

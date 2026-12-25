@@ -1,0 +1,4 @@
+checking package dependencies
+compiling ATFInInstHeadSynonymNumeric.bs
+Error: "ATFInInstHeadSynonymNumeric.bs", line 11, column 14: (T0156)
+  Type function `Prelude.SizeOf' cannot be used in an instance head

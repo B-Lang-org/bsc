@@ -1,0 +1,12 @@
+package ATFInInstHeadSynonymQualified where
+
+import ATFInInstHeadSynonymLib
+
+-- Like ATFInInstHeadSynonym, but the synonym is defined in another
+-- package and written with its qualified name.
+
+class Foo a where
+  foo :: a -> Bool
+
+instance Foo (ATFInInstHeadSynonymLib.ElemSyn f) where
+  foo _ = True
