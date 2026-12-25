@@ -130,14 +130,27 @@ pattern TAp f a <- TAp_ _ f a
 
 {-# COMPLETE TVar, TCon, TAp, TGen, TDefMonad #-}
 
--- A synonym's body is brought to normal form when the TItype is built, so
--- rnf stops at the TItype.
+-- The memo in a synonym's sort (see TItype).  It is not part of the
+-- sort's value: Eq and Ord answer without looking at it, because
+-- comparing two memos would evaluate them.
+newtype NFMemo = NFMemo ()
+
+instance Eq NFMemo where
+    _ == _ = True
+
+instance Ord NFMemo where
+    compare _ _ = EQ
+
+-- A synonym's sort carries a memo: the result, not yet evaluated, of
+-- bringing its arity and body to normal form.  Building or matching a
+-- TItype does not evaluate the body.  rnf evaluates the memo, so each
+-- sort object is walked once however many types mention it.
 pattern TItype :: Integer -> Type -> TISort
-pattern TItype n t <- TItype_ n t
+pattern TItype n t <- TItype_ n t _
   where TItype n t = mkTItype n t
 
 mkTItype :: Integer -> Type -> TISort
-mkTItype n t = rnf n `seq` rnf t `seq` TItype_ n t
+mkTItype n t = TItype_ n t (NFMemo (rnf2 n t))
 
 {-# COMPLETE TItype, TIdata, TIstruct, TIabstract, TIatf #-}
 
@@ -199,8 +212,8 @@ data TyCon = -- | A constructor for a type of value kind
 
 data TISort
         = -- type synonym: built only through the TItype pattern synonym,
-          -- which brings the body to normal form (see mkTItype)
-          TItype_ Integer Type
+          -- which adds the memo that rnf evaluates (see mkTItype)
+          TItype_ Integer Type NFMemo
         | TIdata { tidata_cons :: [Id]
                  , tidata_enum :: Bool
                  }
@@ -216,7 +229,23 @@ data TISort
                 , atf_param_idxs :: [Int]  -- index of each ATF param in the class param list
                 , atf_target_idx :: Int    -- index of the result param in the class param list
                 }
-        deriving (Eq, Ord, Show, Generic.Typeable)
+        deriving (Eq, Ord, Generic.Typeable)
+
+-- Show is written out rather than derived, so that a synonym prints as
+-- the public TItype and its memo is not evaluated.
+instance Show TISort where
+    showsPrec d (TItype n t) = showParen (d > 10) $
+        showString "TItype " . showsPrec 11 n . showString " " . showsPrec 11 t
+    showsPrec d (TIdata cs e) = showParen (d > 10) $
+        showString "TIdata {tidata_cons = " . shows cs .
+        showString ", tidata_enum = " . shows e . showString "}"
+    showsPrec d (TIstruct ss fs) = showParen (d > 10) $
+        showString "TIstruct " . showsPrec 11 ss . showString " " . showsPrec 11 fs
+    showsPrec _ TIabstract = showString "TIabstract"
+    showsPrec d (TIatf c ps t) = showParen (d > 10) $
+        showString "TIatf {atf_class_id = " . shows c .
+        showString ", atf_param_idxs = " . shows ps .
+        showString ", atf_target_idx = " . shows t . showString "}"
 
 
 data StructSubType
@@ -1132,7 +1161,7 @@ instance PPrint TISort where
         pparen (p>0) $ text "TIatf" <+> pPrint d 0 (length pIdxs) <+> pPrint d 0 cls
 
 instance NFData TISort where
-    rnf (TItype_ _ _) = ()  -- the body is in normal form (mkTItype)
+    rnf (TItype_ _ _ (NFMemo m)) = m  -- one walk per sort object (mkTItype)
     rnf (TIdata is enum) = rnf2 is enum
     rnf (TIstruct ss is) = rnf2 ss is
     rnf (TIabstract) = ()

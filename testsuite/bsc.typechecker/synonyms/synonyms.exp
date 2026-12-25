@@ -1,0 +1,19 @@
+# Each synonym in this chain mentions the one before it twice.  The
+# compiler brings the syntax to normal form after every phase, and that
+# walk must visit a synonym's body once however many types mention the
+# synonym.  A walk that visits it once per mention takes 2^64 steps here
+# and does not finish.  The compile stops after the simplifier: the test
+# is about that walk only, and a later phase may expand the type in full.
+if [bsc_compile SynonymChain.bsv "-KILLsimplified"] then {
+    pass "`SynonymChain.bsv' compiles up to -KILLsimplified"
+} else {
+    fail "`SynonymChain.bsv' should compile up to -KILLsimplified"
+}
+
+# Both partial applications are reported.  The body of the second
+# synonym has an error of its own, which is raised when the body is
+# evaluated.  Looking at a synonym, without expanding it, must not
+# evaluate its body: doing that while these two errors are being reported
+# ended the compile with <<loop>> and no message.
+compile_fail_error PartialSynonymInBody.bs T0013 2
+compare_file PartialSynonymInBody.bs.bsc-out
