@@ -4,7 +4,8 @@ module Param ( CLK,
                RDY_GO
                ) ;
 
-   // parameters are not in alphabetical or reverse order.
+   // parameters are not in alphabetical or reverse order, and not in
+   // the order of the import in ParamOrder.bsv
    parameter C = 0 ;
    parameter A = 0 ;
    parameter B = 0 ;

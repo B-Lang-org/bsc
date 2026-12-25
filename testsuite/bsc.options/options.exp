@@ -382,3 +382,12 @@ if { $ctest == 1 } {
 
 ###########
 
+
+###########
+## The -v95 flag was removed: the generated Verilog stopped conforming
+## to Verilog-1995 long before, so it fails with a specific message
+## rather than an unknown-flag error (also in its negative form, which
+## must not be reported as a flag that has no negative form)
+
+compile_no_source_fail_error no_v95_removed {-no-v95} P0176
+compile_no_source_fail_error v95_removed {-v95} P0176

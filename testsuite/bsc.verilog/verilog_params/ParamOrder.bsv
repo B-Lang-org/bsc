@@ -10,10 +10,11 @@ module  mkParam#(Integer a, Integer b, Integer c)( Ptest_Ifc) ;
    default_clock (CLK) ;
    default_reset ()  ;
 
-   // Parameter must be in same order as Verilog
-   parameter C = c;
+   // Parameters are passed by name, so the order here need not be the
+   // order of the Verilog declarations (Param.v has C, A, B)
    parameter A = a;
    parameter B = b;
+   parameter C = c;
 
    method go()  enable(GO) ready(RDY_GO);
 

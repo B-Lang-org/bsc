@@ -45,6 +45,7 @@ import Subst
 import qualified KIMisc as K
 import Data.Maybe
 import Unify
+import Verilog(vKeywords, vIsValidIdent)
 import IOUtil(progArgs)
 import Util
 import SCC(tsort)
@@ -685,7 +686,19 @@ chkTopDef r mi src_pkg isDep (CIValueSign i ct) = do
     sc <- mkSchemeWithSymTab r ct
     return [(i, VarInfo VarDefn (i :>: sc) (isDep i) src_pkg)]
 chkTopDef r mi src_pkg isDep (Cforeign i qt on ops ni) = do
-    sc@(Forall _ (_ :=> t)) <- mkSchemeWithSymTab r qt
+    qual_t@(_ :=> t) <- convCQType r qt
+    let tvs = tv qual_t
+        sc = quantify tvs qual_t
+        -- A function bound to a module (a port list is given) passes its
+        -- numeric type arguments to the module as instance parameters
+        -- NAMED by the type variables.  tvs is in quantification order
+        -- (mkSchemeWithSymTab uses the same order), which is also the
+        -- order of the type arguments at applications, where AConv pairs
+        -- these names with the numeric arguments.  A variable of another
+        -- kind (a phantom argument of a type synonym) is not a parameter.
+        tvnames = if isJust ops
+                  then [ getIdString (getTyVarId v) | v <- tvs, kind v == KNum ]
+                  else []
     let name = case on of
                 Just s -> s
                 Nothing -> getIdString i
@@ -704,12 +717,45 @@ chkTopDef r mi src_pkg isDep (Cforeign i qt on ops ni) = do
                        in  (all isGoodArg args) && (isGoodResult res)
 
     let i' = qual mi i
-    -- This check is skipped for noinline-created foreign functions, since their type is
-    -- determined by the WrapField type class, and a bad foreign type will raise an error in typecheck.
-    if ni || isGoodType (expandSyn t) then
-        return [(i', VarInfo (VarForg name ops) (i' :>: sc) (isDep i) src_pkg)]
-     else
-        throwError (getPosition i, EForeignNotBit (pfpString i) (pfpString t))
+        exp_t = expandSyn t
+    -- The checks below apply only to a function that a user binds to a
+    -- module.  They are skipped for noinline-created foreign functions,
+    -- since their type is determined by the WrapField type class, and a
+    -- bad foreign type will raise an error in typecheck.  A "true" foreign
+    -- function has no port list and takes no parameters.
+    let isModuleBound = not ni && isJust ops
+    -- A bit width that depends on a type variable must be that variable
+    -- alone: the module must never have to compute a width from others
+    -- (a type-function width would force the Verilog to reimplement the
+    -- type arithmetic).  A closed width (a literal, or a type function of
+    -- closed types) involves no parameter and is accepted.
+    let widthArgs :: CType -> [CType]
+        widthArgs ty = case ty of
+                         (TAp (TCon _) w) | isTypeBit ty -> [w]
+                         _ -> []
+        isBareWidth (TVar _) = True
+        isBareWidth w = null (tv w)
+        (arg_ts, res_t) = getArrows exp_t
+        bad_widths = [ w | w <- concatMap widthArgs (res_t : arg_ts),
+                           not (isBareWidth w) ]
+        -- The parameter names are written into the generated Verilog as
+        -- they are, so each must be a Verilog identifier (a Classic type
+        -- variable can contain a prime) and must not be a Verilog keyword.
+        bad_names = [ n | n <- tvnames,
+                          not (vIsValidIdent n) || n `elem` vKeywords ]
+    -- (the first component is matched first, so the lists are only
+    -- computed for a function that is bound to a module)
+    case (isModuleBound, bad_widths, bad_names) of
+      (True, (w:_), _) ->
+        throwError (getPosition i,
+                    EForeignWidthNotBare (pfpString i) (pfpString w))
+      (True, _, (n:_)) ->
+        throwError (getPosition i, EForeignParamName (pfpString i) n)
+      _ ->
+        if ni || isGoodType exp_t then
+            return [(i', VarInfo (VarForg name tvnames ops) (i' :>: sc) (isDep i) src_pkg)]
+         else
+            throwError (getPosition i, EForeignNotBit (pfpString i) (pfpString t))
 chkTopDef r mi src_pkg isDep (CValueSign (CDef v t _)) = do
             sc <- mkSchemeWithSymTab r t
             let v' = qual mi v
