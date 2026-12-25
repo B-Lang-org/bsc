@@ -1,0 +1,7 @@
+checking package dependencies
+compiling ClassExportNoDotsFieldName.bs
+Error: "ClassExportNoDotsFieldName.bs", line 12, column 12: (T0139)
+  Cannot access fields in this expression since its type
+  `ClassExportNoDotsLib.Shape' is abstract. The type was imported from a
+  package that did not export its representation, so any fields that it may
+  have are not visible.

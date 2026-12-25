@@ -1,0 +1,12 @@
+package ClassExportNoDotsFieldName where
+
+-- Test that a method of a class imported without (..) cannot be reached
+-- as a field when another type has a field with the same name.
+
+import ClassExportNoDotsLib
+
+struct Ball =
+  isRound :: Bool
+
+sel :: Shape a -> a -> Bool
+sel d x = d.isRound x
