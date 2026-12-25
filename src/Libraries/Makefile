@@ -23,14 +23,25 @@ BUILD_ORDER= \
 # Find files to build tags
 SRCS = $(shell find . -name "*.bsv")
 
-.PHONY: all install clean full_clean
+BLOOGLEDIR = $(LIBDIR)/bloogle
+# The Bloogle database is written here first, so that a failed run leaves
+# no partial file in the installed tree
+BLOOGLEBUILDDIR = $(abspath $(TOP)/build/bloogle)
+
+.PHONY: all install clean full_clean bloogle
 
 all: install TAGS
 
 build:
 	$(foreach dir, $(BUILD_ORDER), $(MAKE) -C $(dir) $@ &&) true
 
-install: build
+# The sorted list gives the same module order in every shell and locale
+bloogle: build
+	install -d $(BLOOGLEBUILDDIR) $(BLOOGLEDIR)
+	$(BO2BLOOGLE) bluespec $(sort $(wildcard $(BUILDDIR)/*.bo)) > $(BLOOGLEBUILDDIR)/bluespec.txt
+	install -m644 $(BLOOGLEBUILDDIR)/bluespec.txt $(BLOOGLEDIR)
+
+install: build bloogle
 	install -d $(INSTALLDIR)
 	install -m644 $(BUILDDIR)/* $(INSTALLDIR)
 

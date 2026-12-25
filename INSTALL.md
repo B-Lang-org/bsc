@@ -553,6 +553,13 @@ More details on using BSC, Bluesim, and Bluetcl can be found in the
 For language documentation and learning materials, see the
 [Documentation section of the README](./README.md#documentation).
 
+The installation also holds `lib/bloogle/bluespec.txt`: the declarations of
+the standard libraries as text that [Bloogle], a search tool for Bluespec
+names and types, can load. Run `bo2bloogle --help` to see how to write such
+a file for your own packages and how to load it.
+
+[Bloogle]: https://github.com/MatX-inc/bloogle
+
 ## Editors
 
 Support for various editors for BH/BSV sources as well as language

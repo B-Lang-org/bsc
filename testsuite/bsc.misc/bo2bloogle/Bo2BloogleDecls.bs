@@ -1,0 +1,53 @@
+package Bo2BloogleDecls(
+    Full(..), Hidden, mkHidden,
+    Colour(..), Opaque, mkOpaque,
+    Sized(..), Join(..),
+    (∘∘), forall, (→)
+  ) where
+
+infixr 9 ∘∘
+infixr 5 →
+
+-- A struct that is exported with its fields, and one that is exported
+-- without them.
+struct Full a =
+    first :: a
+    second :: Bool
+
+struct Hidden =
+    secret :: Bool
+
+mkHidden :: Bool -> Hidden
+mkHidden b = Hidden { secret = b }
+
+-- A data type that is exported with its constructors, and one that is
+-- exported without them.
+data Colour a = Plain | Mixed a Bool
+
+data Opaque = OpaqueA | OpaqueB Bool
+
+mkOpaque :: Bool -> Opaque
+mkOpaque b = OpaqueB b
+
+-- A class with a superclass, a functional dependency, an associated type
+-- and a member that has a proviso of its own.
+class (Eq a) => Sized a n | a -> n where
+    type WidthOf a = n
+    width :: a -> Bit n
+    widen :: (Add n k m) => a -> Bit m
+
+-- A class with a member whose name Haskell reserves.
+class Join a where
+    (|) :: a -> a -> a
+    plain :: a -> a
+
+-- An operator outside ASCII, as the Prelude has one.
+(∘∘) :: (b -> c) -> (a -> b) -> a -> c
+(∘∘) f g x = f (g x)
+
+-- A value and an operator whose names GHC reserves with extensions.
+forall :: Bool
+forall = True
+
+(→) :: Bool -> Bool -> Bool
+(→) _ b = b
