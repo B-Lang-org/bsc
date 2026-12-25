@@ -76,14 +76,48 @@ proc time_file {} {
     #return "time.out"
 }
 
-proc time_cmd {type} {
-    if { [which_os] == "Darwin" } {
-        # the default "time" on Mac OS X does not support output to a file
-        set timecmd {}
-    } else {
-        set timecmd "time -a -o [time_file] -f \"check_$type, %S, %U, %e, [pwd]\""
+# Check the actual output and append behavior. BSD time and some other
+# implementations lack the GNU format options used by the timing scripts.
+proc supports_time_format {path} {
+    set probe [file join [file dirname [time_file]] .time-probe-[pid]]
+    if { [catch {open $probe {RDWR CREAT EXCL} 0600} fd] } {
+        return 0
     }
-    return $timecmd
+    set status [catch {
+        puts $fd "prefix"
+        flush $fd
+        set result [exec $path -a -o $probe -f "%S, %U, %e" /bin/sh -c {echo ok}]
+        seek $fd 0
+        set output [read $fd]
+    }]
+    close $fd
+    file delete $probe
+    return [expr {!$status && $result eq "ok" &&
+        [regexp {^prefix\n([0-9]+(?:\.[0-9]+)?, ){2}[0-9]+(?:\.[0-9]+)?\n$} $output]}]
+}
+
+proc find_timer {} {
+    foreach prog {gtime time} {
+        set cmd [auto_execok $prog]
+        if { [llength $cmd] != 1 } {
+            continue
+        }
+        # The harness changes directories, and PATH entries may be relative.
+        set path [file normalize [lindex $cmd 0]]
+        if { [supports_time_format $path] } {
+            return $path
+        }
+    }
+    verbose -log "No compatible GNU time found. Running tests untimed."
+    return {}
+}
+
+proc time_cmd {type} {
+    global bsc_timer
+    if { $bsc_timer eq "" } {
+        return {}
+    }
+    return [list $bsc_timer -a -o [time_file] -f "check_$type, %S, %U, %e, [pwd]"]
 }
 
 proc time_walk {} {
@@ -3431,8 +3465,9 @@ foreach file $filesToLoad {
     source $fileName
 }
 
-# find m4
+# Resolve tools before tests change directories.
 set m4 [which_m4]
+set bsc_timer [find_timer]
 
 # warning should not convert PASS or FAIL to UNRESOLVED in our testsuite
 set_warning_threshold 0
