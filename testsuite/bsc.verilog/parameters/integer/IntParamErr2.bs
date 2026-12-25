@@ -1,0 +1,12 @@
+package IntParamErr2 where
+
+-- The value of an Integer parameter is supplied as 32 bits, so it
+-- cannot be converted to a wider type
+
+{-# verilog mkIntParamErr2 { parameter val } #-}
+mkIntParamErr2 :: Integer -> Module Empty
+mkIntParamErr2 val =
+  module
+    r :: Reg (Bit 64) <- mkReg 0
+    rules
+      "test": when True ==> r := fromInteger val

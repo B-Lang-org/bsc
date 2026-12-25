@@ -1,0 +1,57 @@
+#
+# Tests for Integer module arguments as parameters
+#
+
+# An Integer module argument is only supported on a synthesis boundary
+# as a parameter (with the "parameter" pragma / keyword).  The value is
+# supplied as 32 bits, so the parameter can be converted to a type of
+# at most 32 bits, and a conversion to fewer bits takes the low bits.
+
+# Test that an Integer parameter can be displayed and used in hardware
+# expressions (via fromInteger), and that a parent module can provide
+# the value
+test_c_veri_bs_modules IntParam mkIntParamSub
+
+if { $vtest == 1 } {
+    # the parameter is declared with 32 bits, with a zero default
+    string_occurs mkIntParamSub.v {parameter [31 : 0] val = 32'b0;}
+    # a use at fewer bits selects the low bits
+    string_occurs mkIntParamSub.v {val[7:0]}
+    # the parent provides the elaborated value
+    find_regexp sysIntParam.v {\.val\((32\'d)?5\)}
+}
+
+# Test conversions at several widths and types, for several values
+test_c_veri_bs_modules IntParamWidths mkIntParamWidthsSub
+
+# Test that conversions at different widths are different values to the
+# scheduler and the optimizer
+test_c_veri_bs_modules IntParamSched mkIntParamSchedSub
+
+# Test passing the parameter on to the parameters of submodules
+test_c_veri_bsv_modules IntParamFwd \
+    {mkIntParamFwdInt mkIntParamFwdBit mkIntParamFwdMid}
+
+if { $vtest == 1 } {
+    string_occurs mkIntParamFwdMid.v {.val(val)}
+    string_occurs mkIntParamFwdMid.v {.v(val[7:0])}
+}
+
+# require the parameter pragma on Integer module arguments,
+# and report no other error
+compile_verilog_fail_error IntParamErr1.bs G0120
+if { $vtest == 1 } {
+    find_n_error [make_bsc_vcomp_output_name IntParamErr1.bs] G0013 0
+}
+compile_object_fail_error IntParamErr1.bs G0120
+if { $ctest == 1 } {
+    find_n_error [make_bsc_ccomp_output_name IntParamErr1.bs] G0013 0
+}
+
+# the parameter cannot be converted to a type of more than 32 bits
+compile_verilog_fail_error IntParamErr2.bs G0013
+compile_object_fail_error IntParamErr2.bs G0013
+
+# the value provided for the parameter must fit in 32 bits
+compile_verilog_fail_error IntParamErr3.bs T0051
+compile_object_fail_error IntParamErr3.bs T0051

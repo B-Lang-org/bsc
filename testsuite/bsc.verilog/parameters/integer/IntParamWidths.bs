@@ -1,0 +1,68 @@
+package IntParamWidths where
+
+import Vector
+
+-- Test that an Integer parameter can be converted at several widths and
+-- types in one module.  The value is supplied as 32 bits, and a
+-- conversion to fewer bits takes its low bits.
+
+interface IntParamWidthsIfc =
+    showVals :: Action
+
+{-# verilog mkIntParamWidthsSub { parameter val } #-}
+mkIntParamWidthsSub :: Integer -> Module IntParamWidthsIfc
+mkIntParamWidthsSub val =
+  module
+    let v32 :: Bit 32
+        v32 = fromInteger val
+        v16 :: Bit 16
+        v16 = fromInteger val
+        v8 :: Bit 8
+        v8 = fromInteger val
+        v1 :: Bit 1
+        v1 = fromInteger val
+        -- a conversion to zero bits (displayed zero-extended)
+        v0 :: Bit 0
+        v0 = fromInteger val
+        u8 :: UInt 8
+        u8 = fromInteger val
+        i8 :: Int 8
+        i8 = fromInteger val
+        -- the same elements at two widths, selected dynamically
+        arr8 :: Vector 4 (Bit 8)
+        arr8 = cons v8 (cons 7 (cons v8 (cons 9 nil)))
+        arr16 :: Vector 4 (Bit 16)
+        arr16 = cons v16 (cons 7 (cons v16 (cons 9 nil)))
+    hi    :: Reg (Bit 8) <- mkReg 0xAB
+    x8    :: Reg (Bit 8) <- mkReg 2
+    init8 :: Reg (Bit 8) <- mkReg v8
+    idx   :: Reg (Bit 2) <- mkReg 2
+    wide  :: Reg (Bit 128) <- mkReg 0xffffffffffffffff
+    interface
+      showVals =
+        action
+          $display "v32=%h v16=%h v8=%h v1=%b v0=%h" v32 v16 v8 v1 ((zeroExtend v0) :: Bit 4)
+          $display "  concat=%h zext=%h sext=%h inv=%h sub=%h" (hi ++ v8) ((zeroExtend v8) :: Bit 16) ((signExtend v8) :: Bit 16) (invert v8) (v8 - 6)
+          $display "  u8=%0d i8=%0d neg=%b eq=%b init=%h" u8 i8 (i8 < 0) ((x8 + 250) == v8) init8
+          $display "  sel8=%h sel16=%h" (select arr8 idx) (select arr16 idx)
+          -- Wider arithmetic requires explicit extension of the 32-bit value.
+          $display "  sext64=%h sum128=%h" ((signExtend v32) :: Bit 64) (wide + zeroExtend v32)
+
+{-# verilog sysIntParamWidths #-}
+sysIntParamWidths :: Module Empty
+sysIntParamWidths =
+  module
+    s0 :: IntParamWidthsIfc <- mkIntParamWidthsSub 5
+    s1 :: IntParamWidthsIfc <- mkIntParamWidthsSub 252
+    s2 :: IntParamWidthsIfc <- mkIntParamWidthsSub 261
+    s3 :: IntParamWidthsIfc <- mkIntParamWidthsSub (negate 3)
+    s4 :: IntParamWidthsIfc <- mkIntParamWidthsSub 0x12345678
+    step :: Reg (UInt 3) <- mkReg 0
+    rules
+      "step": when True ==> step := step + 1
+      "s0": when (step == 0) ==> s0.showVals
+      "s1": when (step == 1) ==> s1.showVals
+      "s2": when (step == 2) ==> s2.showVals
+      "s3": when (step == 3) ==> s3.showVals
+      "s4": when (step == 4) ==> s4.showVals
+      "done": when (step == 5) ==> $finish 0

@@ -1,0 +1,17 @@
+package IntParamErr3 where
+
+-- The value given for an Integer parameter must fit in 32 bits
+
+{-# verilog mkIntParamErr3Sub { parameter val } #-}
+mkIntParamErr3Sub :: Integer -> Module Empty
+mkIntParamErr3Sub val =
+  module
+    rules
+      "test": when True ==>
+        action
+          $display "val = %0d" val
+          $finish 0
+
+{-# verilog sysIntParamErr3 #-}
+sysIntParamErr3 :: Module Empty
+sysIntParamErr3 = mkIntParamErr3Sub 0x100000000
