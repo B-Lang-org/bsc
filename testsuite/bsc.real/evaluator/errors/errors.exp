@@ -63,6 +63,8 @@ compare_file BitsToNaN1.bsv.bsc-vcomp-out
 # and with sign bit set to 1
 compile_verilog_fail_error BitsToNaN2.bsv G0115
 compare_file BitsToNaN2.bsv.bsc-vcomp-out
+# and a quiet NaN (only the error tag is checked)
+compile_verilog_fail_error BitsToNaN3.bsv G0115
 
 # ---------------
 

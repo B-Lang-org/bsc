@@ -101,5 +101,36 @@ module sysBits();
       m("r7 = " + realToString(r7));
       m("r8 = " + realToString(r8));
     endrule
+
+    // $realtobits of special values, and bit patterns through
+    // $bitstoreal and back, each shown as 16 hexadecimal digits
+
+    function String hex64(Bit#(64) b);
+       String s = "";
+       for (Integer i = 15; i >= 0; i = i - 1) begin
+          Bit#(4) d = b[(4 * i) + 3 : 4 * i];
+          s = s + charToString(bitsToHexDigit(d));
+       end
+       return s;
+    endfunction
+
+    function Bit#(64) roundTrip(Bit#(64) b) = $realtobits($bitstoreal(b));
+
+    rule r_special;
+      m(hex64($realtobits(0.0)) + " = bits of 0.0");
+      m(hex64($realtobits(-0.0)) + " = bits of -0.0");
+      m(hex64($realtobits(1.0)) + " = bits of 1.0");
+      m(hex64($realtobits(-2.5)) + " = bits of -2.5");
+      m(hex64($realtobits(r3)) + " = bits of r3");
+      m(hex64($realtobits(r4)) + " = bits of r4");
+      m(hex64($realtobits(r5)) + " = bits of r5");
+      m(hex64($realtobits(r6)) + " = bits of r6");
+      m(hex64($realtobits(r7)) + " = bits of r7");
+      m(hex64($realtobits(r8)) + " = bits of r8");
+      m(hex64(roundTrip(64'h0000000000000001)) + " = round trip of 0000000000000001");
+      m(hex64(roundTrip(64'h800fffffffffffff)) + " = round trip of 800fffffffffffff");
+      m(hex64(roundTrip(64'h400921fb54442d18)) + " = round trip of 400921fb54442d18");
+      m(hex64(roundTrip(64'hdeadbeefcafebabe)) + " = round trip of deadbeefcafebabe");
+    endrule
 endmodule
 
