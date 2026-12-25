@@ -49,13 +49,11 @@ jobs:
         uses: haskell/ghcup-setup@v1
         with:
           ghc: ${{ inputs.ghc_version }}
-          cabal: recommended
-      # Until BSC uses cabal to build, pre-install these packages
-      - name: Install Haskell dependencies
+          cabal: 3.16.1.0
+      # The cabal build fetches the compiler's Haskell libraries from Hackage
+      - name: Update the package index
         shell: bash
-        run: |
-          cabal update
-          cabal v1-install old-time regex-compat split strict-concurrency syb
+        run: cabal update
       # Restore previous ccache cache of compiled object files. Use a SHA
       # in the key so that a new cache file is generated after every build,
       # and have the restore-key use the most recent.
@@ -98,7 +96,22 @@ jobs:
           export BSC_BUILD_PKGINFO=1
 
           make -j ${CORES} GHCJOBS=2 GHCRTSFLAGS='+RTS -M4500M -A128m -RTS' install-src
+
+          # Also build and install the other programs of the package, so
+          # that the link check below sees all of them
+          make -C src/comp -j ${CORES} GHCJOBS=2 GHCRTSFLAGS='+RTS -M4500M -A128m -RTS' install-extra
+
           tar czf inst.tar.gz inst
+      - name: Check that only bluetcl links Tcl
+        run: |
+          for name in bsc bluetcl bsc2bsv bsv2bsc dumpba dumpbo showrules vcdcheck; do
+            libs=$(otool -L "inst/bin/$name")
+            if echo "$libs" | tail -n +2 | grep -q -i 'tcl'; then
+              [ "$name" = bluetcl ] || { echo "$name links Tcl"; exit 1; }
+            else
+              [ "$name" != bluetcl ] || { echo "bluetcl does not link Tcl"; exit 1; }
+            fi
+          done
       - name: CCache stats
         env:
           CCACHE_DIR: ${{ GITHUB.WORKSPACE }}/ccache
@@ -126,8 +139,8 @@ jobs:
           popd
       # Check that .ghci has all the right flags to load the source.
       # This is important for text editor integration & tools like ghcid
-      # NB after Build, which generates BuildVersion.hs and Warmup.hs and
-      # builds stp, yices and htcl.
+      # NB after Build: .ghci loads Warmup from the built library (-package bsc),
+      # BuildVersion.hs from src/comp, and links the solvers from inst/lib/SAT.
       - name: Check GHCI :load
         run: |
           cd src/comp

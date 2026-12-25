@@ -12,6 +12,33 @@ PACKAGES=$@
 # GHCPKG names the ghc-pkg to query; unset, it is the one on PATH.
 GHCPKG=${GHCPKG:-ghc-pkg}
 
+# Under "cabal exec", GHC_ENVIRONMENT names the build's package environment
+# file. Ask exactly the databases of that file, and take a named package
+# from its package-id lines: the user's database, or the in-place database
+# after a version change, can hold another package of the same name.
+GHCPKG_DBS=()
+ENV_IDS=
+if [ -n "${GHC_ENVIRONMENT:-}" ] && [ -z "${GHC_PACKAGE_PATH:-}" ] ; then
+    envdir=$(cd "$(dirname "$GHC_ENVIRONMENT")" && pwd)
+    GHCPKG_DBS=(--global --user)
+    while read -r key value ; do
+	case "$key" in
+	    clear-package-db) GHCPKG_DBS=() ;;
+	    global-package-db) GHCPKG_DBS+=(--global) ;;
+	    user-package-db) GHCPKG_DBS+=(--user) ;;
+	    package-db)
+		# a relative path is relative to the file's directory
+		case "$value" in /*) ;; *) value=$envdir/$value ;; esac
+		GHCPKG_DBS+=("--package-db=$value")
+		;;
+	    package-id) ENV_IDS="$ENV_IDS $value" ;;
+	esac
+    done < "$GHC_ENVIRONMENT"
+fi
+ghcpkg () {
+    "${GHCPKG}" ${GHCPKG_DBS[@]+"${GHCPKG_DBS[@]}"} "$@"
+}
+
 # ===========================================================================
 
 # Implement associative arrays, in case the shell is not bash 4+
@@ -93,11 +120,11 @@ add_pkg() {
 
     aget arr_name "${PKG_KEY}" i_name
     if [ -z ${i_name+x} ] ; then
-	PKG_NAME=`"${GHCPKG}" field --ipid ${PKG_ID} name --simple-output`
-	PKG_VER=`"${GHCPKG}" field --ipid ${PKG_ID} version --simple-output`
-	PKG_LIC=`"${GHCPKG}" field --ipid ${PKG_ID} license --simple-output`
-	PKG_COPYR=`"${GHCPKG}" field --ipid ${PKG_ID} copyright --simple-output`
-	PKG_DEPS=`"${GHCPKG}" field --ipid ${PKG_ID} depends --simple-output`
+	PKG_NAME=`ghcpkg field --ipid ${PKG_ID} name --simple-output`
+	PKG_VER=`ghcpkg field --ipid ${PKG_ID} version --simple-output`
+	PKG_LIC=`ghcpkg field --ipid ${PKG_ID} license --simple-output`
+	PKG_COPYR=`ghcpkg field --ipid ${PKG_ID} copyright --simple-output`
+	PKG_DEPS=`ghcpkg field --ipid ${PKG_ID} depends --simple-output`
 
 	if [ "${PKG_LIC}" != "BSD-3-Clause" ] ; then
 	    if [ "${PKG_LIC}" != "BSD-2-Clause" ] ; then
@@ -125,11 +152,20 @@ add_pkg() {
 # list.
 for i in ${PACKAGES}
 do
-    ids=`"${GHCPKG}" field $i id --simple-output` || { echo "Package ${i} not found by ${GHCPKG}" >&2; exit 1; }
+    ids=`ghcpkg field $i id --simple-output` || { echo "Package ${i} not found by ${GHCPKG}" >&2; exit 1; }
+    if [ -n "${ENV_IDS}" ] ; then
+	env_ids=
+	for id in ${ids}
+	do
+	    case " ${ENV_IDS} " in *" ${id} "*) env_ids="${env_ids} ${id}" ;; esac
+	done
+	ids=${env_ids}
+	[ -n "${ids}" ] || { echo "Package ${i} is not in ${GHC_ENVIRONMENT}" >&2; exit 1; }
+    fi
     for id in ${ids}
     do
 	if [ "${DEPS_OF}" = 1 ] ; then
-	    deps=`"${GHCPKG}" field --ipid ${id} depends --simple-output`
+	    deps=`ghcpkg field --ipid ${id} depends --simple-output`
 	    for dep in ${deps}
 	    do
 		add_pkg "${dep}"
