@@ -1,2 +1,5 @@
 compile_verilog_fail_error PrimitiveBVI_BadPortName.bsv G0124
+if { $vtest == 1 } {
+compare_file PrimitiveBVI_BadPortName.bsv.bsc-vcomp-out
+}
 
