@@ -1,0 +1,12 @@
+package TooManyArgNames_Value where
+
+-- excess arg_names on a value method
+interface SplitTest =
+  addOne :: Int 8 -> Int 8 {-# arg_names = ["a", "b", "c"] #-}
+
+{-# synthesize sysTooManyArgNames_Value #-}
+sysTooManyArgNames_Value :: Module SplitTest
+sysTooManyArgNames_Value =
+  module
+    interface
+      addOne a = a + 1

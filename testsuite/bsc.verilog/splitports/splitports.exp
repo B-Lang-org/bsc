@@ -274,6 +274,8 @@ test_c_veri SplitVectorOps
 
 # ----------
 
+if { $vtest == 1 } {
+
 compile_verilog_fail_error TooManyArgNames.bs S0015
 compare_file TooManyArgNames.bs.bsc-vcomp-out
 
@@ -288,6 +290,57 @@ compare_file BadSplitInst_PortNameConflict.bs.bsc-vcomp-out
 
 compile_verilog_fail_error BadSplitInst_TooManyPortNames.bs S0015
 compare_file BadSplitInst_TooManyPortNames.bs.bsc-vcomp-out
+
+# The same error is reported at the interface field for the result of a
+# method, for a method of a subinterface, and when the port's type is the
+# interface's type parameter.
+compile_verilog_fail_error BadSplitInst_Result.bs S0015
+compare_file BadSplitInst_Result.bs.bsc-vcomp-out
+
+compile_verilog_fail_error BadSplitInst_AVResult.bs S0015
+compare_file BadSplitInst_AVResult.bs.bsc-vcomp-out
+
+compile_verilog_fail_error BadSplitInst_SubIfc.bs S0015
+compare_file BadSplitInst_SubIfc.bs.bsc-vcomp-out
+
+compile_verilog_fail_error BadSplitInst_VecSubIfc.bs S0015
+compare_file BadSplitInst_VecSubIfc.bs.bsc-vcomp-out
+
+compile_verilog_fail_error BadSplitInst_PolyIfc.bs S0015
+compare_file BadSplitInst_PolyIfc.bs.bsc-vcomp-out
+
+# For a noinline function it is reported at the function: when the function's
+# own module is elaborated, and at a call to the function, for the ports of
+# an argument and of the result.
+compile_verilog_fail_error BadSplitInst_Noinline.bs S0015
+compare_file BadSplitInst_Noinline.bs.bsc-vcomp-out
+
+compile_verilog_fail_error BadSplitInst_NoinlineCall.bs S0015
+compare_file BadSplitInst_NoinlineCall.bs.bsc-vcomp-out
+
+compile_verilog_fail_error BadSplitInst_NoinlineResult.bs S0015
+compare_file BadSplitInst_NoinlineResult.bs.bsc-vcomp-out
+
+# Excess arg_names on a value method (TooManyArgNames has an Action method)
+compile_verilog_fail_error TooManyArgNames_Value.bs S0015
+compare_file TooManyArgNames_Value.bs.bsc-vcomp-out
+
+# A field that is declared in a standard library is not the user's to change,
+# so the error is reported at the enclosing field of the user's interface, or
+# at the module when the module's own interface is the library's.
+compile_verilog_fail_error BadSplitInst_LibSubIfc.bs S0015
+compare_file BadSplitInst_LibSubIfc.bs.bsc-vcomp-out
+
+compile_verilog_fail_error BadSplitInst_VecLibSubIfc.bs S0015
+compare_file BadSplitInst_VecLibSubIfc.bs.bsc-vcomp-out
+
+compile_verilog_fail_error BadSplitInst_LibIfc.bs S0015
+compare_file BadSplitInst_LibIfc.bs.bsc-vcomp-out
+
+compile_verilog_fail_error BadSplitInst_LibServer.bs S0015
+compare_file BadSplitInst_LibServer.bs.bsc-vcomp-out
+
+}
 
 # Two mutually exclusive calls to the same tuple-argument Action method in
 # ONE rule are merged into a single call (ILift under the default -lift,

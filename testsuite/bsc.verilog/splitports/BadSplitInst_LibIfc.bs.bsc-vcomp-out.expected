@@ -1,0 +1,8 @@
+checking package dependencies
+compiling BadSplitInst_LibIfc.bs
+code generation for sysBadSplitInst_LibIfc starts
+Error: "BadSplitInst_LibIfc.bs", line 18, column 0: (S0015)
+  Bluespec evaluation-time error: SplitPorts: put of type
+  `BadSplitInst_LibIfc.Foo' has 2 ports, but 3 port names were given
+  During elaboration of `sysBadSplitInst_LibIfc' at "BadSplitInst_LibIfc.bs",
+  line 18, column 0.

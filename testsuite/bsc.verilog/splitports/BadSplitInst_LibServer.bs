@@ -1,0 +1,26 @@
+package BadSplitInst_LibServer where
+
+import GetPut
+import ClientServer
+
+struct Foo =
+  x :: Int 8
+  y :: Int 8
+ deriving (Bits)
+
+-- gives three port names for two ports
+instance SplitPorts Foo (Port (Int 8), Port (Int 8)) where
+  splitPorts f = (Port f.x, Port f.y)
+  unsplitPorts (Port x, Port y) = Foo { x=x; y=y; }
+  portNames _ base = Cons (base +++ "_x") $ Cons (base +++ "_y") $ Cons (base +++ "_z") Nil
+
+-- a method of a subinterface of a standard library interface
+{-# synthesize sysBadSplitInst_LibServer #-}
+sysBadSplitInst_LibServer :: Module (Server (Int 8) Foo)
+sysBadSplitInst_LibServer =
+  module
+    interface
+      request = interface Put
+                  put _ = noAction
+      response = interface Get
+                   get = return (Foo { x = 1; y = 2; })

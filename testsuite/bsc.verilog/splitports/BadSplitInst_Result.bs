@@ -1,0 +1,23 @@
+package BadSplitInst_Result where
+
+struct Foo =
+  x :: Int 8
+  y :: Int 8
+ deriving (Bits)
+
+-- gives three port names for two ports
+instance SplitPorts Foo (Port (Int 8), Port (Int 8)) where
+  splitPorts f = (Port f.x, Port f.y)
+  unsplitPorts (Port x, Port y) = Foo { x=x; y=y; }
+  portNames _ base = Cons (base +++ "_x") $ Cons (base +++ "_y") $ Cons (base +++ "_z") Nil
+
+-- the result of a value method
+interface SplitTest =
+  getFoo :: Foo
+
+{-# synthesize sysBadSplitInst_Result #-}
+sysBadSplitInst_Result :: Module SplitTest
+sysBadSplitInst_Result =
+  module
+    interface
+      getFoo = Foo { x = 1; y = 2; }
