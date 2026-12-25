@@ -918,18 +918,27 @@ genBss :: [Id] -> CFunDeps -> [[Bool]]
 genBss vs []  = [ replicate (length vs) False ]
 genBss vs fds = [ map (`elem` rs) vs | (_, rs) <- fds ]
 
+-- The overlap probe: the instances in the trie that might overlap with
+-- the given one (itself among them).  Variable positions in the instance
+-- key become Free in the probe query so cross-branch overlaps are correctly
+-- found.  Which instances are returned depends on the leaf each one is in
+-- but not on the order within a leaf, and none is returned twice, because
+-- a lookup visits a leaf at most once.
+overlapProbe :: PredTrie (Int, QInst, Inst) -> (Int, QInst, Inst) ->
+                [(Int, QInst, Inst)]
+overlapProbe trie (_, _, Inst _ _ (_ :=> p) _) =
+    lookupPredTrie (overlapProbeQuery p) trie
+
 -- Check for overlap errors using the shared instance trie.
--- Variable positions in the instance key become Free in the probe query
--- so cross-branch overlaps are correctly found.  j > i avoids self-comparison
--- and processes each unordered pair only once, in the canonical (low, high)
--- direction that the memo table (see getCls) stores.
+-- j > i avoids self-comparison and processes each unordered pair only
+-- once, in the canonical (low, high) direction that the memo table (see
+-- getCls) stores.
 overlapErrors :: (Int -> Int -> Either EMsg (Maybe Ordering)) ->
                  [(Int, QInst, Inst)] -> PredTrie (Int, QInst, Inst) -> [EMsg]
 overlapErrors pairCmp tagged trie = nub errs
   where
-    probeQuery (_, _, Inst _ _ (_ :=> p) _) = overlapProbeQuery p
     errs = [ e | item@(i, _, _) <- tagged
-               , (j, _, _)      <- lookupPredTrie (probeQuery item) trie
+               , (j, _, _)      <- overlapProbe trie item
                , j > i
                , Left e         <- [pairCmp i j] ]
 
@@ -1009,23 +1018,45 @@ getCls errh mi src_pkg iks r incoh ps ik vs fds ats ifs qts =
                 -- identity for the overlap self-check; QInst is needed by
                 -- cmpQInsts; Inst is what genInsts returns.
                 tagged = zip3 [0 :: Int ..] qinsts all_insts
-                -- Pairwise instance comparisons, memoized in a lazy Map
-                -- keyed on the canonical (low, high) index pair, so that
+                -- Pairwise instance comparisons, memoized in lazy Maps
+                -- keyed on the low and then the high index of a pair, so that
                 -- the overlap check and the leaf sort below each force a
                 -- given pair's cmpQInsts at most once between them.
                 -- (cmpQInsts freshens type variables before comparing, so
                 -- specificity is correctly detected even when instances
                 -- share variable names.)
+                -- Only the pairs the overlap probe can return are stored:
+                -- a map of every pair costs N^2/2 entries for a class with
+                -- N instances, and the trie rules most of them out.  The
+                -- pairs are found with an unsorted trie, because sorting
+                -- the leaves of the real one uses this memo.  No other
+                -- pair is asked for: the overlap check runs the same
+                -- probe on the sorted trie, whose leaves hold the same
+                -- instances, and the leaf sort compares instances of one
+                -- leaf, which an instance's own probe always reaches.
+                -- No key repeats, because a probe returns no instance
+                -- twice.  Each instance has its own map, built when a
+                -- pair with that low index is first asked for.  One map
+                -- of all pairs would cost more to build: a probe returns
+                -- its indices as one ascending run per leaf, and the
+                -- first key out of order makes M.fromList insert every
+                -- later key one at a time.
+                raw_trie = buildPredTrie id
+                               (\(_, _, Inst _ _ (_ :=> p) _) -> p) tagged
                 cmpMemo = M.fromList
-                    [ ((i, j), cmpQInsts bss qi qj)
-                      | ((i, qi, _) : rest) <- tails tagged
-                      , (j, qj, _) <- rest ]
+                    [ (i, M.fromList
+                              [ (j, cmpQInsts bss qi qj)
+                                | (j, qj, _) <- overlapProbe raw_trie item
+                                , j > i ])
+                      | item@(i, qi, _) <- tagged ]
                 pairCmp i j
                   | i == j = internalError "MakeSymTab.getCls: pairCmp i i"
-                  | i < j = find_cmp (i, j)
-                  | otherwise = fmap (fmap flipOrd) (find_cmp (j, i))
-                  where find_cmp k = fromJustOrErr "MakeSymTab.getCls: pairCmp"
-                                         (M.lookup k cmpMemo)
+                  | i < j = find_cmp i j
+                  | otherwise = fmap (fmap flipOrd) (find_cmp j i)
+                  where find_cmp lo hi =
+                            map_lookupOrErr err hi
+                                (map_lookupOrErr err lo cmpMemo)
+                        err = "MakeSymTab.getCls: pairCmp"
                         flipOrd LT = GT
                         flipOrd GT = LT
                         flipOrd EQ = EQ
@@ -1059,8 +1090,7 @@ getCls errh mi src_pkg iks r incoh ps ik vs fds ats ifs qts =
                               internalError ("MakeSymTab.sortLeaf cycles? " ++
                                              ppReadable cycles)
                 sortLeaf items = items
-                trie   = buildPredTrie sortLeaf
-                             (\(_, _, Inst _ _ (_ :=> p) _) -> p) tagged
+                trie   = sortTrieLeaves sortLeaf raw_trie
                 errs   = overlapErrors pairCmp tagged trie
                 -- S.empty suppresses Bound: for overlapping classes like
                 -- AppendTuple''/Has_tpl_n, a non-matching concrete instance
