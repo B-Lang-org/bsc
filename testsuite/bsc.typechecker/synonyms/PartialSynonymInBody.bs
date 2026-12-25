@@ -1,0 +1,16 @@
+package PartialSynonymInBody where
+
+type Wrap a = a
+
+interface (Box :: (* -> *) -> *) f = { val :: Bit 1 }
+
+-- the body gives Wrap no argument
+type Bad a = Box Wrap
+
+-- Wrap is given no argument
+x :: Box Wrap
+x = _
+
+-- Bad is given no argument
+y :: Box Bad
+y = _
