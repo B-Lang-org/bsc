@@ -685,6 +685,9 @@ tSimStateHdl bk_init(tModel model, tBool master)
   (simHdl->vcd).changes_now = false;
 
   (simHdl->vcd).vcd_file = NULL;
+  // by default only VCD dumping is available; generated model code
+  // overrides this (in create_model) via vcd_set_allowed_formats
+  (simHdl->vcd).allowed_formats = BS_WAVE_FORMAT_VCD;
   (simHdl->vcd).vcd_enabled = false;
   (simHdl->vcd).vcd_checkpoint = false;
   (simHdl->vcd).vcd_depth = 0;
