@@ -382,3 +382,41 @@ if { $ctest == 1 } {
 
 ###########
 
+
+###########
+# Test -trace-ctype-stats
+#
+# The flag reports the CType construction, interning and conversion-memo
+# counters.  Two properties are pinned: with the flag off the compiler
+# says nothing at all, and with it on every counter family reports.
+
+# Each of these must be a real compile, so they run without -u (the
+# third argument): with -u only the first would compile the package.
+
+# Off: no CTYPE output on either stream (bsc_compile captures both).
+compile_pass CTypeStats.bsv {} 1
+find_n_strings [make_bsc_output_name CTypeStats.bsv] "CTYPE" 0
+
+# On: one line per counter.  One counter is checked from each of the
+# four families, so that a family that stops being collected fails here.
+compile_pass CTypeStats.bsv {-trace-ctype-stats} 1
+find_n_strings [make_bsc_output_name CTypeStats.bsv] "CTYPE-STAT ctype.tap_built" 1
+find_n_strings [make_bsc_output_name CTypeStats.bsv] "CTYPE-STAT gctype.intern_calls" 1
+find_n_strings [make_bsc_output_name CTypeStats.bsv] "CTYPE-STAT iconvt.memo_hit" 1
+find_n_strings [make_bsc_output_name CTypeStats.bsv] "CTYPE-STAT bindata.type_read" 1
+
+# A compile of this source counts in every family, so a zero would
+# mean the counter is wired up but never incremented.
+find_regexp [make_bsc_output_name CTypeStats.bsv] {CTYPE-STAT ctype\.tap_built [1-9]}
+find_regexp [make_bsc_output_name CTypeStats.bsv] {CTYPE-STAT gctype\.intern_calls [1-9]}
+find_regexp [make_bsc_output_name CTypeStats.bsv] {CTYPE-STAT iconvt\.memo_hit [1-9]}
+find_regexp [make_bsc_output_name CTypeStats.bsv] {CTYPE-STAT iconvt\.canon_direct [1-9]}
+find_regexp [make_bsc_output_name CTypeStats.bsv] {CTYPE-STAT bindata\.type_read [1-9]}
+
+# The per-phase counters ride on -verbose, so they need both flags.
+compile_pass CTypeStats.bsv {-trace-ctype-stats -verbose} 1
+find_regexp [make_bsc_output_name CTypeStats.bsv] "CTYPE-PHASE"
+
+# A failing compile reports the counters as well.
+compile_fail CTypeStatsFail.bsv {-trace-ctype-stats} 1
+find_regexp [make_bsc_output_name CTypeStatsFail.bsv] {CTYPE-STAT ctype\.tap_built [1-9]}

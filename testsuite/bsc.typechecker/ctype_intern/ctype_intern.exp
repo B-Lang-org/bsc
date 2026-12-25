@@ -1,0 +1,62 @@
+#
+# Tests for interned (shared) ground types
+#
+# A ground type is built once and shared by every place that names it.
+# An error must still give the position of the type as it is written at
+# that place, a package file must not depend on what the compiler
+# process read before, and Bluetcl must not keep the old expansion of a
+# synonym after "bpackage clear".
+#
+
+# ----------
+# Positions in errors
+
+# Two instances with one ground head: the error is at the second
+# instance and names the first one as the previous instance
+compile_fail_error DupGround.bs T0099
+find_regexp DupGround.bs.bsc-out {"DupGround\.bs", line 12, column 9: \(T0099\)}
+find_regexp DupGround.bs.bsc-out {previous instance was defined at "DupGround\.bs", line 6,}
+
+compile_fail_error MultiParam.bs T0099
+find_regexp MultiParam.bs.bsc-out {"MultiParam\.bs", line 12, column 9: \(T0099\)}
+find_regexp MultiParam.bs.bsc-out {previous instance was defined at "MultiParam\.bs", line 6,}
+
+# A derived instance and a written instance for the same type
+compile_fail_error DerivDup.bsv T0099
+find_regexp DerivDup.bsv.bsc-out {"DerivDup\.bsv", line 5, column 10: \(T0099\)}
+find_regexp DerivDup.bsv.bsc-out {previous instance was defined at "DerivDup\.bsv", line 3,}
+
+# A kind error in the second use of a type that an earlier declaration
+# uses correctly
+compile_fail_error KindPos.bsv T0024
+find_regexp KindPos.bsv.bsc-out {"KindPos\.bsv", line 6, column 18: \(T0024\)}
+
+compile_fail_error LocalKind.bsv T0024
+find_regexp LocalKind.bsv.bsc-out {"LocalKind\.bsv", line 9, column 4: \(T0024\)}
+
+# The same with the faulty use in an imported package that -u compiles
+# in the same process: the error names that package's file
+compile_fail_error TopOk.bsv T0024
+find_regexp TopOk.bsv.bsc-out {"DepBad\.bsv", line 4, column 22: \(T0024\)}
+
+# ----------
+# Package files
+
+# -u reads the source of FlowB before it compiles FlowA.  The package
+# file of FlowA must be the same as when FlowA is compiled alone, or a
+# later compile of FlowC reports S0027 (FlowB was compiled against
+# another FlowA).
+compile_verilog_pass FlowB.bsv
+copy FlowA.bo FlowA.bo.first
+compile_pass FlowA.bsv {} 1
+compare_file FlowA.bo FlowA.bo.first
+compile_pass FlowC.bsv {} 1
+
+# ----------
+# Bluetcl
+
+# After "bpackage clear", a package loaded again under the same name
+# can define a synonym differently
+compile_pass relv1/RelP.bsv {-bdir relv1} 1
+compile_pass relv2/RelP.bsv {-bdir relv2} 1
+bluetcl_exec_compare_pass reload.tcl reload.tcl
