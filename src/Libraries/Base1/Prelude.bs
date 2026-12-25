@@ -215,7 +215,7 @@ package Prelude(
         Array(..),
         primArrayNew,
         primArrayNewU,
-        arrayLength,
+        arrayLength, primArrayLengthOr,
         primArrayInitialize,
         primArrayCheck,
 
@@ -3820,6 +3820,13 @@ arrayLength a =
        primGenerateError 80 (primGetEvalPosition l)
          "Attempt to get the length of an undetermined array"
      else l
+
+-- A don't-care array has no length, but some operations need no elements
+-- from it (for example, packing an array of zero-width elements).
+primArrayLengthOr :: Integer -> Array a -> Integer
+primArrayLengthOr fallback a =
+  let l = primArrayLength a
+  in if isRawUndefined l then fallback else l
 
 primArrayNewU :: Integer -> Array a
 primArrayNewU k = primArrayNew k _

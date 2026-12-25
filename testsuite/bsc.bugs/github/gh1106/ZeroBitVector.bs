@@ -1,0 +1,52 @@
+package ZeroBitVector where
+
+-- GitHub issue #1106: unpack of a Vector with zero-width elements
+-- reported an out-of-range bit extraction during elaboration
+
+import Vector
+
+data One = One
+  deriving (Bits, Eq)
+
+{-# verilog sysZeroBitVector #-}
+sysZeroBitVector :: Module Empty
+sysZeroBitVector = module
+  idx :: Reg (UInt 2) <- mkReg 2
+  r :: Reg (Vector 4 (Bit 0)) <- mkReg (replicate 0)
+  rules
+    when True ==> do
+      let v :: Vector 4 (Bit 0)
+          v = unpack 0
+      $display "%0d" (pack (v == replicate 0))
+      $display "%0d" (pack v)
+      $display "%0d" (pack (select v 2))
+      $display "%0d" (pack (head v))
+      let u :: Vector 3 (UInt 0)
+          u = unpack 0
+      $display "%0d" (pack (u == replicate 0))
+      $display "%0d" (pack u)
+      let w :: Vector 4 (Bit 0)
+          w = replicate 0
+      $display "%0d" (pack (w == v))
+      $display "%0d" (pack w)
+      -- an element type with a single value
+      let e :: Vector 2 One
+          e = unpack 0
+      $display "%0d" (pack (e == replicate One))
+      -- no elements and zero-width elements at once
+      let z :: Vector 0 (Bit 0)
+          z = unpack 0
+      $display "%0d" (pack (z == nil))
+      $display "%0d" (pack z)
+      -- nested
+      let n :: Vector 2 (Vector 3 (Bit 0))
+          n = unpack 0
+      $display "%0d" (pack (n == replicate (replicate 0)))
+      $display "%0d" (pack (select (select n 1) 2))
+      -- selection and update with a dynamic index
+      $display "%0d" (pack (select v idx))
+      $display "%0d" (pack (update v idx 0 == v))
+      -- a register of zero-width elements reads through unpack
+      $display "%0d" (pack (r == v))
+      $display "%0d" (pack (select r idx))
+      $finish
