@@ -1,0 +1,24 @@
+# getEvalPosition gives the position of the expression that computes
+# a value, not the position of the value's declared type
+
+compile_verilog_pass GetEvalPosition.bsv
+
+if { $vtest == 1 } {
+
+# an operator
+find_n_strings GetEvalPosition.bsv.bsc-vcomp-out \
+    {Compilation message: sum: "GetEvalPosition.bsv", line 14, column 21} 1
+
+# a library function, at the place of the call
+find_n_strings GetEvalPosition.bsv.bsc-vcomp-out \
+    {Compilation message: ext: "GetEvalPosition.bsv", line 17, column 19} 1
+
+# a declaration without a type
+find_n_strings GetEvalPosition.bsv.bsc-vcomp-out \
+    {Compilation message: diff: "GetEvalPosition.bsv", line 20, column 18} 1
+
+# a literal
+find_n_strings GetEvalPosition.bsv.bsc-vcomp-out \
+    {Compilation message: literal: "GetEvalPosition.bsv", line 25, column 35} 1
+
+}

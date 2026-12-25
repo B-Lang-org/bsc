@@ -1,6 +1,5 @@
 module ISyntaxXRef(
                    updateIExprPosition,
-                   updateITypePosition,
                    mapIExprPosition,
                    mapIExprPosition2,
                    mapIExprPositionConservative
@@ -24,16 +23,12 @@ updateIExprPosition pos (IVar i) = (IVar (setIdPosition pos i))
 updateIExprPosition pos (ILAM i kind e) = (ILAM (setIdPosition pos i) kind (updateIExprPosition pos e))
 updateIExprPosition pos iexpr@(ICon i (ICStateVar t isv)) = iexpr
 updateIExprPosition pos (ICon i info) = (ICon (setIdPosition pos i) info)
-updateIExprPosition pos (IRefT t p poss r) = (IRefT (updateITypePosition pos t) p poss' r)
-  where poss' = S.insert pos poss
-
-updateITypePosition :: Position -> IType -> IType
-updateITypePosition pos (ITForAll i kind t) = (ITForAll (setIdPosition pos i) kind t)
-updateITypePosition pos (ITAp t t') = (ITAp (updateITypePosition pos t) (updateITypePosition pos t'))
-updateITypePosition pos (ITVar i) = (ITVar (setIdPosition pos i))
-updateITypePosition pos (ITCon i kind sort) = (ITCon (setIdPosition pos i) kind sort)
-updateITypePosition pos t@(ITNum _) = t
-updateITypePosition pos t@(ITStr _) = t
+-- A heap ref keeps its position in its position set; the type is not
+-- restamped (rewriting the positions of the Ids inside a type rebuilds
+-- the whole type).  The stamp replaces the set, as setIdPosition
+-- replaces an Id's position in the arms above, so the readers return
+-- the latest stamp: a set cannot record which of its entries is newer.
+updateIExprPosition pos (IRefT t p _ r) = (IRefT t p (S.singleton pos) r)
 
 
 updateIExprPosition2 :: Position -> IExpr a -> IExpr a
@@ -52,8 +47,7 @@ updateIExprPosition2 pos (IVar i) = (IVar (setIdPosition pos i))
 updateIExprPosition2 pos (ILAM i kind e) = (ILAM (setIdPosition pos i) kind (updateIExprPosition pos e))
 updateIExprPosition2 pos iexpr@(ICon i (ICStateVar t isv)) = iexpr
 updateIExprPosition2 pos (ICon i info) = (ICon (setIdPosition pos i) info)
-updateIExprPosition2 pos (IRefT t p poss r) = (IRefT (updateITypePosition pos t) p poss' r)
-  where poss' = S.insert pos poss
+updateIExprPosition2 pos (IRefT t p _ r) = (IRefT t p (S.singleton pos) r)
 
 mapIExprPosition :: Bool -> (IExpr a, IExpr a) -> IExpr a
 mapIExprPosition False (expr_0, expr_1) = expr_1
