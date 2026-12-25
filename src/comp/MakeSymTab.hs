@@ -983,7 +983,9 @@ getCls errh mi src_pkg iks r incoh ps ik vs fds ats ifs qts =
           Class {
             name = CTypeclass qi,
             csig = tvs,
-            super = [ (c', IsIn (mustFindClass r c') (map conv ts)) | CPred c' ts <- ps ],
+            -- superclass preds are synonym-expanded for the same reason
+            -- as instance heads (see mkInst)
+            super = [ (c', IsIn (mustFindClass r c') (map (expandSyn . conv) ts)) | CPred c' ts <- ps ],
             genInsts  = genInsts',
             getInsts  = getInsts',
             tyConOf = TyCon qi (Just k)
@@ -1108,7 +1110,10 @@ trCType' r as ct@(TAp f a) = do
     (f', fk) <- trCType' r as f
     (a', ak) <- trCType' r as a
     v <- K.unifyFunc f fk a ak
-    let t' = TAp f' a'
+    -- Fold a literal application of a primitive type function (TAdd 1 2,
+    -- TNumToStr 42) where the written type is converted: apSub rebuilds,
+    -- and so folds, only the nodes that a substitution changes.
+    let t' = normTAp f' a'
     return $ (t', v)
 trCType' _ _ t@(TGen _ _) = return (t, KStar)
 trCType' _ _ t@(TDefMonad _) = internalError "trCTypeN: TDefMonad"

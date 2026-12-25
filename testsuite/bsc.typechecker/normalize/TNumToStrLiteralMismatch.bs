@@ -1,0 +1,8 @@
+package TNumToStrLiteralMismatch where
+
+data (WrapStr :: $ -> *) s = WrapStr
+
+-- A different literal is still an error, and the message shows the
+-- string that TNumToStr gives.
+cast :: WrapStr (TNumToStr 42) -> WrapStr "43"
+cast x = x

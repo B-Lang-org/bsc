@@ -1,0 +1,58 @@
+# Types and predicates are put in normal form where they are built, not
+# as a side effect of a later substitution: synonyms in predicates are
+# expanded, and literal applications of the primitive type functions
+# are folded.
+
+# ---------------
+# A synonym in an instance head that ignores one of its parameters.
+# The instance still quantifies over the ignored variable, so a type
+# variable of the same name at a use site must not capture it.
+
+test_c_veri InstHeadDropsVar
+
+# The instance comes from another package
+compile_pass InstHeadDropsVarImport.bs
+
+# The ignored parameter is numeric and the method reads its value;
+# nothing at the use site determines it
+compile_fail_error InstHeadDropsNumVar.bsv T0035
+compare_file InstHeadDropsNumVar.bsv.bsc-out
+
+# ---------------
+# TNumToStr of a numeric literal is the string literal
+
+test_c_veri TNumToStrLiteral
+
+compile_fail_error TNumToStrLiteralMismatch.bs T0020
+compare_file TNumToStrLiteralMismatch.bs.bsc-out
+
+# ---------------
+# A literal application of a numeric type function in a written type
+# is shown as its value, in messages and in the Bluetcl listing
+
+compile_fail_error LiteralTypeFun.bsv T0020 2
+compare_file LiteralTypeFun.bsv.bsc-out
+
+if { [bsc_compile LiteralTypeFunSig.bsv] } {
+    bluetcl_run_compare_pass literaltypefunsig.tcl
+} else {
+    fail "`LiteralTypeFunSig.bsv' should compile"
+}
+
+# ---------------
+# Self-recursive instances whose proviso is written with a synonym
+
+test_c_veri SelfRecSynonymContext
+
+# ---------------
+# A superclass written with a synonym is found for the expanded proviso
+
+compile_pass SuperclassSynonym.bsv
+
+# ---------------
+# The check that every predicate reaching the solver is expanded
+# (the last argument forces a compile even when the .bo is up to date)
+
+compile_pass InstHeadDropsVar.bs {-hack-check-pred-expanded} 1
+compile_pass TNumToStrLiteral.bs {-hack-check-pred-expanded} 1
+compile_pass SelfRecSynonymContext.bs {-hack-check-pred-expanded} 1

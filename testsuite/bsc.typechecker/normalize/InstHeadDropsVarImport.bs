@@ -1,0 +1,7 @@
+package InstHeadDropsVarImport where
+
+import InstHeadDropsVarLib
+
+-- The instance is imported; "a" is numeric here and has kind * there.
+f :: Bit a -> Bit 8 -> Integer
+f _ x = cv x
