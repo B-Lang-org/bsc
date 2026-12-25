@@ -4,6 +4,7 @@ module ABinUtil (
                  readAndCheckABin,
                  readAndCheckABinPath,
                  readAndCheckABinPathCatch,
+                 isStaleABinFile,
                  ) where
 
 import Data.List(nub, partition)
@@ -15,10 +16,12 @@ import Control.Monad.State(StateT, runStateT, lift, get, put)
 
 import Version(bscVersionStr)
 import Backend
+import qualified Flags as F(Flags(..))
 import FileNameUtil(abinSuffix)
-import FileIOUtil(readBinaryFileCatch, readBinFilePath)
+import FileIOUtil(readBinaryFileCatch, readBinFilePath, readBinaryFileMaybe)
 import Util(fromMaybeM)
 
+import ErrorUtil(tryInternalError)
 import Error(internalError, EMsg, EMsgs(..), ErrMsg(..),
              ErrorHandle, bsError, bsWarning, convExceptTToIO)
 import Id(Id, getIdString)
@@ -29,7 +32,9 @@ import ASyntaxUtil(getForeignCallNames)
 import VModInfo(vName, getVNameString)
 import ForeignFunctions(ForeignFunction(..), ForeignFuncMap)
 import ABin
-import GenABin(readABinFile)
+import GenABin(readABinFile, readABinFileMaybe)
+
+import qualified Control.Exception as CE
 
 import qualified Data.Map as M
 
@@ -531,5 +536,39 @@ decodeABin errh backend filename contents =
             -- backend check not required, since codegen cannot proceed
             -- from this point
             (ABinModSchedErr {}) -> Right abi
+
+-- Tolerant counterpart of the decodeABin checks, for deciding whether
+-- an existing .ba file is the one that the current compilation would
+-- write.  It is stale if it cannot be decoded (another format, or a
+-- damaged file), if another BSC version wrote it, if it records a
+-- scheduling error, if it was elaborated for an incompatible backend,
+-- or if the compilation that wrote it had another backend flag.  The
+-- last test is needed because elaboration can depend on the backend
+-- without leaving a mark in the file: the preprocessor defines
+-- __GENC__ or __GENVERILOG__, and -opt-undetermined-vals goes further
+-- for Verilog.  A missing file returns False (not stale); absence is
+-- the timestamp check's concern.  Used by the -u recompilation check.
+isStaleABinFile :: Maybe Backend -> String -> IO Bool
+isStaleABinFile be fname = do
+    mbytes <- readBinaryFileMaybe fname
+    case mbytes of
+      Nothing -> return False
+      Just bytes -> do
+          -- the decoder reports a damaged file as an internal error;
+          -- here that only means that the file has to be written again
+          res <- tryInternalError (CE.evaluate (staleContents bytes))
+          return (either (const True) id res)
+  where
+    staleContents bytes =
+        case readABinFileMaybe bytes of
+          Nothing -> True
+          Just abin ->
+              (ab_version abin /= bscVersionStr True) ||
+              case abin of
+                ABinMod mi _ ->
+                    not (backendMatches be (apkg_backend (abmi_apkg mi))) ||
+                    (F.backend (abmi_flags mi) /= be)
+                ABinModSchedErr {} -> True
+                ABinForeignFunc {} -> False
 
 -- ===============

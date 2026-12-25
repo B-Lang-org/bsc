@@ -28,11 +28,12 @@ import FStringCompat
 import Lex
 import Parse
 import FileNameUtil(hasDotSuf, dropSuf, baseName, dirName,
-                    bscSrcSuffix, bsvSrcSuffix, binSuffix,
+                    bscSrcSuffix, bsvSrcSuffix, binSuffix, abinSuffix,
                     mkAName, mkVName, mkVPIHName, mkVPICName,
                     createEncodedFullFilePath)
 import FileIOUtil(readFilesPath, readBinFilePath, readFileCatch, writeFileCatch,
                   removeFileCatch)
+import ABinUtil(isStaleABinFile)
 import Id
 import PreIds(idPrelude, idPreludeBSV)
 import Parser.Classic(pPackage, errSyntax, classicWarnings)
@@ -263,7 +264,18 @@ chkUpd flags doneMap resultList (pi:pis) = do
         --putStrLn (show genfs)
         genfsClks <- mapM getModTime genfs
         incfsClks <- mapM getModTime incfs
-        let needGenUpd = any (srcMod pi >) genfsClks
+        -- a .ba that exists (and is fresh by timestamp) is still not a
+        -- valid generated product if it is not the file that this
+        -- compilation would write (see isStaleABinFile); codegen must
+        -- run again.  The files are only read when the timestamps do
+        -- not already ask for that, and only up to the first stale one.
+        let genfsOld = any (srcMod pi >) genfsClks
+            abinfs = nub (filter (hasDotSuf abinSuffix) genfs)
+            anyStale [] = return False
+            anyStale (f:fs) = do stale <- isStaleABinFile (backend flags) f
+                                 if stale then return True else anyStale fs
+        staleAbin <- if genfsOld then return False else anyStale abinfs
+        let needGenUpd = genfsOld || staleAbin
             needIncUpd = any (lastMod pi <) incfsClks
         --putStrLn (show (fileName pi, genfs, map (srcMod pi >) genfsClks))
         --putStr (ppReadable (pkgName pi, imports pi, DM.keys doneMap))
