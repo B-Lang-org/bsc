@@ -42,16 +42,18 @@ by assigning `VTEST=0` in the environment or on the command line when running
 the `make` commands shown below.
 
 Tests for BSC's SystemC generation require SystemC headers and libraries for
-compilation and linking.
+compilation and linking.  The test suite uses `pkg-config` to find them.
 
-SystemC can be installed on Debian 10 (buster) or later with the following
+Both can be installed on Debian 10 (buster) or later with the following
 command:
 
-    $ apt-get install libsystemc-dev
+    $ apt-get install libsystemc-dev pkg-config
 
-When SystemC is not available, these tests can be disabled by assigning
-`SYSTEMCTEST=0` in the environment or on the command line when running
-the `make` commands shown below.
+When SystemC is not found, these tests are not run and each of their files
+is reported as unsupported.  Assign `SYSTEMCTEST=1` to make a missing SystemC
+an error instead, or `SYSTEMCTEST=0` to skip the tests without that report,
+in the environment or on the command line when running the `make` commands
+shown below.
 
 ---
 
@@ -232,9 +234,16 @@ and `TEST_SYSTEMC_LIB` environment variables.  For example:
         TEST_SYSTEMC_INC=/opt/systemc/include \
         TEST_SYSTEMC_LIB=/opt/systemc/lib
 
-If compiling or linking with SystemC on your system requires
-additional flags to the C++ compiler, that can be provided with the
-`TEST_SYSTEMC_CXXFLAGS` environment variable.  For example:
+Use absolute paths: the parallel targets run each test from its own
+directory.  A directory given this way that does not exist is an error.
+
+A SystemC library must be used with the C++ standard it was built with.
+The Makefile reads that standard from the library and passes the matching
+`-std` option to the C++ compiler.  If compiling or linking with SystemC
+on your system requires other flags, they can be provided with the
+`TEST_SYSTEMC_CXXFLAGS` environment variable.  Its value replaces the
+derived option, so include a `-std` option in it if one is needed.
+For example:
 
     $ make TEST_SYSTEMC_CXXFLAGS=-std=c++11 check
 

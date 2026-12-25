@@ -5,4 +5,8 @@ create_systemc_objects_pass mkDut.ba mkDut
 build_systemc_executable_pass probes top.sc mkDut
 run_systemc_executable probes
 
+} else {
+
+systemc_tests_not_run
+
 }

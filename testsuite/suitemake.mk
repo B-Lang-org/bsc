@@ -26,8 +26,10 @@ TEST_RELEASE ?= $(CONFDIR)/../inst
 #
 # VTEST = Whether to run Verilog backend tests (default =1)
 # CTEST = Whether to run Bluesim backend tests (default =1)
-# SYSTEMCTEST = Whether to run SystemC backend tests (default =1)
-#         (Set this to 0 if libsystemc is not available)
+# SYSTEMCTEST = Whether to run SystemC backend tests
+#         (By default they run if SystemC is found and are reported as
+#         unsupported if not; =1 makes a missing SystemC an error and
+#         =0 skips them)
 # DO_INTERNAL_CHECKS = Whether to sanity check generated files (default =0)
 #         (Set this to 0 if developer tools not installed)
 
@@ -51,9 +53,71 @@ TEST_CONFIG ?= $(CONFDIR)/config
 
 TEST_BSC_VERILOG_SIM ?= iverilog
 
-TEST_SYSTEMC_INC ?= $(pkg-config --variable includedir systemc --silence-errors)
-TEST_SYSTEMC_LIB ?= $(pkg-config --variable libarchdir systemc --silence-errors)
-TEST_SYSTEMC_CXXFLAGS ?=
+# The SystemC settings are derived with $(shell), and RUNTESTENV is expanded
+# once per test file by parallel.mk, so a recursively expanded (?=) variable
+# would re-run pkg-config and nm hundreds of times per test run.  Instead,
+# assign with := behind an origin guard, which keeps the ?= override
+# semantics, and export, so that a recursive child make sees origin
+# "environment" and skips the derivation too.  The exported values are :=
+# literals, copied into each recipe's environment without re-expansion; only
+# an exported recursive variable re-runs its shell per recipe.
+# When SYSTEMCTEST=0 or CTEST=0 the variables stay undefined and reach runtest
+# as empty strings, which unix.exp never consults: the same setting reaches it
+# too, from the environment or through make's command-line export, and turns
+# the SystemC tests off there.  Unset, both expand to empty, which is != 0, so
+# the default path still derives.
+ifeq ($(filter 0,$(SYSTEMCTEST) $(CTEST)),)
+
+# Note whether the user named a SystemC location before the paths are derived
+# below: afterwards a derived path and a supplied one look the same, here and
+# in runtest's environment.  unix.exp makes an unusable location an error only
+# when the user asked for it.  The export hands the answer to a child make,
+# where the derived paths have origin "environment" just as supplied ones do.
+ifeq ($(origin TEST_SYSTEMC_REQUESTED),undefined)
+TEST_SYSTEMC_REQUESTED := $(if $(strip $(TEST_SYSTEMC_INC)$(TEST_SYSTEMC_LIB)),1,0)
+endif
+export TEST_SYSTEMC_REQUESTED
+
+# --silence-errors quiets pkg-config but not the complaint that there is no
+# pkg-config to run, hence 2>/dev/null.
+ifeq ($(origin TEST_SYSTEMC_INC),undefined)
+TEST_SYSTEMC_INC := $(shell pkg-config --variable includedir systemc --silence-errors 2>/dev/null)
+endif
+export TEST_SYSTEMC_INC
+
+ifeq ($(origin TEST_SYSTEMC_LIB),undefined)
+TEST_SYSTEMC_LIB := $(shell pkg-config --variable libarchdir systemc --silence-errors 2>/dev/null)
+endif
+export TEST_SYSTEMC_LIB
+
+# SystemC encodes the C++ standard it was built with into its
+# sc_api_version_<ver>_cxx<std> symbol, and a translation unit compiled with a
+# different standard references a differently-named symbol and fails to link
+# (see sysc/kernel/sc_ver.h).  So read the standard off the installed library
+# rather than assuming one -- SystemC 3.x needs at least C++17, which is newer
+# than some compilers default to.  Only the values of the published standards
+# are mapped: a draft's value is provisional and names no -std=c++NN option
+# (202400L is not C++24).  Empty when no library is found or its standard is
+# not one of those, which leaves the compiler's default in place, as before.
+# The $(if) guards matter: with no library directory the wildcard would look
+# in /, and with no library file a bare nm would read a.out.
+ifeq ($(origin TEST_SYSTEMC_CXXFLAGS),undefined)
+TEST_SYSTEMC_LIBFILE  := $(if $(TEST_SYSTEMC_LIB),$(firstword $(wildcard \
+	$(TEST_SYSTEMC_LIB)/libsystemc.dylib \
+	$(TEST_SYSTEMC_LIB)/libsystemc.so \
+	$(TEST_SYSTEMC_LIB)/libsystemc.a)))
+# -D reads the dynamic symbol table, which only an ELF shared object has.  A
+# libsystemc.so installed stripped of its regular symbols exposes
+# sc_api_version_ only there, while Mach-O keeps a single table and a static
+# archive has no dynamic one, so .dylib and .a need plain nm.  Choosing on the
+# file rather than on the host keeps a static-only installation working.
+TEST_SYSTEMC_NMFLAGS  := $(if $(filter %.so,$(TEST_SYSTEMC_LIBFILE)),-D)
+TEST_SYSTEMC_CXXFLAGS := $(if $(TEST_SYSTEMC_LIBFILE),$(shell nm $(TEST_SYSTEMC_NMFLAGS) $(TEST_SYSTEMC_LIBFILE) 2>/dev/null | \
+	sed -E -n 's/.*sc_api_version_[0-9_]+_cxx20(11|14|17|20|23)0[23]L.*/-std=c++\1/p' | head -1))
+endif
+export TEST_SYSTEMC_CXXFLAGS
+
+endif
 
 STATS_FILE ?= $(CONFDIR)/time.out
 
@@ -71,9 +135,10 @@ RUNTESTENV = MAKEFLAGS= BSCTEST=1 \
 	OSTYPE=$(TEST_OSTYPE) \
 	MACHTYPE=$(TEST_MACHTYPE) \
 	LC_ALL=$(LC_ALL) \
-	SYSTEMC_INC=$(TEST_SYSTEMC_INC) \
-	SYSTEMC_LIB=$(TEST_SYSTEMC_LIB) \
-	SYSTEMC_CXXFLAGS=$(TEST_SYSTEMC_CXXFLAGS) \
+	SYSTEMC_INC="$(TEST_SYSTEMC_INC)" \
+	SYSTEMC_LIB="$(TEST_SYSTEMC_LIB)" \
+	SYSTEMC_CXXFLAGS="$(TEST_SYSTEMC_CXXFLAGS)" \
+	SYSTEMC_REQUESTED=$(TEST_SYSTEMC_REQUESTED) \
 	PATH="$(BLUESPECDIR)/../bin:$(PATH)"
 
 

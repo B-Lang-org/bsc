@@ -159,6 +159,21 @@ jobs:
           restore-keys: |
             test-${{ inputs.os }}-ghc-${{ inputs.ghc_version }}-ccache-
 
+      # SystemC is optional unless it is asked for.  With it hidden from
+      # pkg-config, a run that does not ask for it must pass and report the
+      # SystemC tests as unsupported, and a run that asks for it must fail.
+      - name: Check handling of a missing SystemC
+        run: |
+          export PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=/nonexistent
+          cd testsuite/bsc.bluesim/to_systemc/gcd
+          make localcheck
+          grep '^UNSUPPORTED: skipping SystemC tests' testrun.sum
+          if make localcheck SYSTEMCTEST=1; then
+            echo "SYSTEMCTEST=1 did not fail without SystemC"
+            exit 1
+          fi
+          rm -f testrun.sum testrun.log
+
       - name: Run testsuite
         env:
           CCACHE_DIR: ${{ GITHUB.WORKSPACE }}/ccache
@@ -190,7 +205,10 @@ jobs:
               MK_TARGET=check
             fi
 
-          make ${MK_JFLAG} -C testsuite ${MK_TARGET}
+          # SYSTEMCTEST=1 makes a missing SystemC fail the run.  Without it
+          # the SystemC tests would be reported as unsupported and the run
+          # would still pass.
+          make ${MK_JFLAG} -C testsuite ${MK_TARGET} SYSTEMCTEST=1
 
       # Show ccache stats so we can see what the hit-rate is like.
       - name: CCache stats
