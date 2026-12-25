@@ -7,28 +7,61 @@ test_c_veri_bsv_modules_options DivMod {} "-no-use-negate"
 
 test_c_veri_bsv_modules_options DivModWide {} "-no-use-negate" sysDivModWide.out.expected
 
-set fpe [list SIGFPE 8 136]
+# Bluesim is 2-state and has no X, so a runtime divide-by-zero is
+# defined: the quotient is all ones and the remainder is the dividend.
+# It must not raise SIGFPE (which used to happen on the wide path, and
+# on the narrow path at low optimization levels) and must not be
+# undefined behavior (which is what the narrow path used to be: the
+# result varied with target and optimization level, and on aarch64 it
+# silently produced 0 -- GitHub #688).
 
-# Test that divide-by-zero produces some failure in Bluesim
-compile_object_pass DivideByZero.bsv sysDivideByZero
-link_objects_pass sysDivideByZero sysDivideByZero
-if { [lsearch -exact -nocase {aarch64 arm64} [which_mach]] != -1 } {
-    # This is an expected bug (GitHub #688)
-    sim_output_status sysDivideByZero 0
-} else {
-    sim_output_status sysDivideByZero $fpe
-}
+# Narrow (<= 64 bit) path
+test_c_only_bsv DivideByZero sysDivideByZero.out.expected
 
 # In Verilog it silently produces x's
 test_veri_only_bsv DivideByZero sysDivideByZero.v.out.expected
 
-# Test that divide-by-zero produces some failure in Bluesim
-compile_object_pass DivideByZeroWide.bsv sysDivideByZeroWide
-link_objects_pass sysDivideByZeroWide sysDivideByZeroWide
-sim_output_status sysDivideByZeroWide $fpe
+# Wide (> 64 bit) path
+test_c_only_bsv DivideByZeroWide sysDivideByZeroWide.out.expected
 
 # In Verilog it silently produces x's
 test_veri_only_bsv DivideByZeroWide sysDivideByZeroWide.v.out.expected
+
+# Every width, on both paths.  Covers widths that are not
+# multiples of the 32-bit word size, to check the masking of the top
+# partial word.  Bluesim only; Verilog produces x for all of these.
+test_c_only_bsv DivideByZeroWidths sysDivideByZeroWidths.out.expected
+if { $ctest == 1 } {
+    # A 1-bit operand that is a comparison reaches the helpers as a C++
+    # bool.  Test that there were no warnings during C++ compilation.
+    compare_file [make_bsc_ccomp_output_name sysDivideByZeroWidths]
+}
+
+# The compiler finds rules to be mutually exclusive with an SMT solver,
+# which has its own definition of a division by zero.  Bluesim must
+# compute the same values, or rules that were scheduled as exclusive
+# fire together.  Bluesim only; Verilog produces x.
+test_c_only_bsv DivideByZeroExclusive sysDivideByZeroExclusive.out.expected
+
+# A division in the argument of a submodule instantiation is emitted
+# as a C++ expression instead of a statement with a destination, which
+# is a separate path in Bluesim for operands wider than 64 bits.
+# Bluesim only: the path is specific to that backend, and the zero
+# divisors give x in Verilog.
+test_c_only_bsv_modules DivInstArg {mkDivInstArgMid mkDivInstArgSub} sysDivInstArg.out.expected
+
+# Bluesim's division helpers are called safe_quot and safe_rem.  A
+# design that imports C functions with those names must still divide,
+# and must still reach its own functions.
+copy div_imported_names.c.keep div_imported_names.c
+test_c_only_bsv_multi DivImportedNames sysDivImportedNames { safe_quot.ba safe_rem.ba div_imported_names.c }
+
+# A divide-by-zero that the design guards against, but which Bluesim
+# evaluates anyway because the guard is in the rule body rather than on
+# the rule.  Both backends must agree that the guarded register keeps
+# its initial value.  This is the case that made a fatal error or a
+# runtime warning untenable: it happens in correct designs.
+test_c_veri_bsv DivideByZeroGuarded sysDivideByZeroGuarded.out.expected
 
 # Test that compile-time divide-by-zero produces a compile-time failure
 compile_object_fail_error DivideByZeroStatic.bsv G0059 1 sysDivideByZeroStatic

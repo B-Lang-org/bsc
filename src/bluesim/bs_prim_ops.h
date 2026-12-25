@@ -111,6 +111,106 @@ static inline tUWide maskWide(tUInt32 n, const tUWide& val)
   return val.extractWide(n-1,0);
 }
 
+/* Division and remainder with a zero divisor.
+ *
+ * In C/C++, integer division or remainder by zero is undefined
+ * behavior.  In practice that means either a SIGFPE that kills the
+ * whole simulation with no indication of where it came from, or --
+ * depending on the target and the optimization level -- a silently
+ * arbitrary result, because the optimizer is entitled to assume the
+ * divisor is non-zero.  Neither is acceptable in a simulator.
+ *
+ * The Verilog backend defers to the Verilog simulator, which yields X.
+ * Bluesim is 2-state and has no X, so instead we define the result of
+ * a divide by zero: the quotient is all ones, and the remainder is the
+ * dividend.
+ *
+ * These are the values that SMT-LIB gives to bvudiv and bvurem, and
+ * the compiler depends on that.  To decide whether the conditions of
+ * two rules can be true together, it asks an SMT solver, and the
+ * solver uses its own definition of a division by zero.  If Bluesim
+ * computed anything else, two rules that the compiler had found to be
+ * mutually exclusive, and so had scheduled without a conflict check
+ * between them, could both fire in one cycle.  (RISC-V defines DIVU
+ * and REMU the same way.)
+ *
+ * BSC types a remainder to the width of the divisor, not the dividend
+ * (primRem :: Bit k -> Bit n -> Bit n), so the dividend is truncated
+ * when k > n and zero-extended when k < n.  The solver encoding does
+ * the same: it extends both operands to the larger width and
+ * truncates the result.
+ *
+ * This describes the unsigned primitives, primQuot and primRem, which
+ * are what these helpers implement.  The signed operators on Int#(n)
+ * divide the magnitudes and then restore the sign (signedQuot and
+ * signedRem in the Prelude).  With a zero divisor, a signed remainder
+ * is therefore also the dividend, and a signed quotient is -1 for a
+ * non-negative dividend and +1 for a negative one.
+ *
+ * These helpers are deliberately pure -- they have no side effects for
+ * any argument values -- so the optimizer stays free to hoist, sink or
+ * eliminate a division exactly as it would any other expression.  That
+ * matters because Bluesim can evaluate a division whose result is then
+ * discarded: a rule body of the form "if (b != 0) r <= a / b" computes
+ * a / b unconditionally and only guards the write.  Anything that
+ * reported a zero divisor would both fire on such correct designs and
+ * force the division to be evaluated unconditionally.
+ *
+ * The caller masks the result to the operation's width, so returning
+ * all ones in the dividend's type, or the low bits of the dividend in
+ * the divisor's type, is correct for every width.
+ *
+ * The same two values are produced for operands wider than 64 bits by
+ * the zero-divisor branch of wide_quot_rem in wide_data.cxx.
+ *
+ * The helpers are in a namespace, and generated code calls them by
+ * their qualified names.  A function that the design imports through
+ * BDPI is declared at global scope under a name the user chooses.  If
+ * these helpers were global too, an imported function called safe_quot
+ * or safe_rem with matching argument types would be a better match
+ * than the templates and would silently replace the division.
+ */
+
+namespace bs_prim {
+
+// All ones is written as ~0ull, converted to the result type, because
+// TA can be bool (a 1-bit operand that was inlined as a comparison),
+// and '~' on a bool is a compiler warning.
+template<typename TA, typename TB>
+inline TA safe_quot(TA a, TB b)
+{
+  return (b == 0) ? (TA)~0ull : (TA)(a / b);
+}
+
+// With a zero divisor the result is the low bits of the dividend.  The
+// dividend is masked before the conversion because TB can be bool, and
+// a conversion to bool tests for non-zero instead of keeping bit 0.
+template<typename TA, typename TB>
+inline TB safe_rem(TA a, TB b)
+{
+  return (b == 0) ? (TB)(a & (TB)~0ull) : (TB)(a % b);
+}
+
+/* Both operands wide.  A wide division normally has a named result
+ * and is emitted as a wop_quot/wop_rem call, but a division in the
+ * argument of a submodule instantiation is emitted as an expression
+ * and arrives here.  The wide operators handle a zero divisor
+ * themselves.  These are deliberately not templates: for two wide
+ * operands an exact non-template match is preferred to the templates
+ * above, whose bodies do not compile for WideData.
+ */
+inline tUWide safe_quot(const tUWide& a, const tUWide& b)
+{
+  return a / b;
+}
+
+inline tUWide safe_rem(const tUWide& a, const tUWide& b)
+{
+  return a % b;
+}
+
+} // namespace bs_prim
+
 /* Sign testing operations used for signed relational primitives */
 
 // This case handles promoted values
