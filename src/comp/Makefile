@@ -69,8 +69,6 @@ HTCL_INC_FLAGS += $(addprefix -D,$(TCL_DEFS))
 # GHC
 
 GHC ?= ghc
-GHCJOBS ?= 1
-
 GHCVERSION=$(shell $(GHC) --version | head -1 | grep -Eo "[0-9]+\.[0-9]+\.[0-9]" )
 $(info Building with GHC $(GHCVERSION))
 
@@ -126,6 +124,40 @@ endif
 endif
 endif
 
+# Generate deterministic object code when the compiler supports it
+# (GHC 9.12+).  Beyond making rebuilds bit-for-bit reproducible, this
+# removes a source of performance variance in the built compiler:
+# nondeterministic uniques can perturb optimization decisions (such as
+# inlining and strictness), so two builds of identical source could
+# otherwise differ measurably in the performance of the bsc they
+# produce.
+# The flag is passed in GHCFLAGS, not appended to GHC: make ignores an
+# append to a variable that is set on its command line, as in
+# `make GHC=ghc-9.14.1`.
+GHCOBJDET := $(shell $(GHC) --show-options 2>/dev/null | grep -x -m 1 -e -fobject-determinism)
+
+# Default the compile parallelism from the machine. Measured on a
+# 228-module build (16-core/32-thread EPYC, GHC 9.14.1): wall time is
+# 253.7s at -j1, 82.9s at -j4, 67.7s at -j12, and flat (within ~1%)
+# from -j12 through -j32 -- the module graph's average ready-set width
+# (~5-6 compiles) bounds useful parallelism well below the core count,
+# and SMT threads add nothing. So the default is the number of logical
+# CPUs, at most 16, which captures the plateau with margin. Each job
+# also wants ~1 GB of headroom under -M (see GHCRTSFLAGS), so
+# default-ghc-jobs.sh lowers the count on a machine with little memory.
+# The probe runs once per make; set GHCJOBS to choose the count.
+#
+# A compiler without -fobject-determinism does not reproduce its object
+# files from one parallel build to the next, so with such a compiler
+# the default is one job.
+ifeq ($(origin GHCJOBS),undefined)
+ifneq ($(GHCOBJDET),)
+GHCJOBS := $(shell ./default-ghc-jobs.sh)
+else
+GHCJOBS := 1
+endif
+endif
+
 GHCPROFAUTO = -fprof-auto
 
 PACKAGES = \
@@ -149,6 +181,14 @@ PACKAGES = \
 	deepseq \
 	strict-concurrency \
 
+
+# The EPS warmup (see update-warmup.sh) must also cover the rule-bearing
+# dependencies of base that are not direct dependencies of the compiler
+# (ghc-prim, ghc-bignum, and ghc-internal from GHC 9.10); expose them when
+# present so Warmup.hs can import their modules.  The script asks the
+# ghc-pkg beside $(GHC), named like it; set GHCPKG when the names differ.
+WARMUP_EXTRA_PKGS := $(shell GHCPKG='$(GHCPKG)' ./update-warmup.sh --list-extra $(firstword $(GHC)))
+PACKAGES += $(WARMUP_EXTRA_PKGS)
 # GHC can compile either a single file (use GHCCOMPILEFLAGS) or
 # in make mode where it follows dependencies (use GHCMAKEFLAGS).
 #
@@ -167,15 +207,20 @@ endif
 # flags for the haskell compiler RTS
 #
 # GHC's parallel --make compiles up to GHCJOBS modules concurrently in
-# ONE process sharing ONE heap, and -A128m gives each job its own
-# 128 MB allocation area inside it.  A flat max-heap sized for one job
+# ONE process sharing ONE heap, and -A gives each job its own
+# allocation area inside it.  A flat max-heap sized for one job
 # therefore overflows intermittently as the number of GHC jobs
 # increases, depending on which large modules the scheduler happens to
 # compile at the same time.  Scale the cap with the job count: the
 # single-job baseline (4G, the previous fixed value) plus 1G for each
 # additional job.
 GHCMAXHEAP ?= $(shell expr 3 + $(GHCJOBS))G
-GHCRTSFLAGS ?= +RTS -M$(GHCMAXHEAP) -A128m -RTS
+# -A256m sits on the measured allocation-area plateau for parallel
+# builds (repeated-measures sweep, idle machine: -A64m costs 5-8%,
+# -A128m 1-3%, and -A256m/-A512m/-A1g are within noise of each other
+# at the default -j). Total nursery is -A x jobs; at the default cap
+# of 16 jobs that is 4 GB, well under -M.
+GHCRTSFLAGS ?= +RTS -M$(GHCMAXHEAP) -A256m -RTS
 
 # flags for the haskell compile
 GHCINCLUDES =  \
@@ -201,6 +246,7 @@ FVIA ?= -fasm
 GHCFLAGS = \
 	-hide-all-packages \
 	$(FVIA) \
+	$(GHCOBJDET) \
 	-Wall \
 	-fno-warn-orphans \
 	-fno-warn-name-shadowing \
@@ -255,7 +301,7 @@ SOURCES_WO_EXTRA_BUILDVERSION = \
 	$(YICES_HS)/*.hs \
 	$(HTCL_HS)/*.hs
 
-SOURCES = BuildVersion.hs BuildSystem.hs $(SOURCES_WO_EXTRA_BUILDVERSION)
+SOURCES = BuildVersion.hs BuildSystem.hs Warmup.hs $(SOURCES_WO_EXTRA_BUILDVERSION)
 
 BSCEXES = bsc
 TCLEXES = bluetcl
@@ -269,6 +315,15 @@ all: $(EXES)
 
 BuildVersion.hs:
 	./update-build-version.sh
+
+# Regenerated on every build, since its contents follow $(GHC) and
+# $(PACKAGES); the script leaves an unchanged file alone, so GHC
+# recompiles nothing.
+.PHONY: FORCE
+FORCE:
+
+Warmup.hs: FORCE
+	./update-warmup.sh $(firstword $(GHC)) $(PACKAGES)
 
 BuildSystem.hs:
 	./update-build-system.sh
@@ -433,6 +488,13 @@ install-showrules: $(PKGINFO)
 # ----
 # Other targets
 
+# Print the compile parallelism and RTS settings in effect.  The CI
+# builds set both, so this is how CI checks the defaults.
+.PHONY: show-ghc-settings
+show-ghc-settings:
+	@echo 'GHCJOBS=$(GHCJOBS)'
+	@echo 'GHCRTSFLAGS=$(GHCRTSFLAGS)'
+
 tags:   *hs */*hs bluewish.hs
 	$(FIND) . $(PARSEC_HS) $(STP_HS) $(YICES_HS) $(HTCL_HS) \
 		-type f -name \*hs | xargs hasktags
@@ -449,7 +511,7 @@ clean:
 
 .PHONY: full_clean
 full_clean: clean
-	$(RM) -f BuildSystem.hs BuildVersion.hs
+	$(RM) -f BuildSystem.hs BuildVersion.hs Warmup.hs
 	$(RM) tags TAGS
 
 # -----

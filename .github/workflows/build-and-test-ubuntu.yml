@@ -29,6 +29,12 @@ jobs:
       - uses: actions/checkout@v6
         with:
           submodules: true
+      # Every root module imports Warmup, the barrier of the deterministic
+      # parallel build (src/comp/Warmup.hs); the check reads the sources.
+      - name: Check that every root module imports Warmup
+        run: |
+          src/comp/check-warmup-roots.sh
+          src/comp/check-warmup-roots-test.sh
       - name: Install dependencies
         shell: bash
         run: |
@@ -56,6 +62,15 @@ jobs:
           key: build-${{ inputs.os }}-ghc-${{ inputs.ghc_version }}-ccache-${{ github.sha }}
           restore-keys: |
             build-${{ inputs.os }}-ghc-${{ inputs.ghc_version }}-ccache-
+      # The build below sets GHCJOBS and GHCRTSFLAGS, so nothing else
+      # runs the defaults that src/comp/Makefile derives from the machine
+      - name: Check the default GHC build settings
+        run: |
+          settings=$(make -s -C src/comp show-ghc-settings)
+          echo "$settings"
+          jobs=$(echo "$settings" | sed -n 's/^GHCJOBS=//p')
+          echo "$jobs" | grep -E -x '[1-9]|1[0-6]'
+          echo "$settings" | grep -F -x "GHCRTSFLAGS=+RTS -M$((3 + jobs))G -A256m -RTS"
       - name: Build
         env:
           CCACHE_DIR: ${{ GITHUB.WORKSPACE }}/ccache
