@@ -350,6 +350,7 @@ instance Ord VMItem where
          compare (VMStmt {}) (VMStmt {})             = EQ
          compare (VMStmt {}) _                       = LT
 
+         compare (VMFunction _) (VMGroup _ _)       = LT
          compare (VMFunction _) (VMFunction _)      = EQ
          compare (VMFunction _) _                   = GT
 
