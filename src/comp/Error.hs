@@ -624,6 +624,10 @@ data ErrMsg =
         | WRedundantPattern
             String   -- description of the match construct
             String   -- the pattern that can never match
+        | WRedundantProviso
+            String         -- definition
+            String         -- proviso
+            (Maybe String) -- a proviso that supplies what is used of it
         | EObsolete String String String -- ^ what, it's name, optional text
         | MRestrictions String String  -- ^ please refer to the section on ____ in the Bluespec User Guide for restrictions on using ___
         | WExperimental String  -- ^ support for ___ is experimental
@@ -3108,6 +3112,14 @@ getErrorText (WRedundantPattern ctx pat) =
      s2par ("This pattern in " ++ ctx ++ " can never match, because" ++
             " the preceding patterns cover all of its cases:") $$
      nest 2 (text pat))
+
+getErrorText (WRedundantProviso def prov msup) =
+    (Type 167, empty,
+     s2par ("The proviso " ++ ishow prov ++ " on " ++ ishow def ++
+            " is redundant: " ++
+            case msup of
+              Nothing -> "the definition does not use it."
+              Just sup -> ishow sup ++ " supplies all that the definition uses of it."))
 
 -- Generation Errors
 
