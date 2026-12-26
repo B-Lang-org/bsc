@@ -1,0 +1,22 @@
+package QualifiedSuperclassImport where
+
+-- With a qualified import the superclass can only be written qualified
+import qualified QualifiedSuperclassDefs
+
+class (QualifiedSuperclassDefs.Parent a) => Child a where
+    cval :: a -> Integer
+
+instance Child Bool where
+    cval _ = 3
+
+both :: (Child a) => a -> Integer
+both x = QualifiedSuperclassDefs.pval x + cval x
+
+{-# verilog mkQualifiedSuperclassImport #-}
+mkQualifiedSuperclassImport :: Module Empty
+mkQualifiedSuperclassImport =
+  module
+    rules
+      "r": when True ==> do
+          $display "%0d" (both True)
+          $finish
