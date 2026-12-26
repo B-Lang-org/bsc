@@ -216,6 +216,19 @@ compile_fail_error EModInstWrongArgs_TooFew1.bsv T0108
 compile_fail_error EModInstWrongArgs_TooFew2.bsv T0084
 compile_fail_error EModInstWrongArgs_TooFewViaMap.bsv T0107
 
+# A missing superclass instance is reported at the instance, not at the
+# superclass declaration (here in another package)
+compile_fail_error SuperclassInstanceMissing.bsv T0031
+compare_file SuperclassInstanceMissing.bsv.bsc-out
+compile_fail_error SuperclassInstanceMissingClassic.bs T0031
+compare_file SuperclassInstanceMissingClassic.bs.bsc-out
+
+# So is any other error in the context of a superclass (here a size
+# mismatch, and a superclass from the Prelude), each at its own instance
+compile_fail_error SuperclassInstanceErrors.bsv T0060
+find_n_error SuperclassInstanceErrors.bsv.bsc-out T0031 1
+compare_file SuperclassInstanceErrors.bsv.bsc-out
+
 # -----
 # Test for Bug 1645
 

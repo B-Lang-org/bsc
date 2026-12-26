@@ -12,7 +12,7 @@ import Prelude hiding ((<>))
 import Data.Char(isDigit)
 import Data.List(nub, (\\), find)
 import Control.Monad(when, foldM, filterM, zipWithM)
-import Control.Monad.Except(ExceptT, runExceptT, throwError)
+import Control.Monad.Except(ExceptT, runExceptT, throwError, catchError)
 import Control.Monad.State(StateT, runStateT, lift, gets, get, put)
 import PFPrint
 import Position(Position, noPosition, getPositionLine, cmdPosition)
@@ -47,6 +47,7 @@ import PragmaCheck
 import Data.Maybe
 import Util
 import qualified Data.Map as M
+import qualified Data.Set as S
 import GenWrapUtils
 
 -- ====================
@@ -318,7 +319,7 @@ genWrapE generating ppmap cpack@(CPackage packageId exps imps impsigs fixs ds in
        let trs = nub trs0
 
        -- create the type records for Verilog interfaces
-       (defsWithVector, trs') <- foldM fixVerilogIfc ([],[]) ds
+       (defsWithVector, trs') <- fixVerilogIfcs ds
        let finalIfcTRecs = nub (trs0 ++ reverse trs')
        --traceM( "IfcTRec: " ++ ppReadable finalIfcTRecs )
 
@@ -669,12 +670,26 @@ fixVerilogIfc (ds,ts) x@(CValueSign (CDef n (CQType prs tid) [CClause ps qs (Cmo
 
 fixVerilogIfc (ds,ts) d = return ((d:ds),ts)
 
+-- Applies fixVerilogIfc to all the definitions.  An error in one import
+-- does not stop the others from being checked: the errors of all the
+-- imports are reported together.
+fixVerilogIfcs :: [CDefn] -> GWMonad ([CDefn], [IfcTRec])
+fixVerilogIfcs defs = do
+    (ds, ts, errss) <- foldM fixOne ([],[],[]) defs
+    when (not (null errss)) $ bads (concat (reverse errss))
+    return (ds, ts)
+  where
+    fixOne (ds, ts, errss) d =
+        (do (ds', ts') <- fixVerilogIfc (ds, ts) d
+            return (ds', ts', errss))
+        `catchError` (\ msgs -> return (ds, ts, errmsgs msgs : errss))
+
 
 -- a fix for vectors of interfaces
 fixCModuleVerilog :: Id -> ([CMStmt], [IfcTRec], [CPred]) -> CMStmt -> GWMonad ([CMStmt], [IfcTRec], [CPred])
 fixCModuleVerilog n (ss,ts,ps)
        bdy@(CMStmt (CSBindT p@(CPVar mName) mi pprops cq@(CQType qs ty)
-                            def@(CApply _ [CmoduleVerilog _ _ _ _ aes fs _ _]))) = do
+                            def@(CApply _ [CmoduleVerilog vname _ _ _ aes fs _ _]))) = do
    let mStmtSPT = savePortTypeStmt (CVar id_x)
        mStmtSPTO = savePortTypeOfStmt (CVar id_x)
    let saveArgTypes (Port vp _ _, e) = [mStmtSPTO vp e]
@@ -716,8 +731,12 @@ fixCModuleVerilog n (ss,ts,ps)
                      return (concat meths)
                  _ -> -- if Vector of ifcs was supported,
                       -- we'd have to handle it here
-                      return [FInf (binId prefixes f) as r aIds]
-       flat_fts <- concatMapM (flattenFInfs noPrefixes) fts
+                      -- (the field's path in the source is kept for
+                      -- error messages)
+                      return [(FInf (binId prefixes f) as r aIds,
+                               fieldPathName prefixes f)]
+       flat_ft_paths <- concatMapM (flattenFInfs noPrefixes) fts
+       let flat_fts = map fst flat_ft_paths
 
        let finf_map = M.fromList [(unQualId (name finf), finf) | finf <- flat_fts]
        let save_f f =
@@ -731,6 +750,16 @@ fixCModuleVerilog n (ss,ts,ps)
                                           EForeignModNotField
                                               (pfpString i) (pfpString fname))
        save_f_stmtss <- mapM save_f fs
+       -- Check for missing fields here, while the user's interface type is
+       -- known (typecheck only sees the generated one), and report them at
+       -- the import, not at the field declaration.
+       let bvi_fnames = S.fromList (map vf_name fs)
+           missing = [ path | (finf, path) <- flat_ft_paths,
+                              unQualId (name finf) `S.notMember` bvi_fnames ]
+       when (not (null missing)) $
+           bads [ (getPosition vname,
+                   EForeignModMissingField (pfpString i) (getFString path))
+                | path <- missing ]
        let save_a_stmtss = map saveArgTypes aes
        let save_stmts = concat (save_a_stmtss ++ save_f_stmtss)
        let pos = getPosition n

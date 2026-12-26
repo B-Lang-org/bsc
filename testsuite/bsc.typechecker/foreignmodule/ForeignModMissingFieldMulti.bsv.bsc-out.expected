@@ -1,0 +1,13 @@
+checking package dependencies
+compiling ForeignModMissingFieldMulti.bsv
+Error: "ForeignModMissingFieldMulti.bsv", line 13, column 1: (T0105)
+  This foreign module import is missing the field `a1' of its interface
+  `ForeignModMissingFieldMulti::IfcA'
+Error: "ForeignModMissingFieldMulti.bsv", line 13, column 1: (T0105)
+  This foreign module import is missing the field `a3' of its interface
+  `ForeignModMissingFieldMulti::IfcA'
+Error: "ForeignModMissingFieldMulti.bsv", line 22, column 1: (T0105)
+  This foreign module import is missing the field `b2' of its interface
+  `ForeignModMissingFieldMulti::IfcB'
+Error: "ForeignModMissingFieldMulti.bsv", line 37, column 13: (T0104)
+  The interface of this foreign module does not have a field `b3'

@@ -1,0 +1,6 @@
+checking package dependencies
+compiling SuperclassInstanceMissingClassic.bs
+Error: "SuperclassInstanceMissingClassic.bs", line 12, column 9: (T0031)
+  The contexts for this expression could not be resolved because there are no
+  instances of the form:
+    SuperclassInstanceMissingClassic.Super SuperclassInstanceMissingClassic.T
