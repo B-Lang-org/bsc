@@ -356,6 +356,37 @@ if {$vtest == 1} {
   wire the_r\\\$PROBE, the_r\\\$PROBE_VALID\;"
 }
 
+# An empty line in a comment is kept wherever the comment is printed
+compile_verilog_pass CommentBlankLine.bsv
+if {$vtest == 1} {
+    find_regexp mkCommentBlankLine.v {
+// Comments on the inlined module `s1':
+//   On an inlined module
+//
+//   after an empty line
+//
+}
+    find_regexp mkCommentBlankLine.v {
+  // Comments for probe `p1':
+  //   On a probe
+  //
+  //   after an empty line
+  //
+}
+    find_regexp mkCommentBlankLine.v {
+  // register r1
+  // On a register
+  //
+  // after an empty line
+  reg r1}
+    find_regexp mkCommentBlankLine.v {
+  // submodule f1
+  // On a submodule
+  //
+  // after an empty line
+  (FIFO|wire)}
+}
+
 # On non-Module modules, like localbus (see statename tests for examples)
 compile_verilog_pass CommentOnNonModuleSubmod.bsv
 if {$vtest == 1} {
