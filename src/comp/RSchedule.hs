@@ -194,7 +194,9 @@ uuGraph areSimult uUses rMax =
                              (uUse', (prs', ars', _)) <- uUses,
                              differentArgs uUse uUse',
                              let ss = [PredicateOf (p, r) |
-                                           p <- prs, r <- prs'++ars']]
+                                           p <- prs, r <- prs'++ars'],
+                             -- with instance users only, iEdges has the edge
+                             not (null ss)]
 
         -- edges for instantiations
         -- (like rule predicates, the must always occur)

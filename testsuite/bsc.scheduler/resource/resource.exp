@@ -41,6 +41,11 @@ find_n_strings ResourceSixRulesFail.bs.bsc-sched-out {Rule "Bogus1" was treated 
 compile_verilog_schedule_pass ResourcePredicates.bs sysResourcePredicates
 compare_file_filter_ids ResourcePredicates.bs.bsc-sched-out
 
+# A predicate use and an instantiation use share an edge that has no pair
+# of rules to arbitrate.  -resource-simple must leave it and arbitrate two
+# rule-body uses (it used to loop; the heap limit bounds that failure).
+compile_verilog_pass_warning ResourceSimplePredInst.bsv G0003 1 "" "-resource-simple +RTS -M256M -RTS"
+
 compile_verilog_schedule_fail ResourceOneRuleSC.bs sysResourceOneRuleSC
 compare_file_filter_ids ResourceOneRuleSC.bs.bsc-sched-out
 
