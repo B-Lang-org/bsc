@@ -1,0 +1,16 @@
+package CommentOnRuleClassic where
+
+-- Test the Classic (BH) syntax for "doc" comments on a rule
+
+{-# properties mkCommentOnRuleClassic = { verilog } #-}
+mkCommentOnRuleClassic :: Module Empty
+mkCommentOnRuleClassic =
+  module
+    b :: Reg Bool <- mkRegU
+    x :: Reg Bool <- mkRegU
+    rules
+      {-# doc = "This rule is important" #-}
+      {-# doc = "Foo\nBar" #-}
+      "do_something": when b ==> x := not x
+
+      "do_another_thing": when (not b) ==> b := not b
