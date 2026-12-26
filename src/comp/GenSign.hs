@@ -175,6 +175,8 @@ genSign errh exportAll symt
                                                     , (Right i) <- [getName def] ]
                               , not (null def_names) ]
 
+        unexported = S.difference use def
+
         -- udef: used but not defined types (and typeclasses)
         --       in the signature-file format (CItype and CIclass),
         --       from this package only
@@ -189,7 +191,7 @@ genSign errh exportAll symt
                                 -- for simplicity, we ignore all prelude
                                 -- qualified types
                                 fsCurrentPkg /= fsPrelude,
-                                i <- S.toList (S.difference use def),
+                                i <- S.toList unexported,
                                 -- only consider Ids from this package
                                 getIdQFString i == Just fsCurrentPkg,
                                 {- not (isTCId i), -} td <- tdef i ]
@@ -200,10 +202,10 @@ genSign errh exportAll symt
                                     (Left _, Left _) -> EQ
 
         -- ATF declarations per locally-defined class (for classToIClass).
+        localClasses = [ (qualId currentPkg (iKName ik), ats)
+                       | Cclass _ _ ik _ _ ats _ <- ds ]
         classDeclaredAts :: M.Map Id [CAssocDepFun]
-        classDeclaredAts = M.fromList
-            [ (qualId currentPkg (iKName ik), ats)
-            | Cclass _ _ ik _ _ ats _ <- ds ]
+        classDeclaredAts = M.fromList localClasses
 
         -- given a used type constructor, find the type that it belongs to
         -- and return it in signature-file form (CItype or CIclass)
@@ -264,26 +266,32 @@ genSign errh exportAll symt
         --     (to be reported as an error)
         missingExportNames = ([name | (CItype (IdKind name _) _ _) <- udef] ++
                               [name | (CItype (IdK name ) _ _) <- udef])
-        mkETypeNotExported name =
+        mkETypeNotExported name defIds =
             let unexpName = pfpString (unQualId name)
-                err = internalError ("GenSign.genSign.mkTypeNotExported (" ++
-                                     pfpString name ++ ")")
-                defIds = M.findWithDefault err name useLoci
-                defNamesPos = [(pfpString (unQualId name), getIdPosition name)
-                                  | name <- defIds]
-            in  ETypeNotExported unexpName defNamesPos
+                defNamesPos = [(pfpString (unQualId d), getIdPosition d)
+                                  | d <- defIds]
+            in  (getIdPosition name, ETypeNotExported unexpName defNamesPos)
 
-        -- missing exports: type errors for identifiers that
-        --   - have not been exported
-        --   - are defined in this package
-        --   - are used in an exported definition (except hidden data defs)
+        -- Only visible uses require an export.
         missingExports =
-            [(getIdPosition name, mkETypeNotExported name)
+            [mkETypeNotExported name defIds
                 | name <- missingExportNames,
-                  -- has uses which aren't hidden
-                  name `M.member` useLoci]
+                  Just defIds <- [M.lookup name useLoci]]
 
-        errors = packageErrors ++ missingExports ++ badExports
+        -- An ATF travels in its class entry.  A used but unexported class
+        -- already carries all its ATFs in udef.
+        missingATFExports =
+            [mkETypeNotExported name defIds
+                | (cls, ats) <- localClasses,
+                  cls `S.notMember` unexported,
+                  at <- ats,
+                  let atf = qualId currentPkg (ca_name at),
+                  atf `S.member` unexported,
+                  Just defIds <- [M.lookup atf useLoci],
+                  let name = if M.member atf em then cls else atf]
+
+        errors = packageErrors ++ missingExports ++ missingATFExports ++
+                 badExports
 
         -- sanity check
         failedExports = ([] :: [Id])

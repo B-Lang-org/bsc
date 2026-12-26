@@ -1,0 +1,7 @@
+package ATFExportSynonym (Container, Item) where
+
+class Container f e | f -> e where
+  type Elem f = e
+  extract :: f -> e
+
+type Item f = Elem f

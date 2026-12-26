@@ -1,0 +1,8 @@
+package ATFExportValue (Container, unbox) where
+
+class Container f e | f -> e where
+  type Elem f = e
+  extract :: f -> e
+
+unbox :: (Container f e) => f -> Elem f
+unbox x = extract x
