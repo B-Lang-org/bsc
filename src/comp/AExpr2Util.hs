@@ -1,18 +1,31 @@
+{-# LANGUAGE BangPatterns #-}
 -- Common code used by various converters
 
 module AExpr2Util(
   getMethodOutputPorts,
   getSingleMethodOutputPort,
-  getMethodOutputPortAt
+  getMethodOutputPortAt,
+  SatOps(..),
+  satSymWidth,
+  satTrySymCmp,
+  satTryClampIf,
+  satTryClampedAnd
 ) where
 
+import Control.Applicative ((<|>))
+import Control.Monad (guard)
+import Data.Bits (shiftL)
 import qualified Data.Map as M
 import Data.List(find, genericIndex)
+import Data.Maybe (listToMaybe)
 
 import ErrorUtil(internalError)
 import PPrint
 import Id(qualEq)
+import IntLit(IntLit(..))
+import Prim(PrimOp(..))
 import ASyntax
+import ASyntaxUtil(aSize)
 import VModInfo(VModInfo(..), VFieldInfo(..), vName_to_id)
 
 
@@ -67,6 +80,234 @@ getSingleMethodOutputPort stateMap modId methId =
 getMethodOutputPortAt :: (M.Map AId VModInfo) -> AId -> AId -> Integer -> AId
 getMethodOutputPortAt stateMap modId methId selIdx =
   getMethodOutputPorts stateMap modId methId `genericIndex` (selIdx - 1)
+
+-- -------------------------
+-- Sound 32-bit bitvector abstraction for symbolic-width comparisons and
+-- clamped dynamic array indices (shared by Yices and STP).
+--
+-- Every symbolic-width Bit#(w) atom is mapped to a shared 32-bit BV variable
+-- `bv32(x)`.  For any concrete width assignment (all w >= 0) and any true
+-- satisfying assignment `alpha`, values `< 2^20` map identically and the
+-- finitely many distinct values `>= 2^20` embed order-isomorphically into
+-- `[2^20, 2^32 - 1]`.  Constants `v` are only matched against a zero-extended
+-- expression `ext(x)` whose concrete leading-zero prefix `k_z` guarantees
+-- `0 <= v < 2^(min k_z 20)` so `v` cannot truncate at any width `w >= 0`.
+
+satSymWidth :: Integer
+satSymWidth = 32
+
+maxSatClampBits :: Integer
+maxSatClampBits = 20
+
+boundForPrefix :: Integer -> Integer
+boundForPrefix kz = 1 `shiftL` fromInteger (min (max 0 kz) maxSatClampBits)
+
+peelSatDef :: M.Map AId ADef -> Int -> AExpr -> AExpr
+peelSatDef _ 0 e = e
+peelSatDef dmap d e@(ASDef _ i) =
+    maybe e (peelSatDef dmap (d - 1) . adef_expr) (M.lookup i dmap)
+peelSatDef _ _ e = e
+
+canonSymAtom :: M.Map AId VModInfo -> M.Map AId ADef -> AExpr -> AExpr
+canonSymAtom smap dmap e0 = case peelSatDef dmap 8 e0 of
+    AMethCall ty modId methId args ->
+        AMethCall ty modId (getSingleMethodOutputPort smap modId methId) args
+    AMethValue ty modId methId ->
+        AMethValue ty modId (getSingleMethodOutputPort smap modId methId)
+    ATupleSel ty (AMethCall _ modId methId args) selIdx ->
+        AMethCall ty modId (getMethodOutputPortAt smap modId methId selIdx) args
+    ATupleSel ty (AMethValue _ modId methId) selIdx ->
+        AMethValue ty modId (getMethodOutputPortAt smap modId methId selIdx)
+    e -> e
+
+isZeroLit :: AExpr -> Bool
+isZeroLit (ASInt _ _ (IntLit { ilValue = 0 })) = True
+isZeroLit _                                    = False
+
+isSymBitExpr :: AExpr -> Bool
+isSymBitExpr e = case ae_type e of { ATBit sz -> not (isConcreteSize sz); _ -> False }
+
+-- Peel zero-extension wrappers (PrimZeroExt or PrimConcat with leading 0
+-- literals) down to an underlying symbolic-width Bit expression, returning
+-- `(atom, k_z)` where `k_z >= 0` is the concrete leading-zero bit count.
+peelZeroExt :: M.Map AId VModInfo -> M.Map AId ADef -> Int -> AExpr -> Maybe (AExpr, Integer)
+peelZeroExt smap dmap = go 0
+  where
+    go !kz d e0 =
+        let e1 = peelSatDef dmap 8 e0
+            peeled
+              | d <= 0 = Nothing
+              | APrim _ (ATBit resSz) PrimZeroExt [x] <- e1 =
+                  let dz = case aSizeSub resSz (aSize x) of
+                             SizeConst z | z > 0 -> z
+                             _                   -> 0
+                  in  go (kz + dz) (d - 1) x
+              | APrim _ _ PrimConcat es@(_:_:_) <- e1
+              , (zs, [x]) <- span isZeroLit es
+              , not (null zs) =
+                  let dz = sum [ w | ASInt _ (ATBit (SizeConst w)) _ <- zs ]
+                  in  go (kz + dz) (d - 1) x
+              | otherwise = Nothing
+        in  peeled <|> (guard (isSymBitExpr e1) >> Just (canonSymAtom smap dmap e1, kz))
+
+-- Match `ext <= hi`, `ext < hi + 1`, or `ext == 0` where `ext` is a
+-- zero-extended (or direct) symbolic-width Bit expression and `hi` fits in
+-- the concrete leading-zero prefix (so `hi` never truncates for any w >= 0).
+matchSymUpperBound :: M.Map AId VModInfo -> M.Map AId ADef -> AExpr -> Maybe (AExpr, Integer)
+matchSymUpperBound smap dmap e0 =
+    let ret src h = do
+            (x, kz) <- peelZeroExt smap dmap 4 src
+            guard (h >= 0 && h < boundForPrefix kz)
+            Just (x, h)
+    in  case peelSatDef dmap 8 e0 of
+          APrim _ _ PrimULE [src, ASInt _ _ (IntLit { ilValue = hi })]  -> ret src hi
+          APrim _ _ PrimULT [src, ASInt _ _ (IntLit { ilValue = hi1 })] -> ret src (hi1 - 1)
+          APrim _ _ PrimEQ  [src, z] | isZeroLit z                      -> ret src 0
+          APrim _ _ PrimEQ  [z, src] | isZeroLit z                      -> ret src 0
+          _ -> Nothing
+
+-- Match a low-bit extract `ext[w-1:0]` (or zero-padded low extract / trunc)
+-- from a zero-extended or direct symbolic-width Bit expression.
+matchSymLowExtract :: M.Map AId VModInfo -> M.Map AId ADef -> AExpr -> Maybe (AExpr, Integer)
+matchSymLowExtract smap dmap e0 =
+    case peelSatDef dmap 8 e0 of
+      APrim _ _ PrimExtract [src, ASInt _ _ (IntLit { ilValue = hiB }), z]
+        | isZeroLit z && hiB >= 0 && hiB < maxSatClampBits ->
+            (\(x, _) -> (x, hiB + 1)) <$> peelZeroExt smap dmap 4 src
+      APrim _ (ATBit (SizeConst w)) PrimTrunc [src]
+        | w >= 1 && w <= maxSatClampBits ->
+            (\(x, _) -> (x, w)) <$> peelZeroExt smap dmap 4 src
+      APrim _ _ PrimConcat es@(_:_:_)
+        | [rest] <- dropWhile isZeroLit es -> matchSymLowExtract smap dmap rest
+      _ -> Nothing
+
+matchSatClampIndex :: M.Map AId VModInfo -> M.Map AId ADef -> Integer -> [AExpr]
+                   -> Maybe (AExpr, Integer, Integer, Integer)
+matchSatClampIndex smap dmap k_sat [c, t, f] | k_sat >= 1 && k_sat <= maxSatClampBits = do
+    ASInt _ _ (IntLit { ilValue = sent }) <- Just (peelSatDef dmap 8 f)
+    (x1, hi)   <- matchSymUpperBound smap dmap c
+    (x2, wLow) <- matchSymLowExtract smap dmap t
+    guard (x1 == x2 && hi < (1 `shiftL` fromInteger k_sat) && hi < (1 `shiftL` fromInteger wLow))
+    Just (x1, hi, sent, k_sat)
+matchSatClampIndex _ _ _ _ = Nothing
+
+picks :: [a] -> [(a, [a])]
+picks []     = []
+picks (x:xs) = (x, xs) : [ (y, x:ys) | (y, ys) <- picks xs ]
+
+flattenBAnd :: M.Map AId ADef -> Int -> [AExpr] -> [AExpr]
+flattenBAnd _ 0 es = es
+flattenBAnd dmap d es = concatMap go es
+  where
+    go e = case peelSatDef dmap 8 e of
+             APrim _ _ PrimBAnd sub -> flattenBAnd dmap (d - 1) sub
+             _                      -> [e]
+
+matchSatClampedEq :: M.Map AId VModInfo -> M.Map AId ADef -> [AExpr]
+                  -> Maybe (AExpr, Integer, Bool, [AExpr])
+matchSatClampedEq smap dmap args = listToMaybe
+    [ (x1, v, v >= 0 && v <= hi, remArgs)
+    | (a, others) <- picks flatArgs
+    , Just (x1, hi) <- [matchSymUpperBound smap dmap a]
+    , (b, remArgs) <- picks others
+    , Just (x2, wLow, v) <- [matchLowEq b]
+    , x1 == x2 && hi < (1 `shiftL` fromInteger wLow) ]
+  where
+    flatArgs = flattenBAnd dmap 4 args
+    matchLowEq e = case peelSatDef dmap 8 e of
+      APrim _ _ PrimEQ [lhs, ASInt _ _ (IntLit { ilValue = v })] ->
+          (\(x, w) -> (x, w, v)) <$> matchSymLowExtract smap dmap lhs
+      APrim _ _ PrimEQ [ASInt _ _ (IntLit { ilValue = v }), rhs] ->
+          (\(x, w) -> (x, w, v)) <$> matchSymLowExtract smap dmap rhs
+      APrim _ _ PrimBNot [inner] -> do
+          (x, w) <- matchSymLowExtract smap dmap inner
+          guard (w == 1)
+          Just (x, 1, 0)
+      _ -> do
+          (x, w) <- matchSymLowExtract smap dmap e
+          guard (w == 1)
+          Just (x, 1, 1)
+
+data SatOps m expr ty = SatOps {
+    soGetDefMap   :: m (M.Map AId ADef),
+    soGetStateMap :: m (M.Map AId VModInfo),
+    soConvSymAtom :: AExpr -> m expr,
+    soConvBool    :: AExpr -> m expr,
+    soMkBitsTy    :: Integer -> ty,
+    soBoolTy      :: ty,
+    soMkFalse     :: m expr,
+    soMkBVConst   :: Integer -> Integer -> m expr,
+    soMkEq        :: expr -> expr -> m expr,
+    soMkBVLe      :: expr -> expr -> m expr,
+    soMkBVLt      :: expr -> expr -> m expr,
+    soMkBVExtract :: expr -> Int -> Int -> m expr,
+    soMkIte       :: expr -> expr -> expr -> m expr,
+    soMkAnd2      :: expr -> expr -> m expr
+}
+
+satTrySymCmp :: Monad m => SatOps m e t -> PrimOp -> [AExpr] -> m (Maybe (e, t))
+satTrySymCmp ops op [a1, a2] | op `elem` [PrimEQ, PrimULE, PrimULT] = do
+    dmap <- soGetDefMap ops
+    smap <- soGetStateMap ops
+    let cmp = case op of { PrimEQ -> soMkEq ops; PrimULE -> soMkBVLe ops; _ -> soMkBVLt ops }
+        checkConst sw x y = do
+            (orig, kz) <- peelZeroExt smap dmap 4 x
+            ASInt _ _ (IntLit { ilValue = v }) <- Just (peelSatDef dmap 8 y)
+            guard (v >= 0 && v < boundForPrefix kz)
+            Just (orig, v, sw)
+    case checkConst False a1 a2 <|> checkConst True a2 a1 of
+      Just (orig, v, swapped) -> do
+          yx <- soConvSymAtom ops orig
+          yv <- soMkBVConst ops satSymWidth v
+          yr <- if swapped && op /= PrimEQ then cmp yv yx else cmp yx yv
+          return (Just (yr, soBoolTy ops))
+      Nothing -> case (peelZeroExt smap dmap 4 a1, peelZeroExt smap dmap 4 a2) of
+        (Just (x1, _), Just (x2, _)) -> do
+            y1 <- soConvSymAtom ops x1
+            y2 <- soConvSymAtom ops x2
+            yr <- cmp y1 y2
+            return (Just (yr, soBoolTy ops))
+        _ -> return Nothing
+satTrySymCmp _ _ _ = return Nothing
+
+satTryClampIf :: Monad m => SatOps m e t -> Integer -> [AExpr] -> m (Maybe (e, t))
+satTryClampIf ops k_sat args = do
+    dmap <- soGetDefMap ops
+    smap <- soGetStateMap ops
+    case matchSatClampIndex smap dmap k_sat args of
+      Nothing -> return Nothing
+      Just (orig_x, hi, sentinel, _) -> do
+          yx    <- soConvSymAtom ops orig_x
+          yhi   <- soMkBVConst ops satSymWidth hi
+          yc    <- soMkBVLe ops yx yhi
+          ylow  <- soMkBVExtract ops yx 0 (fromInteger (k_sat - 1))
+          ysent <- soMkBVConst ops k_sat sentinel
+          yite  <- soMkIte ops yc ylow ysent
+          return (Just (yite, soMkBitsTy ops k_sat))
+
+satTryClampedAnd :: Monad m => SatOps m e t -> [AExpr] -> ([AExpr] -> m (e, t)) -> m (Maybe (e, t))
+satTryClampedAnd ops args recurse = do
+    dmap <- soGetDefMap ops
+    smap <- soGetStateMap ops
+    case matchSatClampedEq smap dmap args of
+      Nothing -> return Nothing
+      Just (_, _, False, _) -> do
+          yf <- soMkFalse ops
+          return (Just (yf, soBoolTy ops))
+      Just (orig_x, v, True, remArgs) -> do
+          yx  <- soConvSymAtom ops orig_x
+          yv  <- soMkBVConst ops satSymWidth v
+          yeq <- soMkEq ops yx yv
+          case remArgs of
+            [] -> return (Just (yeq, soBoolTy ops))
+            [single] -> do
+              yrest <- soConvBool ops single
+              yres  <- soMkAnd2 ops yeq yrest
+              return (Just (yres, soBoolTy ops))
+            _ -> do
+              (yrest, _) <- recurse remArgs
+              yres <- soMkAnd2 ops yeq yrest
+              return (Just (yres, soBoolTy ops))
 
 -- -------------------------
 

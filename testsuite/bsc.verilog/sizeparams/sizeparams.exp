@@ -128,6 +128,33 @@ if { $vtest == 1 } {
 # 13. Classic BH symbolic Integer arithmetic and comparisons
 test_c_veri_multi SymNumericOpsBH sysSymNumericOpsBH {mkSymNumBH}
 
+# 14. Symbolic-width dynamic Vector select and update on fixed-length vectors
+#     (Reg/FIFO/value vectors, wide >64-bit, TLog index, disjoint i != j writes,
+#     and OOB unspecified reads) under both Yices and STP
+test_c_veri_bsv_modules_options SymVecIndexBSV {mkSymRegVec mkSymValVec mkSymOneVec mkSymFifoVec mkSymTLogIdx mkWrNeRegs mkOobReadUndet} "-sat-yices"
+if { $vtest == 1 } {
+    find_n_strings SymVecIndexBSV.bsv.bsc-vcomp-out "G0010" 0
+    find_n_strings SymVecIndexBSV.bsv.bsc-vcomp-out "G0004" 0
+    find_n_strings SymVecIndexBSV.bsv.bsc-vcomp-out "G0036" 0
+    find_n_strings SymVecIndexBSV.bsv.bsc-vcomp-out "G0117" 0
+    find_n_strings mkOobReadUndet.v "default: sel = 8'b10101010" 1
+}
+test_c_veri_bsv_modules_options SymVecIndexBSV {mkSymRegVec mkSymValVec mkSymOneVec mkSymFifoVec mkSymTLogIdx mkWrNeRegs mkOobReadUndet} "-sat-stp"
+if { $vtest == 1 } {
+    find_n_strings SymVecIndexBSV.bsv.bsc-vcomp-out "G0010" 0
+    find_n_strings SymVecIndexBSV.bsv.bsc-vcomp-out "G0004" 0
+    find_n_strings SymVecIndexBSV.bsv.bsc-vcomp-out "G0036" 0
+    find_n_strings SymVecIndexBSV.bsv.bsc-vcomp-out "G0117" 0
+}
+
+# 15. Dynamic array indexing edge cases (OOB Action forwarding, variable-length
+#     conditional Array, M=12 chained updates, narrow negative Bit#(1) index,
+#     guarded symbolic index, 2D row updates, and ragged Array#(Array#(Action)))
+test_c_veri_bsv_modules SymVecIndexEdgeBSV {mkOobActionFwd mkVarLenArrUpd mkVarLenArr34 mkChain12Upd mkNegBit1Idx mkGuardedSymIdx mkDynRowUpd mkTableRowMixedUpd mkRaggedAct}
+
+# 16. Classic BH symbolic-width dynamic Vector select and update
+test_c_veri_multi SymVecIndexBH sysSymVecIndexBH {mkSymVecBH}
+
 # ----------
 # Negative tests (clean user-facing errors, no internal errors)
 
@@ -188,8 +215,11 @@ compile_verilog_fail_error BadPortClashBSV.bsv G0107
 # Symbolic-length Vector of subinterfaces is not supported
 compile_verilog_fail_error BadSymVecIfcBSV.bsv T0043
 
-# Dynamic array select/update with symbolic-width index is not supported yet
-compile_verilog_fail_error BadDynArrayBSV.bsv G0129
+# Dynamic indexing into symbolic-length Vectors and static loops inside
+# fixed-length Vectors fail cleanly (G0013)
+compile_verilog_fail_error BadSymVecIdxBSV.bsv G0013 1 mkMisattr
+compile_verilog_fail_error BadSymVecIdxBSV.bsv G0013 1 mkBadSymLenIdx
+compile_verilog_fail_error BadSymVecIdxBSV.bsv G0013 1 mkBadSymLenUpd
 
 # Provably-zero symbolic divisor is rejected at compile time (G0059)
 compile_verilog_fail_error BadCompileDivZeroBSV.bsv G0059
