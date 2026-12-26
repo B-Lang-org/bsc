@@ -40,7 +40,7 @@ fromString :: String -> SString
 fromString s = unsafePerformIO $
                do h <- evaluate (hashStr s)
                   m <- readVar sstrings
-                  return $ fromMaybe (newSString s) (M.lookup h m >>= lookup s)
+                  return $ fromMaybe (newSString h s) (M.lookup h m >>= lookup s)
 
 (++) :: SString -> SString -> SString
 s ++ s' = fromString $ (toString s) Prelude.++ (toString s')
@@ -53,15 +53,15 @@ filter pred s = fromString $ Prelude.filter pred (toString s)
 
 -- private
 
-newSString :: String -> SString
-newSString s = unsafePerformIO $
+newSString :: Int -> String -> SString
+newSString h s = unsafePerformIO $
                do id <- freshInt
                   let ss = SString id
                   sm <- readVar strings
                   ssm <- readVar sstrings
                   let !sm'  = M.insert id s sm
                       !ssm' = M.insertWith (Prelude.++)
-                                          (hashStr s) [(s,ss)] ssm
+                                          h [(s,ss)] ssm
                   writeVar strings sm'
                   writeVar sstrings ssm'
                   return ss
