@@ -1217,18 +1217,20 @@ simFnStmtToCStmt (SFSAssign isPort aid
 simFnStmtToCStmt (SFSAssign isPort aid expr) =
   do ff_map <- gets function_map
      wdata_test <- getWDataTest
+     let -- wideConcatPrim must return a single expression, so calling it
+         -- here would recreate the nested setter chain that can exhaust
+         -- the C++ compiler's stack. Share its layout and setter helpers,
+         -- but emit separate, ordered writes to the same destination.
+         -- Keep a block so all writes stay guarded in a singleton
+         -- SFSCond arm.
+         wideConcatStmts args =
+           do parts <- wideConcatParts args
+              let dst = if isPort then aPortIdToC aid else aDefIdToC aid
+              return $ block [ stmt (addWideConcatPart dst part) | part <- parts ]
      case expr of
        APrim _ _ PrimConcat args | aSize expr > 64, wdata_test aid ->
-         argCount (>=2) args $
-         do parts <- wideConcatParts args
-            let dst = if isPort then aPortIdToC aid else aDefIdToC aid
-            -- wideConcatPrim must return a single expression, so calling it
-            -- here would recreate the nested setter chain that can exhaust
-            -- the C++ compiler's stack. Share its layout and setter helpers,
-            -- but emit separate, ordered writes to the same destination.
-            -- Keep a block so all writes stay guarded in a singleton
-            -- SFSCond arm.
-            return $ block [ stmt (addWideConcatPart dst part) | part <- parts ]
+         argCount (>=2) args $ wideConcatStmts args
+       ATuple _ args | wdata_test aid -> wideConcatStmts args
        _ -> do v <- aExprToCExpr (Just (isPort,aid)) expr
                let b_wop = (hasWop expr) && (wdata_test aid)
                if wideReturn ff_map expr || polyReturn ff_map expr || b_wop
