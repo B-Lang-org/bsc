@@ -362,8 +362,8 @@ showrules: $(SOURCES)
 .PHONY: test-asize
 test-asize: $(SOURCES) tests/ASizeTest.hs
 	$(PREBUILDCOMMAND)
-	$(BUILDCOMMAND) -main-is Main_asizetest -o $(BUILDDIR)/asizetest $(GHCOPTFLAGS) --make tests/ASizeTest.hs $(GHCJOBS_FLAG) $(RTSFLAGS)
-	$(BUILDDIR)/asizetest
+	$(BUILDCOMMAND) -main-is Main_asizetest -o $(BUILDDIR)/asizetest $(GHCOPTFLAGS) --make tests/ASizeTest.hs $(GHCJOBS_FLAG) $(RTSFLAGS) $(STP_LIB_FLAGS) $(YICES_LIB_FLAGS)
+	LD_LIBRARY_PATH="../vendor/stp/lib:../vendor/yices/lib:$${LD_LIBRARY_PATH}" DYLD_LIBRARY_PATH="../vendor/stp/lib:../vendor/yices/lib:$${DYLD_LIBRARY_PATH}" $(BUILDDIR)/asizetest
 
 # bluetcl is built in two steps:
 # 1. Build BlueTcl module using -c to emit .hi/.o files, and also the
