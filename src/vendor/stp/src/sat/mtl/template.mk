@@ -44,7 +44,10 @@ libr:	lib$(LIB)_release.a
 %.o:			CFLAGS +=$(COPTIMIZE) -g -D DEBUG
 %.op:			CFLAGS +=$(COPTIMIZE) -pg -g -D NDEBUG
 %.od:			CFLAGS +=-O0 -g -D DEBUG
-%.or:			CFLAGS +=$(COPTIMIZE) -g -D NDEBUG
+# Omit -g from release objects: debug info records the build directory
+# (DW_AT_comp_dir on ELF, plus object timestamps in Mach-O stabs) and
+# changes the ELF build-id.
+%.or:			CFLAGS +=$(COPTIMIZE) -D NDEBUG
 
 ## Link options
 $(EXEC):		LFLAGS += -g
@@ -66,10 +69,20 @@ lib$(LIB)_debug.a:	$(filter-out %/Main.od, $(DCOBJS))
 lib$(LIB)_release.a:	$(filter-out %/Main.or, $(RCOBJS))
 
 
-## Build rule
-%.o %.op %.od %.or:	%.cc
+## Each invocation produces only the requested object variant.
+define compile
 	@echo Compiling: $(subst $(MROOT)/,,$@)
 	@$(CXX) $(CFLAGS) -c -o $@ $<
+endef
+
+%.o: %.cc $(MROOT)/mtl/template.mk
+	$(compile)
+%.op: %.cc $(MROOT)/mtl/template.mk
+	$(compile)
+%.od: %.cc $(MROOT)/mtl/template.mk
+	$(compile)
+%.or: %.cc $(MROOT)/mtl/template.mk
+	$(compile)
 
 ## Linking rules (standard/profile/debug/release)
 $(EXEC) $(EXEC)_profile $(EXEC)_debug $(EXEC)_release $(EXEC)_static:
