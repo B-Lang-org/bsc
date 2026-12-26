@@ -1,0 +1,19 @@
+package AlwaysEnabledConflictAV where
+
+-- Error: the always_enabled ActionValue method a and Action method b both
+-- read and write c, so a C b.
+
+interface AEConflictAV =
+    a :: ActionValue (Bit 8) {-# always_enabled #-}
+    b :: Action              {-# always_enabled #-}
+
+{-# synthesize sysAlwaysEnabledConflictAV #-}
+sysAlwaysEnabledConflictAV :: Module AEConflictAV
+sysAlwaysEnabledConflictAV =
+  module
+    c :: Reg (Bit 8) <- mkReg 0
+    interface
+      a = do
+            c := c + 1
+            return c
+      b = c := c + 2
