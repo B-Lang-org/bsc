@@ -1,5 +1,5 @@
+import json
 import os
-import yaml
 
 file_dir = os.path.dirname(__file__)
 os.chdir(f"{file_dir}/../../src/comp")
@@ -36,7 +36,8 @@ for dir in dirs:
 # form arguments
 arguments += hs_srcs + lhs_srcs
 
-# form and dump yaml file
+# form and dump yaml file (JSON is valid YAML, so this needs no YAML library)
 hie_yaml = {"cradle":{"direct":{"arguments":arguments}}}
-f = open("hie.yaml", "w")
-f.write(yaml.dump(hie_yaml))
+with open("hie.yaml", "w") as f:
+    json.dump(hie_yaml, f, indent=2)
+    f.write("\n")
