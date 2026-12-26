@@ -2,7 +2,7 @@
 # Reproducible-build check for the Cabal build (doc/cabal.md section 7): verify that
 # serial, parallel, relocated, and in-place incremental builds of one commit
 # produce identical objects, interfaces, archives, shared libraries, programs,
-# and installed directories (`run` hashes inst/bluehs). `run` executes all
+# and installed directories (`run` hashes inst). `run` executes all
 # legs in fresh checkouts on one machine (and is run in CI by
 # .github/workflows/cabal.yml), runs `rebuild` on the serial legs, and compares
 # the hash lists with `verdict`. `hash` also writes a `.toolchain` record beside
@@ -21,7 +21,8 @@ MIXED="src/comp/Parser/Classic/CParser.hs src/comp/SignalNaming.hs src/comp/GenA
 MARKER="-- determinism-check marker"
 # Paths (extended regular expressions) that the list of every leg must hold: a kind of file that is absent on every
 # leg would otherwise compare as equal.
-REQUIRED='^dist-newstyle/build/.*\.o$ ^dist-newstyle/build/.*\.hi$ ^inst/bluehs/bin/bluehs$ ^inst/bluehs/(.*/)?store/.*\.hi$'
+REQUIRED='^dist-newstyle/build/.*\.o$ ^dist-newstyle/build/.*\.hi$ ^inst/bluehs/bin/bluehs$ ^inst/bluehs/(.*/)?store/.*\.hi$
+  ^inst/bin/bsc$ ^inst/lib/Libraries/.*\.bo$ ^inst/lib/Bluesim/.*\.a$ ^inst/lib/VPI/. ^inst/lib/SAT/.'
 usage() {
   cat >&2 <<USAGE
 usage: util/check-reproducible-build.sh hash OUT.sha256 [DIR...]
@@ -180,7 +181,7 @@ toolchain_compare() {  # REF_LIST OTHER_LIST [quiet]
 }
 
 # Compare each hash list against REF_LIST, grouping differences by artifact
-# category (program, shared, object, interface, archive, distribution) and
+# category (program, shared, object, interface, archive, installed, distribution) and
 # comparing sidecar .toolchain records. `run` names in $RUN_FAILED the legs
 # whose build, hash or round did not end with exit 0.
 verdict() {
@@ -199,14 +200,15 @@ verdict() {
     n=$(printf '%s\n' "$diffs" | sed '/^$/d' | wc -l)
     echo "DIFFER: $(basename "$ref" .sha256) vs $name: $n file(s)"
     build=$(printf '%s\n' "$diffs" | grep '^dist-newstyle/' || true)
-    for cat in program shared object interface archive distribution; do
+    for cat in program shared object interface archive installed distribution; do
       case "$cat" in
         program) sel=$(printf '%s\n' "$build" | grep -Ev '\.(o|hi|dyn_o|dyn_hi|p_o|p_hi|a|so|dylib)$' || true);;
         shared) sel=$(printf '%s\n' "$build" | grep -E '\.(so|dylib)$' || true);;
         object) sel=$(printf '%s\n' "$build" | grep -E '\.(o|dyn_o|p_o)$' || true);;
         interface) sel=$(printf '%s\n' "$build" | grep -E '\.(hi|dyn_hi|p_hi)$' || true);;
         archive) sel=$(printf '%s\n' "$build" | grep '\.a$' || true);;
-        distribution) sel=$(printf '%s\n' "$diffs" | grep -v '^dist-newstyle/' || true);;
+        installed) sel=$(printf '%s\n' "$diffs" | grep -v '^dist-newstyle/' | grep -Ev '(^|/)bluehs/' || true);;
+        distribution) sel=$(printf '%s\n' "$diffs" | grep -v '^dist-newstyle/' | grep -E '(^|/)bluehs/' || true);;
       esac
       c=$(printf '%s\n' "$sel" | sed '/^$/d' | wc -l)
       [ "$c" -gt 0 ] && { echo "   $cat: $c"; printf '%s\n' "$sel" | sed '/^$/d' | head -8 | sed 's/^/      /'; }
@@ -310,7 +312,7 @@ rebuild_round() {  # NAME [DIR...]
 }
 
 # Run the full check in $OUT/legs. Each leg DIR-jN is a detached worktree at
-# HEAD built at parallelism N and hashed with inst/bluehs; serial legs (N=1)
+# HEAD built at parallelism N and hashed with inst; serial legs (N=1)
 # also run rebuild_round. The reference leg (first in $LEGS) finishes its
 # initial build before the remaining legs run (up to $REPRO_JOBS at once,
 # defaulting to 1 per 6 GB RAM plus 256 MB a CPU, no more than the CPUs) so they share the
@@ -388,13 +390,13 @@ run_checks() {
     echo "$name: build exit $rc, $(( $(date +%s) - t0 )) s"
     if [ $rc -eq 0 ]; then
       (cd "$dir" && ./inst/bin/bsc -v) >> "$OUT/$name.log" 2>&1 || true
-      (cd "$dir" && ./util/check-reproducible-build.sh hash "$OUT/$name.sha256" inst/bluehs) >> "$OUT/$name.log" 2>&1 || rc=$?
+      (cd "$dir" && ./util/check-reproducible-build.sh hash "$OUT/$name.sha256" inst) >> "$OUT/$name.log" 2>&1 || rc=$?
       [ $rc -ne 0 ] || leg_complete "$OUT/$name.sha256" >> "$OUT/$name.log" 2>&1 || rc=$?
     fi
     [ $rc -eq 0 ] && touch "$OUT/$name.built"
     if [ $rc -eq 0 ] && [ "$n" = 1 ]; then
       # REUSE_WORK=1: the round also rebuilds the runtime's libraries in place, not from scratch.
-      (cd "$dir" && OUT="$OUT" BUILD_CMD="$build" REUSE_WORK=1 ./util/check-reproducible-build.sh rebuild "$name" inst/bluehs) >> "$OUT/$name.log" 2>&1 || rc=$?
+      (cd "$dir" && OUT="$OUT" BUILD_CMD="$build" REUSE_WORK=1 ./util/check-reproducible-build.sh rebuild "$name" inst) >> "$OUT/$name.log" 2>&1 || rc=$?
       echo "$name: round exit $rc"
     fi
     [ $rc -eq 0 ] || tail -15 "$OUT/$name.log" | sed "s/^/   $name: /"
