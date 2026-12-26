@@ -1,0 +1,43 @@
+package HigherRankDynSel where
+
+import Vector
+
+struct S =
+    f :: (Arith a) => a -> a
+
+sAdd :: S
+sAdd = S { f = \ x -> x + 1 }
+
+sSub :: S
+sSub = S { f = \ x -> x - 1 }
+
+sDbl :: S
+sDbl = S { f = \ x -> x + x }
+
+usePoly :: S -> (Bit 8, UInt 16)
+usePoly s = (s.f 30, s.f 300)
+
+{-# verilog sysHigherRankDynSel #-}
+sysHigherRankDynSel :: Module Empty
+sysHigherRankDynSel =
+  module
+    idx :: Reg (UInt 2) <- mkReg 0
+    done :: Reg Bool <- mkReg False
+
+    let vec :: Vector 3 S
+        vec = sAdd :> sSub :> sDbl :> nil
+
+    rules
+      "step": when not done ==> do
+        let selS = select vec idx
+        let ifS = if idx == 0 then sAdd else sSub
+        let v1 :: Bit 8 = selS.f 10
+        let v2 :: UInt 16 = selS.f 100
+        let v3 :: Bit 8 = ifS.f 20
+        let (v4, v5) = usePoly ifS
+        $display "idx=%0d v1=%0d v2=%0d v3=%0d v4=%0d v5=%0d" idx v1 v2 v3 v4 v5
+        if idx == 2
+          then do
+            done := True
+            $finish 0
+          else idx := idx + 1
