@@ -3,6 +3,6 @@
 CONFDIR = $(realpath ../..)
 
 KEEPFILES = number.h
-DONTKEEPFILES = bd sd
+DONTKEEPFILES = bd sd bd2 sd2
 
 include $(CONFDIR)/clean.mk
