@@ -74,4 +74,11 @@ compile_object_pass Bug1741_Not.bsv
 link_objects_pass "" mkBug1741_Not
 
 # -------------------------
+# When a rule has a dead use and a live use of the same method, merging
+# their conditions (False OR c) must give c, not False.  Otherwise the
+# rule's use is lost and a conflict with another rule goes unreported.
 
+compile_verilog_pass_warning UseCondDeadLive.bs G0010
+test_c_veri UseCondDeadLive
+
+# -------------------------
