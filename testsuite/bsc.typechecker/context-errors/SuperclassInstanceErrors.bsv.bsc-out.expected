@@ -1,0 +1,12 @@
+checking package dependencies
+compiling SuperclassInstanceErrors.bsv
+Error: "SuperclassInstanceErrors.bsv", line 6, column 10: (T0060)
+  Expression could not be compiled because of a bit-size mismatch.
+  The type:
+    Bit#(4)
+  has a bit size of 4 but is either being used as or created by a bit vector
+  of size 8.
+Error: "SuperclassInstanceErrors.bsv", line 13, column 10: (T0031)
+  The provisos for this expression could not be resolved because there are no
+  instances of the form:
+    Literal#(SuperclassInstanceErrors::MyNum)

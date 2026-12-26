@@ -629,7 +629,7 @@ tiExpr as td exp@(CmoduleVerilog name ui clks rsts args fields sch ps) = do
 
     -- some common definitions for error messages
     let getString (CLit (CLiteral _ (LString x))) = x
-        getString x = internalError ("Cmoduleverilog not lit: " ++ show x)
+        getString x = ppReadable x
     let name_str = getString name
         name_pos_str = ppReadable (getPosition name)
 
@@ -866,6 +866,9 @@ tiExpr as td exp@(CmoduleVerilog name ui clks rsts args fields sch ps) = do
                   [] -> -- now check for missing fields
                       -- (reported at the import, which is what must change,
                       -- not at the field, which may be in another package)
+                      -- Only a Classic import can fail here: GenWrap has
+                      -- already checked a BSV import, where "ti" is the
+                      -- generated interface.
                       case fs \\ fieldnames of
                         i:_ -> err (getPosition name,
                                     EForeignModMissingField (pfpString ti)

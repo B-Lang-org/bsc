@@ -1,0 +1,13 @@
+package SuperclassInstanceMissingClassic where
+
+class Super a where
+  superMeth :: a -> Bool
+
+class (Super a) => Sub a where
+  subMeth :: a -> Bool
+
+data T = A | B
+
+-- There is no instance of the superclass Super for T
+instance Sub T where
+  subMeth _ = True

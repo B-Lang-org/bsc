@@ -1,0 +1,5 @@
+checking package dependencies
+compiling ForeignModMissingFieldClassicName.bs
+Error: "ForeignModMissingFieldClassicName.bs", line 9, column 29: (T0105)
+  This foreign module import is missing the field `value' of its interface
+  `ForeignModMissingFieldClassicName.Counter'

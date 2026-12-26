@@ -35,6 +35,20 @@ compare_file ForeignModMissingFieldImported.bsv.bsc-out
 compile_fail_error ForeignModMissingFieldClassic.bs T0105
 compare_file ForeignModMissingFieldClassic.bs.bsc-out
 
+# The same when the name of the Verilog module is not a string literal
+compile_fail_error ForeignModMissingFieldClassicName.bs T0105
+compare_file ForeignModMissingFieldClassicName.bs.bsc-out
+
+# A missing field of a subinterface is reported with its path
+compile_fail_error ForeignModMissingSubField.bsv T0105
+compare_file ForeignModMissingSubField.bsv.bsc-out
+
+# All the missing fields are reported, and an error in one import does not
+# hide the errors in the other imports
+compile_fail_error ForeignModMissingFieldMulti.bsv T0105 3
+find_n_error ForeignModMissingFieldMulti.bsv.bsc-out T0104 1
+compare_file ForeignModMissingFieldMulti.bsv.bsc-out
+
 compile_fail_error ForeignModBadResetClock.bsv P0134
 
 # Test the reporting of an incorrect subinterface field

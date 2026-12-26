@@ -1,0 +1,5 @@
+checking package dependencies
+compiling ForeignModMissingSubField.bsv
+Error: "ForeignModMissingSubField.bsv", line 10, column 1: (T0105)
+  This foreign module import is missing the field `sub_ifc.get_val' of its
+  interface `ForeignModMissingSubField::Ifc'

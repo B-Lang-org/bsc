@@ -1,0 +1,12 @@
+package ForeignModMissingFieldClassicName where
+
+interface Counter =
+   up    :: PrimAction
+   value :: Bit 4
+
+-- The name of the Verilog module is not a string literal
+vcount :: String -> Module Counter
+vcount name = module verilog name "clk"
+         {
+            up = "enable";
+         }
