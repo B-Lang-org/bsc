@@ -1,5 +1,12 @@
 if { $ctest == 1 } {
 
+# Only the parent's own nodes can call a sibling. Cover uses from
+# predicates, rule bodies and methods, including implicit ready conditions.
+compile_object_pass SiblingUses.bs sysSiblingUses
+link_objects_pass {sysSiblingUses mkSiblingGroup mkSiblingCounter} sysSiblingUses
+sim_output sysSiblingUses "-m 12"
+compare_file sysSiblingUses.out
+
 # =========================
 # Test that the ME inhibitor for a rule in a submodule doesn't have extra
 # scope added

@@ -1,0 +1,48 @@
+package SiblingUses where
+
+interface Counter =
+    value :: Bit 8
+    bump :: Action
+
+{-# synthesize mkSiblingCounter #-}
+mkSiblingCounter :: Module Counter
+mkSiblingCounter =
+    module
+        count :: Reg (Bit 8) <- mkReg 0
+        ready :: Reg Bool <- mkReg False
+        rules
+            when not ready ==> ready := True
+        interface
+            value = count when ready
+            bump = count := count + 1
+
+{-# synthesize mkSiblingGroup #-}
+mkSiblingGroup :: Module Counter
+mkSiblingGroup =
+    module
+        a <- mkSiblingCounter
+        b <- mkSiblingCounter
+        c <- mkSiblingCounter
+        d <- mkSiblingCounter
+        rules
+            when c.value == 0 ==> b.bump
+            when b.value == 1 ==> d.bump
+        interface
+            value = a.value + b.value + c.value + d.value
+            bump = a.bump
+
+sysSiblingUses :: Module Empty
+sysSiblingUses =
+    module
+        group <- mkSiblingGroup
+        step :: Reg (Bit 3) <- mkReg 0
+        rules
+            when step == 0 ==>
+                action
+                    group.bump
+                    step := 1
+            when step > 0 ==>
+                action
+                    $display "%0d" group.value
+                    step := step + 1
+                    if step == 3 then $finish 0 else noAction
