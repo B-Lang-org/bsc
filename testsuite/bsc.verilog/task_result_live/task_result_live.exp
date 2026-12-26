@@ -1,0 +1,38 @@
+if { $vtest == 1 } {
+    foreach flags {{} -no-verilog-declare-first -use-dpi} {
+        # -u can reuse the previous variant even when the Verilog flags change.
+        foreach pkg {TaskResultLive TaskResultReaders} {
+            file delete -force [file join $subdir $pkg.bo]
+        }
+        compile_verilog_pass TaskResultReaders.bs "" $flags
+
+        foreach mod {mkTaskResultLive sysTaskResultReaders sysTaskResultWide} {
+            sed $mod.v $mod-synth.v {-e "/translate_off/,/translate_on/d"}
+        }
+
+        set direct mkTaskResultLive-synth.v
+        find_regexp $direct {assign held\$D_IN = TASK_fetch_value}
+        find_n_regexp $direct {reg \[7 : 0\] TASK_fetch_value\w*;} 1
+
+        set rtl sysTaskResultReaders-synth.v
+        find_regexp $rtl {\.x\(TASK_fetch_value}
+        find_regexp $rtl {\.x\(TASK_fetch_shared}
+        find_regexp $rtl {assign held\$D_IN = TASK_fetch_shared}
+        foreach file [list sysTaskResultReaders.v $rtl] {
+            find_n_regexp $file {reg \[7 : 0\] TASK_fetch_value\w*;} 1
+            find_n_regexp $file {reg \[7 : 0\] TASK_fetch_shared\w*;} 1
+        }
+        find_regexp_fail $rtl {TASK_fetch_\w+ = }
+
+        # The derived register input survives, but its calculation runs in simulation.
+        find_regexp $rtl {assign derived\$D_IN = x__h}
+        find_n_regexp $rtl {reg \[7 : 0\] x__h[0-9]+;} 1
+        find_regexp sysTaskResultReaders.v {reg \[7 : 0\] TASK_fetch_hidden}
+        find_regexp sysTaskResultReaders.v {reg \[7 : 0\] TASK_fetch_inline}
+        find_regexp_fail $rtl {TASK_fetch_(hidden|inline)}
+
+        # Only DPI emits the wide call under translate_off.
+        set visible [expr {$flags ne "-use-dpi"}]
+        find_n_regexp sysTaskResultWide-synth.v {reg \[7 : 0\] TASK_fetch_wide_arg\w*;} $visible
+    }
+}

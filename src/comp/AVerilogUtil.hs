@@ -10,7 +10,7 @@ module AVerilogUtil (
                      vNameToTask,
 
                      -- less basic (might belong in AVerilog?)
-                     vDefMpd,
+                     vDefMpd, isAFunCallWithRetAsArg,
 
                      -- higher level conversion functions
                      -- XXX these might belong in AVerilog?
