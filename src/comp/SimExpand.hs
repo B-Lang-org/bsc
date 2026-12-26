@@ -11,6 +11,7 @@ import Data.Sequence (Seq, ViewL(..), (|>))
 import qualified Data.Sequence as Seq
 import Control.Exception (evaluate)
 import Control.Monad (when, unless, guard, msum, foldM {-, mapM_ -})
+import Control.Monad.State (runState, get, put)
 import Debug.Trace
 import qualified Data.Map as M
 import qualified Data.Set as S
@@ -38,10 +39,11 @@ import Wires(WireProps(..), ClockDomain)
 import Pragma(PProp(..), isAlwaysEn, isEnWhenRdy, RulePragma(..))
 import APrims(evalPrim, getOpSizes)
 import ASyntax
-import ASyntaxUtil(aSubst, findAExprs, exprFold, argInputPorts, mapAExprs,
+import ASyntaxUtil(aSubst, aVars, findAExprs, exprFold, argInputPorts, mapAExprs,
                    aType, aTypeSizes, isNonZeroSizedAType, clog2FunName,
                    findATypes, mapATypes, substATypeSizes,
-                   aExprSubExprs, mapAExprChildren,
+                   aExprSubExprs, traverseAExprChildren, mapAExprChildren,
+                   bfsReach, tsortADefs,
                    isCanonicalBitLit, maskToWidth, mkSizedLit)
 import AScheduleInfo
 import AUses(MethodId(..), UniqueUse(..), UseCond(..), RuleUses(..))
@@ -2037,6 +2039,8 @@ eDomain _ e@(ASReset { }) =
 eDomain _ e@(ASInout { }) =
     internalError ("SimExpand.eDomain unexpected inout" ++ ppReadable e)
 eDomain _ (AMGate { }) = []
+eDomain _ e@(AGenFor {}) =
+    internalError ("SimExpand.eDomain unexpected AGenFor: " ++ ppReadable e)
 
 -- ---------------
 
@@ -2484,6 +2488,11 @@ data SpecDefect
     | SDNonPosLog Position
     | SDDivByZero Position
     | SDSurvivingClog2 Position
+    | SDSurvivingGenFor Position
+
+isGenForDef :: ADef -> Bool
+isGenForDef (ADef _ _ (AGenFor {}) _) = True
+isGenForDef _                         = False
 
 maxSymSizeBound :: Integer
 maxSymSizeBound = 1 `shiftL` 63
@@ -2552,6 +2561,7 @@ instantiateTemplates ::
 instantiateTemplates errh topname hiermap instmap filemap modinfos_used_by_name
   | all (\(_, (abi, _)) -> let p = abmi_apkg abi in
         null (apkg_size_params p) &&
+        all (not . isGenForDef) (apkg_local_defs p) &&
         all (not . any isSizeParam . vArgs . avi_vmi) (apkg_state_instances p))
       modinfos_used_by_name =
       return (modinfos_used_by_name, hiermap, instmap, filemap, M.empty)
@@ -2686,6 +2696,7 @@ classifyDefect instPos childName _ def = case def of
     SDNegativeWidth w -> Left ("negative concrete width: " ++ show w)
     SDNonCanonicalLit _ v w -> Left ("non-canonical bit literal " ++ show v ++ " for width " ++ show w)
     SDSurvivingClog2 _ -> Left "unfolded $clog2 call after specialization"
+    SDSurvivingGenFor _ -> Left "unexpanded AGenFor after specialization"
     SDUnreducedSize sz ->
         err "numeric type expression could not be reduced"
             ("Numeric type expression `" ++ ppString sz ++ "' could not be evaluated to a valid non-negative size.")
@@ -2782,6 +2793,7 @@ validateSpecialized tmplApkg sizeParamSet apkg =
               | let u = maskToWidth w1 (ilValue l1)
               , u == 0 || (w1 == 64 && testBit u 63) -> [SDNonPosLog (getPosition oid)]
             _ -> [SDSurvivingClog2 (getPosition oid)]
+      AGenFor _ gv _ _ _ _ -> [SDSurvivingGenFor (getPosition gv)]
       _ -> []
     nonSizeInstExprs = [ expr | avi <- apkg_state_instances apkg
                               , (vai, expr) <- zip (vArgs (avi_vmi avi)) (avi_iargs avi), not (isSizeParam vai) ]
@@ -2839,12 +2851,115 @@ specializeAPackageWith spec_name fixedUnspec ps vals apkg = (apkg', specExpr, sp
   where
     valMap  = M.fromList (concat [ [(p, v), (unQualId p, v)] | (p, v) <- zip ps vals ])
     nameEnv = M.fromList (zip (map getIdBaseString ps) vals)
+    envToNames eMap = M.union (M.mapKeys getIdBaseString eMap) nameEnv
+    evalConcreteSz eMap sz =
+        fromJustOrErr ("SimExpand.specializeAPackageWith: non-concrete gen size: " ++ ppReadable sz)
+                      (concreteSize (substASizeByName (envToNames eMap) sz))
+    specTypeWith eMap = substATypeSizes (envToNames eMap)
     specType = substATypeSizes nameEnv
     specIType = substITypeSizes nameEnv
 
-    base_dmap = M.fromList [ (i, specExpr e) | ADef i _ e _ <- apkg_local_defs apkg ]
-    spec_defs = [ ADef i (specType ty) (M.findWithDefault (specExpr e) i base_dmap) props
-                | ADef i ty e props <- apkg_local_defs apkg ]
+    (gen_defs, norm_defs) = partition isGenForDef (apkg_local_defs apkg)
+    base_dmap = M.fromList [ (i, specExpr e) | ADef i _ e _ <- norm_defs ]
+    gen_spec_defs = concat [ unrollGenForWith valMap oid gf | ADef oid _ gf@(AGenFor {}) _ <- gen_defs ]
+    spec_defs = tsortADefs (
+        [ ADef i (specType ty) (M.findWithDefault (specExpr e) i base_dmap) props
+        | ADef i ty e props <- norm_defs ] ++ gen_spec_defs)
+
+    unrollGenForWith :: M.Map AId Integer -> AId -> AExpr -> [ADef]
+    unrollGenForWith env outId (AGenFor _ gv len kind body lds) =
+        case kind of
+          AGKPack { agk_elem_w = ew } ->
+              let (n, w) = (evalConcreteSz env len, evalConcreteSz env ew)
+                  (ty, elemTy) = (ATBit (SizeConst (n * w)), ATBit (SizeConst w))
+              in  if n <= 0 || w <= 0 then [ADef outId ty (mkSizedLit outId 0 0) []]
+                  else case [ unrollLaneWithLocals outId k lds (M.insert gv k env) body | k <- [0 .. n - 1] ] of
+                    [(lDefs0, e0)] -> lDefs0 ++ mkHoistedDefs outId ty e0
+                    lanes ->
+                        let isLit (ASInt {}) = True
+                            isLit _          = False
+                            lanePairs = [ (mkAuxId outId ("_lane_" ++ show k), ldsK, e)
+                                        | (k, (ldsK, e)) <- zip [(0 :: Integer)..] lanes ]
+                        in  if all (\(_, ldsK, e) -> null ldsK && isLit e) lanePairs
+                            then [ADef outId ty (foldSpecPrim outId ty PrimConcat [ e | (_, _, e) <- reverse lanePairs ]) []]
+                            else concat [ ldsK ++ mkHoistedDefs lid elemTy e | (lid, ldsK, e) <- lanePairs ] ++
+                                 [ADef outId ty (foldSpecPrim outId ty PrimConcat [ ASDef elemTy lid | (lid, _, _) <- reverse lanePairs ]) []]
+          AGKFold { agk_acc_var = accId, agk_acc_w = aw, agk_is_right = isRight,
+                    agk_is_scan = isScan, agk_init = mIni, agk_base = mBase } ->
+              let (n, w) = (evalConcreteSz env len, evalConcreteSz env aw)
+                  accTy  = ATBit (SizeConst w)
+                  hasInit = isJust mIni
+                  initE = fromJustOrErr "SimExpand.unrollGenForWith AGenFor fold: missing init/base"
+                                        (if hasInit then mIni else mBase)
+              in  if w <= 0 then [ADef outId (ATBit (SizeConst 0)) (mkSizedLit outId 0 0) []]
+                  else
+                    let cId k = mkAuxId outId ("_c" ++ show k)
+                        c0Def = mkHoistedDefs (cId (0 :: Integer)) accTy (specExprWith env initE)
+                        stepDefs = concat
+                            [ let accMap = M.singleton accId (ASDef accTy (cId (if hasInit then k else k - 1)))
+                                  (emitLds, stepK) = unrollLaneWithLocals outId k (map (aSubst accMap) lds)
+                                                       (M.insert gv k env) (aSubst accMap body)
+                              in  emitLds ++ mkHoistedDefs (cId (if hasInit then k + 1 else k)) accTy stepK
+                            | k <- [if hasInit then 0 else 1 .. n - 1] ]
+                        outDef
+                          | hasInit && isScan =
+                              let outTy = ATBit (SizeConst ((n + 1) * w))
+                                  cRefs = [ ASDef accTy (cId k) | k <- [0 .. n] ]
+                              in  case cRefs of
+                                    [r0] -> [ADef outId outTy r0 []]
+                                    _    -> [ADef outId outTy (foldSpecPrim outId outTy PrimConcat (if isRight then cRefs else reverse cRefs)) []]
+                          | otherwise = [ADef outId accTy (ASDef accTy (cId (if hasInit then n else n - 1))) []]
+                    in  c0Def ++ stepDefs ++ outDef
+      where
+        mkAuxId oid suf = mkId (getPosition oid) (mkFString (getIdString oid ++ suf))
+        mkHoistedDefs lid ty expr0 =
+            let needsHoist (APrim _ t op _)
+                  | op == PrimBuildArray = False
+                  | op `elem` [PrimArrayDynSelect, PrimCase, PrimMux, PrimPriMux] = True
+                  | ATBit (SizeConst sz) <- t, sz > 64 = True
+                needsHoist _ = False
+                goH isRoot e = case e of
+                  APrim {}            -> stepH isRoot e
+                  ATuple {}           -> stepH isRoot e
+                  ATupleSel {}        -> stepH isRoot e
+                  AFunCall {}         -> stepH isRoot e
+                  ANoInlineFunCall {} -> stepH isRoot e
+                  _                   -> return e
+                stepH isRoot e = do
+                  e' <- traverseAExprChildren (goH False) e
+                  if not isRoot && needsHoist e' then do
+                    (cnt, acc) <- get
+                    let sid = mkAuxId lid ("_sub_" ++ show cnt)
+                    put (cnt + (1 :: Int), ADef sid (aType e') e' [] : acc)
+                    return (ASDef (aType e') sid)
+                  else return e'
+                (expr', (_, acc)) = runState (goH True expr0) (0, [])
+            in  reverse acc ++ [ADef lid ty expr' []]
+        unrollLaneWithLocals oid k laneLds envK laneBody =
+            let isSimple e = case e of { ASInt {} -> True; ASDef {} -> True; ASPort {} -> True; ASParam {} -> True; _ -> False }
+                tyK = specTypeWith envK
+                stepL (sMap, cands) (ADef lid ty rhs _) =
+                    let lidK = mkAuxId oid ("_l" ++ show k ++ "_" ++ getIdBaseString lid)
+                        ty'  = tyK ty
+                    in  case rhs of
+                          AGenFor {} ->
+                              (M.insert lid (ASDef ty' lidK) sMap, (lidK, ty', aSubst sMap rhs) : cands)
+                          _ ->
+                              let rhs' = specExprWith envK (aSubst sMap rhs)
+                              in  if isSimple rhs' then (M.insert lid rhs' sMap, cands)
+                                  else (M.insert lid (ASDef ty' lidK) sMap, (lidK, ty', rhs') : cands)
+                (substMap, revCands) = L.foldl' stepL (M.empty, []) (tsortADefs laneLds)
+                body' = specExprWith envK (aSubst substMap laneBody)
+                candList = reverse revCands
+                candRefMap = M.fromList [ (c, aVars r) | (c, _, r) <- candList ]
+                liveCands = bfsReach (\x -> M.findWithDefault [] x candRefMap) (aVars body')
+                emitCand (cid, cty, crhs) | S.member cid liveCands = case crhs of
+                    AGenFor {} -> unrollGenForWith envK cid crhs
+                    _          -> mkHoistedDefs cid cty crhs
+                emitCand _ = []
+            in  (concatMap emitCand candList, body')
+    unrollGenForWith _ oid e =
+        internalError ("SimExpand.unrollGenForWith: expected AGenFor: " ++ ppReadable (oid, e))
 
     resolveConst = go S.empty
       where
@@ -2870,6 +2985,7 @@ specializeAPackageWith spec_name fixedUnspec ps vals apkg = (apkg', specExpr, sp
                        , ATBit (SizeConst w) <- ty', ATBit (SizeConst 0) <- aType e ->
                            mkSizedLit oid w 0
               (PrimTrunc, _) | ATBit (SizeConst 0) <- ty' -> mkSizedLit oid 0 0
+              (PrimConcat, [x]) -> x
               (PrimConcat, _)
                 | ATBit (SizeConst w) <- ty'
                 , any ((== ATBitC 0) . aType) args' ->
@@ -2951,36 +3067,39 @@ specializeAPackageWith spec_name fixedUnspec ps vals apkg = (apkg', specExpr, sp
                             | otherwise -> expr'
               _ -> expr'
 
-    specExpr = go
+    specExpr = specExprWith valMap
+
+    specExprWith env = go
       where
+        specTy = specTypeWith env
         go (APrim oid ty PrimIf [c, thn, els]) =
             let c' = go c
             in  case resolveConst c' of
                   rc | isTrue rc -> go thn | isFalse rc -> go els
-                     | otherwise -> foldSpecPrim oid (specType ty) PrimIf [c', go thn, go els]
-        go (APrim oid ty op args) = foldSpecPrim oid (specType ty) op (map go args)
+                     | otherwise -> foldSpecPrim oid (specTy ty) PrimIf [c', go thn, go els]
+        go (APrim oid ty op args) = foldSpecPrim oid (specTy ty) op (map go args)
         go (AFunCall ty oid fname isC args) =
-            let (ty', args') = (specType ty, map go args)
+            let (ty', args') = (specTy ty, map go args)
             in  case (ty', fname == clog2FunName, map resolveConst args') of
                   (ATBit (SizeConst w), True, [ASInt _ (ATBit (SizeConst w1)) l1])
                     | let u = maskToWidth w1 (ilValue l1)
                     , u > 0 && not (w1 == 64 && testBit u 63) -> mkSizedLit oid w (log2 u)
                   _ -> AFunCall ty' oid fname isC args'
         go (ASParam ty oid) =
-            let ty' = specType ty
-            in  case M.lookup oid valMap of
+            let ty' = specTy ty
+            in  case M.lookup oid env of
                   Just val -> case ty' of
                                 ATBit (SizeConst w) -> mkSizedLit defaultAId w val
                                 _                   -> ASInt defaultAId ty' (ilDec val)
                   Nothing  -> ASParam ty' oid
         go (ASInt oid ty lit) =
-            let ty' = specType ty
+            let ty' = specTy ty
             in  case ty' of
                   ATBit (SizeConst w) | not (isCanonicalBitLit w (ilValue lit)) ->
                       ASInt oid ty' (ilSizedHex w (maskToWidth w (ilValue lit)))
                   _ -> ASInt oid ty' lit
         go (ASAny ty mval) =
-            let ty' = specType ty
+            let ty' = specTy ty
             in  case (ty', fmap go mval) of
                   (ATBit (SizeConst w), Nothing) -> case fixedUnspec of
                     Just "A" -> ASInt defaultAId ty' (ilSizedHex w (aaaa w))
@@ -2988,16 +3107,31 @@ specializeAPackageWith spec_name fixedUnspec ps vals apkg = (apkg', specExpr, sp
                     Just "1" -> ASInt defaultAId ty' (ilSizedHex w ((2 ^ w) - 1))
                     _        -> ASAny ty' Nothing
                   (_, mval') -> ASAny ty' mval'
-        go e = (mapAExprChildren go e) { ae_type = specType (ae_type e) }
+        go gf@(AGenFor {}) =
+            let ds = unrollGenForWith env defaultAId gf
+                step (dm, _) (ADef i _ rhs _) =
+                    let rhs' = specExprWith env (aSubst dm rhs)
+                    in  (M.insert i rhs' dm, rhs')
+            in  snd (L.foldl' step (M.empty, gf) (tsortADefs ds))
+        go e = (mapAExprChildren go e) { ae_type = specTy (ae_type e) }
 
     specClock (AClock osc gate) = AClock (specExpr osc) (specExpr gate)
     specReset (AReset w)        = AReset (specExpr w)
     specInout (AInout w)        = AInout (specExpr w)
     specAbsInput (AAI_Inout i sz) = AAI_Inout i (substASizeByName nameEnv sz)
     specAbsInput ai               = mapATypes specType ai
+    all_spec_dmap = M.fromList [ (i, e) | ADef i _ e _ <- spec_defs ]
+    resolveInstConst = go S.empty
+      where
+        go vis e@(ASDef _ i) | S.notMember i vis = case M.lookup i all_spec_dmap of
+          Just rhs@(ASInt {}) -> rhs
+          Just rhs@(ASDef {}) -> go (S.insert i vis) rhs
+          _                   -> e
+        go _ e = e
+
     specInst avi = (mapATypes specType avi)
         { avi_port_types = M.map specIType (avi_port_types avi)
-        , avi_iargs      = map (resolveConst . specExpr) (avi_iargs avi) }
+        , avi_iargs      = map (resolveInstConst . specExpr) (avi_iargs avi) }
     specAction = mapATypes specType . mapAExprs specExpr
     specIFace ifc@(AIClock {}) = ifc { aif_clock = specClock (aif_clock ifc) }
     specIFace ifc@(AIReset {}) = ifc { aif_reset = specReset (aif_reset ifc) }

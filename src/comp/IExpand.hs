@@ -72,7 +72,7 @@ import Pragma
 import Changed(changedOrId)
 import ISyntax
 import ISyntaxSubst(eSubst, etSubst, eSubstBatch, tSubst, tSubstBatch)
-import IConv(iConvT, iConvSymNumT, iConvExpr)
+import IConv(iConvT, iConvSymNumT, iConvExpr, lookupSelType)
 import ISyntaxUtil
 import ASize(ASize(..), pattern SizeConst, concreteSize,
              aSizeAdd, aSizeSub, aSizeMul, aSizeLog2, aSizeExp2,
@@ -80,6 +80,7 @@ import ASize(ASize(..), pattern SizeConst, concreteSize,
              normNumIType, solveLinearVar)
 import SizeSolver(SizeConstraint(..), SizeCheckResult(..),
                   checkSizeProvisos, checkSizeComparison)
+import Classic(isClassic)
 import GenWrapUtils(dropGenSuffixId)
 import IExpandUtils
 import Wires
@@ -2847,6 +2848,17 @@ walkNF e =
                     let p = pe1 `pConj` p_if
                     upd (pConj p0 p) (ieOr e1' e2') (wsJoin ws1 ws2)
 
+                IAps f@(ICon _ (ICPrim _ PrimGenPack)) ts [gvTok@(ICon gvId _), body] -> do
+                    (P pb body', ws) <- walkNF body
+                    bodyClean <- inlineBoundRefs (S.singleton gvId) body'
+                    upd (pConj p0 pb) (IAps f ts [gvTok, bodyClean]) ws
+
+                IAps f@(ICon _ (ICPrim _ PrimGenFold)) ts [flE, gvTok@(ICon gvId _), accTok@(ICon accId _), stepE, baseE] -> do
+                    (P pBase base', wsBase) <- walkNF baseE
+                    (P pStep step', wsStep) <- walkNF stepE
+                    stepClean <- inlineBoundRefs (S.fromList [gvId, accId]) step'
+                    upd (pConjs [p0, pBase, pStep]) (IAps f ts [flE, gvTok, accTok, stepClean, base']) (wsJoin wsBase wsStep)
+
                 IAps f@(ICon _ (ICPrim _ p)) ts es
                   | p `elem` [PrimIntegerEQ, PrimIntegerLE, PrimIntegerLT,
                               PrimIntegerToBit, PrimIntegerToUIntBits, PrimIntegerToIntBits] -> do
@@ -3403,6 +3415,13 @@ evalHeap (ptr, ref) = do
                 let new_cell = HWHNF { hc_pexpr = pe'', hc_name = expr_name }
                 updHeap "evalHeap-tuple" (ptr,ref) new_cell
                 return pe''
+            -- Keep PrimGenPack/PrimGenFold bodies inline so genvar/accumulator-scoped
+            -- subexpressions are never re-heaped into top-level cells.
+            P _ (IAps (ICon _ (ICPrim _ op)) _ _)
+              | op == PrimGenPack || op == PrimGenFold -> do
+                let new_cell = HWHNF { hc_pexpr = pe', hc_name = expr_name }
+                updHeap "evalHeap-gen" (ptr, ref) new_cell
+                return pe'
             -- create IRefs for arguments of other potentially non-strict
             -- applications (e.g., ICCon) to prevent repeat evaluation later
             P p (IAps f ts as) -> do
@@ -3732,6 +3751,9 @@ conAp' _ (ICPrim _ PrimMarkArrayUninitialized) _ (T t : E pos_e : E name_e : E a
     (ICon i ci@(ICLazyArray { uninit = Nothing })) -> do
       let ci' = ci { uninit = Just (pos_e, name_e) }
       addPredG p $ evalAp "PrimMarkArrayUninitialized" (ICon i ci') as
+    (ICon i ci@(ICSymArray { iSymUninit = Nothing })) -> do
+      let ci' = ci { iSymUninit = Just (pos_e, name_e) }
+      addPredG p $ evalAp "PrimMarkArrayUninitialized" (ICon i ci') as
     _ -> internalError ("PrimMarkArrayUninitialized unexpected: " ++ ppReadable e)
 
 conAp' _ (ICPrim _ PrimMarkArrayInitialized) _ (T t : E arr : as) =
@@ -3745,6 +3767,9 @@ conAp' _ (ICPrim _ PrimMarkArrayInitialized) _ (T t : E arr : as) =
       case e of
         (ICon i ci@(ICLazyArray { })) -> do
           let ci' = ci { uninit = Nothing }
+          addPredG p $ evalAp "PrimMarkArrayInitialized" (ICon i ci') as
+        (ICon i ci@(ICSymArray { })) -> do
+          let ci' = ci { iSymUninit = Nothing }
           addPredG p $ evalAp "PrimMarkArrayInitialized" (ICon i ci') as
         -- don't force evaluation of an undet
         -- XXX is this needed?
@@ -4372,6 +4397,15 @@ conAp' i (ICPrim _ PrimArrayUpdate) f as = do
   when doDebug $ traceM ("conAp': Lazy PrimArrayUpdate!")
   doArrayUpdate f as
 
+conAp' _ (ICPrim _ PrimArrayGen) f as = doArrayGen f as
+conAp' _ (ICPrim _ PrimArrayPack) f as = doArrayPack f as
+conAp' _ (ICPrim _ PrimArrayFoldl) f as = doArrayFoldOrScan (Just FKFoldl) False f as
+conAp' _ (ICPrim _ PrimArrayFoldr) f as = doArrayFoldOrScan (Just FKFoldr) True f as
+conAp' _ (ICPrim _ PrimArrayFoldl1) f as = doArrayFoldOrScan (Just FKFoldl1) False f as
+conAp' _ (ICPrim _ PrimArrayFoldr1) f as = doArrayFoldOrScan (Just FKFoldr1) True f as
+conAp' _ (ICPrim _ PrimArrayScanl) f as = doArrayFoldOrScan Nothing False f as
+conAp' _ (ICPrim _ PrimArrayScanr) f as = doArrayFoldOrScan Nothing True f as
+
 conAp' sel_i sel_c@(ICPrim _ PrimArrayDynSelect) _
            as@(T elem_ty: T sz_t@(ITNum idx_sz): E arr_e: E idx_e: as') = do
   (idx_e', _) <- evalUH idx_e
@@ -4461,6 +4495,8 @@ conAp' sel_i sel_c@(ICPrim _ PrimArrayDynSelect) _
           Right False -> addPredG p0 $ evalAp "array-select-update-oob" res0 as'
           Right True  -> addPredG p0 $ evalAp "array-select-update" (ieIf elem_ty eq_e upd_val_e res0) as'
           Left ibe    -> addPredG p0 $ evalAp "array-select-update" (ieIf elem_ty (ibe `ieAnd` eq_e) upd_val_e res0) as'
+      handleDynSel (ICon arr_i sa@(ICSymArray {})) =
+        symArrayDynSelect sel_i elem_ty sz_t arr_i sa idx_e' as'
       handleDynSel arr_e' = do
         arr_e'' <- unheapAll arr_e'
         internalError ("doDynSel: array: " ++ ppReadable arr_e'')
@@ -4482,15 +4518,22 @@ conAp' sel_i sel_c@(ICPrim _ PrimArrayDynSelect) _
         evalAp "DynSel sym"
             (IAps (ICon sel_i sel_c) [elem_ty, ITNum k_sat] [arr_e', idx_sat]) as')
     (\arr_e' idx_e' ->
+        evalStaticOp arr_e' elem_ty $ \w -> case w of
+          ICon arr_i sa@(ICSymArray {}) -> symArrayDynSelect sel_i elem_ty sz_t arr_i sa idx_e' as'
+          _ -> nfError "primArrayDynSelect" (IAps (ICon sel_i sel_c) [elem_ty, sz_t] [w, idx_e']))
+    (\arr_e' idx_e' ->
         nfError "primArrayDynSelect" (IAps (ICon sel_i sel_c) [elem_ty, sz_t] [arr_e', idx_e']))
     "dyn-sel"
 
 conAp' i (ICPrim _ PrimArrayDynUpdate) f
-           as@(T _: T (ITNum _): E _: E _: E _: as') = do
-  -- don't force the arrayupdate does not force the elements of the array
+           as@(T elem_t: T sz_t@(ITNum _): E arr_e: E idx_e: E val_e: as') = do
   when (not (null as')) $
       internalError ("conAp' PrimArrayDynUpdate: " ++ ppReadable as')
-  bldApUH' "DynUpd" f as
+  P p_arr arr_w <- eval1 arr_e >>= unheap
+  case arr_w of
+    ICon arr_i sa@(ICSymArray {}) ->
+        addPredG p_arr $ symArrayDynUpdate i elem_t sz_t arr_i sa idx_e val_e
+    _ -> bldApUH' "DynUpd" f as
 
 conAp' i (ICPrim _ PrimArrayDynUpdate) f
            (T elem_t: T sz_t: E arr_e: E idx_e: E val_e: as') = do
@@ -4505,6 +4548,10 @@ conAp' i (ICPrim _ PrimArrayDynUpdate) f
                              [arr_e', iMkLitAt pos (aitBit (ITNum k_sat)) n, val_e]))
     (\_ arr_e' k_sat idx_sat ->
         eval1 (IAps f [elem_t, ITNum k_sat] [arr_e', idx_sat, val_e]))
+    (\arr_e' idx_e' ->
+        evalStaticOp arr_e' (ITAp itPrimArray elem_t) $ \w -> case w of
+          ICon arr_i sa@(ICSymArray {}) -> symArrayDynUpdate i elem_t sz_t arr_i sa idx_e' val_e
+          _ -> nfError "primArrayDynUpdate" (IAps f [elem_t, sz_t] [w, idx_e', val_e]))
     (\arr_e' idx_e' ->
         nfError "primArrayDynUpdate" (IAps f [elem_t, sz_t] [arr_e', idx_e', val_e]))
     "dyn-upd"
@@ -4525,10 +4572,10 @@ conAp' _ fc@(ICForeign { fcallNo = Just _ }) f as = bldApUH' "ICForeign" f as
 
 conAp' _ ac@(ICLazyArray {}) f as = do
   when doDebug $ traceM ("conAp' lazy array!")
-  -- traceM ("ICLazyArray:" ++ show ac)
-  -- traceM ("f: " ++ show f)
-  -- traceM ("as: " ++ show as)
   bldAp' "ICLazyArray" f as
+
+conAp' _ ac@(ICSymArray {}) f as =
+  bldAp' "ICSymArray" f as
 
 conAp' _ c e as = internalError ("conAp':\n" ++ show c ++ "\n" ++ ppReadable (mkAp e as))
 
@@ -4672,8 +4719,17 @@ doArrayNew f@(ICon cn (ICPrim {primOp = PrimArrayNew, iConType = conType })) [T 
           arr <- iMkArray t (ilValue ln) val'
           when doDebug $ traceM ("PrimArrayNew! " ++ show ci)
           return $ pExpr $ ICon ci (ICLazyArray resultType' arr Nothing)
-        handleArrayNew val' _ e1' =
-          nfError "primArrayNew" $ mkAp f [T t, E e1', E val']
+        handleArrayNew val' resultType' e1' = do
+          mSz <- symIntToASizeM e1'
+          case mSz of
+            Just (SizeConst n) -> do
+              arr <- iMkArray t n val'
+              return $ pExpr $ ICon cn (ICLazyArray resultType' arr Nothing)
+            Just sz -> do
+              let iv = mkId (getPosition cn) (mkFString "_sym_new_i")
+              fnRef <- toHeap "sym-array-new" (itInteger `itFun` t) (ILam iv itInteger val') Nothing
+              return $ pExpr $ ICon cn (ICSymArray resultType' (aSizeToIType sz) t fnRef Nothing)
+            Nothing -> nfError "primArrayNew" $ mkAp f [T t, E e1', E val']
 
 doArrayNew f as = internalError ("IExpand.doArrayNew : " ++ ppReadable f ++ ppReadable as)
 
@@ -4683,6 +4739,8 @@ doArrayLength f as@[T elem_t, E arr_e] =
   where handleArrayLength (ICon ci (ICLazyArray {iArray = arr})) = do
           ln <- iArrayLength arr
           return $ pExpr $ ICon ci (ICInt { iConType = itInteger, iVal = ilDec ln })
+        handleArrayLength (ICon ci (ICSymArray { iSymLen = lenT })) =
+          return $ pExpr $ ICon (mkSizeId (getPosition ci)) (ICSize itInteger lenT)
         handleArrayLength (IAps (ICon _ (ICPrim _ PrimArrayDynUpdate))
                                 ts [arr_e2, idx_e, val_e]) = do
           -- update does not change the array length, so recurse into arr_e2
@@ -4722,6 +4780,16 @@ doArraySelect f (T elem_t : E arr_e : E idx_e : as) = do
                 else
                   -- this is the same as the "paradox handling" in doOut
                   evalAp "array-select-paradox" (icUndet elem_t UNotUsed) as
+            handleArraySelect (ICon _ (ICSymArray { iSymGenFn = genFn, iSymUninit = mUninit })) =
+                case mUninit of
+                  Just (pos_e, name_e) -> do
+                      upos <- evalPosition pos_e
+                      (uname, _) <- evalString name_e
+                      deferErrors [(upos, EUninitialized uname)]
+                      doBuildUndefined elem_t upos uNotUsedInteger as
+                  Nothing
+                    | index < 0 -> evalAp "sym-array-select-neg" (icUndet elem_t UNotUsed) as
+                    | otherwise -> evalAp "sym-array-select" (iAp genFn idx_e') as
             handleArraySelect (IAps (ICon _ (ICPrim _ PrimArrayDynUpdate))
                                     [_, ITNum upd_idx_sz]
                                     [upd_arr_e, upd_idx_e, upd_val_e]) = do
@@ -4748,7 +4816,29 @@ doArraySelect f (T elem_t : E arr_e : E idx_e : as) = do
                 nfError "primArraySelect" $
                     mkAp f [T elem_t, E arr_e', E idx_e']
         addPredG p $ evalStaticOp arr_e elem_t handleArraySelect
-    _ -> internalError ("IExpand.doArraySelect: index: " ++ ppReadable idx_e')
+    _ -> do
+        isSym <- isSymIntExprM idx_e'
+        if not isSym
+          then internalError ("IExpand.doArraySelect: index: " ++ ppReadable idx_e')
+          else let handleSymSelect (ICon _ (ICSymArray { iSymGenFn = genFn, iSymUninit = mUninit })) =
+                       case mUninit of
+                         Just (pos_e, name_e) -> do
+                             upos <- evalPosition pos_e
+                             (uname, _) <- evalString name_e
+                             deferErrors [(upos, EUninitialized uname)]
+                             doBuildUndefined elem_t upos uNotUsedInteger as
+                         Nothing -> evalAp "sym-array-select" (iAp genFn idx_e') as
+                   handleSymSelect arr_w@(ICon _ (ICLazyArray {})) = do
+                       let idx64 = IAps icPrimIntegerToBit [ITNum 64] [idx_e']
+                       evalAp "sym-idx-lazy-sel"
+                           (IAps icPrimArrayDynSelect [elem_t, ITNum 64] [arr_w, idx64]) as
+                   handleSymSelect arr_w@(IAps (ICon _ (ICPrim _ PrimArrayDynUpdate)) _ _) = do
+                       let idx64 = IAps icPrimIntegerToBit [ITNum 64] [idx_e']
+                       evalAp "sym-idx-upd-sel"
+                           (IAps icPrimArrayDynSelect [elem_t, ITNum 64] [arr_w, idx64]) as
+                   handleSymSelect arr_w =
+                       nfError "primArraySelect" $ mkAp f [T elem_t, E arr_w, E idx_e']
+               in  addPredG p $ evalStaticOp arr_e elem_t handleSymSelect
 
 doArraySelect f as = internalError("IExpand.doArraySelect : " ++ ppReadable f ++ ppReadable as)
 
@@ -4760,11 +4850,20 @@ doArrayUpdate :: HExpr -> [Arg] -> G PExpr
 doArrayUpdate f@(ICon upd_i (ICPrim {iConType = opType}))
               as@[T elem_t, E arr_e, E idx_e, E val_e] = do
   (_, P idx_p idx_e') <- evalUH idx_e
+  val_e' <- toHeap "array-upd-val" elem_t val_e Nothing
+  let updSym (ICon arr_i sa@(ICSymArray { iSymGenFn = genFn })) = do
+          n <- newStateNo
+          let pos = getPosition upd_i
+              iv  = mkId pos (mkFString ("_sym_upd_i_" ++ itos n))
+              cmp = iePrimIntCmp pos PrimIntegerEQ (IVar iv) idx_e'
+              lam = ILam iv itInteger (ieIf elem_t cmp val_e' (iAp genFn (IVar iv)))
+          fn' <- toHeap "sym-array-upd" (itInteger `itFun` elem_t) lam Nothing
+          return $ pExpr $ ICon arr_i (sa { iSymGenFn = fn', iSymUninit = Nothing })
+      updSym arr_e' = nfError "primArrayUpdate" $ mkAp f [T elem_t, E arr_e', E idx_e', E val_e']
+  norm <- getTypeNormalizerC
+  let res_t = iGetTypeNorm norm arr_e -- result type is (PrimArray t)
   case idx_e' of
     ICon _ (ICInt { iVal = IntLit { ilValue = index } }) -> do
-        -- heap val_e to prevent redundant evaluation
-        val_e' <- toHeap "array-upd-val" elem_t val_e Nothing
-        -- this doesn't include "idx_p"; we add that to the result
         let handleArrayUpdate (ICon arr_i icarr@(ICLazyArray { iArray = arr })) =
                 if iArrayInRange arr index then do
                   arr' <- iArrayUpdate arr index val_e'
@@ -4773,19 +4872,20 @@ doArrayUpdate f@(ICon upd_i (ICPrim {iConType = opType}))
                       ICon arr_i (icarr { iArray = arr', uninit = Nothing })
                    -- paradoxical out-of-range update, just return the array
                 else return $ pExpr $ ICon arr_i icarr
+            handleArrayUpdate sa@(ICon _ (ICSymArray {})) = updSym sa
             handleArrayUpdate arr_e'@(IAps (ICon _ (ICPrim t PrimArrayDynUpdate)) ts _) = do
                 -- XXX we should have PrimArrayUpdate evaluate away?
                 return $ pExpr $
                     IAps (ICon upd_i (ICPrim t PrimArrayDynUpdate))
                         ts [arr_e', idx_e', val_e']
-            handleArrayUpdate arr_e' = do
-                --traceM("Update: " ++ show arr_e')
-                nfError "primArrayUpdate" $
-                    mkAp f [T elem_t, E arr_e', E idx_e', E val_e']
-        norm <- getTypeNormalizerC
-        let res_t = iGetTypeNorm norm arr_e -- result type is (PrimArray t)
+            handleArrayUpdate arr_e' =
+                nfError "primArrayUpdate" $ mkAp f [T elem_t, E arr_e', E idx_e', E val_e']
         addPredG idx_p $ evalStaticOp arr_e res_t handleArrayUpdate
-    _ -> internalError ("IExpand.doArrayUpdate: index: " ++ ppReadable idx_e')
+    _ -> do
+        isSym <- isSymIntExprM idx_e'
+        if not isSym
+          then internalError ("IExpand.doArrayUpdate: index: " ++ ppReadable idx_e')
+          else addPredG idx_p $ evalStaticOp arr_e res_t updSym
 
 doArrayUpdate f as = internalError("IExpand.doArrayUpdate : " ++ ppReadable f ++ ppReadable as)
 
@@ -4864,6 +4964,14 @@ improveIf f t cnd (ICon i1 (ICLazyArray { iConType = ct1, iArray = arr1 }))
                        refs1 refs2
      -- XXX use i1 or i2?
      return ((ICon i1 (ICLazyArray { iConType = ct1, iArray = Array.listArray (Array.bounds arr1) refs', uninit = Nothing })), True)
+improveIf f _ cnd (ICon i1 (ICSymArray { iConType = ct1, iSymLen = l1, iSymElemT = et1, iSymGenFn = fn1 }))
+                  (ICon _  (ICSymArray { iSymLen = l2, iSymGenFn = fn2 }))
+  | eqASize (ASize l1) (ASize l2) = do
+    n <- newStateNo
+    let iv = mkId (getPosition i1) (mkFString ("_sym_if_i_" ++ itos n))
+        lam = ILam iv itInteger (IAps f [et1] [cnd, iAp fn1 (IVar iv), iAp fn2 (IVar iv)])
+    fn' <- toHeap "sym-if-fn" (itInteger `itFun` et1) lam Nothing
+    return (ICon i1 (ICSymArray ct1 l1 et1 fn' Nothing), True)
 
 -- XXX This can lead to a static array not evaluating away?
 {-
@@ -6050,11 +6158,13 @@ extractAffineInt = go
       (m1, c1) <- go a; (m2, c2) <- go b
       if M.null m1 then Just (scaleM c1 m2, c1 * c2)
       else if M.null m2 then Just (scaleM c2 m1, c1 * c2)
-      else Nothing
+      else case (exprAsSymSize a, exprAsSymSize b) of
+             (Just sa, Just sb) -> Just (M.singleton (aSizeToIType (aSizeMul sa sb)) 1, 0)
+             _                  -> Nothing
     go _ = Nothing
 
     goIT (ITNum n) = Just (M.empty, n)
-    goIT (ITAp (ITAp (ITCon op _ _) a) b)
+    goIT t@(ITAp (ITAp (ITCon op _ _) a) b)
       | op == idTAdd = do
           (m1, c1) <- goIT a; (m2, c2) <- goIT b
           return (mergeM (+) m1 m2, c1 + c2)
@@ -6062,7 +6172,7 @@ extractAffineInt = go
           (m1, c1) <- goIT a; (m2, c2) <- goIT b
           if M.null m1 then Just (scaleM c1 m2, c1 * c2)
           else if M.null m2 then Just (scaleM c2 m1, c1 * c2)
-          else Nothing
+          else Just (M.singleton t 1, 0)
     goIT t = Just (M.singleton t 1, 0)
 
 -- Reconstruct a non-negative ASize from non-negative (atom, coeff) terms and non-neg constant.
@@ -6432,11 +6542,13 @@ handleUnsignedBitsToInt fname fe e = evalStaticOp e itInteger handleInt
         | l >= 0 = return $ pExpr $ ICon i (ci { iConType = itInteger })
     handleInt e' = nfError fname $ mkAp fe [E e']
 
-data ArrayBoundsRes = ABConcrete (Integer, Integer) | ABUndet | ABUnknown deriving (Eq)
+data ArrayBoundsRes = ABConcrete (Integer, Integer) | ABUndet | ABSymLen | ABUnknown deriving (Eq)
 
 mergeArrayBounds :: ArrayBoundsRes -> ArrayBoundsRes -> ArrayBoundsRes
-mergeArrayBounds ABUndet b = b
-mergeArrayBounds a ABUndet = a
+mergeArrayBounds ABSymLen _ = ABSymLen
+mergeArrayBounds _ ABSymLen = ABSymLen
+mergeArrayBounds ABUndet b  = b
+mergeArrayBounds a ABUndet  = a
 mergeArrayBounds (ABConcrete (l1, h1)) (ABConcrete (l2, h2)) = ABConcrete (min l1 l2, max h1 h2)
 mergeArrayBounds _ _ = ABUnknown
 
@@ -6453,6 +6565,7 @@ findArrayBoundsMode isElem = go
             mapM (\(ArrayCell p r) -> evalUH (IRefT et p S.empty r) >>= \(_, P _ e') -> findArrayBounds e')
                  (Array.elems arr)
         | otherwise = return ABUnknown
+    go (ICon _ (ICSymArray {})) = return ABSymLen
     go (ICon _ ICUndet{}) = return ABUndet
     go (IAps (ICon _ (ICPrim _ PrimArrayDynUpdate)) _ [inner, _, _]) = evalGo inner
     go (IAps (ICon _ (ICPrim _ PrimSetSelPosition)) _ [_, inner])    = evalGo inner
@@ -6591,18 +6704,567 @@ handleSymIdxDynOp :: Id -> IType -> IType -> HExpr -> HExpr
                   -> (Position -> G PExpr)
                   -> (Position -> HExpr -> (Integer, Integer) -> Integer -> G PExpr)
                   -> (Position -> HExpr -> Integer -> HExpr -> G PExpr)
+                  -> (HExpr -> HExpr -> G PExpr)
                   -> (HExpr -> HExpr -> G PExpr) -> String -> G PExpr
-handleSymIdxDynOp op_i _elem_t sz_t arr_e idx_e onEmpty onConst onDyn onUnknown tag = do
+handleSymIdxDynOp op_i _elem_t sz_t arr_e idx_e onEmpty onConst onDyn onSymLen onUnknown tag = do
     (idx_e', P p_idx idx_whnf) <- evalUH idx_e
     (arr_e', P p_arr arr_whnf) <- evalUH arr_e
     let pos = dynIdxPos idx_e arr_e op_i
     addPredG (pConj p_idx p_arr) $ findArrayBounds arr_whnf >>= \br -> case br of
-      ABUndet -> onEmpty pos
+      ABUndet  -> onEmpty pos
+      ABSymLen -> onSymLen arr_e' idx_e'
       ABConcrete bnds@(lo_b, hi_b)
         | hi_b - lo_b + 1 <= 0 -> onEmpty pos
         | ICon _ (ICInt { iVal = IntLit { ilValue = n } }) <- idx_whnf -> onConst pos arr_e' bnds n
         | otherwise -> normalizeSymDynIdx tag pos sz_t bnds idx_e' >>= uncurry (onDyn pos arr_e')
       ABUnknown -> onUnknown arr_e' idx_e'
+
+-- =============================================================================
+-- Pure symbolic-length generating-function arrays (ICSymArray) and
+-- combinational generate-for lowering (PrimGenPack / PrimGenFold).
+
+errSymVecUnsupported :: Position -> String -> G a
+errSymVecUnsupported pos what = do
+    ps <- getSizeParams
+    let attrWord = if isClassic () then "the `{-# verilog #-}' pragma" else "the synthesize attribute"
+        hint = "Use a fixed-length Vector, or remove " ++ attrWord ++
+               " so the module is specialized per call site."
+    errG (pos, ESizePolyUnsupported what (map getIdBaseString ps) hint)
+
+iePrimIntCmp :: Position -> PrimOp -> HExpr -> HExpr -> HExpr
+iePrimIntCmp pos op e1 e2 =
+    let nm = case op of
+               PrimIntegerEQ -> "primIntegerEQ"
+               PrimIntegerLE -> "primIntegerLE"
+               PrimIntegerLT -> "primIntegerLT"
+               _             -> internalError ("iePrimIntCmp: " ++ show op)
+        ic = ICon (mkId pos (mkFString nm)) (ICPrim (itInteger `itFun` itInteger `itFun` itBit1) op)
+    in  IAps ic [] [e1, e2]
+
+icPrimExtractAt :: Position -> HExpr
+icPrimExtractAt pos = ICon (mkId pos (mkFString "primExtractInternal")) (ICPrim t PrimExtract)
+  where
+    (n, l, k) = take3tmpVarIds
+    t = ITForAll n IKNum (ITForAll l IKNum (ITForAll k IKNum
+          (aitBit (ITVar n) `itFun` aitBit (ITVar l) `itFun` aitBit (ITVar l) `itFun` aitBit (ITVar k))))
+
+mkSliceBounds32 :: Position -> HExpr -> IType -> (HExpr, HExpr)
+mkSliceBounds32 pos idxE wT =
+    let mulIc = ICon (mkId pos (mkFString "primIntegerMul")) (ICPrim (itInteger `itFun` itInteger `itFun` itInteger) PrimIntegerMul)
+        addIc = ICon (mkId pos (mkFString "primIntegerAdd")) (ICPrim (itInteger `itFun` itInteger `itFun` itInteger) PrimIntegerAdd)
+        subIc = ICon (mkId pos (mkFString "primIntegerSub")) (ICPrim (itInteger `itFun` itInteger `itFun` itInteger) PrimIntegerSub)
+        wE    = case wT of { ITNum k -> iMkLitAt pos itInteger k; _ -> ICon (mkSizeId pos) (ICSize itInteger wT) }
+        loInt = case wT of { ITNum 1 -> idxE; _ -> IAps mulIc [] [idxE, wE] }
+        hiInt = case wT of { ITNum 1 -> loInt; _ -> IAps subIc [] [IAps addIc [] [loInt, wE], iMkLitAt pos itInteger 1] }
+        to32 e = IAps icPrimIntegerToBit [ITNum 32] [e]
+    in  (to32 hiInt, to32 loInt)
+
+symIntToASizeM :: HExpr -> G (Maybe ASize)
+symIntToASizeM e0 = do
+    (_, P _ w) <- evalUH e0
+    case w of
+      ICon _ (ICInt { iVal = IntLit { ilValue = n } }) | n >= 0 -> return (Just (SizeConst n))
+      ICon _ (ICSize { iSizeVal = sz }) -> return (Just (ASize (normNumIType sz)))
+      IAps (ICon _ (ICPrim _ PrimIntegerAdd)) _ [a, b] ->
+          (\ma mb -> aSizeAdd <$> ma <*> mb) <$> symIntToASizeM a <*> symIntToASizeM b
+      IAps (ICon _ (ICPrim _ PrimIntegerSub)) _ [a, b] ->
+          (\ma mb -> aSizeSub <$> ma <*> mb) <$> symIntToASizeM a <*> symIntToASizeM b
+      IAps (ICon _ (ICPrim _ PrimIntegerMul)) _ [a, b] ->
+          (\ma mb -> aSizeMul <$> ma <*> mb) <$> symIntToASizeM a <*> symIntToASizeM b
+      _ -> return Nothing
+
+withGenLoopVar :: Position -> Integer -> IType -> (Id -> G a) -> G a
+withGenLoopVar pos lo lenT act = do
+    n <- newStateNo
+    let gvId = mkId pos (mkFString ("_gv_" ++ itos n))
+        gvT  = ITVar gvId
+    oldCs <- getSizeConstraints
+    let newCs = [ SCGe gvT (ITNum lo)
+                , SCGe lenT (normNumIType (ITAp (ITAp iTAdd gvT) (ITNum 1))) ]
+    setSizeConstraints (newCs ++ oldCs)
+    res <- act gvId
+    setSizeConstraints oldCs
+    return res
+
+exprMentionsAny :: S.Set Id -> HExpr -> Bool
+exprMentionsAny bvars = go
+  where
+    go (ICon i (ICSize { iSizeVal = sz })) =
+        S.member i bvars || any (`S.member` bvars) (fTVars sz)
+    go (ICon i (ICModParam _)) = S.member i bvars
+    go (IVar i)                = S.member i bvars
+    go (IAps f ts es) =
+        any (any (`S.member` bvars) . fTVars) ts || go f || any go es
+    go (ILam i _ b) = if S.member i bvars then False else go b
+    go _ = False
+
+-- Inline any heap ref (`IRefT`) whose transitive content mentions any Id in
+-- `bvars` (generate-for loop genvar or fold accumulator) so bound variables
+-- never escape into top-level module `IDef`s.  Refs free of `bvars` stay
+-- shared as normal module-level heap refs.
+inlineBoundRefs :: S.Set Id -> HExpr -> G HExpr
+inlineBoundRefs bvars root
+  | S.null bvars = return root
+  | otherwise = snd <$> go M.empty root
+  where
+    go memo e@(IRefT _ ptr _ r) = case M.lookup ptr memo of
+      Just (dep, e') -> return (memo, if dep then e' else e)
+      Nothing -> do
+        hc <- getHeap r
+        case hc of
+          HNF   { hc_pexpr = P _ body } -> step ptr e memo body
+          HWHNF { hc_pexpr = P _ body } -> step ptr e memo body
+          _                             -> return (M.insert ptr (False, e) memo, e)
+    go memo (IAps f ts es) = do
+        (m1, f')  <- go memo f
+        (m2, es') <- foldM (\(m, acc) x -> (\(m', x') -> (m', x' : acc)) <$> go m x) (m1, []) es
+        return (m2, IAps f' ts (reverse es'))
+    go memo e = return (memo, e)
+
+    step ptr orig memo body = do
+        (m1, body') <- go (M.insert ptr (False, orig) memo) body
+        let dep = exprMentionsAny bvars body'
+            m2  = M.insert ptr (dep, body') m1
+        return (m2, if dep then body' else orig)
+
+splitPredOnBound :: S.Set Id -> HPred -> G (HPred, HPred)
+splitPredOnBound bvars p@(PConj ps)
+  | S.null bvars || p == pTrue = return (p, pTrue)
+  | otherwise = do
+      let checkTerm t = do
+            (te, _) <- evalPred (PConj (S.singleton t))
+            te' <- inlineBoundRefs bvars te
+            return (t, exprMentionsAny bvars te')
+      tagged <- mapM checkTerm (S.toList ps)
+      return ( PConj (S.fromList [ t | (t, False) <- tagged ])
+             , PConj (S.fromList [ t | (t, True)  <- tagged ]) )
+
+liftGenPred :: Position -> Id -> S.Set Id -> Integer -> IType -> HPred -> G HPred
+liftGenPred pos gvId forbidVars loopLo lenT pBody
+  | pBody == pTrue = return pTrue
+  | otherwise = do
+      let allB = S.insert gvId forbidVars
+      (pFree, pDep) <- splitPredOnBound allB pBody
+      if pDep == pTrue
+        then return pFree
+        else do
+          (depE, _) <- evalPred pDep
+          depClean <- inlineBoundRefs allB depE
+          when (exprMentionsAny forbidVars depClean) $
+              errSymVecUnsupported pos "An implicit condition depending on a fold accumulator"
+          n <- newStateNo
+          let accId  = mkId pos (mkFString ("_gf_pred_" ++ itos n))
+              accTok = ICon accId (ICModParam itBit1)
+              gvTok  = ICon gvId (ICSize itInteger (ITVar gvId))
+              stepBody = if loopLo == 0
+                         then ieAnd accTok depClean
+                         else ieIf itBit1 (iePrimIntCmp pos PrimIntegerLT gvTok (iMkLitAt pos itInteger loopLo))
+                                          accTok (ieAnd accTok depClean)
+              foldE = IAps icPrimGenFold [lenT, ITNum 1, ITNum 1]
+                           [iMkLitAt pos itInteger 1, gvTok, accTok, stepBody, iTrue]
+          return (pConj pFree (pAtom foldE))
+
+-- Match runtime index `idx_e :: Bit sz_t` against integer loop variable `intE :: Integer`.
+mkIdxMatchesInt :: Position -> IType -> HExpr -> HExpr -> HExpr
+mkIdxMatchesInt pos sz_t idx_e intE =
+    let int64 = IAps icPrimIntegerToBit [ITNum 64] [intE]
+    in  case sz_t of
+          ITNum 64 -> iePrimEQ (ITNum 64) idx_e int64
+          ITNum k | k >= 1 && k < 64 ->
+              let idx64 = IAps icPrimZeroExt [ITNum (64 - k), ITNum k, ITNum 64] [idx_e]
+              in  iePrimEQ (ITNum 64) idx64 int64
+          _ ->
+              let extT   = normNumIType (ITAp (ITAp iTAdd (ITNum 64)) sz_t)
+                  idxExt = IAps icPrimConcat [ITNum 64, sz_t, extT] [iMkLitAt pos (itBitN 64) 0, idx_e]
+                  intExt = IAps icPrimConcat [sz_t, ITNum 64, extT] [iMkLitAt pos (aitBit sz_t) 0, int64]
+              in  iePrimEQ extT idxExt intExt
+
+-- Pack/unpack combinators for bit-representable fold/select element types
+-- (Bit, Bool, UInt, Int, empty types, enums, Maybe, structs/tuples, Vector).
+unpackFoldTypeG :: Position -> Int -> IType -> G (Maybe (IType, HExpr -> HExpr, HExpr -> HExpr))
+unpackFoldTypeG _ depth _ | depth <= 0 = return Nothing
+unpackFoldTypeG pos depth elem_ty
+  | isStaticOnlyElabType elem_ty || isActionType elem_ty = return Nothing
+  | elem_ty == itBool = return (Just (ITNum 1, toBit, toBool))
+  | isEmptyType elem_ty =
+      return (Just (ITNum 0, const (iMkLitAt pos itBit0 0), const (icUndetAt pos elem_ty UNotUsed)))
+  | ITAp (ITCon b _ _) w_t <- elem_ty, b == idBit = return (Just (w_t, id, id))
+  | ITAp (ITCon c _ _) w_t <- elem_ty, c == idUInt || c == idInt =
+      let cti = ConTagInfo 0 1 0 0
+      in  return (Just (w_t, \x -> IAps (ICon c (ICOut (elem_ty `itFun` aitBit w_t) cti)) [] [x]
+                           , \b -> IAps (ICon c (ICCon (aitBit w_t `itFun` elem_ty) cti)) [] [b]))
+  | ITCon _ _ (TIdata cs True) <- elem_ty =
+      let nCs = genericLength cs :: Integer
+          w_t = ITNum (if nCs <= 1 then 0 else log2 nCs)
+      in  return (Just (w_t, \x -> IAps icPrimOrd [elem_ty, w_t] [x]
+                           , \b -> IAps icPrimChr [w_t, elem_ty] [b]))
+  | ITAp (ITCon c _ _) a_t <- elem_ty, c == idMaybe = do
+      ma <- unpackFoldTypeG pos (depth - 1) a_t
+      case ma of
+        Nothing -> return Nothing
+        Just (wa, toBa, frBa) -> do
+          let ctiVal = ConTagInfo 1 2 1 1
+              isVal m  = IAps (ICon idValid (ICIs (elem_ty `itFun` itBit1) ctiVal)) [] [m]
+              outVal m = IAps (ICon idValid (ICOut (elem_ty `itFun` a_t) ctiVal)) [] [m]
+              mkVal v  = IAps (ICon idValid (ICCon (a_t `itFun` elem_ty) ctiVal)) [] [v]
+              mkInv    = IAps icPrimChr [ITNum 1, elem_ty] [iMkLitAt pos itBit1 0]
+          case wa of
+            ITNum 0 ->
+              return (Just (ITNum 1, isVal, \b -> ieIf elem_ty b (mkVal (frBa (iMkLitAt pos itBit0 0))) mkInv))
+            _ -> do
+              let totT  = normNumIType (ITAp (ITAp iTAdd (ITNum 1)) wa)
+                  waM1  = normNumIType (ITAp (ITAp iTSub wa) (ITNum 1))
+                  to32 t = case t of { ITNum k -> iMkLitAt pos (itBitN 32) k; _ -> ICon (mkSizeId pos) (ICSize (itBitN 32) t) }
+                  toB m = let vBit = isVal m
+                          in  IAps icPrimConcat [ITNum 1, wa, totT]
+                                   [vBit, ieIf (aitBit wa) vBit (toBa (outVal m)) (iMkLitAt pos (aitBit wa) 0)]
+                  frB b = let hi32 = to32 wa
+                              vBit = IAps (icPrimExtractAt pos) [totT, ITNum 32, ITNum 1] [b, hi32, hi32]
+                              payB = IAps (icPrimExtractAt pos) [totT, ITNum 32, wa] [b, to32 waM1, iMkLitAt pos (itBitN 32) 0]
+                          in  ieIf elem_ty vBit (mkVal (frBa payB)) mkInv
+              return (Just (totT, toB, frB))
+  | ITAp (ITAp (ITCon c _ _) m_t) a_t <- elem_ty, qualEq c idVector, isNumericIType m_t = do
+      ma <- unpackFoldTypeG pos (depth - 1) a_t
+      case ma of
+        Nothing -> return Nothing
+        Just (wa, toBa, frBa) -> do
+          let arrTy   = ITAp itPrimArray a_t
+              totT    = normNumIType (ITAp (ITAp iTMul m_t) wa)
+              mInt    = case m_t of { ITNum k -> iMkLitAt pos itInteger k; _ -> ICon (mkSizeId pos) (ICSize itInteger m_t) }
+              ctiV    = ConTagInfo 0 1 0 0
+              vConId  = setIdBaseString (setIdPosition pos c) "V"
+              selArr x = IAps (ICon vConId (ICOut (elem_ty `itFun` arrTy) ctiV)) [] [x]
+              mkVec  a = IAps (ICon vConId (ICCon (arrTy `itFun` elem_ty) ctiV)) [] [a]
+              toB vec = let iv  = mkId pos (mkFString "_vf_i")
+                            sel = IAps (ICon (mkId pos (mkFString "primArraySelect"))
+                                             (ICPrim (ITForAll iv IKStar (ITAp itPrimArray (ITVar iv) `itFun` itInteger `itFun` ITVar iv)) PrimArraySelect))
+                                       [a_t] [selArr vec, IVar iv]
+                            gen = IAps icPrimArrayGen [aitBit wa] [mInt, ILam iv itInteger (toBa sel)]
+                        in  IAps icPrimArrayPack [wa, totT] [gen]
+              frB bs  = let iv = mkId pos (mkFString "_vf_u")
+                            (hi32, lo32) = mkSliceBounds32 pos (IVar iv) wa
+                            sl = case wa of
+                                   ITNum 0 -> iMkLitAt pos itBit0 0
+                                   _       -> IAps (icPrimExtractAt pos) [totT, ITNum 32, wa] [bs, hi32, lo32]
+                            gen = IAps icPrimArrayGen [a_t] [mInt, ILam iv itInteger (frBa sl)]
+                        in  mkVec gen
+          return (Just (totT, toB, frB))
+  | (ITCon ti _ (TIstruct SStruct fs), targs) <- splitITAp elem_ty, not (null fs) = do
+      flags <- getFlags
+      symt  <- getSymTab
+      let getFld fId = do
+            selTy <- instFunType (lookupSelType flags ti fId symt) targs
+            case selTy of
+              ITAp (ITAp _ _) fty -> do
+                mf <- unpackFoldTypeG pos (depth - 1) fty
+                return $ fmap (\(wt, tb, fb) -> (fId, selTy, fty, wt, tb, fb)) mf
+              _ -> return Nothing
+      mUnpacked <- sequence <$> mapM getFld fs
+      case mUnpacked of
+        Nothing -> return Nothing
+        Just unpacked -> do
+          let szs   = [ ASize wt | (_, _, _, wt, _, _) <- unpacked ]
+              totSz = foldl' aSizeAdd (SizeConst 0) szs
+              totT  = aSizeToIType totSz
+              numF  = genericLength unpacked :: Integer
+              offs  = reverse (take (length szs) (scanl aSizeAdd (SizeConst 0) (reverse szs)))
+              fldInfo = zip3 [0 :: Integer ..] unpacked offs
+              nonZero = [ (idx, fId, selTy, wt, tb, sz) | (idx, (fId, selTy, _, wt, tb, _), _) <- fldInfo, let sz = ASize wt, sz /= SizeConst 0 ]
+              to32 sz = case sz of
+                          SizeConst k -> iMkLitAt pos (itBitN 32) k
+                          ASize t     -> ICon (mkSizeId pos) (ICSize (itBitN 32) t)
+              toB x = (\(_, _, e) -> e) (goCat nonZero)
+                where
+                  selP (idx, fId, selTy, wt, tb, sz) = (wt, sz, tb (IAps (ICon fId (ICSel selTy idx numF)) [] [x]))
+                  goCat []     = (ITNum 0, SizeConst 0, iMkLitAt pos itBit0 0)
+                  goCat [p]    = selP p
+                  goCat (p:ps) = let (w1, s1, e1) = selP p
+                                     (w2, s2, e2) = goCat ps
+                                     sS = aSizeAdd s1 s2
+                                     wS = aSizeToIType sS
+                                 in  (wS, sS, IAps icPrimConcat [w1, w2, wS] [e1, e2])
+              tupTy = foldr (\(_, _, fty, _, _, _) acc -> fty `itFun` acc) elem_ty unpacked
+              frB b = IAps (ICon (setIdPosition pos ti) (ICTuple tupTy fs)) []
+                           [ let sz = ASize wt
+                             in  if sz == SizeConst 0 then fb (iMkLitAt pos itBit0 0)
+                                 else if eqASize sz totSz then fb b
+                                 else fb (IAps (icPrimExtractAt pos) [totT, ITNum 32, wt]
+                                               [b, to32 (aSizeSub (aSizeAdd off sz) (SizeConst 1)), to32 off])
+                           | (_, (_, _, _, wt, _, fb), off) <- fldInfo ]
+          return (Just (totT, toB, frB))
+  | otherwise = return Nothing
+
+doArrayGen :: HExpr -> [Arg] -> G PExpr
+doArrayGen f@(ICon ci _) (T elem_t : E ln_e : E fn_e : as) =
+    evalStaticOp ln_e arr_ty handle
+  where
+    pos    = getPosition ci
+    arr_ty = ITAp itPrimArray elem_t
+    handle ln_w = do
+      mSz <- symIntToASizeM ln_w
+      case mSz of
+        Just (SizeConst n) | n <= 0 ->
+            evalAp "PrimArrayGen-empty"
+                (ICon ci (ICLazyArray arr_ty (Array.listArray (0, -1) []) Nothing)) as
+        Just (SizeConst n) -> do
+            fn_ref <- toHeap "array-gen-fn" (itInteger `itFun` elem_t) fn_e Nothing
+            let mkCell k = do
+                  IRefT _ p _ r <- toHeap "array-gen" elem_t (iAp fn_ref (iMkLitAt pos itInteger k)) Nothing
+                  return (ArrayCell p r)
+            cells <- mapM mkCell [0 .. n - 1]
+            let arr = Array.listArray (0, n - 1) cells
+            evalAp "PrimArrayGen-conc" (ICon ci (ICLazyArray arr_ty arr Nothing)) as
+        Just sz -> do
+            fn_ref <- toHeap "sym-array-fn" (itInteger `itFun` elem_t) fn_e Nothing
+            evalAp "PrimArrayGen-sym"
+                (ICon ci (ICSymArray arr_ty (aSizeToIType sz) elem_t fn_ref Nothing)) as
+        Nothing -> nfError "primArrayGen" (mkAp f [T elem_t, E ln_w, E fn_e])
+doArrayGen f as = internalError ("IExpand.doArrayGen: " ++ ppReadable (f, as))
+
+doArrayPack :: HExpr -> [Arg] -> G PExpr
+doArrayPack f@(ICon ci _) (T sa_t : T vsz_t : E arr_e : as) =
+    evalStaticOp arr_e (aitBit vsz_t) handle
+  where
+    pos = getPosition ci
+    handle (ICon _ (ICLazyArray _ arr _)) = do
+        let cells = [ IRefT (aitBit sa_t) p S.empty r | ArrayCell p r <- Array.elems arr ]
+        case (cells, sa_t) of
+          ([], _)      -> evalAp "PrimArrayPack-empty" (iMkLitAt pos (aitBit vsz_t) 0) as
+          (_, ITNum 0) -> evalAp "PrimArrayPack-zero" (iMkLitAt pos (aitBit vsz_t) 0) as
+          ([c], _)     -> evalAp "PrimArrayPack-one" c as
+          _ -> do
+            let cat acc x = let wAcc = case iGetType acc of { ITAp _ w -> w; _ -> sa_t }
+                                wTot = normNumIType (ITAp (ITAp iTAdd sa_t) wAcc)
+                            in  IAps icPrimConcat [sa_t, wAcc, wTot] [x, acc]
+            evalAp "PrimArrayPack-conc" (foldl1 cat cells) as
+    handle (ICon _ (ICSymArray { iSymLen = lenT, iSymGenFn = genFn, iSymUninit = mUninit })) =
+        case mUninit of
+          Just (pos_e, name_e) -> do
+              upos <- evalPosition pos_e
+              (uname, _) <- evalString name_e
+              deferErrors [(upos, EUninitialized uname)]
+              doBuildUndefined (aitBit vsz_t) upos uNotUsedInteger as
+          Nothing -> case (lenT, sa_t) of
+            (ITNum 0, _) -> evalAp "PrimArrayPack-sym-empty" (iMkLitAt pos (aitBit vsz_t) 0) as
+            (_, ITNum 0) -> evalAp "PrimArrayPack-sym-zero" (iMkLitAt pos (aitBit vsz_t) 0) as
+            _ -> withGenLoopVar pos 0 lenT $ \gvId -> do
+                   let gvTok = ICon gvId (ICSize itInteger (ITVar gvId))
+                   (P pBody bodyNF, _) <- evalNF (iAp genFn gvTok)
+                   bodyClean <- inlineBoundRefs (S.singleton gvId) bodyNF
+                   pFinal <- liftGenPred pos gvId S.empty 0 lenT pBody
+                   let isAllOnes (ICon _ (ICInt { iVal = IntLit { ilValue = v } })) =
+                           v == -1 || case sa_t of { ITNum w -> w > 0 && v == (2 ^ w) - 1; _ -> False }
+                       isAllOnes _ = False
+                       isAllZero (ICon _ (ICInt { iVal = IntLit { ilValue = 0 } })) = True
+                       isAllZero _ = False
+                       packed
+                         | isAllZero bodyClean = iMkLitAt pos (aitBit vsz_t) 0
+                         | isAllOnes bodyClean = iMkLitAt pos (aitBit vsz_t) (-1)
+                         | otherwise = IAps icPrimGenPack [lenT, sa_t, vsz_t] [gvTok, bodyClean]
+                   addPredG pFinal $ evalAp "PrimArrayPack-gen" packed as
+    handle arr_e' = nfError "primArrayPack" (mkAp f [T sa_t, T vsz_t, E arr_e'])
+doArrayPack f as = internalError ("IExpand.doArrayPack: " ++ ppReadable (f, as))
+
+symArrayDynUpdate :: Id -> IType -> IType -> Id -> IConInfo HeapData -> HExpr -> HExpr -> G PExpr
+symArrayDynUpdate op_i elem_t sz_t arr_i sa@(ICSymArray { iSymGenFn = genFn }) idx_e val_e = do
+    (idx_e', P p_idx _) <- evalUH idx_e
+    val_e' <- toHeap "sym-dyn-upd-val" elem_t val_e Nothing
+    n <- newStateNo
+    let pos = getPosition op_i
+        iv  = mkId pos (mkFString ("_sym_du_i_" ++ itos n))
+        eq  = mkIdxMatchesInt pos sz_t idx_e' (IVar iv)
+        lam = ILam iv itInteger (ieIf elem_t eq val_e' (iAp genFn (IVar iv)))
+    fn' <- toHeap "sym-dyn-upd-fn" (itInteger `itFun` elem_t) lam Nothing
+    return $ P p_idx (ICon arr_i (sa { iSymGenFn = fn', iSymUninit = Nothing }))
+symArrayDynUpdate _ _ _ arr_i _ _ _ = internalError ("IExpand.symArrayDynUpdate: expected ICSymArray: " ++ ppReadable arr_i)
+
+symArrayDynSelect :: Id -> IType -> IType -> Id -> IConInfo HeapData -> HExpr -> [Arg] -> G PExpr
+symArrayDynSelect sel_i elem_t sz_t _ (ICSymArray { iSymLen = lenT, iSymGenFn = genFn, iSymUninit = mUninit }) idx_e as' = do
+    let pos = getPosition sel_i
+    case mUninit of
+      Just (pos_e, name_e) -> do
+          upos <- evalPosition pos_e
+          (uname, _) <- evalString name_e
+          deferErrors [(upos, EUninitialized uname)]
+          doBuildUndefined elem_t upos uNotUsedInteger as'
+      Nothing -> do
+          (idx_e', P p_idx idx_w) <- evalUH idx_e
+          -- When the index originated from a symbolic Integer (e.g., `v[i]`
+          -- inside `genWith` or `last(v)` = `v[n - 1]`), beta-reduce directly
+          -- instead of emitting an O(n) nested scan.
+          let mIntIdx = case idx_w of
+                          ICon _ (ICInt { iVal = IntLit { ilValue = k } }) ->
+                              Just (iMkLitAt pos itInteger k)
+                          ICon cid (ICSize { iSizeVal = sz }) ->
+                              Just (ICon cid (ICSize itInteger sz))
+                          IAps (ICon _ (ICPrim _ PrimIntegerToBit)) _ [ie] ->
+                              Just ie
+                          _ -> Nothing
+          case mIntIdx of
+            Just intE -> do
+              mInBnds <- do
+                mLo <- case intE of
+                         ICon _ (ICInt { iVal = IntLit { ilValue = k } }) -> return (Just (k >= 0))
+                         ICon _ (ICSize { iSizeVal = sz }) ->
+                             decideSymSizeCmp PrimIntegerLE (SizeConst 0) (ASize sz)
+                         _ -> return Nothing
+                mHi <- case intE of
+                         ICon _ (ICInt { iVal = IntLit { ilValue = k } }) ->
+                             decideSymSizeCmp PrimIntegerLT (SizeConst k) (ASize lenT)
+                         ICon _ (ICSize { iSizeVal = sz }) ->
+                             decideSymSizeCmp PrimIntegerLT (ASize sz) (ASize lenT)
+                         _ -> return Nothing
+                return (if mLo == Just True && mHi == Just True then Just True
+                        else if mLo == Just False || mHi == Just False then Just False
+                        else Nothing)
+              case mInBnds of
+                Just True  -> addPredG p_idx $ evalAp "sym-dynsel-beta" (iAp genFn intE) as'
+                Just False -> addPredG p_idx $ doBuildUndefined elem_t pos (undefKindToInteger UDontCare) as'
+                Nothing -> do
+                  let inRange = ieAnd (iePrimIntCmp pos PrimIntegerLE (iMkLitAt pos itInteger 0) intE)
+                                      (iePrimIntCmp pos PrimIntegerLT intE (ICon (mkSizeId pos) (ICSize itInteger lenT)))
+                  P _ undetE <- if isStaticOnlyElabType elem_t
+                                then return (pExpr (icUndetAt pos elem_t UDontCare))
+                                else doBuildUndefined elem_t pos (undefKindToInteger UDontCare) []
+                  addPredG p_idx $ evalAp "sym-dynsel-beta-chk" (ieIf elem_t inRange (iAp genFn intE) undetE) as'
+            Nothing -> do
+              mUnpack <- unpackFoldTypeG pos 8 elem_t
+              case mUnpack of
+                Nothing ->
+                    errSymVecUnsupported pos
+                        "Dynamic indexing into a symbolic-length Vector of non-bit or interface elements"
+                Just (ITNum 0, _, frB) ->
+                    addPredG p_idx $ evalAp "sym-dynsel-zero" (frB (iMkLitAt pos itBit0 0)) as'
+                Just (w_t, toB, frB) -> do
+                    n <- newStateNo
+                    let accId  = mkId pos (mkFString ("_gf_sel_" ++ itos n))
+                        accTok = ICon accId (ICModParam (aitBit w_t))
+                        initE  = icUndetAt pos (aitBit w_t) UDontCare
+                    (pStep, gvTok, stepClean) <- withGenLoopVar pos 0 lenT $ \gvId -> do
+                        let gvTok = ICon gvId (ICSize itInteger (ITVar gvId))
+                            eq    = mkIdxMatchesInt pos sz_t idx_e' gvTok
+                            stepIn = ieIf (aitBit w_t) eq (toB (iAp genFn gvTok)) accTok
+                        (P pS stepNF, _) <- evalNF stepIn
+                        stepC <- inlineBoundRefs (S.fromList [gvId, accId]) stepNF
+                        pS'   <- liftGenPred pos gvId (S.singleton accId) 0 lenT pS
+                        return (pS', gvTok, stepC)
+                    let foldE = IAps icPrimGenFold [lenT, w_t, w_t]
+                                     [iMkLitAt pos itInteger 1, gvTok, accTok, stepClean, initE]
+                    addPredG (pConj p_idx pStep) $ evalAp "sym-dynsel-fold" (frB foldE) as'
+symArrayDynSelect _ _ _ arr_i _ _ _ = internalError ("IExpand.symArrayDynSelect: expected ICSymArray: " ++ ppReadable arr_i)
+
+data FoldKind = FKFoldl | FKFoldr | FKFoldl1 | FKFoldr1 deriving (Eq)
+
+-- Unified lowering for concrete and symbolic foldl/foldr/foldl1/foldr1/scanl/scanr.
+doArrayFoldOrScan :: Maybe FoldKind -> Bool -> HExpr -> [Arg] -> G PExpr
+doArrayFoldOrScan mFk isRightArg f@(ICon ci _) args0 =
+    case (hasInit, isRight, args0) of
+      (False, _,     T a_t : E f_e : E arr_e : as)                 -> run a_t a_t f_e Nothing arr_e as
+      (True,  False, T b_t : T a_t : E f_e : E ini : E arr_e : as) -> run a_t b_t f_e (Just ini) arr_e as
+      (True,  True,  T a_t : T b_t : E f_e : E ini : E arr_e : as) -> run a_t b_t f_e (Just ini) arr_e as
+      _ -> internalError ("IExpand.doArrayFoldOrScan: " ++ ppReadable (f, args0))
+  where
+    pos     = getPosition ci
+    isScan  = isNothing mFk
+    isRight = maybe isRightArg (\fk -> fk == FKFoldr || fk == FKFoldr1) mFk
+    hasInit = maybe True (\fk -> fk == FKFoldl || fk == FKFoldr) mFk
+
+    run a_t b_t f_e mInit arr_e as =
+        evalStaticOp arr_e (if isScan then ITAp itPrimArray b_t else b_t) (handle a_t b_t f_e mInit as)
+
+    handle a_t b_t f_e mInit as (ICon arr_i (ICLazyArray _ arr _)) = do
+        let elems = [ IRefT a_t ptr S.empty ref | ArrayCell ptr ref <- Array.elems arr ]
+            stepL acc x = iAp (iAp f_e acc) x
+            stepR x acc = iAp (iAp f_e x) acc
+        case (isScan, mInit) of
+          (True, Just ini) -> do
+              let out = if isRight then scanr stepR ini elems else scanl stepL ini elems
+              cs <- mapM (\e -> uncurry ArrayCell <$> addHeapCell "arr-scan" (HWHNF (P pTrue e) Nothing)) out
+              evalAp "PrimArrayScan-conc"
+                  (ICon arr_i (ICLazyArray (ITAp itPrimArray b_t) (Array.listArray (0, genericLength cs - 1) cs) Nothing)) as
+          (False, Just ini) ->
+              evalAp "PrimArrayFold-conc" (if isRight then foldr stepR ini elems else foldl' stepL ini elems) as
+          (False, Nothing) -> case elems of
+              []     -> errG (pos, EGeneric "Cannot fold an empty array")
+              (x:xs) -> let fR [y] = y; fR (y:ys) = stepR y (fR ys); fR [] = x
+                        in  evalAp "PrimArrayFold1-conc" (if isRight then fR elems else foldl' stepL x xs) as
+          _ -> internalError "IExpand.doArrayFoldOrScan: scan without init"
+
+    handle _ b_t f_e mInit as (ICon arr_i (ICSymArray { iSymLen = lenT, iSymGenFn = genFn, iSymUninit = mUninit })) =
+        case mUninit of
+          Just (pos_e, name_e) -> do
+              upos <- evalPosition pos_e
+              (uname, _) <- evalString name_e
+              deferErrors [(upos, EUninitialized uname)]
+              doBuildUndefined (if isScan then ITAp itPrimArray b_t else b_t) upos uNotUsedInteger as
+          Nothing -> do
+              mUnpack <- unpackFoldTypeG pos 8 b_t
+              let failMsg = if isStaticOnlyElabType b_t || isActionType b_t
+                            then "Monadic or stateful operations (Module/Action/Rules) over a symbolic-length Vector"
+                            else "Folding or scanning a symbolic-length Vector with a non-bit accumulator type"
+              case mUnpack of
+                Nothing -> errSymVecUnsupported pos failMsg
+                Just (ITNum 0, _, frB) ->
+                    if isScan then do
+                        let outLenT = normNumIType (ITAp (ITAp iTAdd lenT) (ITNum 1))
+                            iv = mkId pos (mkFString "_sym_scan0_i")
+                        fnRef <- toHeap "sym-scan-zero" (itInteger `itFun` b_t)
+                                     (ILam iv itInteger (frB (iMkLitAt pos itBit0 0))) Nothing
+                        evalAp "PrimArrayScan-zero"
+                            (ICon arr_i (ICSymArray (ITAp itPrimArray b_t) outLenT b_t fnRef Nothing)) as
+                    else do
+                        pInit <- maybe (return pTrue) (\ini -> (\(P pI _, _) -> pI) <$> evalNF ini) mInit
+                        addPredG pInit $ evalAp "PrimArrayFold-zero" (frB (iMkLitAt pos itBit0 0)) as
+                Just (w_t, toB, frB) -> do
+                    let loopLo = if hasInit then 0 else 1
+                    (P pBase baseNF, _) <- case mInit of
+                      Just ini -> evalNF (toB ini)
+                      Nothing  ->
+                          let baseIdx = if isRight
+                                        then let subIc = ICon (mkId pos (mkFString "primIntegerSub"))
+                                                              (ICPrim (itInteger `itFun` itInteger `itFun` itInteger) PrimIntegerSub)
+                                             in  IAps subIc [] [ICon (mkSizeId pos) (ICSize itInteger lenT), iMkLitAt pos itInteger 1]
+                                        else iMkLitAt pos itInteger 0
+                          in  evalNF (toB (iAp genFn baseIdx))
+                    n <- newStateNo
+                    let accId  = mkId pos (mkFString ("_gf_acc_" ++ itos n))
+                        accTok = ICon accId (ICModParam (aitBit w_t))
+                        accVal = frB accTok
+                    (pStep, gvTok, stepClean) <- withGenLoopVar pos loopLo lenT $ \gvId -> do
+                        let gvTok  = ICon gvId (ICSize itInteger (ITVar gvId))
+                            elemIdx = if isRight
+                                      then let subIc = ICon (mkId pos (mkFString "primIntegerSub"))
+                                                            (ICPrim (itInteger `itFun` itInteger `itFun` itInteger) PrimIntegerSub)
+                                               lenM1 = IAps subIc [] [ICon (mkSizeId pos) (ICSize itInteger lenT), iMkLitAt pos itInteger 1]
+                                           in  IAps subIc [] [lenM1, gvTok]
+                                      else gvTok
+                            elemE  = iAp genFn elemIdx
+                            stepIn = if isRight then iAp (iAp f_e elemE) accVal else iAp (iAp f_e accVal) elemE
+                        (P pS stepNF, _) <- evalNF (toB stepIn)
+                        stepC <- inlineBoundRefs (S.fromList [gvId, accId]) stepNF
+                        pS'   <- liftGenPred pos gvId (S.singleton accId) loopLo lenT pS
+                        return (pS', gvTok, stepC)
+                    let flagsVal = (if hasInit then 1 else 0) + (if isRight then 2 else 0) + (if isScan then 4 else 0)
+                        flagsLit = iMkLitAt pos itInteger flagsVal
+                    if isScan then do
+                        let outLenT = normNumIType (ITAp (ITAp iTAdd lenT) (ITNum 1))
+                            outTotT = normNumIType (ITAp (ITAp iTMul outLenT) w_t)
+                            scanE   = IAps icPrimGenFold [lenT, w_t, outTotT] [flagsLit, gvTok, accTok, stepClean, baseNF]
+                        scanRef <- toHeap "sym-scan-packed" (aitBit outTotT) scanE Nothing
+                        n2 <- newStateNo
+                        let iv = mkId pos (mkFString ("_sym_scan_i_" ++ itos n2))
+                            (hi32, lo32) = mkSliceBounds32 pos (IVar iv) w_t
+                            elemLam = ILam iv itInteger (frB (IAps (icPrimExtractAt pos) [outTotT, ITNum 32, w_t] [scanRef, hi32, lo32]))
+                        elemFnRef <- toHeap "sym-scan-fn" (itInteger `itFun` b_t) elemLam Nothing
+                        addPredG (pConj pBase pStep) $
+                            evalAp "PrimArrayScan-gen"
+                                (ICon arr_i (ICSymArray (ITAp itPrimArray b_t) outLenT b_t elemFnRef Nothing)) as
+                    else do
+                        let foldE = IAps icPrimGenFold [lenT, w_t, w_t] [flagsLit, gvTok, accTok, stepClean, baseNF]
+                        addPredG (pConj pBase pStep) $ evalAp "PrimArrayFold-gen" (frB foldE) as
+
+    handle _ _ _ _ _ arr_e' = nfError (if isScan then "primArrayScan" else "primArrayFold") arr_e'
+doArrayFoldOrScan _ _ f as = internalError ("IExpand.doArrayFoldOrScan: " ++ ppReadable (f, as))
 
 getNonSynthTypes :: IExpr a -> [IType]
 getNonSynthTypes expr =

@@ -11,7 +11,9 @@ import Data.List(nub,
             group,
             union,
             groupBy)
+import qualified Data.List as L
 
+import Control.Monad(mplus, msum)
 import Data.Char
 import Data.Maybe
 import System.IO.Unsafe
@@ -23,11 +25,13 @@ import ListMap(lookupWithDefault)
 import Util
 import FileNameUtil(hasSuf)
 import PFPrint
-import Error(internalError, ErrorHandle, ErrMsg(..), bsError)
+import Error(internalError, ErrorHandle, ErrMsg(..), bsError, bsErrorUnsafe)
 import Flags(Flags, removeInoutConnect, removeUnusedMods,
              useDPI, verilogDeclareAllFirst)
 import Id
-import Pragma(PProp(..), defPropsIsLocalParam)
+import Pragma(PProp(..), DefProp(DefP_LocalParam), defPropsIsLocalParam)
+import Prim(PrimOp(PrimIf, PrimBAnd, PrimBOr, PrimBNot))
+import ISyntax(IType(..))
 import ASyntax
 import ASyntaxUtil
 import Verilog
@@ -83,6 +87,10 @@ aVerilog' errh flags pps aspack ffmap defaultSizeMap =
                 , vco_const_defs = S.fromList
                     [ i | ADef i _ _ props <- aspkg_values aspack, defPropsIsLocalParam props ]
                 }
+        isGenForDef (ADef _ _ (AGenFor {}) _) = True
+        isGenForDef _                         = False
+        (gen_defs, norm_defs) = partition isGenForDef (aspkg_values aspack)
+        aspack_norm = aspack { aspkg_values = norm_defs }
         -- look for pass-through comments, taking care of \n
         -- XXX should these attach to the main module instead of the
         -- XXX entire file (attached to file in case of multiple modules)
@@ -189,6 +197,8 @@ aVerilog' errh flags pps aspack ffmap defaultSizeMap =
                 if (isBB) then blast_def_group else [] ++
                 -- module defs
                 module_defs ++
+              -- generate blocks
+                gen_blocks_group ++
               -- blocks
                 inst_block_group ++
                 foreignfunc_block_group
@@ -205,7 +215,8 @@ aVerilog' errh flags pps aspack ffmap defaultSizeMap =
             rule_decls_group ++  -- includes method_rule_decls
             mux_decls_group ++
             foreign_decls_group ++
-            other_decls_group
+            other_decls_group ++
+            gen_decls_group
 
         module_defs =
             special_def_groups ++
@@ -319,12 +330,34 @@ aVerilog' errh flags pps aspack ffmap defaultSizeMap =
     --   * any Verilog blocks for submodules (such as for inlined Reg)
     --   * any not-always-enabled errors to report
 
-        -- provide foreign blocks, so that it knows which ports are used there
+        -- translate parameterized generate-for defs into Verilog-2001
+        -- declarations (wires/arrays/genvars) and generate items
+        usedVNames = S.fromList (
+            map getIdBaseString (aspkg_size_params aspack) ++
+            [ getIdBaseString i | (i, _) <- aspkg_parameters aspack ] ++
+            [ getIdBaseString i | (i, _) <- aspkg_outputs aspack ] ++
+            [ getIdBaseString i | (i, _) <- aspkg_inputs aspack ] ++
+            [ getIdBaseString i | (i, _) <- aspkg_inouts aspack ] ++
+            [ getIdBaseString (avi_vname avi) | avi <- aspkg_state_instances aspack ] ++
+            [ getIdBaseString i | (i, _) <- aspkg_state_outputs aspack ] ++
+            [ getIdBaseString i | ADef i _ _ _ <- aspkg_values aspack ] ++
+            concatMap collectGenForNames gen_defs)
+        (gen_decls, gen_block_items) =
+            vGenForDefs vco usedVNames ffmap gen_defs
+        gen_decls_group =
+            vGroupWithComment False (filter (not . isPreDeclared) gen_decls)
+                              ["generate block declarations"]
+        gen_blocks_group =
+            vGroupWithComment True gen_block_items
+                              ["generate blocks"]
+
+        -- provide foreign and generate blocks so genInstances knows which ports are used there
+        gen_for_vids = S.fromList [ vId i | ADef i _ _ _ <- gen_defs ]
         (ds, inst_decl_groups, inst_def_groups,
          inst_inputs, inst_declared_signals, inst_blocks,
          inout_rewire_map,
          inlined_submod_comments)
-             = genInstances errh flags vco foreignfunc_blocks vDef aspack
+             = genInstances errh flags vco gen_for_vids (foreignfunc_blocks ++ gen_block_items) vDef aspack_norm
 
         -- currently, inst_blocks are only from inlined registers
         -- (the always blocks and initial blocks)
@@ -468,7 +501,281 @@ aVerilog' errh flags pps aspack ffmap defaultSizeMap =
         -- this looks for all the prim mux instances in the
         -- module and constructs the module definitions for them.
         -- to save work, just hand it the module_defs
-        prims = buildPrimModules flags module_defs
+        prims = buildPrimModules flags (module_defs ++ gen_block_items)
+
+
+-- ==============================
+-- Verilog-2001 generate-for emission for AGenFor defs (1D and k-D nested)
+
+collectGenForNames :: ADef -> [String]
+collectGenForNames (ADef outId _ (AGenFor _ _ _ kind _ lds) _) =
+    getIdBaseString outId :
+    [ getIdBaseString av | AGKFold { agk_acc_var = av } <- [kind] ] ++
+    concatMap collectGenForNames lds
+collectGenForNames (ADef i _ _ _) = [getIdBaseString i]
+
+vGenForDefs :: VConvtOpts -> S.Set String -> ForeignFuncMap -> [ADef] -> ([VMItem], [VMItem])
+vGenForDefs vco usedNames0 ffmap gdefs =
+    let (_, pairs) = L.mapAccumL (\u (idx, d) -> vGenForHelper True vco u ffmap (show idx) d)
+                                 usedNames0 (zip [(0 :: Int)..] gdefs)
+        (declss, itemss) = unzip pairs
+    in  (concat declss, concat itemss)
+
+allocUniqueVName :: S.Set String -> String -> (S.Set String, String)
+allocUniqueVName used base = go (0 :: Int)
+  where
+    go n = let cand = if n == 0 then base else base ++ "_" ++ show n
+           in  if S.member cand used then go (n + 1) else (S.insert cand used, cand)
+
+rnGenSize :: M.Map AId AId -> ASize -> ASize
+rnGenSize env (ASize t0) = ASize (go t0)
+  where
+    go (ITVar i)        = ITVar (M.findWithDefault i i env)
+    go (ITAp f a)       = ITAp (go f) (go a)
+    go (ITForAll i k b) = ITForAll i k (go b)
+    go t                = t
+
+rnGenType :: M.Map AId AId -> AType -> AType
+rnGenType env = go
+  where
+    rs = rnGenSize env
+    go (ATBit sz)         = ATBit (rs sz)
+    go (ATString msz)     = ATString (fmap rs msz)
+    go ATReal             = ATReal
+    go (ATArray len ety)  = ATArray (rs len) (go ety)
+    go (ATTuple tys)      = ATTuple (map go tys)
+    go (ATAbstract i szs) = ATAbstract i (map rs szs)
+
+rnGenExpr :: M.Map AId AId -> AExpr -> AExpr
+rnGenExpr env
+  | M.null env = id
+  | otherwise  = go
+  where
+    go (ASParam t i) = ASParam (rnGenType env t) (M.findWithDefault i i env)
+    go (AGenFor t gv len kind body lds) =
+        let env'  = M.delete gv env
+            kind' = case kind of
+                      AGKPack ew -> AGKPack (rnGenSize env ew)
+                      AGKFold av aw ir isc mi mb ->
+                          AGKFold av (rnGenSize env aw) ir isc (fmap go mi) (fmap go mb)
+        in  AGenFor (rnGenType env t) gv (rnGenSize env len) kind' (rnGenExpr env' body) (map (rnGenDef env') lds)
+    go e = (mapAExprChildren go e) { ae_type = rnGenType env (ae_type e) }
+
+rnGenDef :: M.Map AId AId -> ADef -> ADef
+rnGenDef env d@(ADef i t e ps)
+  | M.null env = d
+  | otherwise  = ADef i (rnGenType env t) (rnGenExpr env e) ps
+
+vGenForHelper :: Bool -> VConvtOpts -> S.Set String -> ForeignFuncMap -> String -> ADef
+              -> (S.Set String, ([VMItem], [VMItem]))
+vGenForHelper isTopLevel vco used0 ffmap prefix (ADef outId outTy (AGenFor _ oldGv len kind0 body0 lds0) _) =
+    let dummyOpId = mkVId ""
+        mkOp l op r = VEOp dummyOpId l op r
+        isGenDef (ADef _ _ (AGenFor {}) _) = True
+        isGenDef _                         = False
+        vLocalDef vco' d@(ADef _ t _ _) = case t of
+            ATString Nothing -> vDefMpd vco' d ffmap
+            _ | aSize d == SizeConst 0 -> []
+            _                          -> vDefMpd vco' d ffmap
+        normConstCond (APrim _ _ PrimBNot [x]) = normConstCond x
+        normConstCond x = x
+        findExprConstCond constSet = goF
+          where
+            goF (APrim _ _ PrimIf [c, t, f])
+              | isConstOrSizeParamExpr constSet c && not (null (aVars c)) =
+                  goF c `mplus` Just (normConstCond c)
+              | otherwise = msum (map goF [c, t, f])
+            goF (APrim _ _ op es) | op == PrimBAnd || op == PrimBOr =
+                msum (map goF es) `mplus` case L.partition (isConstOrSizeParamExpr constSet) es of
+                  (cEs, _:_) | (c1:_) <- filter (not . null . aVars) cEs -> Just (normConstCond c1)
+                  _ -> Nothing
+            goF (AGenFor {}) = Nothing
+            goF e = msum (map goF (aExprSubExprs e))
+        substConstCond cond val = goE
+          where
+            lit = if val then aTrue else aFalse
+            foldBool oid ty op isAnn isId annE idE es =
+                let es' = map goE es
+                in  if any isAnn es' then annE
+                    else case filter (not . isId) es' of { [] -> idE; [x] -> x; xs -> APrim oid ty op xs }
+            goE e | e == cond = lit
+                  | otherwise = case e of
+                      APrim oid ty PrimBNot [x] ->
+                          let x' = goE x in if isTrue x' then aFalse else if isFalse x' then aTrue else APrim oid ty PrimBNot [x']
+                      APrim oid ty PrimIf [c, t, f] ->
+                          let c' = goE c in if isTrue c' then goE t else if isFalse c' then goE f else APrim oid ty PrimIf [c', goE t, goE f]
+                      APrim oid ty PrimBAnd es -> foldBool oid ty PrimBAnd isFalse isTrue aFalse aTrue es
+                      APrim oid ty PrimBOr  es -> foldBool oid ty PrimBOr  isTrue isFalse aTrue aFalse es
+                      _                        -> mapAExprChildren goE e
+        emitOrderedLocals vco' constSet lvalTag extUses usedStart lds =
+            let items = tsortADefs lds
+                branchDefIds = S.fromList
+                    [ i | d@(ADef i _ e ps) <- lds, not (isGenDef d), not (defPropsIsLocalParam ps)
+                        , aSize d /= SizeConst 0, isJust (findExprConstCond constSet e) ]
+                allDefIds = S.fromList [ i | ADef i _ _ _ <- lds ]
+                directUsers = M.fromListWith S.union $
+                    [ (v, S.singleton Nothing) | v <- S.toList extUses, S.member v allDefIds ] ++
+                    [ (v, S.singleton (Just i)) | ADef i _ e _ <- lds, v <- aVars e, S.member v allDefIds, v /= i ]
+                findOwner 0 owners = owners
+                findOwner fuel owners =
+                    let owners' = M.fromList
+                          [ (x, o)
+                          | x <- S.toList allDefIds
+                          , Just us <- [M.lookup x directUsers]
+                          , [Just o] <- [S.toList $ S.map (\u -> do
+                              d <- u
+                              o' <- M.lookup d owners `mplus` (if S.member d branchDefIds then Just d else Nothing)
+                              if o' == x then Nothing else Just o') us] ]
+                    in  if owners' == owners then owners else findOwner (fuel - 1) owners'
+                ownerMap = if S.null branchDefIds then M.empty else findOwner (S.size allDefIds + 1) M.empty
+                ownedBy owner (ADef i _ _ _) = M.lookup i ownerMap == Just owner
+                step u (cIdx, d@(ADef i t e _))
+                  | isGenDef d =
+                      vGenForHelper False vco' u ffmap (prefix ++ "_" ++ show cIdx) d
+                  | S.member i branchDefIds =
+                      let decl = VMDecl (VVDecl VDWire (vSize t) [VVar (vId i)])
+                          subDs = [ sd | sd <- lds, ownedBy i sd ]
+                          (u', gvs, bodyIs) = emitGenExprTree vco' u subDs constSet
+                                                (lvalTag ++ "_" ++ getIdBaseString i) (VMAssign (VLId (vId i))) e
+                      in  (u', (gvs, decl : bodyIs))
+                  | otherwise = (u, ([], vLocalDef vco' d))
+                (usedEnd, pairs) = L.mapAccumL step usedStart $
+                    zip [(0 :: Int)..] (filter (\(ADef i _ _ _) -> M.notMember i ownerMap) items)
+                (gvss, itemss) = unzip pairs
+            in  (usedEnd, concat gvss, concat itemss)
+        emitGenExprTree vco' usedStart lds constSet lvalTag lhsFn rootExpr =
+            go (8 :: Int) usedStart (0 :: Int) lds rootExpr
+          where
+            closeDepsFor curLds seeds =
+                let m = M.fromList [ (i, aVars de) | ADef i _ de _ <- curLds ]
+                in  bfsReach (\x -> M.findWithDefault [] x m) (S.toList seeds)
+            splitOnCond depth uAcc n remLds c thn els rwLds =
+                let cDeps = closeDepsFor remLds (S.fromList (aVars c))
+                    rwBranch b = if rwLds
+                                 then [ if defPropsIsLocalParam ps || S.member i cDeps then d
+                                        else ADef i t (substConstCond c b de) ps
+                                      | d@(ADef i t de ps) <- remLds ]
+                                 else remLds
+                    (thnLds0, elsLds0) = (rwBranch True, rwBranch False)
+                    directChanged = [ i | rwLds, (ADef i _ te _, ADef _ _ ee _) <- zip thnLds0 elsLds0, te /= ee ]
+                    changed = if null directChanged then S.empty
+                              else let revDeps = M.fromListWith (++)
+                                           [ (v, [i]) | ADef i _ de _ <- thnLds0 ++ elsLds0, v <- aVars de ]
+                                   in  bfsReach (\x -> M.findWithDefault [] x revDeps) directChanged
+                    tDeps  = closeDepsFor thnLds0 (S.fromList (aVars thn))
+                    eDeps  = closeDepsFor elsLds0 (S.fromList (aVars els))
+                    shared = S.union cDeps (S.difference (S.intersection tDeps eDeps) changed)
+                    sharedDs = [ d | d@(ADef i _ _ _) <- remLds, S.member i shared ]
+                    thnDs    = [ d | d@(ADef i _ _ _) <- thnLds0, S.member i tDeps, S.notMember i shared ]
+                    elsDs    = [ d | d@(ADef i _ _ _) <- elsLds0, S.member i eDeps, S.notMember i shared ]
+                    sharedExt = S.fromList (aVars c ++ aVars thn ++ aVars els ++ concatMap aVars (thnDs ++ elsDs))
+                    (u1, gvsS, sharedItems) = emitOrderedLocals vco' constSet (lvalTag ++ "_s" ++ show n) sharedExt uAcc sharedDs
+                    (u2, gvsT, thnItems)    = go (depth - 1) u1 (2 * n + 1) thnDs thn
+                    (u3, gvsE, elsItems)    = go (depth - 1) u2 (2 * n + 2) elsDs els
+                in  (u3, gvsS ++ gvsT ++ gvsE, sharedItems ++
+                     [VMGenerateIf (vExpr vco' c) (mkVId (lvalTag ++ "_t_" ++ show n)) thnItems
+                                   (Just (mkVId (lvalTag ++ "_e_" ++ show n))) elsItems])
+            go depth uAcc n remLds (APrim _ _ PrimIf [c, thn, els])
+              | depth > 0 && isConstOrSizeParamExpr constSet c =
+                  splitOnCond depth uAcc n remLds c thn els (not (null (aVars c)))
+            go depth uAcc n remLds (APrim oid ty op es)
+              | depth > 0 && (op == PrimBAnd || op == PrimBOr)
+              , (cEs@(_:_), dEs@(_:_)) <- L.partition (isConstOrSizeParamExpr constSet) es =
+                  let mk [x] = x; mk xs = APrim oid ty op xs
+                      (tE, fE) = if op == PrimBAnd then (mk dEs, aFalse) else (aTrue, mk dEs)
+                  in  go depth uAcc n remLds (APrim oid ty PrimIf [mk cEs, tE, fE])
+            go depth uAcc n remLds e
+              | depth > 0
+              , let eReach = closeDepsFor remLds (S.fromList (aVars e))
+              , Just c <- findExprConstCond constSet e `mplus`
+                          msum [ findExprConstCond constSet de
+                               | d@(ADef i _ de ps) <- remLds, not (isGenDef d)
+                               , S.member i eReach, not (defPropsIsLocalParam ps) ] =
+                  splitOnCond depth uAcc n remLds c (substConstCond c True e) (substConstCond c False e) True
+            go _ uAcc n remLds e =
+                let (u1, gvs, locItems) = emitOrderedLocals vco' constSet (lvalTag ++ "_l" ++ show n) (S.fromList (aVars e)) uAcc remLds
+                in  (u1, gvs, locItems ++ [lhsFn (vExpr vco' e)])
+        mkBlockVco gvIds lds =
+            let baseCSet = S.unions [S.fromList gvIds, vco_gen_vars vco, vco_size_params vco, vco_const_defs vco]
+                isPureLpDef cSet (ADef _ t e _) =
+                    case t of
+                      ATBit sz | sz /= SizeConst 0 ->
+                          case e of
+                            AGenFor {} -> False
+                            _          -> isConstOrSizeParamExpr cSet e
+                      _ -> False
+                addLp (cSet, lpSet) d@(ADef i _ _ ps)
+                  | defPropsIsLocalParam ps || isPureLpDef cSet d =
+                      (S.insert i cSet, S.insert i lpSet)
+                  | otherwise = (cSet, lpSet)
+                (cSet, lpIds) = L.foldl' addLp (baseCSet, S.empty) (tsortADefs lds)
+                vco'  = vco { vco_gen_vars   = S.union (S.fromList gvIds) (vco_gen_vars vco)
+                            , vco_const_defs = S.union lpIds (vco_const_defs vco) }
+                lds'  = [ if S.member i lpIds && not (defPropsIsLocalParam ps)
+                          then ADef i t e (DefP_LocalParam : ps)
+                          else d
+                        | d@(ADef i t e ps) <- lds ]
+            in  (vco', cSet, lds')
+        outerConstSet = S.unions [vco_gen_vars vco, vco_size_params vco, vco_const_defs vco]
+        mkSliceBaseFrom idxV ew = if ew == SizeConst 1 then idxV else mkOp idxV VMul (sizeToVExpr ew)
+        mkSliceLhs wid idxV ew
+          | ew == SizeConst 1 = VLSub (VLId (vId wid)) idxV
+          | otherwise         = VLIndexedPartSelect (VLId (vId wid)) (mkSliceBaseFrom idxV ew) (sizeToVExpr ew)
+        wrapTop decls gvs items = if isTopLevel then (decls ++ gvs, items) else (gvs, decls ++ items)
+        allocSingleGv u gv0 =
+            let (u1, gvName) = allocUniqueVName u ("gv_" ++ prefix ++ "_" ++ getIdBaseString gv0)
+                (u2, lpName) = allocUniqueVName u1 (gvName ++ "_val")
+                gv'          = setIdBaseString gv0 lpName
+                gvLoopId     = mkVId gvName
+                gvLpDecl     = VMDecl (VVLocalParam (Just (VEConst 63, VEConst 0)) (vId gv') (VEVar gvLoopId))
+            in  (u2, gv', gvLoopId, VMGenvar gvLoopId, gvLpDecl)
+        (used1, gv', gvLoopId, gvDecl, gvLpDecl) = allocSingleGv used0 oldGv
+        env = M.singleton oldGv gv'
+        (body, lds1) = (rnGenExpr env body0, map (rnGenDef env) lds0)
+        (vco', constSet, lds) = mkBlockVco [gv'] lds1
+        outDecl = VMDecl (VVDecl VDWire (vSize outTy) [VVar (vId outId)])
+    in  case kind0 of
+          AGKPack { agk_elem_w = ew } ->
+              let (used2, tag) = allocUniqueVName used1 ("gen_" ++ prefix ++ "_" ++ getIdBaseString outId)
+                  (used3, childGvs, bodyItems) =
+                      emitGenExprTree vco' used2 lds constSet tag (VMAssign (mkSliceLhs outId (VEVar gvLoopId) ew)) body
+                  gvLpItems = [gvLpDecl | vId gv' `elem` concatMap vuses bodyItems]
+                  gfor = VMGenerateFor gvLoopId (VEConst 0) (sizeToVExpr len) (mkVId tag) (gvLpItems ++ bodyItems)
+              in  (used3, wrapTop [outDecl] (gvDecl : childGvs) [gfor])
+          AGKFold { agk_acc_var = accId, agk_acc_w = aw, agk_is_right = isRight,
+                    agk_is_scan = isScan, agk_init = mIni, agk_base = mBase } ->
+              let (used2, chainName) = allocUniqueVName used1 (getIdBaseString outId ++ "_chain")
+                  (used3, tag) = allocUniqueVName used2 ("gen_" ++ prefix ++ "_" ++ getIdBaseString outId)
+                  chainId = mkVId chainName
+                  wRange = vSize (ATBit aw)
+                  arrDecl = VMDecl (VVDecl VDWire wRange [VArray (VEConst 0, sizeToVExpr len) chainId])
+                  accDecl = VMDecl (VVDecl VDWire wRange [VVar (vId accId)])
+                  gvE = VEVar gvLoopId
+                  hasInit = isJust mIni
+                  (initE, initTag, loV, accIdx, stepIdx, finalIdx) =
+                      if hasInit
+                      then (fromJustOrErr "AVerilog AGenFor fold: init" mIni, tag ++ "_ini", VEConst 0,
+                            gvE, mkOp gvE VAdd (VEConst 1), sizeToVExpr len)
+                      else (fromJustOrErr "AVerilog AGenFor fold: base" mBase, tag ++ "_base", VEConst 1,
+                            mkOp gvE VSub (VEConst 1), gvE, sizeToVExpr (aSizeSub len (SizeConst 1)))
+                  (used4, iniGvs, initItems) =
+                      emitGenExprTree vco used3 [] outerConstSet initTag (VMAssign (VLSub (VLId chainId) (VEConst 0))) initE
+                  accAssign = VMAssign (VLId (vId accId)) (VEIndex chainId accIdx)
+                  (used5, stepGvs, stepItems) =
+                      emitGenExprTree vco' used4 lds constSet tag (VMAssign (VLSub (VLId chainId) stepIdx)) body
+                  scanStepItems
+                    | hasInit && isScan =
+                        let outLane = if isRight then mkOp (mkOp (sizeToVExpr len) VSub (VEConst 1)) VSub gvE else stepIdx
+                        in  [VMAssign (mkSliceLhs outId outLane aw) (VEIndex chainId stepIdx)]
+                    | otherwise = []
+                  gvLpItems = [gvLpDecl | vId gv' `elem` concatMap vuses stepItems]
+                  gfor = VMGenerateFor gvLoopId loV (sizeToVExpr len) (mkVId tag) (gvLpItems ++ [accDecl, accAssign] ++ stepItems ++ scanStepItems)
+                  outAssign = if hasInit && isScan
+                              then VMAssign (mkSliceLhs outId (if isRight then sizeToVExpr len else VEConst 0) aw)
+                                            (VEIndex chainId (VEConst 0))
+                              else VMAssign (VLId (vId outId)) (VEIndex chainId finalIdx)
+              in  (used5, wrapTop [outDecl, arrDecl] (gvDecl : iniGvs ++ stepGvs) (initItems ++ [gfor, outAssign]))
+vGenForHelper _ _ _ _ _ d = internalError ("AVerilog.vGenForHelper: expected AGenFor def: " ++ ppReadable d)
 
 
 -- ==============================
@@ -881,7 +1188,7 @@ filterSharedInout args =
 -- * "ifc args", which are handled like instantiations
 --  XXX should make the return type a structure.
 -- XXX this function is too big
-genInstances :: ErrorHandle -> Flags -> VConvtOpts -> [VMItem] -> (ADef -> [VMItem]) -> ASPackage ->
+genInstances :: ErrorHandle -> Flags -> VConvtOpts -> S.Set VId -> [VMItem] -> (ADef -> [VMItem]) -> ASPackage ->
                 ([ADef],    -- filtered (not yet converted) package defs
                  [VMItem],  -- decl groups
                  [VMItem],  -- def groups
@@ -894,7 +1201,7 @@ genInstances :: ErrorHandle -> Flags -> VConvtOpts -> [VMItem] -> (ADef -> [VMIt
                  [VMItem],  -- always and initial blocks
                  M.Map AId AId, -- inout rewiring map
                  [String])  -- toplevel comments for inlined submodules
-genInstances errh flags vco ff_blocks vDef aspack =
+genInstances errh flags vco gen_for_vids ff_blocks vDef aspack =
     let
 
     -- ----------
@@ -1190,10 +1497,19 @@ genInstances errh flags vco ff_blocks vDef aspack =
         -- included in the decl groups and this list will be empty
         inst_def_groups  = submod_def_groups
 
+        has_gen_param = any (\(_, e) -> any (`S.member` gen_for_vids) (vuses e)) bad_submod_ps
+
     in
         if (not (null bad_submod_ps))
-        then internalError ("genInstances: bad submod params: " ++
-                               ppReadable bad_submod_ps)
+        then if has_gen_param
+             then bsErrorUnsafe errh
+                    [(getIdPosition (aspkg_name aspack),
+                      ESizePolyUnsupported
+                        "Initializing a non-inlined submodule parameter (such as a register under -no-inline-reg) with a symbolic-length Vector generate-for expression"
+                        []
+                        "Use default register inlining (-inline-reg), initialize with a uniform constant (such as replicate(0)), or remove the synthesize attribute so the module is specialized per call site.")]
+             else internalError ("genInstances: bad submod params: " ++
+                                 ppReadable bad_submod_ps)
         else if (not (null bad_submod_port_ps))
         then internalError ("genInstances: bad submod instantiation arg: " ++
                                ppReadable bad_submod_port_ps)
@@ -1492,6 +1808,8 @@ isConstVE ps (VEOp _ e1 _ e2) = isConstVE ps e1 && isConstVE ps e2
 isConstVE ps (VESelect e1 e2 e3) = isConstVE ps e1 &&
                                    isConstVE ps e2 && isConstVE ps e3
 isConstVE ps (VESelect1 e1 e2) = isConstVE ps e1 && isConstVE ps e2
+isConstVE ps (VEIndexedPartSelect e1 e2 e3) = isConstVE ps e1 &&
+                                              isConstVE ps e2 && isConstVE ps e3
 isConstVE ps (VEIf e1 e2 e3) = isConstVE ps e1 &&
                                isConstVE ps e2 && isConstVE ps e3
 -- consider references to Ids to be not constant, unless otherwise told
@@ -1570,6 +1888,9 @@ getInsts s (VMInst (VId s' _ _) _ _ _) = match s s'
         match _ _ = []
 getInsts s (VMComment _ i) = getInsts s i
 getInsts s (VMGroup _ iss) = concatMap (concatMap (getInsts s)) iss
+getInsts s (VMGenerateFor { vgf_body = bs }) = concatMap (getInsts s) bs
+getInsts s (VMGenerateIf { vgi_then_body = tb, vgi_else_body = eb }) =
+    concatMap (getInsts s) tb ++ concatMap (getInsts s) eb
 getInsts _ _ = []
 
 
@@ -1886,6 +2207,12 @@ instance VUse VMItem where
     vuses (VMAssign l e) = vuses l ++ vuses e
     vuses (VMInst _ _ ps as) = vuses ps ++ vuses as
     vuses (VMGroup _ ll) = concatMap vuses (concat ll)
+    vuses (VMComment _ it) = vuses it
+    vuses (VMRegGroup _ _ _ it) = vuses it
+    vuses (VMGenerateFor { vgf_lo = lo, vgf_hi = hi, vgf_body = bs }) =
+        vuses lo ++ vuses hi ++ concatMap vuses bs
+    vuses (VMGenerateIf { vgi_cond = c, vgi_then_body = tb, vgi_else_body = eb }) =
+        vuses c ++ concatMap vuses tb ++ concatMap vuses eb
     vuses _ = []
 
 instance VUse VStmt where
@@ -1908,6 +2235,7 @@ instance VUse VLValue where
     vuses (VLId i) = [i]
     vuses (VLConcat ls) = vuses ls
     vuses (VLSub l e) = vuses l ++ vuses e
+    vuses (VLIndexedPartSelect l b w) = vuses l ++ vuses b ++ vuses w
 
 instance VUse VCaseArm where
     vuses (VCaseArm es s) = vuses es ++ vuses s
@@ -1941,6 +2269,7 @@ instance VUse VExpr where
     vuses (VEIndex i e) = i : vuses e
     vuses (VESelect e1 e2 e3) = vuses e1 ++ vuses e2 ++ vuses e3
     vuses (VESelect1 e1 e2) = vuses e1 ++ vuses e2
+    vuses (VEIndexedPartSelect e1 e2 e3) = vuses e1 ++ vuses e2 ++ vuses e3
     vuses (VERepeat e e') = vuses e ++ vuses e'
     vuses (VEIf e1 e2 e3) = vuses e1 ++ vuses e2 ++ vuses e3
     vuses (VEFctCall _ es) = vuses es

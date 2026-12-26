@@ -1028,6 +1028,17 @@ instance Bin AType where
 -- ----------
 -- Bin AExpr
 
+instance Bin AGenKind where
+    writeBytes (AGKPack ew) = do putI 0; toBin ew
+    writeBytes (AGKFold av aw ir isc mi mb) = do
+        putI 1; toBin av; toBin aw; toBin ir; toBin isc; toBin mi; toBin mb
+    readBytes = do
+        i <- getI
+        case i of
+          0 -> AGKPack <$> fromBin
+          1 -> AGKFold <$> fromBin <*> fromBin <*> fromBin <*> fromBin <*> fromBin <*> fromBin
+          n -> internalError $ "GenABin.Bin(AGenKind).readBytes: " ++ show n
+
 instance Bin AExpr where
     writeBytes (APrim i t op args) = section "AExpr" $
         do putI 0; toBin i; toBin t; toBin op; toBin args
@@ -1054,6 +1065,8 @@ instance Bin AExpr where
     writeBytes (ASReal i t val) = section "AExpr" $ do putI 16; toBin i; toBin t; toBin val
     writeBytes (ATupleSel t e idx) = section "AExpr" $ do putI 17; toBin t; toBin e; toBin idx
     writeBytes (ATuple t es) = section "AExpr" $ do putI 18; toBin t; toBin es
+    writeBytes (AGenFor t gv len kind body lds) = section "AExpr" $
+        do putI 19; toBin t; toBin gv; toBin len; toBin kind; toBin body; toBin lds
     readBytes = do
         i <- getI
         case i of
@@ -1091,6 +1104,9 @@ instance Bin AExpr where
                      return (ATupleSel t e idx) }
           18 -> do { t <- fromBin; es <- fromBin;
                      return (ATuple t es) }
+          19 -> do { t <- fromBin; gv <- fromBin; len <- fromBin;
+                     kind <- fromBin; body <- fromBin; lds <- fromBin;
+                     return (AGenFor t gv len kind body lds) }
           n  -> internalError $ "GenABin.Bin(IExpr).readBytes: " ++ show n
     -- toBin e = Out [AExp e] ()
     -- fromBin = readShared

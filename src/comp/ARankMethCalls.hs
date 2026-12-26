@@ -144,6 +144,20 @@ instance RankMethCalls AExpr where
         in  (expr { ae_args = ranked_args }, defs_to_rewrite)
     rankMethCalls ver expr@(ASDef { ae_objid = name }) | not (isRdyId name) =
         (expr { ae_objid = rankId ver name }, [name])
+    rankMethCalls ver (AGenFor t gv len kind body lds) =
+        let (kind', kDefs, accLocs) = case kind of
+              AGKPack {} -> (kind, [], [])
+              AGKFold av aw ir isc mi mb ->
+                  let (mi', d1) = maybe (Nothing, []) (\e -> let (e', d) = rankMethCalls ver e in (Just e', d)) mi
+                      (mb', d2) = maybe (Nothing, []) (\e -> let (e', d) = rankMethCalls ver e in (Just e', d)) mb
+                  in  (AGKFold (rankId ver av) aw ir isc mi' mb', d1 `union` d2, [av])
+            locIds = accLocs ++ [ i | ADef i _ _ _ <- lds ]
+            (lds', ldDefs) = unzip [ let (de', ds) = rankMethCalls ver de
+                                     in  (ADef (rankId ver i) dt de' ps, ds)
+                                   | ADef i dt de ps <- lds ]
+            (body', bDefs) = rankMethCalls ver body
+            innerDefs = filter (`notElem` locIds) (foldr union bDefs ldDefs)
+        in  (AGenFor t gv len kind' body' lds', kDefs `union` innerDefs)
     rankMethCalls ver expr = (expr, [])
 
 instance RankMethCalls ADef where

@@ -17,7 +17,9 @@ import Data.Functor.Const(Const(..))
 import Data.Functor.Identity(Identity(..))
 import Data.List(nub, genericIndex, genericDrop)
 import Data.Maybe(mapMaybe, fromMaybe, isNothing)
-import Id(Id)
+import Id(Id, mkId)
+import Position(noPosition)
+import FStringCompat(mkFString)
 import IType(IType(..))
 import Control.Monad(liftM)
 import PreIds(idInout_, idTAdd, idTSub, idTMul, idTDiv, idTLog, idTExp, idTMax, idTMin)
@@ -91,23 +93,22 @@ isClog2AExpr (AFunCall ty _ fn False [arg]) | fn == clog2FunName = Just (ty, arg
 isClog2AExpr _ = Nothing
 
 -- True when e is a Verilog constant expression built strictly from literals
--- and size parameters in `spset` (excluding ordinary value parameters).
+-- and size parameters / genvars / localparams in `spset`.
 isConstOrSizeParamExpr :: S.Set AId -> AExpr -> Bool
 isConstOrSizeParamExpr spset = go
   where
-    go e | isConst e = True
+    go (ASInt _ _ (IntLit {})) = True
     go (ASParam _ i) = S.member i spset
+    go (ASDef _ i)   = S.member i spset
     go (AFunCall _ _ fn False es) | fn == clog2FunName = all go es
-    go (APrim _ _ _ es) = all go es
+    go (APrim _ _ op es) = op `notElem` [PrimBuildArray, PrimArrayDynSelect] && all go es
     go _ = False
 
 hasSizeParamExpr :: S.Set AId -> AExpr -> Bool
 hasSizeParamExpr spset = go
   where
-    go (ASParam _ i)         = S.member i spset
-    go (AFunCall _ _ _ _ es) = any go es
-    go (APrim _ _ _ es)      = any go es
-    go _                     = False
+    go (ASParam _ i) = S.member i spset
+    go e             = any go (aExprSubExprs e)
 
 sizeToAExpr :: ASize -> AExpr
 sizeToAExpr (ASize t0) = go t0
@@ -235,6 +236,15 @@ instance AVars AExpr where
     aVars (AMethCall _ _ _ es) = concatMap aVars es
     aVars (ATuple _ es) = concatMap aVars es
     aVars (ATupleSel _ e _) = aVars e
+    aVars (AGenFor _ gv _ kind body lds) =
+        let accIds = case kind of { AGKFold { agk_acc_var = av } -> [av]; _ -> [] }
+            bound  = S.fromList (gv : accIds ++ [ i | ADef i _ _ _ <- lds ])
+            initVs = case kind of
+                       AGKFold { agk_init = mi, agk_base = mb } ->
+                           maybe [] aVars mi ++ maybe [] aVars mb
+                       _ -> []
+            bodyVs = filter (`S.notMember` bound) (aVars body ++ concatMap aVars lds)
+        in  initVs ++ bodyVs
 --  aVars (ATaskValue ...) = [] -- because the variables are really "used"
 -- by the action which sets it
 -- same for AMethValue
@@ -296,6 +306,8 @@ aMethValues (ASClock {}) = []
 aMethValues (ASReset {}) = []
 aMethValues (ASInout {}) = []
 aMethValues (AMGate {}) = []
+aMethValues (AGenFor _ _ _ kind body lds) =
+    concatMap aMethValues (genKindExprs kind ++ [body] ++ map adef_expr lds)
 
 -- find AMethCall uses in an AExpr (ignore references to AV values)
 aMethCalls :: AExpr -> [(AId, AId)]
@@ -318,6 +330,8 @@ aMethCalls (ASClock {}) = []
 aMethCalls (ASReset {}) = []
 aMethCalls (ASInout {}) = []
 aMethCalls (AMGate {}) = []
+aMethCalls (AGenFor _ _ _ kind body lds) =
+    concatMap aMethCalls (genKindExprs kind ++ [body] ++ map adef_expr lds)
 
 -- find ATaskValue uses in an AExpr
 aTaskValues :: AExpr -> [(AId, Integer, AType)]
@@ -340,6 +354,8 @@ aTaskValues (ASClock {}) = []
 aTaskValues (ASReset {}) = []
 aTaskValues (ASInout {}) = []
 aTaskValues (AMGate {}) = []
+aTaskValues (AGenFor _ _ _ kind body lds) =
+    concatMap aTaskValues (genKindExprs kind ++ [body] ++ map adef_expr lds)
 
 -- find calls to foreign functions in an AExpr
 exprForeignCalls :: AExpr -> [AExpr]
@@ -353,7 +369,53 @@ exprForeignCalls (ATuple _ es) = concatMap exprForeignCalls es
 exprForeignCalls (ATupleSel _ e _) = exprForeignCalls e
 exprForeignCalls e@(ANoInlineFunCall {}) =
   concatMap exprForeignCalls (ae_args e)
+exprForeignCalls (AGenFor _ _ _ kind body lds) =
+  concatMap exprForeignCalls (genKindExprs kind ++ [body] ++ map adef_expr lds)
 exprForeignCalls _                  = []
+
+genKindExprs :: AGenKind -> [AExpr]
+genKindExprs (AGKPack {}) = []
+genKindExprs (AGKFold { agk_init = mi, agk_base = mb }) =
+    maybe [] (:[]) mi ++ maybe [] (:[]) mb
+
+-- Alpha-canonicalize bound genvars, fold accumulators, and loop-local def ids
+-- inside AGenFor so structurally identical generate-for blocks CSE together.
+canonGenForKey :: AExpr -> AExpr
+canonGenForKey gf@(AGenFor {}) = go (0 :: Int) M.empty gf
+  where
+    mkCid s = mkId noPosition (mkFString s)
+    go d ren (AGenFor ty gv len kind body lds) =
+        let gv'  = mkCid ("_cgv_" ++ show d)
+            ren1 = M.insert gv (ASParam (ATBit (SizeConst 64)) gv') ren
+            (kind', ren2) = case kind of
+              AGKPack {} -> (kind, ren1)
+              AGKFold av aw ir isc mi mb ->
+                  let av' = mkCid ("_cacc_" ++ show d)
+                  in  (AGKFold av' aw ir isc (fmap (go d ren) mi) (fmap (go d ren) mb),
+                       M.insert av (ASParam (ATBit aw) av') ren1)
+            step (m, revDs, k) (ADef i dt de ps) =
+                let i'  = mkCid ("_cld_" ++ show d ++ "_" ++ show k)
+                    de' = go (d + 1) m de
+                in  (M.insert i (ASDef dt i') m, ADef i' dt de' ps : revDs, k + (1 :: Int))
+            (ren3, revLds', _) = L.foldl' step (ren2, [], 0) (tsortADefs lds)
+        in  AGenFor ty gv' len kind' (go (d + 1) ren3 body) (reverse revLds')
+    go _ ren (ASParam t i) = case M.lookup i ren of
+                               Just (ASParam _ i') -> ASParam t i'
+                               Just e'             -> e'
+                               Nothing             -> ASParam t i
+    go _ ren (ASDef t i)   = M.findWithDefault (ASDef t i) i ren
+    go d ren (APrim _ t op es) = APrim defaultAId t op (map (go d ren) es)
+    go _ _   (ASInt _ t il)    = ASInt defaultAId t il
+    go d ren e                 = mapAExprChildren (go d ren) e
+canonGenForKey e = e
+
+bfsReach :: Ord a => (a -> [a]) -> [a] -> S.Set a
+bfsReach nexts seeds = go S.empty seeds
+  where
+    go vis [] = vis
+    go vis (x:xs)
+      | S.member x vis = go vis xs
+      | otherwise      = go (S.insert x vis) (nexts x ++ xs)
 
 -- find calls to foreign functions in an AAction
 actionForeignCalls :: AAction -> [Either AAction AExpr]
@@ -542,6 +604,8 @@ aExprSubExprs (ASAny _ (Just v))          = [v]
 aExprSubExprs (ASClock _ (AClock o g))    = [o, g]
 aExprSubExprs (ASReset _ (AReset w))      = [w]
 aExprSubExprs (ASInout _ (AInout w))      = [w]
+aExprSubExprs (AGenFor _ _ _ kind body lds) =
+    genKindExprs kind ++ [body] ++ map adef_expr lds
 aExprSubExprs _                           = []
 
 traverseAExprChildren :: Applicative f => (AExpr -> f AExpr) -> AExpr -> f AExpr
@@ -557,6 +621,13 @@ traverseAExprChildren f = go
     go (ASClock t (AClock o g))     = (\o' g' -> ASClock t (AClock o' g')) <$> f o <*> f g
     go (ASReset t (AReset w))       = (ASReset t . AReset) <$> f w
     go (ASInout t (AInout w))       = (ASInout t . AInout) <$> f w
+    go (AGenFor t gv len kind body lds) =
+        (\kind' body' lds' -> AGenFor t gv len kind' body' lds')
+        <$> goKind kind <*> f body <*> traverse (\(ADef i dt de ps) -> (\de' -> ADef i dt de' ps) <$> f de) lds
+      where
+        goKind k@(AGKPack {}) = pure k
+        goKind k@(AGKFold { agk_init = mi, agk_base = mb }) =
+            (\mi' mb' -> k { agk_init = mi', agk_base = mb' }) <$> traverse f mi <*> traverse f mb
     go e                            = pure e
 
 mapAExprChildren :: (AExpr -> AExpr) -> AExpr -> AExpr
@@ -779,6 +850,14 @@ aSubst m = mapAExprs xsub
         xsub (ANoInlineFunCall t i f es) = ANoInlineFunCall t i f (aSubst m es)
         xsub (AFunCall t i f isC es) = AFunCall t i f isC (aSubst m es)
         xsub (ASAny t me) = ASAny t (fmap (aSubst m) me)
+        xsub (AGenFor t gv len kind body lds) =
+            let accIds = case kind of { AGKFold { agk_acc_var = av } -> [av]; _ -> [] }
+                mInner = foldr M.delete m (gv : accIds ++ [ i | ADef i _ _ _ <- lds ])
+                kind' = case kind of
+                          AGKPack {} -> kind
+                          AGKFold { agk_init = mi, agk_base = mb } ->
+                              kind { agk_init = fmap (aSubst m) mi, agk_base = fmap (aSubst m) mb }
+            in  AGenFor t gv len kind' (aSubst mInner body) (map (aSubst mInner) lds)
         xsub x = x
 
 
@@ -806,6 +885,14 @@ exprMap f e@(ANoInlineFunCall t i fun args) =
   in fromMaybe e' (f e)
 exprMap f e@(AFunCall t i fun isC args) =
   let e' = AFunCall t i fun isC (map (exprMap f) args)
+  in fromMaybe e' (f e)
+exprMap f e@(AGenFor t gv len kind body lds) =
+  let kind' = case kind of
+                AGKPack {} -> kind
+                AGKFold { agk_init = mi, agk_base = mb } ->
+                    kind { agk_init = fmap (exprMap f) mi, agk_base = fmap (exprMap f) mb }
+      lds' = [ ADef i dt (exprMap f de) ps | ADef i dt de ps <- lds ]
+      e' = AGenFor t gv len kind' (exprMap f body) lds'
   in fromMaybe e' (f e)
 exprMap f e = fromMaybe e (f e)
 
@@ -852,6 +939,20 @@ exprMapM f e@(AFunCall t i fun isC args) = do
     Just e' -> return e'
     Nothing -> do args' <- mapM (exprMapM f) args
                   return $ AFunCall t i fun isC args'
+exprMapM f e@(AGenFor t gv len kind body lds) = do
+  me <- f e
+  case me of
+    Just e' -> return e'
+    Nothing -> do
+      kind' <- case kind of
+                 AGKPack {} -> return kind
+                 AGKFold { agk_init = mi, agk_base = mb } -> do
+                     mi' <- traverse (exprMapM f) mi
+                     mb' <- traverse (exprMapM f) mb
+                     return (kind { agk_init = mi', agk_base = mb' })
+      body' <- exprMapM f body
+      lds'  <- mapM (\(ADef i dt de ps) -> (\de' -> ADef i dt de' ps) <$> exprMapM f de) lds
+      return $ AGenFor t gv len kind' body' lds'
 exprMapM f e = do
   me <- f e
   return $ fromMaybe e me
@@ -877,6 +978,9 @@ exprFold f v e@(ANoInlineFunCall t i fun args) =
   in f e v'
 exprFold f v e@(AFunCall t i fun isC args) =
   let v' = foldr (flip (exprFold f)) v args
+  in f e v'
+exprFold f v e@(AGenFor _ _ _ kind body lds) =
+  let v' = foldr (flip (exprFold f)) v (genKindExprs kind ++ [body] ++ map adef_expr lds)
   in f e v'
 exprFold f v e = f e v
 
@@ -975,6 +1079,17 @@ aIdFnToAExprFn fn (ASReal aid ty v) = ASReal (fn aid) ty v
 aIdFnToAExprFn fn (ASStr aid ty s) = ASStr (fn aid) ty s
 aIdFnToAExprFn fn (ASAny ty (Just e)) = ASAny ty (Just ((aIdFnToAExprFn fn) e))
 aIdFnToAExprFn fn (AMGate ty aid cid) = AMGate ty (fn aid) cid
+aIdFnToAExprFn fn (AGenFor ty gv len kind body lds) =
+    let accIds = case kind of { AGKFold { agk_acc_var = av } -> [av]; _ -> [] }
+        bound  = S.fromList (gv : accIds ++ [ i | ADef i _ _ _ <- lds ])
+        fnInner i = if S.member i bound then i else fn i
+        kind' = case kind of
+                  AGKPack {} -> kind
+                  AGKFold { agk_init = mi, agk_base = mb } ->
+                      kind { agk_init = fmap (aIdFnToAExprFn fn) mi
+                           , agk_base = fmap (aIdFnToAExprFn fn) mb }
+        lds' = [ ADef i dt (aIdFnToAExprFn fnInner de) ps | ADef i dt de ps <- lds ]
+    in  AGenFor ty gv len kind' (aIdFnToAExprFn fnInner body) lds'
 aIdFnToAExprFn _ expr = expr -- identity function for everything without AIds
 
 -- lift an AId mapping function to an AAction mapping function

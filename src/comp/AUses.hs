@@ -873,6 +873,30 @@ eDomain e@(ASReset { }) = return noExprUses
     --internalError ("AUses.eDomain unexpected reset" ++ ppReadable e)
 eDomain e@(ASInout { }) = return noExprUses
 eDomain e@(AMGate { }) = return noExprUses
+eDomain (AGenFor _ _ _ kind body lds) = do
+    initUses <- mapM eDomain (genKindExprs kind)
+    let localIds = S.fromList ([ i | ADef i _ _ _ <- lds ] ++
+                               [ av | AGKFold { agk_acc_var = av } <- [kind] ])
+        eDomainGen locs (ASDef _ d)
+          | S.member d locs = return noExprUses
+          | otherwise       = getDefUses d
+        eDomainGen locs e@(AMethCall _ i mi es) = do
+            let this_use = singleMethodExprUse i (unQualId mi) e ucTrue
+            es_uses <- mapM (eDomainGen locs) es
+            mergeExprUsesM (this_use : es_uses)
+        eDomainGen locs e@(AFunCall { ae_objid = i, ae_args = es }) = do
+            let this_use = singleFFuncExprUse i e ucTrue
+            es_uses <- mapM (eDomainGen locs) es
+            mergeExprUsesM (this_use : es_uses)
+        eDomainGen locs (AGenFor _ _ _ k b ds) = do
+            kUses <- mapM (eDomainGen locs) (genKindExprs k)
+            let locs' = S.union locs (S.fromList ([ i | ADef i _ _ _ <- ds ] ++
+                                                  [ av | AGKFold { agk_acc_var = av } <- [k] ]))
+            inUses <- mapM (eDomainGen locs') (b : [ de | ADef _ _ de _ <- ds ])
+            mergeExprUsesM (kUses ++ inUses)
+        eDomainGen locs e = mapM (eDomainGen locs) (aExprSubExprs e) >>= mergeExprUsesM
+    innerUses <- mapM (eDomainGen localIds) (body : [ de | ADef _ _ de _ <- lds ])
+    mergeExprUsesM (initUses ++ innerUses)
 
 eDomainArray :: AExpr -> AExpr -> UCM (ExprUses)
 {-

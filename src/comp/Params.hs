@@ -13,7 +13,7 @@ import Id
 import Position
 import ISyntax
 import ASyntax
-import ASyntaxUtil(clog2FunName)
+import ASyntaxUtil(clog2FunName, genKindExprs, aSubst)
 import VModInfo
 import Prim
 
@@ -182,6 +182,10 @@ isConstAExpr ps (APrim { aprim_prim = op, ae_args = es }) =
     (isConstOp op && all (isConstAExpr ps) es)
 isConstAExpr ps (AFunCall _ _ fn False es) | fn == clog2FunName =
     all (isConstAExpr ps) es
+isConstAExpr ps (AGenFor _ _ _ kind body lds) =
+    let ldMap = M.fromList [ (i, aSubst ldMap e) | ADef i _ e _ <- lds ]
+    in  all (isConstAExpr ps) (genKindExprs kind) &&
+        isConstAExpr ps (aSubst ldMap body)
 isConstAExpr _ _ = False
 
 

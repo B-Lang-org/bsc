@@ -83,7 +83,8 @@ data VConvtOpts = VConvtOpts {
                               vco_sv_tasks    :: Bool,
                               vco_use_dpi     :: Bool,
                               vco_size_params :: S.Set AId,
-                              vco_const_defs  :: S.Set AId
+                              vco_const_defs  :: S.Set AId,
+                              vco_gen_vars    :: S.Set AId
                               }
 
 
@@ -96,7 +97,8 @@ flagsToVco flags = VConvtOpts {
                                vco_sv_tasks = systemVerilogTasks flags,
                                vco_use_dpi = useDPI flags,
                                vco_size_params = S.empty,
-                               vco_const_defs = S.empty
+                               vco_const_defs = S.empty,
+                               vco_gen_vars = S.empty
                               }
 
 -- This has been abolished from the compiler everywhere but the Verilog backend
@@ -460,6 +462,9 @@ isAFunCallWithRetAsArg vco ffmap fn@(AFunCall { ae_isC = True }) =
 isAFunCallWithRetAsArg _ _ _ = False
 
 
+vcoStaticVars :: VConvtOpts -> S.Set AId
+vcoStaticVars vco = S.union (vco_size_params vco) (vco_gen_vars vco)
+
 vWireAssign :: VConvtOpts -> VId -> AType -> AExpr -> [VMItem]
 vWireAssign vco vid ty expr =
     [ VMDecl $ VVDecl VDWire (vSize ty) [VVar vid]
@@ -468,10 +473,13 @@ vWireAssign vco vid ty expr =
 vMuxSensitivity :: VConvtOpts -> String -> ADef -> [AExpr] -> Maybe VEventExpr
 vMuxSensitivity vco tag def0 es0
     | not (any (`S.notMember` constVIds) allIds) = Nothing
-    | otherwise = Just (mkOr allIds)
+    | otherwise = Just (mkOr sensList)
   where
     allIds    = nub (concatMap aIds es0)
-    constVIds = S.map vId (S.union (vco_size_params vco) (vco_const_defs vco))
+    genVIds   = S.map vId (vco_gen_vars vco)
+    constVIds = S.map vId (S.unions [vco_size_params vco, vco_const_defs vco, vco_gen_vars vco])
+    nonGenIds = filter (`S.notMember` genVIds) allIds
+    sensList  = if null nonGenIds then allIds else nonGenIds
     mkOr []     = internalError ("AVerilogUtil:: null sensitivity list for " ++ tag ++ ppReadable def0)
     mkOr [v]    = VEE (VEVar v)
     mkOr (v:vs) = VEEOr (VEE (VEVar v)) (mkOr vs)
@@ -757,11 +765,14 @@ vExpr vco (APrim _ _ PrimConcat es) =
 -- Avoid repetition syntax for strings
 vExpr vco (APrim _ _ PrimStringConcat es) = VEConcat (map (vExpr vco) es)
 vExpr vco (APrim _ t PrimExtract [e1, e2, e3])
-    | let exact = isExactPartSelectIn (vco_size_params vco) t e2 e3
+    | let exact = isExactPartSelectIn (vcoStaticVars vco) t e2 e3
     , aSize (aType e1) == SizeConst 1, aSize t == SizeConst 1, e2 == e3 || exact = vExpr vco e1
     | e2 == e3 && aSize t == SizeConst 1 = VESelect1 (vExpr vco e1) (vExprC vco e2)
-    | isExactPartSelectIn (vco_size_params vco) t e2 e3 =
-        VESelect (vExpr vco e1) (vExprC vco e2) (vExprC vco e3)
+    | isExactPartSelectIn (vcoStaticVars vco) t e2 e3 =
+        let gvs = vco_gen_vars vco
+        in  if not (S.null gvs) && (hasSizeParamExpr gvs e2 || hasSizeParamExpr gvs e3)
+            then VEIndexedPartSelect (vExpr vco e1) (vExprC vco e3) (sizeToVExpr (aSize t))
+            else VESelect (vExpr vco e1) (vExprC vco e2) (vExprC vco e3)
 vExpr vco (APrim _ _ PrimIf [e1, e2, e3]) = VEIf (vExpr vco e1) (vExpr vco e2) (vExpr vco e3)
 vExpr vco (APrim _ _ PrimBNot [e]) = vNot (vExpr vco e)
 vExpr vco (APrim _ _ PrimRange [_,_,e]) = vExpr vco e
@@ -833,7 +844,7 @@ vXor e1 e2 = mkVEOp e1 VXor e2
 vExprC :: VConvtOpts -> AExpr -> VExpr
 vExprC _ (ASInt _ (ATBit _) (IntLit _ _ i)) = VEConst i
 vExprC vco e
-  | Just sz <- aExprToSizeExprIn (vco_size_params vco) e = sizeToVExpr sz
+  | Just sz <- aExprToSizeExprIn (vcoStaticVars vco) e = sizeToVExpr sz
 vExprC vco e = dropLeadingZeroes (vExpr vco e)
 
 vNot :: VExpr -> VExpr
