@@ -3,7 +3,8 @@
 module AExpr2Util(
   getMethodOutputPorts,
   getSingleMethodOutputPort,
-  getMethodOutputPortAt
+  getMethodOutputPortAt,
+  staticExtractInRange
 ) where
 
 import qualified Data.Map as M
@@ -13,6 +14,8 @@ import ErrorUtil(internalError)
 import PPrint
 import Id(qualEq)
 import ASyntax
+import ASyntaxUtil(aSize)
+import IntLit(IntLit(..))
 import VModInfo(VModInfo(..), VFieldInfo(..), vName_to_id)
 
 
@@ -70,3 +73,16 @@ getMethodOutputPortAt stateMap modId methId selIdx =
 
 -- -------------------------
 
+
+-- -------------------------
+
+-- Whether a PrimExtract with static indices lies inside its argument.
+-- It need not: AConv cuts a dynamic index to log2 of the argument's width,
+-- and the cut index can become a constant that is past the top bit when
+-- that width is not a power of 2.  The value of such an extract is not
+-- defined, so the converters make it an unknown, as they do for an extract
+-- with dynamic indices.
+staticExtractInRange :: AExpr -> AExpr -> AExpr -> Bool
+staticExtractInRange e (ASInt _ _ ub) (ASInt _ _ lb) =
+    0 <= ilValue lb && ilValue lb <= ilValue ub && ilValue ub < aSize e
+staticExtractInRange _ _ _ = False
