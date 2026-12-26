@@ -1,0 +1,269 @@
+checking package dependencies
+compiling AttrRules.bsv
+code generation for mkAttrRules_Sub starts
+=== schedule (AttrRules mkAttrRules_Sub):
+parallel: [esposito: [m1 -> [], m2 -> [], RL_sub_rule -> []]]
+order: [m1, RL_sub_rule, m2]
+
+-----
+
+=== resources (AttrRules mkAttrRules_Sub):
+[(rg1.read, [(rg1.read, 1)]),
+ (rg1.write, [(rg1.write 32'd17, 1)]),
+ (rg2.read, [(rg2.read, 1)]),
+ (rg2.write, [(rg2.write rg1__h166, 1)]),
+ (rg3.write, [(rg3.write rg2__h213, 1)])]
+
+-----
+
+=== vschedinfo (AttrRules mkAttrRules_Sub):
+SchedInfo
+[RDY_m1 CF [RDY_m1, RDY_m2, m1, m2], RDY_m2 CF [RDY_m2, m1, m2], m1 SBR [m1, m2], m2 SBR m2]
+[((m1, m2), [RL_sub_rule])]
+[(m2, [(Left RL_sub_rule)])]
+[]
+
+-----
+
+Schedule dump file created: mkAttrRules_Sub.sched
+=== Generated schedule for mkAttrRules_Sub ===
+
+Method schedule
+---------------
+Method: m1
+Ready signal: True
+Sequenced before (restricted): m1, m2
+
+Method: m2
+Ready signal: True
+Sequenced before (restricted): m2
+Sequenced after (restricted): m1
+
+Rule schedule
+-------------
+Rule: sub_rule
+Predicate: True
+Blocking rules: (none)
+
+Logical execution order: m1, sub_rule, m2
+
+===============================================
+Verilog file created: mkAttrRules_Sub.v
+code generation for mkAttrRules starts
+Warning: "AttrRules.bsv", line 42, column 8: (G0009)
+  The scheduling phase created a conflict between the following rules:
+      `RL_cyc_a' and `RL_cyc_c'
+  to break the following cycle:
+      `RL_cyc_a' -> `RL_cyc_c' -> `RL_cyc_b' -> `RL_cyc_a'
+Warning: "AttrRules.bsv", line 68, column 9: (G0100)
+  The rules `RL_cf_r2' and `RL_cf_r1' require dynamic scheduling, which is not
+  supported by Bluesim. This is because the rules use methods which have a
+  rule that executes between them in the static execution order of the
+  separately synthesized submodule, but the rules must execute in the opposite
+  order according to the current module's schedule. See entry #30 in the KPNS
+  document for more information and possible solutions.
+  The methods and the rules between them are as follows:
+    (s.m1, s.m2)
+      RL_sub_rule
+  The execution order path is as follows:
+    `RL_cf_r2' -> `RL_cf_middle' -> `RL_cf_r1'
+  The relationships were introduced for the following reasons:
+    (RL_cf_r2, RL_cf_middle)
+    execution order because of calls to rg2.write vs. rg2.read
+    (RL_cf_middle, RL_cf_r1)
+    execution order because of calls to rg1.write vs. rg1.read
+Warning: "AttrRules.bsv", line 42, column 8: (G0010)
+  Rule "put" was treated as more urgent than "du_c". Conflicts:
+    "put" cannot fire before "du_c": calls to x.write vs. x.read
+    "du_c" cannot fire before "put": calls to x.write vs. x.read
+Warning: "AttrRules.bsv", line 42, column 8: (G0010)
+  Rule "cyc_a" was treated as more urgent than "cyc_c". Conflicts:
+    "cyc_a" cannot fire before "cyc_c":
+      dropped cycle (RL_cyc_a -> RL_cyc_c -> RL_cyc_b -> RL_cyc_a)
+    "cyc_c" cannot fire before "cyc_a": calls to c1.write vs. c1.read
+=== schedule (AttrRules mkAttrRules):
+parallel: [esposito: [put -> [],
+		      get -> [],
+		      __me_check_10 -> [],
+		      RL_cf_r1 -> [],
+		      RL_cf_r2 -> [],
+		      RL_cf_middle -> [],
+		      RL_du_c -> [put],
+		      RL_du_a -> [RL_du_c, put],
+		      RL_du_b -> [RL_du_a, RL_du_c, put],
+		      RL_pre_a -> [],
+		      RL_pre_b -> [RL_pre_a],
+		      RL_eo_a -> [],
+		      RL_eo_b -> [],
+		      RL_me_a -> [],
+		      RL_me_b -> [],
+		      RL_cyc_a -> [],
+		      RL_cyc_b -> [],
+		      RL_cyc_c -> [RL_cyc_a]]]
+order: [put,
+	get,
+	RL_cf_r2,
+	RL_cf_middle,
+	RL_cf_r1,
+	RL_du_a,
+	RL_du_b,
+	RL_du_c,
+	RL_eo_b,
+	RL_pre_b,
+	RL_eo_a,
+	RL_pre_a,
+	RL_me_a,
+	RL_me_b,
+	__me_check_10,
+	RL_cyc_c,
+	RL_cyc_b,
+	RL_cyc_a]
+
+-----
+
+=== resources (AttrRules mkAttrRules):
+[(c1.read, [(c1.read, 1)]),
+ (c1.write, [(c1.write c3___d23, 1)]),
+ (c2.read, [(c2.read, 1)]),
+ (c2.write, [(c2.write c1___d21, 1)]),
+ (c3.read, [(c3.read, 1)]),
+ (c3.write, [(c3.write c2___d22, 1)]),
+ (p1.read, [(p1.read, 1)]),
+ (p2.read, [(p2.read, 1)]),
+ (rg1.read, [(rg1.read, 1)]),
+ (rg1.write, [(rg1.write 32'd17, 1)]),
+ (rg2.read, [(rg2.read, 1)]),
+ (rg2.write, [(rg2.write rg1__h780, 1)]),
+ (rg3.write, [(rg3.write rg2__h768, 1)]),
+ (s.m1, [(if p1__h637 then s.m1, 1)]),
+ (s.m2, [(if p2__h716 then s.m2, 1)]),
+ (sel.read, [(sel.read, 1)]),
+ (w.read, [(w.read, 1)]),
+ (w.write, [(w.write 8'd1, 1), (w.write 8'd2, 1)]),
+ (x.read, [(x.read, 1)]),
+ (x.write,
+  [(x.write x_PLUS_1___d9, 1),
+   (x.write x_PLUS_2___d10, 1),
+   (x.write x_PLUS_3___d12, 1),
+   (x.write x_PLUS_put_v___d24, 1)]),
+ (y.read, [(y.read, 1)]),
+ (y.write, [(y.write y_4_PLUS_1___d15, 1)]),
+ (z.read, [(z.read, 1)]),
+ (z.write, [(z.write z_6_PLUS_1___d17, 1)])]
+
+-----
+
+=== vschedinfo (AttrRules mkAttrRules):
+SchedInfo
+[RDY_get CF [RDY_get, get, put],
+ RDY_put CF [RDY_get, RDY_put, get, put],
+ [get, put] CF get,
+ put C put]
+[]
+[]
+[]
+
+-----
+
+Schedule dump file created: mkAttrRules.sched
+=== Generated schedule for mkAttrRules ===
+
+Method schedule
+---------------
+Method: put
+Ready signal: True
+Conflict-free: get
+Conflicts: put
+
+Method: get
+Ready signal: True
+Conflict-free: put, get
+
+Rule schedule
+-------------
+Rule: cf_r1
+Predicate: True
+Blocking rules: (none)
+
+Rule: cf_r2
+Predicate: True
+Blocking rules: (none)
+
+Rule: cf_middle
+Predicate: True
+Blocking rules: (none)
+
+Rule: du_a
+Predicate: ! (sel == 2'd0)
+Blocking rules: du_c, put
+
+Rule: du_b
+Predicate: True
+Blocking rules: du_a, du_c, put
+
+Rule: du_c
+Predicate: sel == 2'd3
+Blocking rules: put
+
+Rule: pre_a
+Predicate: sel == 2'd2
+Blocking rules: (none)
+
+Rule: pre_b
+Predicate: True
+Blocking rules: pre_a
+
+Rule: eo_a
+Predicate: True
+Blocking rules: (none)
+
+Rule: eo_b
+Predicate: True
+Blocking rules: (none)
+
+Rule: me_a
+Predicate: sel[0]
+Blocking rules: (none)
+
+Rule: me_b
+Predicate: sel[1]
+Blocking rules: (none)
+
+Rule: cyc_a
+Predicate: sel == 2'd1
+Blocking rules: (none)
+
+Rule: cyc_b
+Predicate: True
+Blocking rules: (none)
+
+Rule: cyc_c
+Predicate: True
+Blocking rules: cyc_a
+
+Rule: __me_check_10
+Predicate: True
+Blocking rules: (none)
+
+Logical execution order: put,
+			 get,
+			 cf_r2,
+			 cf_middle,
+			 cf_r1,
+			 du_a,
+			 du_b,
+			 du_c,
+			 eo_b,
+			 pre_b,
+			 eo_a,
+			 pre_a,
+			 me_a,
+			 me_b,
+			 __me_check_10,
+			 cyc_c,
+			 cyc_b,
+			 cyc_a
+
+===========================================
+Verilog file created: mkAttrRules.v
+All packages are up to date.
