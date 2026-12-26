@@ -5,13 +5,15 @@ module PragmaCheck ( checkModuleArgPragmas,
                      renamePProps
                    ) where
 
+import Data.Graph(SCC(..), stronglyConnComp)
 import qualified Data.Map as M
+import qualified Data.Set as S
 
 import Control.Monad(msum)
 import Data.List(groupBy, sort, partition, nub, intersect)
 import Data.Maybe(listToMaybe, mapMaybe, catMaybes, fromMaybe)
 
-import Util(thd, fst3, headOrErr)
+import Util(thd, fst3, headOrErr, quote)
 
 import Verilog(vKeywords, vIsValidIdent)
 
@@ -369,7 +371,26 @@ checkModuleArgPragmas pos pps_orig pps vtis =
     in  case (msum [ emsg0, emsg1, emsg2, emsg3
                    , emsg4, emsg5, emsg6, emsg7 ]) of
           (Just e) -> EMError [e]
-          Nothing  -> EMResult ()
+          Nothing  -> checkClockAncestors pps
+
+-- Combine all clock_ancestors chains before checking for cycles.
+checkClockAncestors :: [PProp] -> ErrorMonad ()
+checkClockAncestors pps =
+    let pairs = [ (p, c) | PPclock_ancestors chains <- pps,
+                           chain <- chains,
+                           (p, c) <- zip chain (drop 1 chain) ]
+        children = M.fromListWith (++) [ (p, [c]) | (p, c) <- pairs ]
+        graph = [ (p, p, cs) | (p, cs) <- M.toList children ]
+        cyclic = S.fromList [ i | CyclicSCC is <- stronglyConnComp graph, i <- is ]
+        -- Report the first cyclic parent in source order.
+    in  case [ p | (p, _) <- pairs, p `S.member` cyclic ] of
+          (i:_) ->
+              EMError [(getPosition i,
+                        EBadAttributeValue "clock_ancestors"
+                            ("ancestor relationships without a cycle (" ++
+                             "the clock " ++ quote (getIdBaseString i) ++
+                             " would be its own ancestor)"))]
+          _ -> EMResult ()
 
 
 -- ==============================

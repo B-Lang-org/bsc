@@ -11,6 +11,7 @@ compile_verilog_fail_error AncestorTest5.bsv G0086
 compile_verilog_pass AncestorTest6.bsv
 compile_verilog_pass AncestorTest7.bsv
 compile_verilog_pass AncestorTest8.bsv
+compile_verilog_pass AncestorTest9.bsv
 compile_verilog_fail_error FamilyTest1.bsv G0037
 compile_verilog_pass FamilyTest2.bsv
 
@@ -20,6 +21,19 @@ compile_verilog_fail_error AncestorsError1.bsv P0005
 compile_verilog_fail_error AncestorsError2.bsv P0063
 compile_verilog_fail_error AncestorsError3.bsv P0005
 compile_verilog_fail_error AncestorsError4.bsv P0005
+
+# check that a cycle in the ancestor relationships is an error
+compile_verilog_fail_error AncestorsError5.bsv P0063
+compile_verilog_fail_error AncestorsError6.bsv P0063 1 {} {+RTS -K32M -RTS}
+compile_verilog_fail_error AncestorsError7.bsv P0063
+if { $vtest == 1 } {
+find_regexp [make_bsc_vcomp_output_name AncestorsError5.bsv] \
+    {the\s+clock\s+`c2'\s+would\s+be\s+its\s+own\s+ancestor}
+find_regexp [make_bsc_vcomp_output_name AncestorsError6.bsv] \
+    {the\s+clock\s+`default_clock'\s+would\s+be\s+its\s+own\s+ancestor}
+find_regexp [make_bsc_vcomp_output_name AncestorsError7.bsv] \
+    {the\s+clock\s+`c2'\s+would\s+be\s+its\s+own\s+ancestor}
+}
 
 compile_verilog_fail_error EmptyCLKAttrib.bsv P0177
 compile_verilog_fail_error EmptyGATEAttrib.bsv P0177

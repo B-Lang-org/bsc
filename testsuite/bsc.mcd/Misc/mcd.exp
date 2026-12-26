@@ -128,6 +128,14 @@ test_veri_only_bsv InvertAbsoluteClock sysInvertAbsoluteClock.v.out.expected
 test_veri_only_bsv TransitiveFamily
 test_veri_only_bsv TransitiveAncestor
 
+# Test that a cycle in the ancestor annotations of an imported module does
+# not keep a search of the relationships from ending
+if { $vtest == 1 } {
+    compile_verilog_pass AncestorCycle.bsv {} {+RTS -K32M -RTS}
+    string_occurs sysAncestorCycle.v {cycle pass}
+    string_does_not_occur sysAncestorCycle.v {cycle fail}
+}
+
 # ----------
 
 # Test that a method's clock and reset come from the combination of the
