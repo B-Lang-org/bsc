@@ -2,7 +2,7 @@ if [info exists env(GHCRTS)] {
   set ghcrts_save $env(GHCRTS)
 }
 
-set env(GHCRTS) "-M1.2G"
+set env(GHCRTS) "-c -M1.2G"
 
 compile_verilog_pass ManyMeths.bsv
 
