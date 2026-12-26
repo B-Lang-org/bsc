@@ -1,4 +1,4 @@
-
+{-# LANGUAGE BangPatterns #-}
 --XXX {-# OPTIONS_GHC -fwarn-name-shadowing -fwarn-missing-signatures #-}
 
 module AState(
@@ -10,16 +10,17 @@ import qualified Data.Set as S
 
 import Data.List(transpose, sortBy, partition,
             unzip4, groupBy, intersect,
-            genericLength)
+            genericLength, foldl')
 
 import Util
 import FStringCompat
 import IntLit
 
-import Error(internalError, ErrMsg(..), ErrorHandle)
+import Error(internalError, ErrMsg(..), ErrorHandle, showErrorList)
+import SchedInfo(SchedInfo(..), MethodConflictInfo(..))
 import ErrorMonad(ErrorMonad(..), convErrorMonadToIO)
 import Flags(Flags, useDPI)
-import Position(noPosition)
+import Position(noPosition, getPosition)
 
 import PreStrings( fsUnderUnder,
                   fsMux, fsMuxPreSel, fsMuxSel, fsMuxVal)
@@ -33,11 +34,12 @@ import ARemoveAssumps(svaTwin)
 import ASyntax
 import ASyntaxUtil
 import ASchedule(AScheduleInfo(..), ExclusiveRulesDB(..), areRulesExclusive,
-                 MethodUsesMap, MethodUsers, MethodId(..), UniqueUse(..))
+                 MethodUsesMap, MethodUsers, MethodId(..), UniqueUse(..),
+                 errAction)
 import AUses(useDropCond)
 import AVerilogUtil(vNameToTask)
 import RSchedule(RAT, ratToNestedLists)
-import Wires(WireProps(..))
+import Wires(WireProps(..), noClockDomain)
 import Data.Maybe (listToMaybe)
 
 --import Debug.Trace
@@ -377,6 +379,68 @@ aState' flags pps schedule_info apkg = do
         cvtForeign rid resets a@(ACall { }) =
             internalError("AState.cvtForeign - not foreign:" ++ ppReadable a)
 
+        -- Check in Verilog simulation that conflicting methods are not
+        -- enabled together by an external instantiator.  Emit in interface
+        -- declaration order so regenerating Verilog from a .ba file matches
+        -- direct compilation, and skip pairs where both methods carry
+        -- always_enabled (no input enable ports exist to constrain).
+        act_ifc_arr = M.fromList
+            [ (idx, (m, isAlwaysEn pps name, enExpr))
+            | (idx, m) <- zip [0 :: Int ..] ifc
+            , case m of
+                AIAction {}      -> True
+                AIActionValue {} -> True
+                _                -> False
+            , let name = aif_name m
+                  fi   = aif_fieldinfo m
+                  enExpr
+                      | isAlwaysEn pps name = aTrue
+                      | isEnWhenRdy pps name = aBoolVar (mkRdyId name)
+                      | otherwise = aBoolPort (mkNamedEnable fi) ]
+        act_ifc_idx = M.fromList
+            [ (aif_name m, idx) | (idx, (m, _, _)) <- M.toAscList act_ifc_arr ]
+        conflictMsg m1 m2 =
+            showErrorList [(getPosition (apkg_name apkg),
+                            EConflictingMethodsEnabled
+                                (getIdBaseString (apkg_name apkg))
+                                (getIdBaseString m1)
+                                (getIdBaseString m2))]
+        mkConflictCalls cond resets msg =
+            case errAction msg of
+              f@(AFCall _ _ _ (_ : es) _) ->
+                  let f' = f { aact_args = cond : es }
+                  in  [ AForeignCall (aact_objid a)
+                            (cvtName (afcall_isC a) (afcall_fun a))
+                            (aact_args a) [] resets
+                      | a <- f' : svaTwin flags f' ]
+              a -> internalError ("AState.mkConflictCalls: " ++ ppReadable a)
+        addConflictPair !seen (m1, m2)
+            | m1 == m2 = seen
+            | Just i1 <- M.lookup m1 act_ifc_idx
+            , Just i2 <- M.lookup m2 act_ifc_idx =
+                let !key = if i1 < i2 then (i1, i2) else (i2, i1)
+                in  S.insert key seen
+            | otherwise = seen
+        conflict_pairs = S.toAscList $ foldl' addConflictPair S.empty $
+            sC (methodConflictInfo (asi_v_sched_info schedule_info))
+        conflict_rfas =
+            [ (domain, fc)
+            | (i1, i2) <- conflict_pairs
+            , Just (fa, ae1, en1) <- [M.lookup i1 act_ifc_arr]
+            , Just (fb, ae2, en2) <- [M.lookup i2 act_ifc_arr]
+            , not (ae1 && ae2)
+            , let wp1 = aif_props fa
+                  wp2 = aif_props fb
+            , wpClockDomain wp1 == wpClockDomain wp2
+            , Just domain <- [wpClockDomain wp1]
+            , domain /= noClockDomain
+            , let cond = aAnd en1 en2
+                  resets = stableOrdNub
+                               (map (areset_wire . reset_lookup)
+                                    (wpResets wp1 ++ wpResets wp2))
+                  msg = conflictMsg (aif_name fa) (aif_name fb)
+            , fc <- mkConflictCalls cond resets msg ]
+
         -- (domain, rule foreign actions)
         domain_rfas =
             [ (domain, cvtForeign rid resets a) |
@@ -384,7 +448,8 @@ aState' flags pps schedule_info apkg = do
               let domain = fromJustOrErr "AState.domain_rfas no clock domain"
                                (wpClockDomain wp),
               let resets = map (areset_wire . reset_lookup) (wpResets wp),
-              a <- as, isForeign a ]
+              a <- as, isForeign a ] ++
+            conflict_rfas
 
         -- With -sva-runtime-checks, the twins of the runtime checks (see
         -- ARemoveAssumps.svaTwin).  They are added here and not to the

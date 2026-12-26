@@ -1186,6 +1186,7 @@ data ErrMsg =
         -- Runtime errors (mainly to share printing infrastructure)
         | EMutuallyExclusiveRulesFire String String
         | EConflictFreeRulesFail (String, String) String (String, String)
+        | EConflictingMethodsEnabled String String String
 
         | EVerilogFilterError String String Int
         -- This should be obsoleted
@@ -4514,6 +4515,12 @@ getErrorText (EConflictFreeRulesFail (r1, r2) o (m1, m2)) =
     s2par ("Conflict-free rules " ++ r1 ++ " and " ++ r2 ++
            " called conflicting methods " ++ m1 ++ " and " ++ m2 ++
            " of module instance " ++ o ++ "."))
+
+getErrorText (EConflictingMethodsEnabled modName m1 m2) =
+   (Runtime 3, empty,
+    s2par ("Methods " ++ ishow m1 ++ " and " ++ ishow m2 ++
+           " of module " ++ ishow modName ++
+           " conflict and may not be enabled in the same clock cycle."))
 
 -- -----
 

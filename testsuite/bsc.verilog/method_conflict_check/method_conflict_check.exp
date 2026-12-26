@@ -1,0 +1,28 @@
+# Dynamic simulation check in generated Verilog that conflicting interface
+# methods are not enabled in the same clock cycle.
+
+if { $vtest == 1 } {
+
+compile_verilog_pass MethodConflict.bsv mkMethodConflict {-sva-runtime-checks}
+find_n_strings mkMethodConflict.v {EN_a && EN_b} 2
+find_regexp mkMethodConflict.v {R0003}
+find_regexp mkMethodConflict.v {synopsys translate_off}
+find_regexp mkMethodConflict.v {ifdef FORMAL}
+
+compile_verilog_pass NoConflict.bsv mkNoConflict
+find_regexp_fail mkNoConflict.v {R0003}
+
+# Under -split-if and with noAction arms, the pair check is still emitted once
+# on EN_a && EN_b, and unclocked conflicting methods do not crash AState.
+compile_verilog_pass SplitIfNoAction.bsv mkSplitIfNoAction {-split-if}
+find_n_strings mkSplitIfNoAction.v {EN_a && EN_b} 1
+compile_verilog_pass SplitIfNoAction.bsv mkUnclockedConflict
+
+# Simulate mkMethodConflict and verify R0003 fires only on the cycle where
+# both EN_a and EN_b are asserted outside reset.
+compile_verilog_pass TbMethodConflict.bsv sysTbMethodConflict
+link_verilog_pass {sysTbMethodConflict.v mkMethodConflict.v} sysTbMethodConflict
+sim_verilog sysTbMethodConflict
+find_n_strings sysTbMethodConflict.out {(R0003)} 1
+
+}
