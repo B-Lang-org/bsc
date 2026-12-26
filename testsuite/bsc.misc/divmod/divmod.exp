@@ -33,3 +33,6 @@ test_veri_only_bsv DivideByZeroWide sysDivideByZeroWide.v.out.expected
 # Test that compile-time divide-by-zero produces a compile-time failure
 compile_object_fail_error DivideByZeroStatic.bsv G0059 1 sysDivideByZeroStatic
 
+# A remainder by a constant power of two, with a dividend that has
+# fewer bits than the bit selection that it is turned into
+test_c_veri_bsv RemPowerOfTwo sysRemPowerOfTwo.out.expected
