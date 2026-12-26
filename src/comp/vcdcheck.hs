@@ -15,7 +15,7 @@ import System.IO
 import System.Exit
 import Control.Exception(bracket)
 import Control.Monad(when, msum)
-import Data.List(intercalate, partition, isPrefixOf)
+import Data.List(intercalate, partition, isPrefixOf, genericTake)
 import Data.Maybe(fromMaybe, isJust, isNothing, fromJust)
 import Data.Bits(shiftL, xor, (.|.), shiftR)
 
@@ -511,9 +511,9 @@ check_value code fnum t val msg =
                stable_ok = maybe False (\v -> vcd_to_integer v == (Just val)) stable_val
                no_change = isNothing changed_val
                change_ok = maybe False (\v -> vcd_to_integer v == (Just val)) changed_val
-               ok = if (now fs < t)
-                    then stable_ok
-                    else (stable_ok && no_change) || change_ok
+               -- the changes of the last time stamp read, which is at
+               -- or before t, are in effect at t
+               ok = (stable_ok && no_change) || change_ok
            in if ok
               then Succeed
               else Fail msg
@@ -535,8 +535,9 @@ check_stable code fnum t msg =
     \cs -> let fs = getFS fnum cs
                stable_val = M.lookup code (stable fs)
                changed_val = M.lookup code (changing fs)
-               ok = (now fs == t) &&
-                    ((isNothing changed_val) || (changed_val == stable_val))
+               -- without a time stamp at t nothing changes at t
+               ok = (now fs < t) ||
+                    (isNothing changed_val) || (changed_val == stable_val)
            in if ok
               then Succeed
               else Fail msg
@@ -549,9 +550,9 @@ check_X code fnum t msg =
                stable_ok = maybe False vcd_is_x stable_val
                no_change = isNothing changed_val
                change_ok = maybe False vcd_is_x changed_val
-               ok = if (now fs < t)
-                    then stable_ok
-                    else (stable_ok && no_change) || change_ok
+               -- the changes of the last time stamp read, which is at
+               -- or before t, are in effect at t
+               ok = (stable_ok && no_change) || change_ok
            in if ok
               then Succeed
               else Fail msg
@@ -564,9 +565,9 @@ check_Z code fnum t msg =
                stable_ok = maybe False vcd_is_z stable_val
                no_change = isNothing changed_val
                change_ok = maybe False vcd_is_z changed_val
-               ok = if (now fs < t)
-                    then stable_ok
-                    else (stable_ok && no_change) || change_ok
+               -- the changes of the last time stamp read, which is at
+               -- or before t, are in effect at t
+               ok = (stable_ok && no_change) || change_ok
            in if ok
               then Succeed
               else Fail msg
@@ -634,8 +635,9 @@ crcFunction width din = dout `rem` (1 `shiftL` w)
 
 
 -- Compiles CheckCmds into a CheckerState containing all of
--- the desired checkers.
-initState :: Options -> CheckerState
+-- the desired checkers.  The messages are those of the checks that
+-- cannot be set up, such as a check that is not implemented.
+initState :: Options -> (CheckerState, [String])
 initState opts =
     let cmds = optCheckCmds opts
         checkers = concatMap cmdToCheckers cmds
@@ -655,10 +657,7 @@ initState opts =
                 , state1   = initFS (optVCD1 opts)
                 , state2   = initFS (optVCD2 opts)
                 }
-        (init_cs,msgs) = foldl execChecker (cs,[]) checkers
-    in if (null msgs)
-       then init_cs
-       else internalError $ "Failures when initializing checkers:\n" ++ (unlines msgs)
+    in foldl execChecker (cs,[]) checkers
 
 -- Execute a checker and update the CheckerState and Fail messages
 execChecker :: (CheckerState,[String]) -> Checker -> (CheckerState,[String])
@@ -724,8 +723,9 @@ handleCmd (cs,msgs) (fnum, (Timestamp t)) =
               else error "not good"
         cs_new_time = setFS fnum fs' cs'
     in (cs_new_time,msgs')
-handleCmd (cs,msgs) (fnum, (Task "dumpvars" chs)) = foldl handleCmd (cs,msgs) (zip (repeat fnum) (map Change chs))
-handleCmd (cs,msgs) (fnum, (Task _ _)) = (cs,msgs)
+-- the values in a $dumpvars, $dumpall, $dumpon or $dumpoff block are
+-- changes at the time of the block
+handleCmd (cs,msgs) (fnum, (Task _ chs)) = foldl handleCmd (cs,msgs) (zip (repeat fnum) (map Change chs))
 handleCmd (cs,msgs) (fnum, (Change chg)) =
     let fs        = getFS fnum cs
         code      = signal_code chg
@@ -797,8 +797,8 @@ checkOneVCD opts =
                (\hIn -> do { hClose hIn; return False })
                (\hIn -> do txt <- C.hGetContents hIn
                            let cmds     = map (\x -> (file1,x)) (parseVCD txt)
-                               cs0      = initState opts
-                               (cs1,msgs1) = foldCmds handleCmd (cs0,[]) cmds
+                               (cs0,msgs0) = initState opts
+                               (cs1,msgs1) = foldCmds handleCmd (cs0,msgs0) cmds
                                (cs2,msgs2) = flushWaiting (cs1,msgs1) (now (state1 cs1) + 1)
                                (cs3,msgs3) = foldl execChecker (cs2,msgs2) (endvcd (state1 cs2))
                                stranded = waiting cs3
@@ -808,8 +808,10 @@ checkOneVCD opts =
                                                                  [ "  " ++ (show t) | t <- M.keys stranded ]
                                             ]
                                msgs = msgs3 ++ smsgs
-                           when (not (null msgs)) $ mapM_ putStrLn msgs
-                           return (null msgs)
+                           -- the limit bounds the messages shown, not the exit status
+                           let ok = null msgs
+                           when (not ok) $ mapM_ putStrLn (genericTake (optLimit opts) msgs)
+                           return ok
                )
 
 compareTwoVCDs :: Options -> IO Bool
