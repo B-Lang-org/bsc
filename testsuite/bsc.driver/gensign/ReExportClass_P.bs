@@ -1,0 +1,13 @@
+package ReExportClass_P (Container, Elem, Box(..), getItem) where
+
+class Container f e | f -> e where
+  type Elem f = e
+  extract :: f -> e
+
+data Box a = Box a
+
+instance Container (Box a) a where
+  extract (Box x) = x
+
+getItem :: (Container f e) => f -> e
+getItem x = extract x

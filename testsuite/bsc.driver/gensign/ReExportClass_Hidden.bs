@@ -1,0 +1,5 @@
+package ReExportClass_Hidden where
+
+import ReExportClass_Q
+
+type Item a = Elem a

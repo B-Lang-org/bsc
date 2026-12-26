@@ -1,0 +1,9 @@
+package ReExportClass_TopPkg where
+
+import ReExportClass_QPkg
+
+test :: (Container f e) => f -> e
+test x = getItem x
+
+b :: Elem (Box Bool)
+b = getItem (Box True)
