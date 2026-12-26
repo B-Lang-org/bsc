@@ -1,0 +1,5 @@
+package TyAppUnitConArityNeg where
+
+-- Unary constructor specialized to () still expects its value argument ()
+bad :: Maybe ()
+bad = Just @()

@@ -153,6 +153,7 @@ wrapFun errh pkgId d@(CDef i qt@(CQType [] t) cs) =
                      [] -- no defaults
                      Nothing -- no type for wrapper tracking
                      Nothing
+                     []
 
         -- ----------
         -- generate a new module, providing that interface

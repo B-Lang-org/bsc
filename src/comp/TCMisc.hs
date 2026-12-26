@@ -4,7 +4,7 @@ module TCMisc(
         satisfyStream, satisfyFVStream, batchSolveNumericPreds,
         reducePred, Reduction(..),
         reducePredsAggressive, SolveResult(..), expTFun, expTConPred,
-        findAssump, mkQualType, closeFD, niceTypes,
+        findAssump, mkQualType, convTyAppArgs, closeFD, niceTypes,
         unifyFnFrom, unifyFnTo, unifyFnFromTo,
         mkSchemeNoBVs, rmPatLit, rmQualLit, expandSynN, normT, expandFullType,
         unify, unifyNoEq,
@@ -22,7 +22,7 @@ module TCMisc(
 import Data.Char(isDigit, isSpace)
 import Data.Maybe
 import Data.List
-import Control.Monad(foldM, when)
+import Control.Monad(foldM, when, zipWithM)
 import qualified Data.Map as M
 import qualified Data.Set as S
 import qualified EquivalenceClass as EC
@@ -54,8 +54,8 @@ import CSyntax(CExpr(..), CPat(..), CQual(..), CLiteral(..),
 import Literal
 import IntLit
 import SymTab
-import MakeSymTab(convCQType)
-import PreStrings(sAcute)
+import MakeSymTab(convCQTypeWithAssumps, convCTypeWithKind)
+import PreStrings(sAcute, fsUnderscore)
 import IOUtil(progArgs)
 import Debug.Trace
 
@@ -1450,20 +1450,112 @@ findAssump i as =
 -------
 
 
+convCQTypePreservingGenMVs :: CQType -> TI (Qual Type)
+convCQTypePreservingGenMVs cqt = do
+    symt <- getSymTab
+    bvs <- getBoundTVs
+    sCur <- getSubst
+    let bvIdSet = S.fromList (map getTyVarId bvs)
+        genMVMap = foldl' (\mp mv@(TyVar u num _) ->
+                             if num /= noTyVarNo && num /= boundTyVarNo && not (S.member u bvIdSet)
+                             then M.insertWith (\_ old -> old) u mv mp
+                             else mp)
+                          M.empty (tv cqt)
+        genAssumps = [ (u, kind mv) | (u, mv) <- M.toList genMVMap ]
+    qt0 <- case convCQTypeWithAssumps symt genAssumps cqt of
+             Left emsg -> err emsg
+             Right qt  -> return qt
+    if M.null genMVMap
+      then return qt0
+      else
+        let genPairs =
+              [ (v, apSub sCur (TVar mv))
+              | v@(TyVar u _ _) <- tv qt0
+              , not (S.member u bvIdSet)
+              , Just mv <- [M.lookup u genMVMap] ]
+        in  return (apSub (mkSubst genPairs) qt0)
+
 mkSchemeNoBVs :: CQType -> TI Scheme
 mkSchemeNoBVs cqt = do
-    sy <- getSymTab
     bvs <- getBoundTVs
-    case convCQType sy cqt of
-     Left emsg -> err emsg
-     Right qt -> return (quantify (tv qt \\ bvs) qt)
+    qt <- convCQTypePreservingGenMVs cqt
+    let genVars = [ v | v <- tv qt \\ bvs, not (isGeneratedTVar v) ]
+    return (quantify genVars qt)
 
 mkQualType :: CQType -> TI (Qual Type)
-mkQualType cqt = do
-    s <- getSymTab
-    case convCQType s cqt of
-     Left emsg -> err emsg
-     Right qt -> return qt
+mkQualType = convCQTypePreservingGenMVs
+
+convTyAppArgs :: [Kind] -> [CType] -> TI ([VPred], [Type])
+convTyAppArgs _ [] = return ([], [])
+convTyAppArgs expectedKs cTys = do
+    symt <- getSymTab
+    bvs <- getBoundTVs
+    let bvMap = foldl' (\mp bv -> M.insertWith (\_ inner -> inner) (getTyVarId bv) bv mp)
+                       M.empty bvs
+        bvAssumps = [ (i, kind bv) | (i, bv) <- M.toList bvMap ]
+    pairs <- zipWithM (convOne symt bvMap bvAssumps) expectedKs cTys
+    let (pss, tys) = unzip pairs
+    return (concat pss, tys)
+  where
+    replaceWilds :: Int -> [Id] -> CType -> (Int, [Id], CType)
+    replaceWilds !n revWs (TVar (TyVar u _ _))
+        | getIdFString u == fsUnderscore =
+            let wId = mkId (getIdPosition u) (mkFString ("_tyw#" ++ show n))
+                !n' = n + 1
+            in  (n', wId : revWs, cTVar wId)
+    replaceWilds !n revWs (TAp f a) =
+        let (n1, revWs1, f') = replaceWilds n revWs f
+            (n2, revWs2, a') = replaceWilds n1 revWs1 a
+        in  (n2, revWs2, TAp f' a')
+    replaceWilds !n revWs (TForall fvs (CQType ps body)) =
+        let stepPred (nAcc, wsAcc, revPs) (CPred cls ts) =
+                let (nAcc', wsAcc', revTs) =
+                        foldl' (\(nc, wc, rts) t ->
+                                  let (nc', wc', t') = replaceWilds nc wc t
+                                  in  (nc', wc', t' : rts))
+                               (nAcc, wsAcc, []) ts
+                in  (nAcc', wsAcc', CPred cls (reverse revTs) : revPs)
+            (n1, revWs1, revPs') = foldl' stepPred (n, revWs, []) ps
+            (n2, revWs2, body')  = replaceWilds n1 revWs1 body
+        in  (n2, revWs2, TForall fvs (CQType (reverse revPs') body'))
+    replaceWilds !n revWs t = (n, revWs, t)
+
+    convOne symt bvMap bvAssumps ek ct0 = do
+        case firstDefMonadPos ct0 of
+          Just dmPos -> err (dmPos, ESyntax (quote "module") ["type"])
+          Nothing    -> return ()
+        let (_, revWIds, ct1) = replaceWilds 0 [] ct0
+            wIds = reverse revWIds
+            wIdSet = S.fromList wIds
+            genMVMap = foldl' (\mp mv@(TyVar u num _) ->
+                                 if num /= noTyVarNo && num /= boundTyVarNo && not (M.member u bvMap)
+                                 then M.insertWith (\_ old -> old) u mv mp
+                                 else mp)
+                              M.empty (tv ct1)
+            genAssumps = [ (u, kind mv) | (u, mv) <- M.toList genMVMap ]
+        t0 <- case convCTypeWithKind symt (bvAssumps ++ genAssumps) wIds ek ct1 of
+                Left emsg -> err emsg
+                Right ty  -> return ty
+        let wildTyVars =
+              [ v | v@(TyVar u _ _) <- tv t0, S.member u wIdSet ]
+        wPairs <- mapM (\wv@(TyVar u _ wk) -> do
+                          mv <- newTVar "CTyApp _" wk u
+                          return (wv, mv))
+                       wildTyVars
+        sCur <- getSubst
+        let bvPairs =
+              [ (v, TVar bv)
+              | v@(TyVar u _ _) <- tv t0
+              , not (S.member u wIdSet)
+              , Just bv <- [M.lookup u bvMap] ]
+            genPairs =
+              [ (v, apSub sCur (TVar mv))
+              | v@(TyVar u _ _) <- tv t0
+              , not (S.member u wIdSet)
+              , not (M.member u bvMap)
+              , Just mv <- [M.lookup u genMVMap] ]
+            t1 = apSub (mkSubst (wPairs ++ bvPairs ++ genPairs)) t0
+        expTFun (expandSyn t1)
 
 -------
 
@@ -2920,7 +3012,8 @@ polyFieldScheme posSrc rt f = do
     s <- getSubst
     let own = ownTyVars (drop n ts)
         isPolyOrQual = not (null own && null qs)
-        fsc = quantifyInOrder own (apSub s (qs :=> t_res))
+        fQt = apSub s (qs :=> t_res)
+        fsc = quantifyInOrderWithVis (visibleOwnCount sc n own fQt) own fQt
     return (isPolyOrQual, eq_ps, fsc, f', t_res)
 
 -- Bind pattern variables to a polymorphic or proviso-bearing field scheme,

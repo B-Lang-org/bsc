@@ -1,0 +1,14 @@
+package TyAppCtxRedExport where
+
+-- Associated type function reduced by CtxRed introduces a synthetic `_v*`
+-- variable, and anonymous `_` in `(Add 1 _ n)` is also compiler-synthesized.
+-- Only `a`, `b`, and `n` are visible type-application parameters.
+class HasOut a out | a -> out where
+    type OutTy a = out
+    toOut :: a -> out
+
+instance HasOut (UInt 8) (Bit 8) where
+    toOut x = pack x
+
+convWithSynth :: (Add 1 _ n, Bits b n, HasOut a _) => a -> b -> (Bit n, OutTy a)
+convWithSynth x y = (pack y, toOut x)

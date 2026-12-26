@@ -1799,6 +1799,46 @@ Examples:
  (+) 1 2
 \end{verbatim}
 
+% ----------------
+
+\subsubsection*{Visible type applications}
+
+\index{application!visible type}
+A variable, constructor, struct literal, or field/method selection with a
+polymorphic type scheme may be instantiated explicitly using \te{@} followed
+by an atomic type (or \te{\_} to leave a position inferred):
+
+\gram{aexp}{\nterm{aexp} \term{@} \nterm{atype}}
+
+Visible type arguments are matched left-to-right against: (1) any enclosing
+\te{data}, \te{struct}, \te{interface}, or \te{class} header type variables
+(except on explicit \te{data ... where} constructor signatures, which state
+their own type variables directly),
+(2) remaining user-written variables in the base type, and (3) remaining
+user-written variables appearing only in provisos (compiler \te{primitive}
+declarations retain their proviso-first binder order).  When selecting a field
+or method on a value (\te{obj.m}), the receiver's \te{struct}/\te{interface}
+type parameters are already determined by \te{obj} and are skipped, whereas a
+standalone overloaded class method \te{m} takes the \te{class} header
+parameters first.  Trailing type variables not supplied explicitly are inferred
+normally.  Within default field and class-method clauses, the enclosing
+\te{struct}/\te{class} header type variables and the field or method's own
+declared type variables are in scope for both visible type applications and
+nested local type signatures; when \te{-let-gen} is enabled, generalized local
+\te{let} bindings order inferred base-type variables before inferred proviso
+variables.
+
+Type application binds to an atomic expression tighter than value application,
+so \te{f x @B} parses as \te{f (x @B)}; applying \te{@} to a compound
+application such as \te{(f x) @B} is rejected.
+
+\begin{verbatim}
+ pack @(UInt 8) 42
+ cmpNat @4 @8
+ s.run @_ @(Bit 16) x
+ f x @Bool            -- parses as f (x @Bool)
+\end{verbatim}
+
 % ----------------------------------------------------------------
 
 \subsection{Variables}

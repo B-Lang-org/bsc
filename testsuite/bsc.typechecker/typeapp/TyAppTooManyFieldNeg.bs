@@ -1,0 +1,9 @@
+package TyAppTooManyFieldNeg where
+
+struct S h =
+    f :: a -> (h, a)
+
+-- Field selection `s.f` already fixes receiver parameter `h` from `s`, so at
+-- most 1 own visible type argument (`a`) is accepted (T0179).
+bad :: S Bool -> (Bool, UInt 8)
+bad s = (s.f @Bool @(UInt 8)) 3

@@ -44,7 +44,7 @@ import Type(fn, tBool, tBit)
 -- never make a type without a kind in Deriving
 -- kind inference has already happened, so don't waste work
 import CType hiding (cTVar, cTCon)
-import Scheme(Scheme(..))
+import Scheme(Scheme(..), scVisibleCount)
 import Assump(Assump(..))
 import Pred
 import Data.Maybe
@@ -769,13 +769,16 @@ mkGenericInstance r packageid dpos i vs isData summands =
             let structQId = qualId packageid (if isData then mkTCId i cn else i)
             in  case findField r fn of
                   Just fis
-                    | [Forall ks (qs :=> fnTy)] <-
+                    | [sc@(Forall ks (qs :=> fnTy))] <-
                         [ sc
                         | FieldInfo { fi_id = ti', fi_assump = (_ :>: sc) } <- fis
                         , qualEq structQId ti' ] ->
                         let n = length vs
+                            visOwn = max 0 (scVisibleCount sc - n)
+                            ownSpecs = [ (idx >= visOwn, ok)
+                                       | (idx, ok) <- zip [(0 :: Int)..] (drop n ks) ]
                             avoidIds = S.fromList (map getTyVarId (tv ty))
-                            tmpVs = freshForallSkolems avoidIds (drop n ks)
+                            tmpVs = freshForallSkolemsSpec avoidIds ownSpecs
                             targs = vs ++ map TVar tmpVs
                             ps' = [predToCPred p | PredWithPositions p _ _ <- inst targs qs]
                             resTy = case inst targs fnTy of

@@ -2,7 +2,8 @@
 module CSyntaxUtil where
 
 import CSyntax
-import CType(getArrows, splitTAp, typeclassId, getTyVarId)
+import CType(getArrows, splitTAp, typeclassId, getTyVarId, isSynthTyVarId)
+import PPrint(ppReadable)
 import Error(internalError)
 import FStringCompat(mkFString)
 import Util(itos, stableOrdNub)
@@ -225,6 +226,7 @@ encodeWhereData emitStructs vis tik vs rawSummands derivs =
                                  , cos_field_names = Nothing
                                  , cos_tag_encoding = Nothing
                                  , cos_con_type = Just cqt
+                                 , cos_vta_ids = Nothing
                                  }
             validHead =
                 case retHead of
@@ -233,28 +235,32 @@ encodeWhereData emitStructs vis tik vs rawSummands derivs =
         in  if not validHead
             then (origSummandBad, ((cns, cTCon idPrimUnit), []))
             else
-              let sigVars = stableOrdNub
+              let baseIds = collectTyVarIds origTy
+                  predIds = concatMap collectPredVars origPreds
+                  sigVars = stableOrdNub
                       (concatMap collectTyVarIds valArgTys0 ++
-                       concatMap collectPredVars origPreds ++
+                       predIds ++
                        concatMap collectTyVarIds retArgs0)
                   tmpPairs = [ (u, freshTmpId k u) | (k, u) <- zip [0..] sigVars ]
+                  toTmpId  = M.fromList tmpPairs
                   toTmpMap = M.fromList [ (u, cTVar uTmp) | (u, uTmp) <- tmpPairs ]
                   tmpToOrig = M.fromList [ (uTmp, u) | (u, uTmp) <- tmpPairs ]
                   valArgTys1 = map (substTypeIds toTmpMap) valArgTys0
                   origPreds1 = map (substPredIds toTmpMap) origPreds
                   retArgs1   = map (substTypeIds toTmpMap) retArgs0
 
-                  scanIdx (selSet, subAcc, eqAcc) (vHdr, idxTy) =
+                  scanIdx (selSet, idAcc, eqAcc) (vHdr, idxTy) =
                       case idxTy of
                         TVar (TyVar uTmp _ _) | not (S.member uTmp selSet) ->
-                            (S.insert uTmp selSet, (uTmp, cTVar vHdr) : subAcc, eqAcc)
+                            (S.insert uTmp selSet, (uTmp, vHdr) : idAcc, eqAcc)
                         _ ->
                             let eqP = CPred (CTypeclass (setIdPosition (getPosition idxTy) idTypeEq))
                                             [cTVar vHdr, idxTy]
-                            in  (selSet, subAcc, eqP : eqAcc)
-                  (_, hdrSubList, revIdxEqs1) =
+                            in  (selSet, idAcc, eqP : eqAcc)
+                  (_, hdrIdList, revIdxEqs1) =
                       foldl' scanIdx (S.empty, [], []) (zip vs retArgs1)
-                  hdrSubMap  = M.fromList hdrSubList
+                  hdrIdMap   = M.fromList hdrIdList
+                  hdrSubMap  = M.fromList [ (uTmp, cTVar vHdr) | (uTmp, vHdr) <- hdrIdList ]
                   valArgTys2 = map (substTypeIds hdrSubMap) valArgTys1
                   origPreds2 = map (substPredIds hdrSubMap) origPreds1
                   indexEqs2  = map (substPredIds hdrSubMap) (reverse revIdxEqs1)
@@ -267,23 +273,44 @@ encodeWhereData emitStructs vis tik vs rawSummands derivs =
                            concatMap collectPredVars origPreds2)
                       , not (S.member uTmp headerSet) ]
                   remTmpVars = filter (not . isBadId) rawRemTmpVars ++ filter isBadId rawRemTmpVars
-                  allocExist (used, accMap, accIds) uTmp =
+                  allocExist (used, accIdMap, accMap, accIds) uTmp =
                       let origU = M.findWithDefault uTmp uTmp tmpToOrig
                           exId  = freshDisjointId used origU
                       in  (S.insert exId used,
+                           M.insert uTmp exId accIdMap,
                            M.insert uTmp (cTVar exId) accMap,
                            exId : accIds)
-                  (_, exSubMap, revExistIds) =
-                      foldl' allocExist (headerSet, M.empty, []) remTmpVars
+                  (_, exIdMap, exSubMap, revExistIds) =
+                      foldl' allocExist (headerSet, M.empty, M.empty, []) remTmpVars
                   ce_exist   = reverse revExistIds
                   valArgTys3 = map (substTypeIds exSubMap) valArgTys2
                   ce_evidence = map (substPredIds exSubMap) (indexEqs2 ++ origPreds2)
+                  userVisIds =
+                      stableOrdNub
+                        ([ u | u <- baseIds, not (isSynthTyVarId u) ] ++
+                         [ u | u <- predIds, not (isSynthTyVarId u) ])
+                  resolveTarget u =
+                      case M.lookup u toTmpId of
+                        Just uTmp ->
+                          case M.lookup uTmp hdrIdMap of
+                            Just vHdr -> vHdr
+                            Nothing ->
+                              case M.lookup uTmp exIdMap of
+                                Just exId -> exId
+                                Nothing ->
+                                  internalError ("CSyntaxUtil.encodeWhereData: unmapped existential: " ++
+                                                 ppReadable u)
+                        Nothing ->
+                          internalError ("CSyntaxUtil.encodeWhereData: unmapped variable: " ++
+                                         ppReadable u)
+                  vtaIds = map resolveTarget userVisIds
                   origSummand =
                       COriginalSummand { cos_names = cns
                                        , cos_arg_types = map (CQType []) valArgTys3
                                        , cos_field_names = Nothing
                                        , cos_tag_encoding = Nothing
                                        , cos_con_type = Just cqt
+                                       , cos_vta_ids = Just vtaIds
                                        }
 
                   mkPlainCTik =

@@ -39,14 +39,19 @@ pDefn _ ft (CValueSign d) = do
     d' <- pDef ft d
     return (CValueSign d')
 
-pDefn _ _ def@(Cstruct _ sst idk _ fs _) =
+pDefn _ ft (Cstruct vis sst idk is fs derivs) = do
+  let pField f@(CField { cf_default = fcs }) = do
+        fcs' <- mapM (pCClause ft) fcs
+        return (f { cf_default = fcs' })
+  fs' <- mapM pField fs
+  let def' = Cstruct vis sst idk is fs' derivs
   case sst of
-       SStruct -> checkDupls def "member" "structure" (iKName idk) (map cf_name fs)
-       SInterface{} -> checkDupls def "method" "interface" (iKName idk) (map cf_name fs)
-       SDataCon i _ _ -> checkDupls def "member" "substructure of union" i (map cf_name fs)
+       SStruct -> checkDupls def' "member" "structure" (iKName idk) (map cf_name fs')
+       SInterface{} -> checkDupls def' "method" "interface" (iKName idk) (map cf_name fs')
+       SDataCon i _ _ -> checkDupls def' "member" "substructure of union" i (map cf_name fs')
        -- These don't exist until later:
        -- Created by MakeSymTab
-       SClass -> internalError("ParseOp.pDefn: unexpected structure type: SClass\n" ++ ppReadable def)
+       SClass -> internalError("ParseOp.pDefn: unexpected structure type: SClass\n" ++ ppReadable def')
 
 pDefn _ ft def@(Cclass incoh cps idk is fdps ats fs) = do
   let pField f@(CField { cf_default = fcs }) = do
@@ -212,6 +217,9 @@ pExpr ft (CBinOp e1 o e2) = do
 pExpr ft (CHasType e t) = do
     e' <- pExpr ft e
     return (CHasType e' t)
+pExpr ft (CTyApp e ts) = do
+    e' <- pExpr ft e
+    return (CTyApp e' ts)
 pExpr ft (Cif pos e1 e2 e3) = do
     e1' <- pExpr ft e1
     e2' <- pExpr ft e2

@@ -788,6 +788,8 @@ data ErrMsg =
         | ECannotDeclareTypeEqInstance
         | ERefinedScrutinee String String
         | ERefinedPatContext String
+        | ETooManyTyArgs String Int Int
+        | EBadTyAppHead String
         | ECtxRedWrongBitSize String Integer Integer [Position]
         | ECtxRedBitwiseBool [Position]
         | ECtxRedBitwise String [Position]
@@ -2192,6 +2194,19 @@ getErrorText (ERefinedPatContext con) =
      s2par ("Refining or existential constructor " ++ quote con ++
             " cannot be matched in this context.  Use a " ++ quote "case" ++
             " expression or a function clause instead."))
+
+getErrorText (ETooManyTyArgs name maxVis given) =
+    (Type 179, empty,
+     let argWord n = if n == 1 then "type argument" else "type arguments"
+     in  s2par ("Cannot apply " ++ quote name ++ " to " ++ show given ++
+                " " ++ argWord given ++ "; its type scheme accepts at most " ++
+                show maxVis ++ " visible " ++ argWord maxVis ++ "."))
+
+getErrorText (EBadTyAppHead exprStr) =
+    (Type 180, empty,
+     s2par ("Visible type application cannot be applied to " ++
+            quote exprStr ++ "; expected a variable, constructor, struct, " ++
+            "or field/method selection with a known type scheme."))
 
 -- Type 32 was EContextReductionVar until it merged with EContextReduction
 -- sufficiently long ago that we can reuse the number now

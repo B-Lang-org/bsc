@@ -1,0 +1,9 @@
+package TyAppUnconstrainedHigherKindNeg where
+
+data HProxy f = MkHProxy | MkHUse (f Bool)
+
+bad :: Bool
+bad =
+    case MkHProxy @_ of
+        MkHProxy -> True
+        MkHUse _ -> False

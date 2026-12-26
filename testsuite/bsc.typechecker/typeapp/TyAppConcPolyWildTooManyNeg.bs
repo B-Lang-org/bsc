@@ -1,0 +1,11 @@
+package TyAppConcPolyWildTooManyNeg where
+
+struct BazWild =
+    wildF :: (Add n _ 8) => Bit n -> Bit 8
+
+-- Synthesized `_` proviso wildcard in a derived Generic ConcPoly field must
+-- stay hidden from visible type application (max 1 visible type argument, T0179).
+bad :: BazWild -> Bit 8
+bad bw =
+    case from bw of
+      Meta (Meta (Meta (ConcPoly g))) -> g @4 @4 4'h9

@@ -1,0 +1,8 @@
+package TyAppTooManySynthNeg where
+
+import TyAppCtxRedExport
+
+-- convWithSynth has 3 visible type parameters (a, b, n); synthesized _v* and
+-- anonymous _ proviso wildcard binders cannot be supplied (T0179).
+bad :: (Bit 4, Bit 8)
+bad = convWithSynth @(UInt 8) @(UInt 4) @4 @(Bit 8) 51 9

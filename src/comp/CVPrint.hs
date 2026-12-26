@@ -61,7 +61,7 @@ import Id
 import IdPrint
 import PreStrings (fsAcute)
 import PreIds(idPrimUnit, idPrimPair, idIsModule,
-              idAction, idActionValue, idPrimSelectFn, id_read)
+              idAction, idActionValue, idPrimSelectFn, idPrimGetName, id_read)
 import CType
 import VModInfo
 import SchedInfo
@@ -611,6 +611,8 @@ instance PVPrint CExpr where
 
     pvPrint d p (CApply e@(CVar _) es) = pparen (p>(maxPrec-1)) $
         pp d e <> pparen True (sepList (map (pvPrint d 1) es) (t",") )
+    pvPrint d p (CApply e@(CTyApp _ _) es) = pparen (p>(maxPrec-1)) $
+        pp d e <> pparen True (sepList (map (pvPrint d 1) es) (t",") )
     pvPrint d p (CApply e es) = pparen (p>(maxPrec-1)) $
         pparen True (pp d e) <> pparen True (sepList (map (pvPrint d 1) es) (t",") )
     pvPrint d p (CTaskApply e es) = pparen (p>(maxPrec-1)) $
@@ -621,6 +623,24 @@ instance PVPrint CExpr where
     pvPrint d p (CBinOp e1 i e2) = ppOp d p i e1 e2
     pvPrint d p (CHasType e t) = pparen (p>0) $
         pvPrint d maxPrec t <> text "'" <> (pparen True $ pp d e)
+    pvPrint d p (CTyApp (CStruct (Just False) c ies) ts) =
+        pparen (p > 0) $
+        t "tagged" <+> pvpId d c <> pvTyAppArgs d ts <+>
+        t "{" <+> sepList (map ppField ies) (t ",") <+> t "}"
+      where ppField (fi, fe) = pvpId d fi <> t ":" <+> pvPrint d 0 fe
+    pvPrint d p (CTyApp (CStruct _ c ies) ts) =
+        pvpId d c <> pvTyAppArgs d ts <+>
+        t "{" <+> sepList (map ppField ies) (t ",") <+> t "}"
+      where ppField (fi, fe) = pvpId d fi <> t ":" <+> pvPrint d 0 fe
+    pvPrint d p (CTyApp (CCon c []) ts) =
+        pparen (p > 0) $ t "tagged" <+> pvpId d c <> pvTyAppArgs d ts
+    pvPrint d p (CTyApp (CCon c [arg]) ts) =
+        pparen (p > 0) $ t "tagged" <+> pvpId d c <> pvTyAppArgs d ts <+> pvPrint d maxPrec arg
+    pvPrint d p (CTyApp (CCon c args) ts) =
+        pparen (p > 0) $ t "tagged" <+> pvpId d c <> pvTyAppArgs d ts <>
+        pparen True (sepList (map (pvPrint d 0) args) (t ","))
+    pvPrint d p (CTyApp e ts) =
+        pvPrint d maxPrec e <> pvTyAppArgs d ts
     pvPrint d p (Cif pos c tr e) = pparen (p>0) (sep [pvPrint d 1 c <+> t "?", nest 4 (pvPrint d 1 tr), t":", nest 4 (pvPrint d 1 e)])
     pvPrint d p (CSub pos e s) = pvPrint d maxPrec e <> t"[" <> pp d s <> t"]"
     pvPrint d p (CSub2 e h l) = pvPrint d maxPrec e <> t"[" <> pp d h <> t":" <> pp d l <> t"]"
@@ -687,9 +707,15 @@ instance PVPrint CExpr where
 instance PVPrint CLiteral where
     pvPrint d p (CLiteral _ l) = pvPrint d p l
 
+pvTyAppArgs :: PDetail -> [CType] -> Doc
+pvTyAppArgs d ts =
+    t "#(" <> sepList [t "type" <+> pvPrint d 0 ty | ty <- ts] (t ",") <> t ")"
+
 isInstantiating :: CExpr -> Bool
 isInstantiating (CApply (CVar i) es)  | take 2 (getIdBaseString i) == "mk" = True
+isInstantiating (CApply (CTyApp (CVar i) _) _) | take 2 (getIdBaseString i) == "mk" = True
 isInstantiating (CVar i)  | take 2 (getIdBaseString i) == "mk" = True
+isInstantiating (CTyApp (CVar i) _) | take 2 (getIdBaseString i) == "mk" = True
 isInstantiating _ = False
 
 separgs :: PDetail -> CExpr -> (Doc, Doc)
@@ -702,6 +728,8 @@ instance PVPrint CStmt where
       let -- (tx, tys) = unravel ty
           (ep, argsp) = separgs d e
           instName = case maybeInstName of
+                     Just (CApply (CVar fn) _) | fn `qualEq` idPrimGetName ->
+                         text "the_" <> pp d i
                      Just name -> pp d name
                      Nothing -> text "the_" <> pp d i
           isInst = isInstantiating e

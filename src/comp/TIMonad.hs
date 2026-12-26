@@ -18,7 +18,7 @@ module TIMonad(
         getExplPreds, getTopExplPreds, getAllSolvingExplPreds, getExplPredsForTIExpl,
         hasActiveExplPreds, addExplPreds, popExplPreds, withParentExplFrame, mkEPred,
         getNumProven, getNumRefuted, addNumDecided,
-        errorAtId, findCons, findTyCon, findFields, findCls,
+        errorAtId, findCons, findConsInfo, findTyCon, findFields, findCls,
         bitCls,
         literalCls, realLiteralCls, sizedLiteralCls, stringLiteralCls,
         numEqCls,
@@ -847,26 +847,31 @@ errorAtId econ i =
 
 findCons :: Type -> Id -> TI (Assump, Id)
 findCons ct i = do
+    (a, ti, _) <- findConsInfo ct i
+    return (a, ti)
+
+findConsInfo :: Type -> Id -> TI (Assump, Id, Maybe [Int])
+findConsInfo ct i = do
     -- traceM ("findCons: " ++ show (ct,i))
     r <- getSymTab
     case findConVis r i of
-     Just [ConInfo { ci_id = ti, ci_assump = a, ci_pkg = pkg }] -> do
+     Just [ConInfo { ci_id = ti, ci_assump = a, ci_pkg = pkg, ci_vta_perm = mPerm }] -> do
         recordPackageUse pkg
-        return (updAssumpPos i a, ti)
+        return (updAssumpPos i a, ti, mPerm)
      Just cs -> do
         s <- getSubst
         let ct' = apSub s ct
         case leftCon (expandSyn ct') of
          Nothing -> errorAtId (EConstrAmb (pfpString ct')) i
-         Just di -> case [ (a, pkg) | ConInfo {ci_id = i', ci_assump = a, ci_pkg = pkg} <- cs, qualEq di i'] of
-                   [(a, pkg)] -> do
+         Just di -> case [ (a, pkg, mPerm) | ConInfo {ci_id = i', ci_assump = a, ci_pkg = pkg, ci_vta_perm = mPerm} <- cs, qualEq di i'] of
+                   [(a, pkg, mPerm)] -> do
                        recordPackageUse pkg
-                       return (updAssumpPos i a, di)
+                       return (updAssumpPos i a, di, mPerm)
                    []  -> errSuggest r i
                    _   -> internalError "findCons ambig"
      Nothing -> errSuggest r i
   where
-    errSuggest :: SymTab -> Id -> TI (Assump, Id)
+    errSuggest :: SymTab -> Id -> TI (Assump, Id, Maybe [Int])
     errSuggest r i =
       let mSuggest = case findType r i of
             Just (TypeInfo _ KNum _ _ _) -> Just "valueOf"

@@ -113,7 +113,7 @@ expX =      blockKwOf L_let pDeflM +.+ l L_in ..+ exp0                >>> Cletre
             ||! l L_lbra ..+ exp0 `into` (\ e' ->
                                     l L_colon ..+ exp0 +.. l L_rbra   >>- CSub2 e e')
             ||! dc ..+ pQType                                         >>- CHasType e
-            ||! pFieldBlock                                           >>- CStructUpd e
+            ||! pFieldBlock                                           >>- mkStructOrUpd e
             ||! many aexp                                             >>- cmtApply 9 e)
 --        ||! blkexp
         -- The following could be atomic
@@ -212,11 +212,16 @@ pStmt = (pHVarId `into` \ i ->
 kCPVar :: Id -> CPat
 kCPVar i = (CPVar (setKeepId i))
 
+mkStructOrUpd :: CExpr -> [(Id, CExpr)] -> CExpr
+mkStructOrUpd (CTyApp (CCon c []) tys) fs = CTyApp (CStruct Nothing c fs) tys
+mkStructOrUpd e fs = CStructUpd e fs
+
 aexp :: CParser CExpr
 aexp = aexp' +.+ many suff              >>> foldl (\ x f -> f x)
 
 suff :: CParser (CExpr -> CExpr)
 suff =  dot ..+ pFieldId                >>- flip CSelect
+    ||! many1 (l L_at ..+ atypG True)   >>- flip mkCTyApp
     ||! l L_lbra ..+ exp0 `into` (\ e' ->
         l L_colon ..+ exp0 +.. l L_rbra >>- \ e2 -> \ e -> CSub2 e e' e2)
 
@@ -546,13 +551,15 @@ pDataB b =
                                        cos_tag_encoding = Nothing,
                                        cos_arg_types = ts,
                                        cos_field_names = Nothing,
-                                       cos_con_type = Nothing }
+                                       cos_con_type = Nothing,
+                                       cos_vta_ids = Nothing }
                 getTs (constr_names, Right its) =
                     COriginalSummand { cos_names = constr_names,
                                        cos_tag_encoding = Nothing,
                                        cos_arg_types = map snd its,
                                        cos_field_names = Just $ map fst its,
-                                       cos_con_type = Nothing }
+                                       cos_con_type = Nothing,
+                                       cos_vta_ids = Nothing }
                 isLeft (Left _) = True
                 isLeft (Right _) = False
 

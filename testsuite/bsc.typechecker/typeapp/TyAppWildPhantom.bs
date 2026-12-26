@@ -1,0 +1,31 @@
+package TyAppWildPhantom where
+
+import Vector
+
+-- Local phantom type synonym keeping `t` in the base type without proxy arguments.
+type TypeArg t a = a
+
+bitWidthOf :: (Bits t n) => TypeArg t (Bit 16)
+bitWidthOf = fromInteger (valueOf n)
+
+pairPack :: (Bits a sa, Bits b 8) => a -> b -> Bit 8
+pairPack _ y = pack y
+
+vecLen :: Vector n a -> Bit 8
+vecLen _ = fromInteger (valueOf n)
+
+{-# verilog sysTyAppWildPhantom #-}
+sysTyAppWildPhantom :: Module Empty
+sysTyAppWildPhantom = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            let w  = bitWidthOf @(Vector 3 (UInt 8))
+                p  = pairPack @_ @(UInt 8) True 88
+                v :: Vector 2 Bool
+                v  = replicate True
+                vl = vecLen @_ @Bool v
+                idV = id @(Vector _ Bool) v
+            $display "w=%0d p=%0d vl=%0d v0=%0d" w p vl (pack (head idV))
+            done := True
+            $finish 0

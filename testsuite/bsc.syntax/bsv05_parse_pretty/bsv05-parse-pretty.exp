@@ -62,3 +62,6 @@ compile_ppp_pass TypeclassATF.bsv
 
 # typedef struct with field provisos
 compile_ppp_pass StructFieldProvisos.bsv
+
+# visible type applications #(type ...)
+compile_ppp_pass TyAppPretty.bsv

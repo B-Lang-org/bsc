@@ -1,0 +1,9 @@
+package TyAppLetGen where
+
+-- Under -let-gen, an unannotated local let binding generalizes its inferred
+-- type variables (base-type variables before proviso-only variables).
+useLetGen :: (Bit 8, Bool)
+useLetGen =
+    let localId x = x
+        localPack x = pack x
+    in  (localPack @(UInt 8) @8 42, localId @Bool True)

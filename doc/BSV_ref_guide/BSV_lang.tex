@@ -7023,6 +7023,43 @@ the reader of the source code).
 
 % ----------------------------------------------------------------
 
+\subsection{Visible type applications}
+
+\label{sec-visible-type-applications}
+
+\index{type application!visible}
+
+A polymorphic function, module, interface method, struct field, struct literal,
+or tagged union constructor with a known type scheme may be instantiated
+explicitly using \texttt{\#(type ...)} before its value arguments:
+
+\gram{typeApp}{ \nterm{exprPrimary} \term{\#(} \term{type} \nterm{type}
+                \many{ \term{,} \term{type} \nterm{type} } \term{)} }
+
+Use \texttt{\_} (e.g., \texttt{\#(type \_, type Bool)}) to leave an earlier type
+argument inferred while specifying a later one.  Type arguments follow the
+declaration's header type parameters, then remaining user-written base-type
+variables left-to-right, and then remaining user-written proviso-only variables
+left-to-right (built-in \texttt{primitive} declarations retain their
+proviso-first binder order).  Selecting a field or method on an expression
+(\texttt{obj.m\#(type ...)}) skips the receiver's \texttt{struct} or
+\texttt{interface} type parameters and supplies only \texttt{m}'s own type
+parameters, whereas a standalone overloaded typeclass method \texttt{m\#(type
+...)} takes the \texttt{typeclass} header parameters first.  Inside default
+struct-field and typeclass-method definitions, the enclosing header type
+parameters and the field or method's declared type parameters are in scope for
+both \texttt{\#(type ...)} applications and nested local type signatures; under
+\texttt{-let-gen}, generalized unannotated local bindings order inferred
+base-type variables before inferred proviso variables.
+
+\begin{verbatim}
+  Bit#(8) b = pack#(type UInt#(8))(42);
+  let r = s.run#(type _, type Bit#(16))(x);
+  let u = tagged Left#(type Bool, type UInt#(8)) True;
+\end{verbatim}
+
+% ----------------------------------------------------------------
+
 \subsection{Struct and union expressions}
 
 \label{sec-struct-union-exprs}

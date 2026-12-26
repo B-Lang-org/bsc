@@ -1,0 +1,30 @@
+package TyAppProvisoOrder where
+
+-- Functional dependency determines proviso-only variable `c` from `a`, so `c`
+-- passes T0079 and follows base-type variable `a` in visible binder order.
+class Pick a c | a -> c where
+    pickDefault :: a -> c
+
+instance Pick Bool (UInt 8) where
+    pickDefault b = if b then 91 else 12
+
+-- Proviso mentions `p` before base-type variable `a`, yet base-type variables
+-- (`a`, then `p`) are ordered left-to-right regardless of proviso order.
+pairSum :: (Bits p 8, Pick a p) => a -> p -> Bit 8
+pairSum a extra = pack (pickDefault a) + pack extra
+
+-- Proviso-only variable `c` follows base-type variable `a`.
+viaProvisoVar :: (Pick a c, Bits c 8) => a -> Bit 8
+viaProvisoVar a = pack (pickDefault a)
+
+{-# verilog sysTyAppProvisoOrder #-}
+sysTyAppProvisoOrder :: Module Empty
+sysTyAppProvisoOrder = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            let r1 = pairSum @Bool @(UInt 8) True 9
+                r2 = viaProvisoVar @Bool @(UInt 8) True
+            $display "r1=%0d r2=%0d" r1 r2
+            done := True
+            $finish 0

@@ -9,9 +9,11 @@ import PreIds(tmpTyVarIds)
 import Error(internalError, EMsg, ErrorHandle, bsWarning, bsError)
 import Flags(Flags)
 import CSyntax
+import CSubst(substDefaultTypes, dtOrderedCQTIds)
 import Type
-import CType(getArgKinds, getTyVarId, isGeneratedTVar, tVar, tVarKind,
+import CType(getArgKinds, getTyVarId, isGeneratedTVar, isSynthTyVar, tVar, tVarKind,
              hasTForall, splitTAp, mkTForall, allTyVarIds, replaceTyVarsCQ)
+import Scheme(orderedFreeTyVarsType)
 import Subst
 import Pred
 import TIMonad
@@ -19,7 +21,7 @@ import TCMisc
 import SymTab
 import MakeSymTab(convCQTypeWithAssumps)
 import VModInfo(VArgInfo(..))
-import Util(concatMapM, itos)
+import Util(concatMapM, itos, stableOrdNub)
 import FStringCompat(mkFString)
 import Position(noPosition)
 
@@ -64,8 +66,14 @@ class CtxRed a where
 
 instance CtxRed CField where
     ctxRed field = do
-      (_, cqt') <- ctxRedCQType (cf_type field)
-      def' <- mapM ctxRed (cf_default field)
+      prev_bound_tvs <- getBoundTVs
+      (s, cqt') <- ctxRedCQType (cf_type field)
+      let scopeIds = stableOrdNub (map getTyVarId prev_bound_tvs ++ dtOrderedCQTIds (cf_type field))
+          dflt0    = cf_default field
+          dflt1    = if null dflt0 || isNullSubst s
+                     then dflt0
+                     else substDefaultTypes [] scopeIds (map (apSub s . cTVar) scopeIds) dflt0
+      def' <- mapM ctxRed dflt1
       popBoundTVs  -- necessary after call to ctxRedCQType
                    -- bound vars should be in scope for the defaults
       return (field { cf_type = cqt',
@@ -154,8 +162,13 @@ instance CtxRed CDefl where
 
 instance CtxRed CDef where
     ctxRed (CDef i cqt cs) = do
+        prev_bound_tvs <- getBoundTVs
         (s, cqt') <- ctxRedCQType cqt
-        cs' <- ctxRed (apSub s cs)
+        let scopeIds = stableOrdNub (map getTyVarId prev_bound_tvs ++ dtOrderedCQTIds cqt)
+            csSubst  = if null cs || isNullSubst s
+                       then cs
+                       else substDefaultTypes [] scopeIds (map (apSub s . cTVar) scopeIds) cs
+        cs' <- ctxRed csSubst
         popBoundTVs  -- necessary after call to ctxRedCQType
                      -- but only after we've recursed into the defs
         return (CDef i cqt' cs')
@@ -232,6 +245,9 @@ instance CtxRed CExpr where
         (_, cqt') <- ctxRedCQType cqt
         popBoundTVs  -- necessary after call to ctxRedCQType
         return (CHasType e' cqt')
+    ctxRed (CTyApp e ts) = do
+        e' <- ctxRed e
+        return (CTyApp e' ts)
     ctxRed (Cif pos e1 e2 e3) = do
         e1' <- ctxRed e1
         e2' <- ctxRed e2
@@ -411,7 +427,8 @@ ctxRedForalls hdrSet tf@(TForall vs cqt) = do
     let avoidIds = S.fromList (map getTyVarId (S.toList hdrSet)) `S.union` allTyVarIds tf
         pickOpen _ _ [] = []
         pickOpen used !j (v:rest) =
-            let i = setBadId (mkId noPosition (mkFString ("_tfo#" ++ itos j)))
+            let rawId = mkId noPosition (mkFString ("_tfo#" ++ itos j))
+                i     = if isSynthTyVar v then setBadId rawId else rawId
             in  if S.member i used
                 then pickOpen used (j + 1) (v:rest)
                 else tVarKind i (kind v) : pickOpen (S.insert i used) (j + 1) rest
@@ -425,12 +442,17 @@ ctxRedForalls hdrSet tf@(TForall vs cqt) = do
     rPs' <- mapM (\(CPred c ts) -> CPred c <$> mapM (ctxRedForalls innerHdrSet) ts) rPs
     rBody' <- ctxRedForalls innerHdrSet rBody
     popBoundTVs
-    let rawVars = concat [tv arg | CPred _ ts <- rPs', arg <- ts] ++ tv rBody'
+    let baseVars = orderedFreeTyVarsType rBody'
+        predVars = concat [ orderedFreeTyVarsType arg | CPred _ ts <- rPs', arg <- ts ]
         dedup _ [] = []
         dedup seen (u:us)
           | S.member u seen || S.member u hdrSet = dedup seen us
           | otherwise = u : dedup (S.insert u seen) us
-        newOwn = dedup S.empty rawVars
+        visGroup = [ u | u <- baseVars, not (isSynthTyVar u) ] ++
+                   [ u | u <- predVars, not (isSynthTyVar u) ]
+        synGroup = [ u | u <- baseVars, isSynthTyVar u ] ++
+                   [ u | u <- predVars, isSynthTyVar u ]
+        newOwn = dedup S.empty (visGroup ++ synGroup)
     return (mkTForall newOwn (CQType rPs' rBody'))
 ctxRedForalls _ t = return t
 
@@ -482,8 +504,12 @@ ctxRedCQType' isInstHead cqt = do
     let t' = apSub s t
 
     -- don't bind any generated type variables introduced by the type-checker
-    -- (to avoid possible variable capture in typecheck)
-    let (bad_vars, good_vars) = partition isGeneratedTVar (tv (ps, t'))
+    -- (to avoid possible variable capture in typecheck), while preserving any
+    -- live outer metavariables explicitly held in prev_bound_tvs
+    let prev_bound_set = S.fromList prev_bound_tvs
+    let (bad_vars, good_vars) =
+            partition (\v -> isGeneratedTVar v && not (S.member v prev_bound_set))
+                      (tv (ps, t'))
     let used_vars = good_vars ++ prev_bound_tvs
     let safe_tyvar_ids = [ v | v <- tmpTyVarIds, tVar v `notElem` used_vars ]
 

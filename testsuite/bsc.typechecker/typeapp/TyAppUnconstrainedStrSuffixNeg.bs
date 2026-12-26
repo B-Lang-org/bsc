@@ -1,0 +1,4 @@
+package TyAppUnconstrainedStrSuffixNeg where
+
+bad :: Bool
+bad = const True (eqStr @"x")

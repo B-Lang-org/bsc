@@ -1,0 +1,6 @@
+package TyAppAmbigDeclNeg where
+
+-- Declaration-side ambiguity check (T0079) remains active when a quantified
+-- variable does not appear in the base type and is not determined by a fundep.
+badWidth :: (Bits t n) => Bit 16
+badWidth = fromInteger (valueOf n)
