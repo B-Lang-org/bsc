@@ -130,7 +130,10 @@ mkSymTab errh (CPackage mi _ imps impsigs _ ds _) =
         uids = S.toList (S.unions (map getFTCDn ds) `S.difference` dids)
 
         -- check for recursive type synonyms
-        type_syn_map = [ (iKName i, S.toList $ getFTyCons t)
+        -- (the definitions are keyed unqualified, so a reference that is
+        -- qualified with this package's name is compared without it)
+        localName i = if getIdQual i == getIdBase mi then unQualId i else i
+        type_syn_map = [ (iKName i, S.toList $ S.map localName $ getFTyCons t)
                              | (Ctype i _ t) <- tdefs ]
         rec_type_syn_sccs = case (tsort type_syn_map) of
                               Right _ -> []

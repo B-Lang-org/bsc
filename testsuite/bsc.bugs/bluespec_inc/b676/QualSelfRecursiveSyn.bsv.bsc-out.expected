@@ -1,0 +1,4 @@
+checking package dependencies
+compiling QualSelfRecursiveSyn.bsv
+Error: "QualSelfRecursiveSyn.bsv", line 3, column 40: (T0106)
+  There are circular references among the following type synonyms: A

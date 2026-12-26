@@ -7,3 +7,17 @@ compare_file Bug676_2.bsv.bsc-out
 compile_fail_error SelfRecursiveSyn.bsv T0106
 compare_file SelfRecursiveSyn.bsv.bsc-out
 
+# The same cycles, written with the package qualifier on some or all of
+# the references
+
+compile_fail_error QualRecursiveSyn.bs T0106
+compare_file QualRecursiveSyn.bs.bsc-out
+
+compile_fail_error QualRecursiveSynUnused.bsv T0106
+compare_file QualRecursiveSynUnused.bsv.bsc-out
+
+compile_fail_error QualSelfRecursiveSyn.bsv T0106
+compare_file QualSelfRecursiveSyn.bsv.bsc-out
+
+compile_fail_error MixedRecursiveSyn.bsv T0106
+compare_file MixedRecursiveSyn.bsv.bsc-out

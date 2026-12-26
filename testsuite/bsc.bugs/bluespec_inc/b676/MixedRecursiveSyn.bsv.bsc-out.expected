@@ -1,0 +1,4 @@
+checking package dependencies
+compiling MixedRecursiveSyn.bsv
+Error: "MixedRecursiveSyn.bsv", line 3, column 13: (T0106)
+  There are circular references among the following type synonyms: Foo and Bar
