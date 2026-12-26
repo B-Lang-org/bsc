@@ -1,7 +1,7 @@
 module Deriving(derive) where
 
 import Data.List(intercalate)
-import Util(log2, checkEither, headOrErr, lastOrErr, unconsOrErr, fromJustOrErr)
+import Util(log2, checkEither, headOrErr, lastOrErr, unconsOrErr, fromJustOrErr, stableOrdNub)
 import Error(internalError, EMsg, ErrMsg(..), ErrorHandle, bsError)
 import Flags(Flags)
 import Position
@@ -317,7 +317,7 @@ doSBits :: Position -> Id -> [Type] -> CFields -> CDefn
 doSBits dpos ti vs fields = Cinstance (CQType ctx (cTApplys (cTCon idBits) [aty, sz])) [pk, un]
   where tiPos = getPosition ti
         ctx = bCtx ++ aCtx ++ cCtx
-        cCtx = concatMap (\ (CField { cf_type = CQType q _}) -> q) fields
+        cCtx = stableOrdNub $ concatMap (\ (CField { cf_type = CQType q _}) -> q) fields
         bCtx = zipWith (\ (CField { cf_type = cqt@(CQType _ t) }) sv ->
                         CPred (CTypeclass idBits)
                                   [t, cTVarKind
@@ -746,8 +746,8 @@ mkGenericInstance r packageid dpos i vs isData summands =
         fieldHigherRank :: CQType -> Bool
         fieldHigherRank fty = not $ S.fromList (tv fty) `S.isSubsetOf` tvset
 
-        preds = concat [ps | (_, _, ftys) <- summands, fty@(CQType ps _) <- ftys,
-                        not $ fieldHigherRank fty]
+        preds = stableOrdNub [p | (_, _, ftys) <- summands, fty@(CQType ps _) <- ftys,
+                              not $ fieldHigherRank fty, p <- ps]
 
         fieldNames (Just fns) dpos = fns
         fieldNames Nothing dpos = [mk_dangling_id ("_" ++ show (k :: Int)) dpos

@@ -1,0 +1,17 @@
+package DupContextDerive where
+
+class MyCheck a where
+    myCheck :: a -> Bool
+
+class MyOther b where
+    myOther :: b -> Bool
+
+struct PairSameCtx a =
+    first  :: (MyCheck a) => Bit 8
+    second :: (MyCheck a) => Bit 8
+  deriving (Bits)
+
+struct PairTwoCtx a b =
+    left  :: (MyCheck a, MyOther b) => Bit 8
+    right :: (MyOther b, MyCheck a) => Bit 8
+  deriving (Bits)

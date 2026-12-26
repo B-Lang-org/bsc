@@ -63,3 +63,12 @@ test_veri_only_bsv DeriveDefaultValue
 
 # --------------------
 
+# --------------------
+# test that duplicate field contexts are deduplicated in derived
+# Generic and Bits instances, preserving first-occurrence order
+
+compile_pass DupContextDerive.bs "-dderiving"
+find_regexp DupContextDerive.bs.bsc-out {instance \(MyCheck a\) =>}
+find_regexp DupContextDerive.bs.bsc-out {instance \(MyCheck a, MyOther b\) =>}
+find_n_regexp DupContextDerive.bs.bsc-out {MyCheck a} 9
+find_n_regexp DupContextDerive.bs.bsc-out {MyOther b} 5
