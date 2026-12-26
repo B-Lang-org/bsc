@@ -48,7 +48,7 @@ import PreIds(idBits, idLiteral, idRealLiteral, idSizedLiteral,
 import Control.Monad(when)
 import Control.Monad.Except(ExceptT, runExceptT, throwError, catchError)
 import Control.Monad.State(State, StateT, runState, runStateT,
-                           lift, gets, get, put, modify)
+                           lift, gets, get, put, modify, modify')
 import qualified Data.Map as M
 import qualified Data.Set as S
 import Util(headOrErr)
@@ -76,8 +76,10 @@ data TStatePersistent = TStatePersistent {
    -- or only for marked typeclasses
    tsAllowIncoherent :: Bool,
    tsWarns :: [WMsg], -- accumulated warning messages
-   tsUsedPackages :: S.Set Id, -- packages from which symbols were used
-   tsATFCache :: CATFCache
+   -- Force updates so repeated lookups do not leave chains of deferred
+   -- inserts for unused-import checking or associated-type caching.
+   tsUsedPackages :: !(S.Set Id), -- packages from which symbols were used
+   tsATFCache :: !CATFCache
 }
 
 type CATFCache = M.Map (Id, [Type]) Type
@@ -272,12 +274,12 @@ twarn w = lift (modify (addWarning w))
 -- Record that a symbol from a package was used
 recordPackageUse :: Maybe Id -> TI ()
 recordPackageUse Nothing = return ()  -- no package to record
-recordPackageUse (Just pkg) = lift (modify (addPackage pkg))
+recordPackageUse (Just pkg) = lift (modify' (addPackage pkg))
   where addPackage pkg s = s { tsUsedPackages = S.insert pkg (tsUsedPackages s) }
 
 recordATFResult :: Id -> [Type] -> Type -> TI ()
 recordATFResult atfId args result =
-    lift (modify addATF)
+    lift (modify' addATF)
   where addATF s = s { tsATFCache = M.insert (atfId, args) result (tsATFCache s) }
 
 -- XXX maybe someday get rid of this function and replace with catchError

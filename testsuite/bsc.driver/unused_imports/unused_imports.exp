@@ -128,3 +128,6 @@ compile_pass_warning_bug TypeAliasConstraintBS.bs T0157
 # Test 15: Ambiguous constructor - should warn about Helper2
 compile_pass_warning AmbiguousConstructor.bsv T0157 1
 compare_file AmbiguousConstructor.bsv.bsc-out
+
+# Repeated package-use recording fits in a small RTS stack
+compile_pass ManyUses.bsv "+RTS -K160k -RTS"
