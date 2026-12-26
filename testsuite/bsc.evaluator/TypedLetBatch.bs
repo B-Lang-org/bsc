@@ -1,0 +1,23 @@
+package TypedLetBatch(sysTypedLetBatch) where
+
+polyChain :: (Bits a n, Arith a) => a -> a
+polyChain x =
+  let y1 = x + 1
+      y2 = y1 + 2
+      idPoly :: b -> b
+      idPoly z = z
+  in  idPoly y2 + y1
+
+strBail :: (Add n 1 m) => Bit n -> String
+strBail _ = integerToString (valueOf (TAdd n 1))
+
+sysTypedLetBatch :: Module Empty
+sysTypedLetBatch =
+  module
+    done :: Reg Bool <- mkReg False
+    rules
+      when not done ==>
+        action
+          $display "%0d %s" (polyChain (10 :: Bit 16)) (strBail (3 :: Bit 4))
+          done := True
+          $finish 0
