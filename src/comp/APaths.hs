@@ -852,10 +852,11 @@ aPathsPreSched errh flags apkg = do
   --  * There is no path from a module's static parameters, clock, or reset
   --    (but there are paths for instantiation arguments which become ports)
 
-  -- An instance's input and output path nodes for a port name, in method
-  -- (and port) order; the instance's arguments are inputs for every name.
-  -- The nodes are indexed by name once per instance rather than found by
-  -- scanning all its ports for each path pair.
+  -- An instance's input and output path nodes for a port name.  The nodes
+  -- are in method (and port) order, which sets the order of the path edges
+  -- and so of the nodes in a cycle report.  The instance's arguments are
+  -- not matched by name: each is an input for every name, which
+  -- over-approximates the paths from arguments.
   let instPathNodes inst_id methods argpairs =
           let byName ps = M.map reverse (M.fromListWith (++) [ (n, [x]) | (n, x) <- ps ])
               find m vname = M.findWithDefault [] vname m
