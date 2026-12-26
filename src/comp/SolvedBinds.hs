@@ -39,7 +39,9 @@ mkDefl (i, t, e) = CLValueSign (CDefT i [] (CQType [] t) [CClause [] [] e]) []
 data DirectIncoherence = DirectIncoherence {
   diPred :: Pred,    -- the pred being satisfied (after final substitution)
   diInst :: Pred,    -- the incoherent instance head (after final substitution)
-  diPos  :: Position -- position where the direct match occurred
+  diPos  :: Position, -- position where the direct match occurred
+  diPkg  :: Maybe Id,
+  diPartial :: Bool  -- a partial match may still be discarded by satisfy
 } deriving (Show)
 
 data SolvedBind = SolvedBind {
