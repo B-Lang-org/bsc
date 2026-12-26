@@ -23,7 +23,8 @@ import ListMap(lookupWithDefault)
 import Util
 import FileNameUtil(hasSuf)
 import PFPrint
-import Error(internalError, ErrorHandle)
+import Error(internalError, ErrorHandle, bsError, ErrMsg(EGeneric))
+import Position(getPosition)
 import Flags(Flags, removeReg, removeCross, removeInoutConnect, removeUnusedMods,
              useDPI, verilogDeclareAllFirst)
 import Id
@@ -59,7 +60,9 @@ import qualified GraphWrapper as G
 aVerilog :: ErrorHandle -> Flags -> [PProp] -> ASPackage -> ForeignFuncMap ->
             IO VProgram
 aVerilog errh flags pps aspack ffmap =
-       return (VProgram (map renameInoutPorts mods) dpi_decls comments)
+       case dpi_scope_clashes of
+         [] -> return (VProgram mods' dpi_decls comments)
+         es -> bsError errh es
   where
         vco = flagsToVco flags
         -- look for pass-through comments, taking care of \n
@@ -82,9 +85,18 @@ aVerilog errh flags pps aspack ffmap =
         --   (3) The unblasted module (if bit-blasting),
         --       which is just a wrapper for the bit-blasted module
         --       to give it un-blasted ports
-        mods = [mainMod] ++
-               prims ++
-               (if doBitBlast then [ubMod] else [])
+        mods' = mainMod' : map renameInoutPorts (prims ++ [ubMod | doBitBlast])
+        mainMod' = renameInoutPorts mainMod
+
+        -- File-scope imports are hidden by declarations in the calling module.
+        dpi_scope_clashes =
+            [ (getPosition i,
+               EGeneric ("The module `" ++ getVIdString (vm_name mainMod') ++
+                         "' has a declaration that hides the DPI import `" ++
+                         s ++ "'.  Rename one of them."))
+            | VDPI v@(VId s i _) _ _ <- dpi_decls,
+              v `S.member` scope_names ]
+          where scope_names = S.fromList (vModuleScopeVIds mainMod')
 
     -- ----------
     -- package elements
@@ -811,6 +823,25 @@ computeInouts inout_rewire_map aspack =
         rewire_inout (ASPort t i) = fromMaybe i (M.lookup i inout_rewire_map)
         rewire_inout e = internalError ("computeInouts - not port: " ++ ppReadable e)
      in mapThd rewire_inout all_inouts
+
+vModuleScopeVIds :: VModule -> [VId]
+vModuleScopeVIds vmod =
+    concatMap (concatMap portNames . fst) (vm_ports vmod) ++
+    concatMap go (vm_body vmod)
+  where
+    portNames (VAInout i (Just net) _) = [i, net]
+    portNames arg = [vargName arg]
+
+    go :: VMItem -> [VId]
+    go (VMDecl (VVDecl _ _ vs))         = map vvName vs
+    go (VMDecl (VVDWire _ v _))         = [vvName v]
+    go (VMInst { vi_inst_name = inm })  = [inm]
+    go (VMAssign _ _)                   = []
+    go (VMStmt {})                      = []
+    go (VMComment _ it)                 = go it
+    go (VMRegGroup _ _ _ it)            = go it
+    go (VMGroup _ itss)                 = concatMap (concatMap go) itss
+    go (VMFunction (VFunction n _ _ _)) = [n]
 
 -- Make sure that a shared inout signal is only declared once
 filterSharedInout :: [VArg] -> [VArg]
