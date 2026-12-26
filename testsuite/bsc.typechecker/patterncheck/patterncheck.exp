@@ -150,6 +150,16 @@ compile_pass_warning PatCond.bs T0166 1
 # blow up compile time
 compile_pass_no_warning OutOfRange.bsv
 
+# negative literal patterns match the value (negate lit), wrapping on
+# Bit; Int#(n) matches can be exhaustive (or redundant) via negatives
+compile_pass_warning NegLit.bsv T0165 1
+erase NegLit.bo
+compile_pass_warning NegLit.bsv T0166 2
+compare_file NegLit.bsv.bsc-out
+compile_pass_warning NegLitFun.bs T0165 1
+erase NegLitFun.bo
+compile_pass_warning NegLitFun.bs T0166 1
+
 # a literal match over a wide Bit type is analyzed through the unbounded
 # path; the finite path's bit-cube cost grows with the width, so a wide
 # domain must not be treated as finite (this width hung before the cap)

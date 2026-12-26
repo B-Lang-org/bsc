@@ -86,6 +86,7 @@ data CoverageCon = CoverageCon {
 
 data CoverageLiteral
     = CoveragePositive CLiteral
+    | CoverageNegative CLiteral
     deriving (Eq, Ord, Show)
 
 -- A typed pattern.  Every node retains its scrutinee place and resolved
@@ -159,4 +160,3 @@ data PatMatchObligation = PatMatchObligation {
     pmo_ncols :: Int,
     pmo_rows :: [PatMatchRow]
 }
-

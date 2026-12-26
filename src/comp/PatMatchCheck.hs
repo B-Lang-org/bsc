@@ -210,6 +210,7 @@ samePat p p' = getPosition p == getPosition p' && same p p'
     same (CPAs v q) (CPAs v' q') = v == v' && samePat q q'
     same (CPAny _) (CPAny _) = True
     same (CPLit l) (CPLit l') = l == l'
+    same (CPNegLit l) (CPNegLit l') = l == l'
     same (CPMixedLit _ b cs) (CPMixedLit _ b' cs') = b == b' && cs == cs'
     same (CPCon1 t c q) (CPCon1 t' c' q') = t == t' && c == c' && samePat q q'
     same _ _ = False
@@ -364,6 +365,7 @@ litFilters :: CPat -> Int
 litFilters p =
     case p of
       CPLit _ -> 1
+      CPNegLit _ -> 1
       CPMixedLit _ _ chunks -> length [ () | (_, Just _) <- chunks ]
       CPCon _ ps -> sum (map litFilters ps)
       CPstruct _ _ fs -> sum (map (litFilters . snd) fs)
