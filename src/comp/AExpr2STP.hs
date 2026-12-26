@@ -773,7 +773,16 @@ convPrim2SExpr _ PrimMul  _ w args =
 convPrim2SExpr _ PrimQuot _ w args =
     let arg_size = maximum $ map (getWidth . ae_type) args
         args' = map (aZeroExtend arg_size) args
-    in  doBinPrimSz_BitsBits arg_size S.mkBVDiv args' >>= sTruncate w
+        -- STP returns 1 on division by zero. Match the all-ones quotient
+        -- used by Yices so the solvers agree on rule disjointness.
+        mkDiv ctx n e1 e2 = do
+            let n' = toInteger n
+            zero <- S.mkBVConstantFromInteger ctx n' 0
+            ones <- S.mkBVConstantFromInteger ctx n' (2^n' - 1)
+            is_zero <- S.mkEq ctx e2 zero
+            q <- S.mkBVDiv ctx n e1 e2
+            S.mkIte ctx is_zero ones q
+    in  doBinPrimSz_BitsBits arg_size mkDiv args' >>= sTruncate w
 convPrim2SExpr _ PrimRem  _ w args =
     let arg_size = maximum $ map (getWidth . ae_type) args
         args' = map (aZeroExtend arg_size) args
