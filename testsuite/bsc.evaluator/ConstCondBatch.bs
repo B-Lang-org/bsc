@@ -1,0 +1,31 @@
+package ConstCondBatch(sysConstCondBatch) where
+
+import FIFO
+
+chooseNested :: Bool -> Bool -> Bit 16 -> Bit 16
+chooseNested sel1 sel2 x =
+  let a = x + 3
+      b = a + 4
+  in  if sel1 then
+        if sel2 then b + 1 else (\ a -> a + 100) b
+      else
+        error "unreachable arm"
+
+sysConstCondBatch :: Module Empty
+sysConstCondBatch =
+  module
+    f :: FIFO () <- mkFIFO
+    step :: Reg (Bit 2) <- mkReg 0
+    let guardedTrue :: Bool
+        guardedTrue = case f.first of { () -> True }
+    rules
+      "fill": when step == 0 ==>
+        action
+          f.enq ()
+          step := 1
+      "guarded_const": when if guardedTrue then step == 1 else False ==>
+        action
+          f.deq
+          $display "%0d %0d" (chooseNested True True 10) (chooseNested True False 10)
+          step := 2
+          $finish 0

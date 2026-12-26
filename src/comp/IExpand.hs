@@ -68,7 +68,7 @@ import VModInfo
 import Pragma
 import Changed(changedOrId)
 import ISyntax
-import ISyntaxSubst(eSubst, eSubstBatch, eSubstClosed, eSubstClosedT,
+import ISyntaxSubst(eSubst, eSubstBatch, eSubstClosed, eScanClosed, eSubstClosedT,
                     tSubstClosedT, forceTypeCtx, tSubstScan, tyEffectFree,
                     tSubstBatch)
 import IConv(iConvT, iConvExpr)
@@ -215,6 +215,14 @@ letBatchOn = not (elem "-hack-no-let-batch" progArgs)
 typedLetBatchOn :: Bool
 typedLetBatchOn = letBatchOn && ftvCacheEnabled &&
                   not (elem "-hack-no-typed-let-batch" progArgs)
+
+-- -hack-no-const-cond-batch
+--   At a conditional head under an empty type context, always flush the
+--   whole conditional, instead of continuing the batch into the arm that a
+--   constant condition selects.  For A/B comparison and debugging.
+{-# NOINLINE constCondBatchOn #-}
+constCondBatchOn :: Bool
+constCondBatchOn = not (elem "-hack-no-const-cond-batch" progArgs)
 
 -- We need to set the buffering of stdout and stderr
 -- if any trace is on (including a trace only used in IExpandUtils)
@@ -3141,11 +3149,13 @@ mkApUH f es = do es' <- mapM evalArgUH es
 --
 -- dfr is Just when typeCtx was kept past a typed redex (see the typed
 -- redex clause); it then holds the expression binders bound since.
-evalApAccum :: String -> M.Map Id HExpr -> M.Map Id HExpr -> M.Map Id IType
-            -> Maybe [Id] -> HExpr -> [Arg] -> G PExpr
+-- fz is True when the head lies in an arm that the conditional clause
+-- scanned to the end, so no walk of it under exprCtx can force anything.
+evalApAccum :: String -> Bool -> M.Map Id HExpr -> M.Map Id HExpr
+            -> M.Map Id IType -> Maybe [Id] -> HExpr -> [Arg] -> G PExpr
 
 -- Continue accumulating for ILam with expression argument
-evalApAccum tag exprCtx pend typeCtx dfr (ILam i t body) (E a : as) = do
+evalApAccum tag fz exprCtx pend typeCtx dfr (ILam i t body) (E a : as) = do
   -- Apply accumulated type variable substitutions to t before allocating the heap cell.
   -- typeCtx may bind type vars that appear in t (e.g. for polymorphic functions like
   -- displayHex :: forall a sa. (Bits a sa) => a -> Action, where t = ITVar a until
@@ -3157,21 +3167,21 @@ evalApAccum tag exprCtx pend typeCtx dfr (ILam i t body) (E a : as) = do
   when doDebug $ traceM ("accum apply arg=" ++ ppReadable (a', a))
   -- Cons onto the deferred binder list without forcing i until an ILAM needs it
   let !dfr' = case dfr of { Nothing -> Nothing; Just is -> Just (i : is) }
-  evalApAccum "ILam-accum" (M.insert i a' exprCtx) (M.insert i a' pend)
+  evalApAccum "ILam-accum" fz (M.insert i a' exprCtx) (M.insert i a' pend)
               typeCtx dfr' body as
 
 -- A type binding after a kept type context: substitute what the typed
 -- redex's flush would have substituted (no type it changes has an effect,
 -- so this may happen here), then continue from the state that flush leaves.
-evalApAccum tag exprCtx pend typeCtx (Just sinceIds) e@(ILAM _ _ _) as@(T _ : _) = do
+evalApAccum tag _ exprCtx pend typeCtx (Just sinceIds) e@(ILAM _ _ _) as@(T _ : _) = do
   norm <- getTypeNormalizerC
   let !since = foldl' (flip S.insert) S.empty sinceIds
       e' = eSubstClosedT norm (M.withoutKeys exprCtx since) typeCtx e
-  evalApAccum tag (M.restrictKeys exprCtx since) pend M.empty Nothing e' as
+  evalApAccum tag False (M.restrictKeys exprCtx since) pend M.empty Nothing e' as
 
 -- Continue accumulating for ILAM with type argument
-evalApAccum tag exprCtx pend typeCtx dfr e@(ILAM i k body) (T t : as) =
-  evalApAccum "ILAM-accum" exprCtx pend (M.insert i t typeCtx) dfr body as
+evalApAccum tag _ exprCtx pend typeCtx dfr e@(ILAM i k body) (T t : as) =
+  evalApAccum "ILAM-accum" False exprCtx pend (M.insert i t typeCtx) dfr body as
 
 -- A head-position redex, such as a let (typechecker dictionary bindings form
 -- long chains): bind its arguments and keep accumulating, rather than flush
@@ -3185,7 +3195,7 @@ evalApAccum tag exprCtx pend typeCtx dfr e@(ILAM i k body) (T t : as) =
 -- force eSubstBatch's free-variable union over pend, in key order.  Its walk
 -- of the body forces nothing else (an earlier payload is already forced),
 -- and the final flush forces the rest of exprCtx in the same order.
-evalApAccum tag exprCtx pend typeCtx Nothing (IAps f [] es) args
+evalApAccum tag fz exprCtx pend typeCtx Nothing (IAps f [] es) args
   | letBatchOn, M.null typeCtx,
     (ILam i t body, e1 : erest) <- peelRedex f es = do
   fv_pend <- liftIO $ evaluate (S.unions (M.elems (M.map fVars pend)))
@@ -3197,7 +3207,7 @@ evalApAccum tag exprCtx pend typeCtx Nothing (IAps f [] es) args
        internalError ("evalApAccum let-batch: fv " ++ ppReadable a')
   when doDebug $ traceM ("let-batch apply arg=" ++ ppReadable (a', e1))
   let erest' = foldr (\x acc -> let !sx = sub x in E sx : acc) args erest
-  erest' `seq` evalApAccum "ILam" (M.insert i a' exprCtx) (M.singleton i a') M.empty Nothing
+  erest' `seq` evalApAccum "ILam" fz (M.insert i a' exprCtx) (M.singleton i a') M.empty Nothing
               body erest'
 
 -- A head-position redex with a non-empty type context, typically the first
@@ -3212,7 +3222,7 @@ evalApAccum tag exprCtx pend typeCtx Nothing (IAps f [] es) args
 -- forces what the walk would force (the body, then the type payloads when
 -- the walk first consults them); every later walk of a part of this body
 -- forces nothing new.
-evalApAccum tag exprCtx pend typeCtx dfr r@(IAps f [] es) args
+evalApAccum tag _ exprCtx pend typeCtx dfr r@(IAps f [] es) args
   | typedLetBatchOn, not (M.null typeCtx),
     (ILam i t body, e1 : erest) <- peelRedex f es = do
   fv_pend <- liftIO $ evaluate (S.unions (M.elems (M.map fVars pend)))
@@ -3241,11 +3251,59 @@ evalApAccum tag exprCtx pend typeCtx dfr r@(IAps f [] es) args
       when doDebug $ traceM ("typed let-batch apply arg=" ++ ppReadable (a', e1))
       let erest' = foldr (\x acc -> let !sx = sub x in E sx : acc) args erest
           !dfr' = Just (case dfr of { Nothing -> [i]; Just is -> i : is })
-      erest' `seq` evalApAccum "ILam" (M.insert i a' exprCtx) (M.singleton i a') typeCtx
+      erest' `seq` evalApAccum "ILam" False (M.insert i a' exprCtx) (M.singleton i a') typeCtx
                   dfr' body erest'
 
+-- An application head under an empty type context: when a PrimIf has a
+-- constant condition, continue accumulating into the selected arm instead
+-- of building the dead arm, while preserving eSubstClosed's forcing order.
+evalApAccum tag fz exprCtx pend typeCtx Nothing e@(IAps f ts es) args
+  | constCondBatchOn, M.null typeCtx, not (M.null exprCtx) = do
+  fv_pend <- liftIO $ evaluate (S.unions (M.elems (M.map fVars pend)))
+  when (not (S.null fv_pend)) $
+       internalError ("evalApAccum const-cond: open pend " ++ ppReadable fv_pend)
+  let flush = do
+        when (doDebug || doTraceExpandBatchSubst) $
+          traceM ("applying batched subst: " ++
+                   show (M.size exprCtx) ++ " exprs, 0 types")
+        evalAp tag (eSubstClosed exprCtx e) args
+      scan x = fz || eScanClosed exprCtx x
+  case f of
+    ICon _ (ICPrim { primOp = PrimIf }) | [t] <- ts, c : es1 <- es -> do
+      c' <- liftIO $ evaluate (eSubstClosed exprCtx c)
+      case es1 of
+        a : es2 -> do
+          sa <- liftIO $ evaluate (scan a)
+          case es2 of
+            b : es3 -> do
+              sb <- liftIO $ evaluate (scan b)
+              case (es3, args) of
+                ([], []) -> do
+                  r@(_, P p cnd') <- evalUH c'
+                  let arm ok x = do
+                        when doTraceExpandBatchSubst $
+                          traceM ("constant condition: " ++
+                                  (if ok then "batch into arm, " else "arm flushed, ") ++
+                                  show (M.size exprCtx) ++ " exprs" ++
+                                  (if fz then " (forced)" else ""))
+                        if ok
+                          then evalApAccum "const-cond" True exprCtx M.empty
+                                           typeCtx Nothing x []
+                          else eval1 (eSubstClosed exprCtx x)
+                  case cnd' of
+                    ICon _ (ICInt { iVal = IntLit { ilValue = 0 } }) ->
+                        addPredG p $ arm sb b
+                    ICon _ (ICInt { iVal = IntLit { ilValue = 1 } }) ->
+                        addPredG p $ arm sa a
+                    _ -> doIfCond f t c' r (eSubstClosed exprCtx a)
+                                           (eSubstClosed exprCtx b)
+                _ -> flush
+            [] -> flush
+        [] -> flush
+    _ -> flush
+
 -- Hit something else: apply accumulated substitutions if any, then continue
-evalApAccum tag exprCtx _ typeCtx _ e args = do
+evalApAccum tag _ exprCtx _ typeCtx _ e args = do
   when (doDebug || doTraceExpandBatchSubst) $
     traceM ("applying batched subst: " ++
              show (M.size exprCtx) ++ " exprs, " ++
@@ -3263,7 +3321,7 @@ evalApAccum tag exprCtx _ typeCtx _ e args = do
 {-# NOINLINE evalApAccum0 #-}
 evalApAccum0 :: String -> M.Map Id HExpr -> M.Map Id HExpr -> M.Map Id IType
              -> HExpr -> [Arg] -> G PExpr
-evalApAccum0 tag exprCtx pend typeCtx = evalApAccum tag exprCtx pend typeCtx Nothing
+evalApAccum0 tag exprCtx pend typeCtx = evalApAccum tag False exprCtx pend typeCtx Nothing
 
 -- the argument stack evalAp' IAps would build, for a head that is an ILam
 peelRedex :: HExpr -> [HExpr] -> (HExpr, [HExpr])
@@ -4721,7 +4779,13 @@ doArrayUpdate f as = internalError("IExpand.doArrayUpdate : " ++ ppReadable f ++
 -- if without extra arguments
 doIf :: HExpr -> [Arg] -> G PExpr
 doIf f@(ICon _ (ICPrim _ PrimIf)) [T t, E cnd, E thn, E els] = do
-    (ecnd, P p cnd') <- evalUH cnd
+    r <- evalUH cnd
+    doIfCond f t cnd r thn els
+doIf f as = internalError("IExpand.doIf : " ++ ppReadable f ++ ppReadable as)
+
+-- doIf once the condition is evaluated
+doIfCond :: HExpr -> IType -> HExpr -> (HExpr, PExpr) -> HExpr -> HExpr -> G PExpr
+doIfCond f t cnd (ecnd, P p cnd') thn els = do
     when doDebug $ traceM ("if " ++ ppReadable (cnd, cnd'))
     --when doDebug $ traceM ("if2 " ++ show cnd')
     case cnd' of
@@ -4754,8 +4818,6 @@ doIf f@(ICon _ (ICPrim _ PrimIf)) [T t, E cnd, E thn, E els] = do
                   (True, False) -> do
                       p_if <- pIf ecnd pthn pels
                       return (P p_if e')
-
-doIf f as = internalError("IExpand.doIf : " ++ ppReadable f ++ ppReadable as)
 
 -- improve the static elaboration of the output of an if
 -- to prevent exponential growth with conditional assignments and updates
