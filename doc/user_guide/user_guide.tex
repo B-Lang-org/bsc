@@ -1973,6 +1973,9 @@ are allowed in the macro names, values or around the equals.
 
 The {\bf\tt -D} option can also be used during the linking run of bsc
 to define macro values for {\bf \tt `define} statements in the Verilog.
+With Icarus Verilog and Verilator, such a value may contain spaces
+when it is quoted for the shell that runs the simulator build script,
+as in \verb|-D "WIDTH='3 + 1'"|.
 
 The settings that are being used by the compiler can be dumped with
 {\bf\tt -print-flags}.

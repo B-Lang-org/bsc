@@ -67,6 +67,17 @@ VERBOSE="no"
 
 USEDPI="no"
 
+# Quote a word for the shell, so that a list of such words can be read
+# back with its word boundaries.  A plain word is returned unchanged.
+bsc_shell_quote () {
+  case "$1" in
+    *[!A-Za-z0-9_=+./:,@%-]*)
+      printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
+    *)
+      printf '%s' "$1" ;;
+  esac
+}
+
 while [ $# -gt 0 ]; do
   if [ "${1%%.v}" != "$1" ]; then
     BSC_VERILOG_FILES="$BSC_VERILOG_FILES $1"
@@ -93,7 +104,7 @@ while [ $# -gt 0 ]; do
     BSC_CLINK_OPTS="$BSC_CLINK_OPTS $1"
   elif [ "$1" = "-D" ]; then
     shift 1
-    BSC_VERILOG_DEFS="$BSC_VERILOG_DEFS -D$1"
+    BSC_VERILOG_DEFS="$BSC_VERILOG_DEFS $(bsc_shell_quote "-D$1")"
   elif [ "$1" = "-Xv" ]; then
     shift 1
     BSC_VERILOG_OPTS="$BSC_VERILOG_OPTS $1"
@@ -194,6 +205,9 @@ fi
 # path to Verilog files
 VSIM_PATH_FLAGS=$BSC_VERILOG_DIRS
 
+# the macro definitions become the positional parameters, one word each
+eval "set -- $BSC_VERILOG_DEFS"
+
 # compile Verilog files
 if [ "$VERBOSE" = "yes" ]; then
   IV_VERBOSE="-v"
@@ -201,7 +215,7 @@ if [ "$VERBOSE" = "yes" ]; then
 else
   IV_VERBOSE=""
 fi
-iverilog $IV_VERBOSE -o $BSC_SIM_EXECUTABLE -Wall $VSIM_PATH_FLAGS $BSC_VSIM_FLAGS -DTOP=$BSC_TOPLEVEL_MODULE $VPI_LIBPATH $BSC_VERILOG_DEFS $BSC_VERILOG_OPTS $VPI_LINK $BSC_VERILOG_FILES
+iverilog $IV_VERBOSE -o $BSC_SIM_EXECUTABLE -Wall $VSIM_PATH_FLAGS $BSC_VSIM_FLAGS -DTOP=$BSC_TOPLEVEL_MODULE $VPI_LIBPATH "$@" $BSC_VERILOG_OPTS $VPI_LINK $BSC_VERILOG_FILES
 status=$?
 if [ "$status" != "0" ]; then
   echo "ERROR: cannot compile Verilog files" >&2

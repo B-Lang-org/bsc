@@ -36,4 +36,13 @@ move sysHello.bsc-vcomp-out sysHello.D-test.bsc-vcomp-out
 m4_process "-DBLUESPECDIR=$bsdir" bsc-D-test.expected bsc-D-test.expected.post-m4
 compare_file sysHello.D-test.bsc-vcomp-out bsc-D-test.expected.post-m4
 
+# check that a -D value with spaces reaches the simulator as one word
+# (the value is quoted for the shell that bsc runs the link script in)
+if { $verilog_compiler == "iverilog" || $verilog_compiler == "verilator" } {
+link_verilog_pass tbDefineWords.v tbDefineWords \
+    {-D "WIDTH='3 + 1'" -D "MSG='\"two  words\"'"}
+sim_verilog tbDefineWords
+check_verilog_output tbDefineWords.out tbDefineWords.out.expected {}
+}
+
 }
