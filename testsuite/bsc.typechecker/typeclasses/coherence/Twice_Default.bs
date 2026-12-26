@@ -1,0 +1,13 @@
+package Twice_Default where
+
+import IncoherentBase
+import Vector
+
+class DependingDefault a where
+  dependMethod :: a -> String
+
+instance (IncoherentBase a) => DependingDefault a where
+  dependMethod x = "default " +++ baseMethod x
+
+twiceDepend :: Vector n a -> String
+twiceDepend v = dependMethod v +++ dependMethod v

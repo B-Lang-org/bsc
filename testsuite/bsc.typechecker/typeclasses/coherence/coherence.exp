@@ -48,3 +48,29 @@ find_n_warning Super_Default.bs.bsc-vcomp-out T0158 0
 
 test_c_veri_bs_modules_options Super_Incoherent {} {}
 find_n_warning Super_Incoherent.bs.bsc-vcomp-out T0158 0
+
+# ---- Provisos joined within one definition ----
+
+# Each Twice_* test calls a method twice at the same type in a polymorphic
+# function.  The typechecker joins the two equal provisos, binding one
+# dictionary as an alias of the other, and the alias is diagnosed according
+# to its own class annotation.  T0158 is reported by the typechecker, so
+# these tests compile without a backend.
+
+# incoherent class: no T0158 for the alias, with the flag off or on.
+compile_pass Twice_Incoherent.bs
+find_n_warning Twice_Incoherent.bs.bsc-out T0158 0
+
+erase Twice_Incoherent.bo
+compile_pass Twice_Incoherent.bs -incoherent-instance-matches
+find_n_warning Twice_Incoherent.bs.bsc-out T0158 0
+
+# coherent class: T0158 error.
+compile_fail_error Twice_Coherent.bs T0158
+
+# default class: T0158 error when the flag is off; when it is on, a T0158
+# warning for each of the two joined provisos.
+compile_fail_error Twice_Default.bs T0158
+
+compile_pass Twice_Default.bs -incoherent-instance-matches
+find_n_warning Twice_Default.bs.bsc-out T0158 2
