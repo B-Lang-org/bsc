@@ -166,13 +166,13 @@ word64_size = finiteBitSize (0 :: Word64)
 --
 -- Notes:
 --
--- * The resource is automatically managed by the Haskell garbage
--- collector, and the structure is automatically deleted once it is out
--- of scope (no need to call 'c_del_context').
+-- * The structure is not deleted when it goes out of scope: the
+-- finalizer does nothing.  It is deleted when the next mkContext resets
+-- Yices (see the note above globalInit).
 --
 -- * Improving on the C API, we maintain a stack depth, to prevent errors
 -- relating to uneven numbers of 'push' and 'pop' operations. 'pop' on a
--- zero depth stack leaves the stack at zero.
+-- zero depth stack is an internal error.
 --
 data Context = Context { yContext :: ForeignPtr YContext
                        , yConfig :: Ptr YContextConfig
