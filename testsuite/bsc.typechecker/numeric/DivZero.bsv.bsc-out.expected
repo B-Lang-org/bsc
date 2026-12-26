@@ -1,0 +1,28 @@
+checking package dependencies
+compiling DivZero.bsv
+Error: "DivZero.bsv", line 8, column 15: (T0031)
+  The provisos for this expression could not be resolved because there are no
+  instances of the form:
+    Div#(8, 0, a__)
+  The proviso was implied by expressions at the following positions:
+    "DivZero.bsv", line 9, column 12
+Error: "DivZero.bsv", line 13, column 18: (T0031)
+  The provisos for this expression could not be resolved because there are no
+  instances of the form:
+    Div#(8, 0, 4)
+  The proviso was implied by expressions at the following positions:
+    "DivZero.bsv", line 14, column 11
+Error: "DivZero.bsv", line 18, column 18: (T0031)
+  The provisos for this expression could not be resolved because there are no
+  instances of the form:
+    Div#(0, 0, 0)
+  The proviso was implied by expressions at the following positions:
+    "DivZero.bsv", line 19, column 11
+Error: "DivZero.bsv", line 23, column 28: (T0030)
+  The provisos for this expression are too general.
+  Given type:
+    function Bit#(TDiv#(a, 0)) f(Bit#(a) x1, Bit#(0) x2)
+  The following provisos are needed:
+    Div#(a, 0, TDiv#(a, 0))
+      Introduced at the following locations:
+	"DivZero.bsv", line 24, column 11
