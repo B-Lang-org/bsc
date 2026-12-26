@@ -954,6 +954,17 @@ iConvPs' :: Flags -> SymTab -> CEnv a ->
             [(IExpr a, IType, CPat)] -> (IExpr a, [(Id, IType, IExpr a)], CEnv a)
 iConvPs' flags r env cond bs n [] = (cond iTrue, bs, env)
 
+iConvPs' flags r env cond bs n ((v, _, CPConTs ti i ots [CPAny _]) : ps) =
+        iConvPs' flags r env (cond . isTest) bs n ps
+  where ts = map (iConvT flags r) ots
+        (conty, cti) = lookupConType flags ti i r
+        stripEx (ITForAll _ _ body) = stripEx body
+        stripEx (ITAp (ITAp arr _) resTy) = ITAp (ITAp arr resTy) itBit1
+        stripEx other = internalError ("IConv.iConvPs' stripEx: " ++ ppReadable other)
+        isty = underForAll conty (length ts) stripEx
+        is = IAps (ICon i (ICIs isty cti)) ts [v]
+        isTest = if numCon cti == 1 then id else (is `ieAnd`)
+
 iConvPs' flags r env cond bs n ((v, _, CPConTs ti i ots [pat]) : ps) =
         --trace (ppReadable (out, outty, conty)) $
         iConvPs' flags r env (cond . isTest) bs n ((out, argType ty, pat) : ps)
@@ -965,7 +976,7 @@ iConvPs' flags r env cond bs n ((v, _, CPConTs ti i ots [pat]) : ps) =
         mkIsTy _ = internalError "IConv.iConvPs' mkIsTy"
         outty = underForAll conty (length ts) mkOutTy
         isty  = underForAll conty (length ts) mkIsTy
-        out = IAps (ICon i (ICOut outty cti)) ts [v]
+        out = IAps (ICon i (ICOut outty cti Nothing)) ts [v]
         is  = IAps (ICon i (ICIs  isty  cti)) ts [v]
         isTest = if numCon cti == 1 then id else (is `ieAnd`)
         ty = iInst conty ts
@@ -1195,6 +1206,35 @@ iConvE errh flags r env pvs (Cletseq defs body) =
         let (env', ites) = iConvLetSeq errh flags r env pvs defs
         in  foldr (uncurry3 iLetSimp) (iConvE errh flags r env' pvs body) ites
 iConvE errh flags r env pvs (CSelectT ti i) = iConvField flags r ti i
+iConvE errh flags r env pvs (CConOutT ti c) =
+    let (conty, cti) = lookupConType flags ti c r
+        hdrArity = case findType r ti of
+                     Just (TypeInfo _ _ hdrVars _ _) -> length hdrVars
+                     Nothing -> internalError ("IConv.iConvE CConOutT: missing type " ++ ppReadable ti)
+        splitBinders 0 (ITForAll v k body) =
+            let (_, exBnds, core) = splitBinders 0 body
+            in  ([], (v, k) : exBnds, core)
+        splitBinders !m (ITForAll v k body) =
+            let (hdrBnds, exBnds, core) = splitBinders (m - 1) body
+            in  ((v, k) : hdrBnds, exBnds, core)
+        splitBinders 0 core = ([], [], core)
+        splitBinders _ other =
+            internalError ("IConv.iConvE CConOutT splitBinders: " ++ ppReadable other)
+        (hdrBnds, exBnds, coreTy) = splitBinders hdrArity conty
+        (payloadTy, scrutTy) =
+            case coreTy of
+              ITAp (ITAp arr pTy) sTy | arr == itArrow -> (pTy, sTy)
+              _ -> internalError ("IConv.iConvE CConOutT coreTy: " ++ ppReadable coreTy)
+        usedIds = S.fromList (map fst hdrBnds ++ map fst exBnds)
+        rId = case [ v | v <- tmpTyVarIds, not (S.member v usedIds) ] of
+                (v : _) -> v
+                [] -> internalError "IConv.iConvE CConOutT: exhausted tmpTyVarIds"
+        rTy = ITVar rId
+        contFnTy = foldr (\(ev, ek) acc -> ITForAll ev ek acc) (payloadTy `itFun` rTy) exBnds
+        outty = foldr (\(hv, hk) acc -> ITForAll hv hk acc)
+                      (ITForAll rId IKStar (scrutTy `itFun` (contFnTy `itFun` rTy)))
+                      hdrBnds
+    in  ICon c (ICOut outty cti (Just (length exBnds)))
 iConvE errh flags r env pvs (CApply (CTApply (CVar i) ts) (e:es)) | isField =
         let (ts1, ts2) = splitAt n (map (iConvT flags r) ts)
         in  iAps (IAps ie ts1 [iConvE errh flags r env pvs e]) ts2 (map (iConvE errh flags r env pvs) es)

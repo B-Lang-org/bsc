@@ -1,0 +1,10 @@
+package GadtDupPatVarNeg where
+
+data Tag a where
+    TagBool :: Bool -> Tag Bool
+    Plain   :: Tag a
+
+-- Duplicate pattern variable across refining and later argument must fail before normalization
+bad :: Tag a -> Bool -> Bool
+bad (TagBool x) x = x
+bad _ y = y

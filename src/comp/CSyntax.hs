@@ -77,6 +77,8 @@ import Prelude hiding ((<>))
 
 import Data.Char(isAlpha)
 import Data.List(intercalate, genericReplicate)
+import Data.Maybe(isJust)
+import qualified Data.Set as S
 import Eval
 import Lex(isIdChar)
 import PPrint
@@ -319,6 +321,7 @@ data CExpr
         | CConT Id Id [CExpr]                        -- type id, constructor id, arguments
         | CStructT CType [(Id, CExpr)]
         | CSelectT Id Id                        -- type id, field id
+        | CConOutT Id Id                        -- type id, constructor id (continuation unpack)
         | CLitT CType CLiteral
         | CAnyT Position UndefKind CType
         | CmoduleVerilogT CType
@@ -373,6 +376,7 @@ instance NFData CExpr where
     rnf (CConT tid cid es) = rnf3 tid cid es
     rnf (CStructT ty ies) = rnf2 ty ies
     rnf (CSelectT tid fid) = rnf2 tid fid
+    rnf (CConOutT tid cid) = rnf2 tid cid
     rnf (CLitT ct lit) = rnf2 ct lit
     rnf (CAnyT pos uk ct) = rnf3 pos uk ct
     rnf (CmoduleVerilogT ct m ui c r ses fs sch ps) = rnf9 ct m ui c r ses fs sch ps
@@ -460,6 +464,8 @@ instance Eq CExpr where
         = (t1 == t2) && (fs1 == fs2)
     (==) (CSelectT c1 f1) (CSelectT c2 f2)
         = (c1 == c2) && (f1 == f2)
+    (==) (CConOutT t1 c1) (CConOutT t2 c2)
+        = (t1 == t2) && (c1 == c2)
     (==) (CLitT t1 l1) (CLitT t2 l2)
         = (t1 == t2) && (l1 == l2)
     (==) (CAnyT _ uk1 t1) (CAnyT _ uk2 t2)
@@ -657,11 +663,13 @@ data COriginalSummand =
     COriginalSummand { cos_names :: [Id],
                        cos_arg_types :: [CQType],
                        cos_field_names :: Maybe [Id],
-                       cos_tag_encoding :: Maybe Integer }
+                       cos_tag_encoding :: Maybe Integer,
+                       cos_con_type :: Maybe CQType }
     deriving (Eq, Ord, Show)
 
 instance NFData COriginalSummand where
-    rnf (COriginalSummand names arg_types fnames enc) = rnf4 names arg_types fnames enc
+    rnf (COriginalSummand names arg_types fnames enc mct) =
+        rnf5 names arg_types fnames enc mct
 
 -- return only the primary name
 getCOSName :: COriginalSummand -> Id
@@ -1030,6 +1038,7 @@ instance HasPosition CExpr where
     getPosition (CConT _ c _) = getPosition c
     getPosition (CCon0 _ c) = getPosition c
     getPosition (CSelectT _ i) = getPosition i
+    getPosition (CConOutT _ c) = getPosition c
     getPosition (CLitT _ l) = getPosition l
     getPosition (CAnyT pos _ _) = pos
     getPosition e = internalError ("no match in getPosition: " ++ ppReadable e)
@@ -1092,8 +1101,16 @@ ppExports d (Left exports) = t "(" <> sepList (map (pp d) exports) (t",") <> t")
 
 instance PPrint CPackage where
     pPrint d _ (CPackage i exps imps impsigs fixs def includes) =
-        (t"package" <+> ppConId d i <> ppExports d exps <+> t "where {") $+$
-        pBlock d 0 True (map (pp d) imps ++ map (pp d) impsigs ++ map (pp d) fixs ++ map (pp d) def ++ map (pp d) includes)
+        let whereDataIds = S.fromList
+                [ unQualId (iKName nm)
+                | Cdata { cd_name = nm, cd_original_summands = ocs } <- def
+                , any (isJust . cos_con_type) ocs ]
+            keepDef (Cstruct _ (SDataCon ti _ _) _ _ _ _)
+                | d /= PDDebug && S.member (unQualId ti) whereDataIds = False
+            keepDef _ = True
+            def' = filter keepDef def
+        in  (t"package" <+> ppConId d i <> ppExports d exps <+> t "where {") $+$
+            pBlock d 0 True (map (pp d) imps ++ map (pp d) impsigs ++ map (pp d) fixs ++ map (pp d) def' ++ map (pp d) includes)
 
 instance PPrint CExport where
     pPrint d p (CExpVar i) = ppVarId d i
@@ -1129,19 +1146,20 @@ instance PPrint CDefn where
     pPrint d p (Cdata { cd_visible = vis,
                         cd_name = i,
                         cd_type_vars = as,
-                        cd_original_summands = cs@(_:_),
-                        cd_internal_summands = [],
-                        cd_derivings = ds }) =                -- a hack to print original constructors
-        sep [sep ((t"data" <+> ppConIdK d i) : map (nest 2 . ppVarId d) as) <> t(if vis then " =" else " =="),
-                  nest 2 (ppOSummands d cs)]
-    pPrint d p (Cdata { cd_visible = vis,
-                        cd_name = i,
-                        cd_type_vars = as,
+                        cd_original_summands = ocs,
                         cd_internal_summands = cs,
-                        cd_derivings = ds }) =
-        sep [sep ((t"data" <+> ppConIdK d i) : map (nest 2 . ppVarId d) as) <> t(if vis then " =" else " =="),
-                  nest 2 (ppSummands d cs)]
-        <> ppDer d ds
+                        cd_derivings = ds })
+        | any (isJust . cos_con_type) ocs =
+            (sep (t"data" <+> ppConIdK d i : map (nest 2 . ppVarId d) as)
+             <+> t (if vis then "where {" else "== where {")) $+$
+            pBlock d 4 False (map (ppWhereSummand d) ocs) <> ppDer d ds
+        | null cs && not (null ocs) =                -- a hack to print original constructors
+            sep [sep ((t"data" <+> ppConIdK d i) : map (nest 2 . ppVarId d) as) <> t(if vis then " =" else " =="),
+                      nest 2 (ppOSummands d ocs)]
+        | otherwise =
+            sep [sep ((t"data" <+> ppConIdK d i) : map (nest 2 . ppVarId d) as) <> t(if vis then " =" else " =="),
+                      nest 2 (ppSummands d cs)]
+            <> ppDer d ds
     pPrint d p (Cstruct vis (SInterface prags) i as fs ds) =
         (t("interface ") <> sep (ppConIdK d i : map (nest 2 . ppVarId d) as) <+> ppIfcPragma d prags <+> t(if vis then "= {" else "== {")) $+$
         pBlock d 4 False (map (ppField d) fs) <> ppDer d ds
@@ -1340,6 +1358,7 @@ instance PPrint CExpr where
     pPrint d p (CStructT ty ies) = pPrint d p (CStruct (Just True) tyc ies)
         where tyc = fromJustOrErr "pPrint CStructT" (leftCon ty)
     pPrint d p (CSelectT _ i) = text "." <> ppVarId d i
+    pPrint d p (CConOutT _ i) = text "out_" <> ppConId d i
     pPrint d p (CLitT _ l) = pPrint d p l
     pPrint d p (CAnyT pos uk t) = text "_"
     pPrint d p (CmoduleVerilogT _ m ui c mr ses fs sch ps) = pPrint d p (CmoduleVerilog m ui c mr ses fs sch ps)
@@ -1408,6 +1427,15 @@ ppOp d pd i p1 p2 =
 ppQuals :: PDetail -> [CQual] -> Doc
 ppQuals d [] = t""
 ppQuals d qs = t" when" <+> sepList (map (pp d) qs) (t",")
+
+ppWhereSummand :: PDetail -> COriginalSummand -> Doc
+ppWhereSummand d summand =
+    let pp_name = case cos_names summand of
+                    [cn] -> ppConId d cn
+                    cns  -> text "(" <> sepList (map (ppConId d) cns) (text ",") <> text ")"
+    in  case cos_con_type summand of
+          Just cqt -> pp_name <+> t "::" <+> pPrint d 0 cqt
+          Nothing  -> pp_name
 
 ppOSummands :: PDetail -> [COriginalSummand] -> Doc
 ppOSummands d cs = sepList (map (nest 2 . ppOCon) cs) (t" |")

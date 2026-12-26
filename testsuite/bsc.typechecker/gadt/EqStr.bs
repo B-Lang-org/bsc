@@ -1,0 +1,33 @@
+package EqStr where
+
+data (NamedBox :: $ -> *) s = NamedBox (UInt 8)
+    deriving (Bits, Eq)
+
+retagIfSame :: NamedBox s1 -> StringProxy s2 -> Maybe (NamedBox s2)
+retagIfSame box _ =
+    case (eqStr :: StrEq s1 s2) of
+        StrSame -> Valid box
+        StrDiff -> Invalid
+
+unBox :: NamedBox s -> UInt 8
+unBox (NamedBox v) = v
+
+{-# verilog sysEqStr #-}
+sysEqStr :: Module Empty
+sysEqStr = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            let bAlpha :: NamedBox "alpha" = NamedBox 77
+                bCat   :: NamedBox (TStrCat "al" "pha") = NamedBox 91
+                pAlpha :: StringProxy "alpha" = _
+                pBeta  :: StringProxy "beta"  = _
+                r1 = retagIfSame bAlpha pAlpha
+                r2 = retagIfSame bCat pAlpha
+                r3 = retagIfSame bAlpha pBeta
+            $display "r1=%0d r2=%0d r3_valid=%0d"
+                (unBox (validValue r1))
+                (unBox (validValue r2))
+                (pack (isValid r3))
+            done := True
+            $finish 0

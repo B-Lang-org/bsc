@@ -207,22 +207,23 @@ qualifyClassDefaults errh symt ds =
 -- remove free type variables from toplevel definitions:
 --  - substitute vars of kind * with ()
 --  - report unknown size on remaining free vars of kind #
--- crash on free type variables of other kinds (presumed typecheck bug)
+--  - report located type ambiguity on remaining free vars of other kinds ($ or k1 -> k2)
 rmFreeTypeVars :: CDefn -> Either [EMsg] CDefn
 rmFreeTypeVars defn
     | null typeVars = Right defn
     | not (null unresolvedTypeVarsNum) = Left msgs
-    | null typeVarsBad =
+    | not (null typeVarsBad) = Left badMsgs
+    | otherwise =
         Right (apSub substitution defn)
-    | otherwise = internalError ("Typecheck.rmFreeD: toplevel type vars with" ++
-                                 " kind neither * nor #:\n" ++
-                                 ppReadable [(var, kind var) | var <- typeVarsBad] ++
-                                 ppReadable defn)
     where typeVars = getFree defn
           (unresolvedTypeVarsNum, typeVars') = partition ((== KNum) . kind) typeVars
           (typeVarsStar, typeVarsBad) = partition ((== KStar) . kind) typeVars'
           substitution = mkSubst (zip typeVarsStar (repeat tPrimUnit))
           msgs = [(getPosition var, EUnknownSize) | var <- unresolvedTypeVarsNum]
+          badMsgs =
+              [ (pos, EAmbiguous [("", pos, [("an unconstrained type argument", [pos])])])
+              | var <- typeVarsBad
+              , let pos = getPosition var ]
 
 -- get free type variables and hints about unknown size bit vectors
 getFree :: CDefn -> [TyVar]
@@ -242,6 +243,7 @@ getFreeE :: [TyVar] -> CExpr -> [TyVar]
 getFreeE vs (Cletseq ds e) = concatMap (getFreeD vs) ds ++ getFreeE vs e
 getFreeE vs (Cletrec ds e) = concatMap (getFreeD vs) ds ++ getFreeE vs e
 getFreeE vs (CSelectT ti i) = []
+getFreeE vs (CConOutT ti i) = []
 getFreeE vs (CConT t i es) = concatMap (getFreeE vs) es
 --getFreeE vs (Ccase _ _ _) =
 getFreeE vs (CStructT t fs) = getFreeT vs t ++ concatMap (getFreeE vs . snd) fs

@@ -1,0 +1,34 @@
+package TreeSum where
+
+import Vector
+
+-- Depth-indexed binary tree exercising Add 1 e k |- TExp k = TExp e + TExp e
+-- and width-changing polymorphic recursion.
+data Tree k w where
+    Leaf   :: Bit w -> Tree 0 w
+    Branch :: (Add 1 e k) => Tree e w -> Tree e w -> Tree k w
+
+flattenTree :: Tree k w -> Vector (TExp k) (Bit w)
+flattenTree (Leaf x) = cons x nil
+flattenTree (Branch l r) = append (flattenTree l) (flattenTree r)
+
+treeSum16 :: Tree k 8 -> UInt 16
+treeSum16 (Leaf x) = zeroExtend ((unpack x) :: UInt 8)
+treeSum16 (Branch l r) = treeSum16 l + treeSum16 r
+
+{-# verilog sysTreeSum #-}
+sysTreeSum :: Module Empty
+sysTreeSum = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            let t :: Tree 2 8
+                t = Branch (Branch (Leaf 8'd10) (Leaf 8'd20))
+                           (Branch (Leaf 8'd30) (Leaf 8'd40))
+                flat = flattenTree t
+            $display "sum=%0d v0=%0d v3=%0d"
+                (treeSum16 t)
+                (select flat (0 :: UInt 2))
+                (select flat (3 :: UInt 2))
+            done := True
+            $finish 0

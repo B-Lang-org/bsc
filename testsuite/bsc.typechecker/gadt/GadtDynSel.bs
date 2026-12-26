@@ -1,0 +1,25 @@
+package GadtDynSel where
+
+data SizedBits where
+    Exact :: Bit n -> SizedBits
+
+instance Bits SizedBits 8 where
+    pack _ = 0
+    unpack b = primChr b
+
+bitLen :: (Bits a n) => a -> Integer
+bitLen _ = valueOf n
+
+widthOf :: SizedBits -> Bit 8
+widthOf (Exact b) = fromInteger (bitLen b)
+
+-- Matching an existential constructor on a runtime register value whose tag is
+-- not statically resolved at elaboration time reports G0139.
+{-# verilog sysGadtDynSel #-}
+sysGadtDynSel :: Module Empty
+sysGadtDynSel = module
+    dynReg :: Reg SizedBits <- mkRegU
+    out :: Reg (Bit 8) <- mkReg 0
+    rules
+        "r": when True ==> action
+            out := widthOf dynReg

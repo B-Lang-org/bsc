@@ -59,7 +59,7 @@ import Prelude hiding ((<>))
 #endif
 
 import Data.Char(isDigit, chr)
-import Data.List(union)
+import Data.List(union, isPrefixOf)
 import Data.Maybe
 import qualified Data.Map as M
 import qualified Data.Set as S
@@ -142,6 +142,9 @@ data StructSubType
         | SClass
         | SDataCon { sdatacon_id :: Id
                    , sdatacon_named_fields :: Bool
+                   , sdatacon_refining :: Maybe Int
+                     -- ^ Nothing = ordinary constructor;
+                     --   Just k  = refining/existential constructor with k leading _ev fields
                    }
         | SInterface [IfcPragma]
         deriving (Eq, Ord, Show, Generic.Data, Generic.Typeable)
@@ -289,7 +292,9 @@ getTyVarId :: TyVar -> Id
 getTyVarId = tv_name
 
 instance PPrint TyVar where
-    pPrint d _ (TyVar i _ _) = ppVarId d i
+    pPrint d _ (TyVar i _ _)
+        | isBadId i && "_wild#" `isPrefixOf` getIdBaseString i = text "_"
+        | otherwise = ppVarId d i
 
 instance PPrint TyCon where
     pPrint d _ (TyCon i _ _) = ppConId d i
@@ -808,7 +813,7 @@ instance PPrint StructSubType where
 instance NFData StructSubType where
     rnf SStruct = ()
     rnf SClass = ()
-    rnf (SDataCon i nm) = rnf2 i nm
+    rnf (SDataCon i nm mrev) = rnf3 i nm mrev
     rnf (SInterface ps) = rnf ps
 
 -- Force evaluation of a Ctype

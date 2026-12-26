@@ -1,0 +1,6 @@
+package GadtBadProvisoNonClassNeg where
+
+-- Non-class in a where-constructor context must fail at declaration time even
+-- when the constructor is never referenced.
+data Broken where
+    MkBroken :: (Bool) => Broken

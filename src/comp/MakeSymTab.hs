@@ -249,7 +249,14 @@ mkSymTab' warn errh (CPackage mi _ imps impsigs _ ds _) =
             , Just cls <- [findSClass simp (CTypeclass c)]
             , name cls == CTypeclass idTypeEq ]
 
-        allClsErrs = builtInInstErrs ++ (instHeadCheck `seq` (impClsErrs ++ clsErrs))
+        whereConPredErrs =
+            [ msg
+            | Cdata { cd_original_summands = ocs } <- ds
+            , cos <- ocs
+            , Just cqt@(CQType (_:_) _) <- [cos_con_type cos]
+            , Left msg <- [convCQType symT cqt] ]
+
+        allClsErrs = builtInInstErrs ++ whereConPredErrs ++ (instHeadCheck `seq` (impClsErrs ++ clsErrs))
 
         -- finally, add constructors, fields, and variables
         -- XXX and something about top vars?

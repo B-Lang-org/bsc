@@ -3,6 +3,7 @@ import Util(mapSndM, findSame)
 import PFPrint
 import Id
 import CSyntax
+import CType(getArrows, splitTAp)
 import Fixity
 import Error(internalError, ErrMsg(..), ErrorHandle)
 import ErrorMonad(ErrorMonad(..), convErrorMonadToIO)
@@ -19,7 +20,7 @@ parseOps errh (CPackage i exps imps impsigs fixs defs includes) =
     let ft = map getFixes fixs ++ concatMap getImpFixes impsigs in
     --trace (show ft) $
     do
-       defs' <- convErrorMonadToIO errh (mapM (pDefn ft) defs)
+       defs' <- convErrorMonadToIO errh (mapM (pDefn i ft) defs)
        return (CPackage i exps imps impsigs fixs defs' includes)
 
 getFixes :: CFixity -> (Id, Fixity)
@@ -30,24 +31,24 @@ getFixes (CInfixr p i) = (i, FInfixr (fromInteger p))
 getImpFixes :: CImportedSignature -> FixTable
 getImpFixes (CImpSign _ _ (CSignature _ _ fixs _)) = map getFixes fixs
 
-pDefn :: FixTable -> CDefn -> ErrorMonad CDefn
-pDefn ft (Cinstance t ds) = do
+pDefn :: Id -> FixTable -> CDefn -> ErrorMonad CDefn
+pDefn _ ft (Cinstance t ds) = do
     ds' <- mapM (pDefl ft) ds
     return (Cinstance t ds')
-pDefn ft (CValueSign d) = do
+pDefn _ ft (CValueSign d) = do
     d' <- pDef ft d
     return (CValueSign d')
 
-pDefn ft def@(Cstruct _ sst idk _ fs _) =
+pDefn _ _ def@(Cstruct _ sst idk _ fs _) =
   case sst of
        SStruct -> checkDupls def "member" "structure" (iKName idk) (map cf_name fs)
        SInterface{} -> checkDupls def "method" "interface" (iKName idk) (map cf_name fs)
-       SDataCon i _ -> checkDupls def "member" "substructure of union" i (map cf_name fs)
+       SDataCon i _ _ -> checkDupls def "member" "substructure of union" i (map cf_name fs)
        -- These don't exist until later:
        -- Created by MakeSymTab
        SClass -> internalError("ParseOp.pDefn: unexpected structure type: SClass\n" ++ ppReadable def)
 
-pDefn ft def@(Cclass incoh cps idk is fdps ats fs) = do
+pDefn _ ft def@(Cclass incoh cps idk is fdps ats fs) = do
   let pField f@(CField { cf_default = fcs }) = do
         fcs' <- mapM (pCClause ft) fcs
         return (f { cf_default = fcs' })
@@ -55,10 +56,28 @@ pDefn ft def@(Cclass incoh cps idk is fdps ats fs) = do
   let def' = Cclass incoh cps idk is fdps ats fs'
   checkDupls def' "function" "typeclass" (iKName idk) (map cf_name fs)
 
-pDefn ft def@(Cdata { cd_name = idk, cd_original_summands = ocs }) =
-    checkDupls def "member" "union" (iKName idk) (concatMap cos_names ocs)
+pDefn pkgId _ def@(Cdata { cd_name = idk, cd_original_summands = ocs }) = do
+    let ti = iKName idk
+        expectedArity = length (cd_type_vars def)
+        sameDataHead hId = hId == ti || hId == qualId pkgId ti
+        badSigs =
+            [ (getPosition cqt, EBadConSig (pfpString cn) (pfpString ti) expectedArity)
+            | cos <- ocs
+            , Just cqt@(CQType _ origTy) <- [cos_con_type cos]
+            , let (_, retTy) = getArrows origTy
+                  (retHead, retArgs) = splitTAp retTy
+                  ok = case retHead of
+                         TCon (TyCon hId _ _) ->
+                             sameDataHead hId && length retArgs == expectedArity
+                         _ -> False
+            , not ok
+            , cn <- take 1 (cos_names cos)
+            ]
+    case badSigs of
+      _ : _ -> EMError badSigs
+      [] -> checkDupls def "member" "union" ti (concatMap cos_names ocs)
 
-pDefn ft d = return d
+pDefn _ _ d = return d
 
 checkDupls :: CDefn -> String -> String -> Id -> [Id] -> ErrorMonad CDefn
 checkDupls def element container_type container_name ids =

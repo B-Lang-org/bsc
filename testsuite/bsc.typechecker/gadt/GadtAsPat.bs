@@ -1,0 +1,29 @@
+package GadtAsPat where
+
+data Tag a where
+    TagBool :: Bool -> Tag Bool
+    TagUInt :: UInt 8 -> Tag (UInt 8)
+
+unwrapTag :: Tag a -> a
+unwrapTag (TagBool b) = b
+unwrapTag (TagUInt n) = n
+
+-- As-pattern around a refining constructor keeps the outer scrutinee variable in
+-- scope and sees local index refinement inside the arm body.
+checkAs :: Tag a -> a
+checkAs whole@(TagBool False) = not (unwrapTag whole)
+checkAs whole@(TagBool True)  = unwrapTag whole
+checkAs whole@(TagUInt _)     = unwrapTag whole + 1
+
+{-# verilog sysGadtAsPat #-}
+sysGadtAsPat :: Module Empty
+sysGadtAsPat = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            $display "b0=%0d b1=%0d u=%0d"
+                (pack (checkAs (TagBool False)))
+                (pack (checkAs (TagBool True)))
+                (checkAs (TagUInt 41))
+            done := True
+            $finish 0

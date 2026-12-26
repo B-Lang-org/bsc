@@ -267,6 +267,7 @@ unpoly i (CCon0 _ _) = internalError "IConv.unpoly: CCon0"
 unpoly i (CConT t ii es) = CConT t ii (map (unpoly i) es)
 unpoly i (CStructT t ies) = CStructT t (mapSnd (unpoly i) ies)
 unpoly i e@(CSelectT _ _) = e
+unpoly i e@(CConOutT _ _) = e
 unpoly i e@(CLitT _ _) = e
 unpoly i e@(CAnyT {}) = e
 unpoly i (CmoduleVerilogT t e ui clks rsts ses xs v p) = CmoduleVerilogT t (unpoly i e) ui clks rsts (mapSnd (unpoly i) ses) xs v p

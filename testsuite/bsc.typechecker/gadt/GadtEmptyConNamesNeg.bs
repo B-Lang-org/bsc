@@ -1,0 +1,5 @@
+package GadtEmptyConNamesNeg where
+
+-- Empty parenthesized constructor list in data ... where must be rejected.
+data EmptyNames where
+    () :: EmptyNames

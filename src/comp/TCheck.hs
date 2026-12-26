@@ -2,7 +2,8 @@
 module TCheck(tiExpr, tiExpl) where
 
 import Data.List
-import Control.Monad(when, unless)
+import Data.Maybe(fromMaybe)
+import Control.Monad(when, unless, foldM)
 import qualified Data.Map as M
 import qualified Data.Set as S
 import qualified GraphWrapper as GW
@@ -44,7 +45,7 @@ import CFreeVars(getFVDl, getFVE, fvSetToFreeVars)
 import CType(noTyVarNo, getTyVarId, getArrows, isTConArrow, leftTyCon,
              isTypeBit, isTypeString, isTypeUnit, isTypePrimAction, isTVar, isUpdateable,
              isTypeActionValue, isTypeActionValue_, getActionValueArg,
-             splitTAp, tyConArgs, cTVarKind)
+             splitTAp, tyConArgs, cTVarKind, getArgKinds, isGeneratedTVar, tVarKind)
 import VModInfo(VSchedInfo, VFieldInfo(..), VArgInfo(..), VPort)
 import SchedInfo(SchedInfo(..), MethodConflictInfo(..))
 import SymTab
@@ -211,10 +212,19 @@ tiExpr as td exp@(CCon c es) = do
     s <- getSubst
     let finalTD = apSub s td
         numTDExpected = genericLength $ fst $ getArrows $ finalTD
+        mRefiningEv =
+          case fst $ getArrows t of
+            [argTy] | Just (TyCon _ _ (TIstruct (SDataCon _ False mrev) _)) <- leftTyCon argTy -> mrev
+            _ -> Nothing
+        payloadStructId =
+          case fst $ getArrows t of
+            [argTy] | Just (TyCon pid _ (TIstruct (SDataCon {}) _)) <- leftTyCon argTy -> pid
+            _ -> mkTCId ti c
         numConExpected =
           case fst $ getArrows t of
             [argTy] | isTypeUnit argTy -> 0
-                    | Just (TyCon _ _ (TIstruct (SDataCon _ False) fs)) <- leftTyCon argTy -> genericLength fs
+                    | Just (TyCon _ _ (TIstruct (SDataCon _ False mrev) fs)) <- leftTyCon argTy ->
+                        genericLength fs - fromIntegral (fromMaybe 0 mrev)
             _ -> 1
         numGiven = genericLength es
         numRemaining = numConExpected - numGiven
@@ -228,14 +238,20 @@ tiExpr as td exp@(CCon c es) = do
       else do extraArgs <- sequence $
                    map ((newVar $ getPosition c) . ("a" ++) . show) $
                    range (0, numRemaining - 1)
-              let res =
-                    case es ++ map CVar extraArgs of
-                      []  -> let unit = setIdPosition (getPosition c) idPrimUnit
-                             in CApply (CCon0 Nothing c) [CStruct (Just True) unit []]
-                      [e] -> CApply (CCon0 Nothing c) [e]
-                      es  ->
-                        let ies = zipWith (\ i e -> (setIdPosition (getPosition e) i, e)) tupleIds es
-                        in  CApply (CCon0 Nothing c) [CStruct (Just True) (mkTCId ti c) ies]
+              let allArgs = es ++ map CVar extraArgs
+                  res =
+                    case mRefiningEv of
+                      Just _ ->
+                        let ies = zipWith (\ i e -> (setIdPosition (getPosition e) i, e)) tupleIds allArgs
+                        in  CApply (CCon0 Nothing c) [CStruct (Just True) payloadStructId ies]
+                      Nothing ->
+                        case allArgs of
+                          []  -> let unit = setIdPosition (getPosition c) idPrimUnit
+                                 in CApply (CCon0 Nothing c) [CStruct (Just True) unit []]
+                          [e] -> CApply (CCon0 Nothing c) [e]
+                          _   ->
+                            let ies = zipWith (\ i e -> (setIdPosition (getPosition e) i, e)) tupleIds allArgs
+                            in  CApply (CCon0 Nothing c) [CStruct (Just True) payloadStructId ies]
               tiExpr as td $ foldr CLam res $ map Right extraArgs
 
 tiExpr as td (CCon1 ti c e) = tiExpr as td (CApply (CCon0 (Just ti) c) [e])
@@ -264,8 +280,12 @@ tiExpr as td exp@(CStruct mb c ies) = do
  where
    handleCons ti = tiExpr as td (CApply (CCon0 Nothing c) [CStruct (Just True) ti ies])
    handleStruct tyc@(TyCon c' (Just k) (TIstruct ss qfs)) = do
+            let evCount = case ss of
+                            SDataCon _ _ (Just n) -> n
+                            _ -> 0
+                (evQfs, userQfs) = splitAt evCount qfs
             -- find any defaults
-            defaults <- concatMapM (findFieldDefault td c c') qfs
+            defaults <- concatMapM (findFieldDefault td c c') userQfs
             let mkTS t KStar = return t
                 mkTS t (Kfun ka k) = do v <- newTVar "tiExpr CStruct" ka c; mkTS (TAp t v) k
                 mkTS _ _ = internalError "TCheck.tiExpr mkTS"
@@ -288,10 +308,22 @@ tiExpr as td exp@(CStruct mb c ies) = do
                         case (M.lookup f dflts_map) of
                           Just e -> (f,e)
                           Nothing -> (setIdPosition pos f, und)
+                tiEvidenceField st evQf = do
+                  let evPos = getPosition exp
+                  (evId' :>: evSc, _, _) <- findFields st (setInternal (unQualId evQf))
+                  (evQs :=> evFnTy, _) <- freshInst "E" evQf evSc
+                  evQs' <- concatMapM (mkVPred evPos) evQs
+                  (exp_ps, evFnTy') <- expTFun evFnTy
+                  (dictTy0, ev_eq_ps) <- unifyFnTo evQf evQf evFnTy' st
+                  s_ev <- getSubst
+                  let dictTy = apSub s_ev dictTy0
+                  evPred <- dictTypeToPred dictTy
+                  vp@(VPred dictVar _) <- mkVPredFromPred [evPos] evPred
+                  return (evQs' ++ exp_ps ++ ev_eq_ps ++ [vp], (evId', CVar dictVar))
             -- Check for errors, such as duplicate fields or invalid fields
             -- (see similar code in tiExpr of CStructUpd and tiPat of CPstruct)
             --
-            -- We will want to perform "is \\ qfs" to find fields
+            -- We will want to perform "is \\ userQfs" to find fields
             -- mentioned by the user which are not in the type.
             -- Since "is" can be qualified (by GenWrap, at least),
             -- we need to define what equality means and use "deleteFirstsBy"
@@ -304,10 +336,10 @@ tiExpr as td exp@(CStruct mb c ies) = do
                 del_func = deleteFirstsBy eq_func
             let is = map fst ies
                 dfs = map unQualId is
-                fs = map unQualId qfs
+                fs = map unQualId userQfs
             case findDup dfs of
              i : _ -> err (getPosition i, EDupField (pfpString i))
-             [] -> case (is `del_func` qfs) of
+             [] -> case (is `del_func` userQfs) of
                    i : _ -> -- report the qualified type name (c')
                             err (getPosition i, ENotField (pfpString c') (pfpString i))
                    [] -> do
@@ -320,13 +352,14 @@ tiExpr as td exp@(CStruct mb c ies) = do
                     mapM_ mkWarn (filter (not . isRdyId) missing_fs)
                     st <- mkTS (TCon tyc) k
                     eq_ps <- unify exp st td
-                    -- we already know that "i" is a member of "fs",
-                    -- so call tiField1 directly
-                    --psies <- mapM (tiField c fs as st) (map mkIE fs)
-                    psies <- mapM (tiField1 as st) (map mkIE fs)
-                    let (pss, ies') = unzip psies
-                    --trace (show (fs, map fst ies)) $ return ()
-                    return (concat (eq_ps:pss), CStructT st ies')
+                    -- Typecheck user fields first so existential type variables unify
+                    -- before synthesizing constructor evidence fields.
+                    psies_user <- mapM (tiField1 as st) (map mkIE fs)
+                    psies_ev <- mapM (tiEvidenceField st) evQfs
+                    let (pss_ev, ies_ev) = unzip psies_ev
+                        (pss_user, ies_user) = unzip psies_user
+                    return (concat (eq_ps : pss_ev ++ pss_user),
+                            CStructT st (ies_ev ++ ies_user))
    handleStruct _ = internalError ("tiExpr: struct disambig didn't return expected TyCon")
 
 tiExpr as td exp@(CStructUpd e []) = tiExpr as td e
@@ -2232,28 +2265,472 @@ tiClauses as td [] = internalError("tiClauses: no clauses\n")
 
 -- XXX use less tyvars
 tiClause :: CheckT CClause
-tiClause as td cl@(CClause pats quals e) = do
-    --trace ("tiClause: " ++ ppReadable (td, cl)) $ return ()
-    ts                 <- mapM (\ p -> newTVar "tiClause ts" KStar p) pats
-    t                  <- newTVar "tiClause t" KStar e
-    --trace ("tiClause " ++ ppReadable (e, td, t)) $ return ()
+tiClause as td cl@(CClause pats0 quals0 e) = do
+    ts <- mapM (\ p -> newTVar "tiClause ts" KStar p) pats0
+    t  <- newTVar "tiClause t" KStar e
     eq_ps <- unify cl (foldr fn t ts) td
-    (ps, as', pats', quals') <- tiPatsQuals as ts pats quals
-    --s <- getSubst; trace (ppReadable (td,foldr fn t ts,s)) $ return ()
-    (qs, e')           <- tiExpr as' t e
-    --trace ("tiClause " ++ ppReadable (e', td)) $ return ()
-    --s <- getSubst; trace (ppReadable s) $ return ()
-    return (eq_ps++ps++qs, CClause pats' quals' e')
+    _ <- foldM detectDuplicatePV emptyPVEnv pats0
+    symt <- getSymTab
+    if not (any (mayContainRefiningPat symt) pats0 ||
+            any (mayContainRefiningQual symt) quals0)
+      then do
+        pqs <- mapM rmPatLit pats0
+        let (pats, pqualss) = unzip pqs
+        qualss <- mapM rmQualLit (concat pqualss ++ quals0)
+        (ps, as', pats') <- tiPats ts pats
+        (qs, as'', quals') <- tiQuals (as' ++ as) [] [] (concat qualss)
+        (es, e') <- tiExpr as'' t e
+        return (eq_ps ++ ps ++ qs ++ es, CClause pats' quals' e')
+      else do
+        (normPats0, patRefQuals) <- normalizeClausePats symt ts pats0
+        pqs <- mapM rmPatLit normPats0
+        let (pats, pqualss) = unzip pqs
+            rawQuals = concat pqualss ++ patRefQuals ++ quals0
+        (ps, as', pats') <- tiPats ts pats
+        (qs, quals', e') <- tiQualsBody (as' ++ as) t rawQuals e
+        return (eq_ps ++ ps ++ qs, CClause pats' quals' e')
 
-tiPatsQuals :: [Assump] -> [Type] -> [CPat] -> [CQual] -> TI ([VPred], [Assump], [CPat], [CQual])
-tiPatsQuals as ts pats0 quals0 = do
-    pqs                <- mapM rmPatLit pats0
-    let (pats, pqualss) = unzip pqs
-    qualss             <- mapM rmQualLit quals0
-    let quals = concat pqualss ++ concat qualss
-    (ps, as', pats')   <- tiPats ts pats
-    (qs, as'', quals') <- tiQuals (as' ++ as) [] [] quals
-    return (ps++qs, as'', pats', quals')
+mayContainRefiningPat :: SymTab -> CPat -> Bool
+mayContainRefiningPat symt pat
+    | isRootPossiblyRefining symt pat = True
+    | otherwise =
+        case pat of
+          CPAs _ p          -> mayContainRefiningPat symt p
+          CPCon1 _ _ p      -> mayContainRefiningPat symt p
+          CPCon _ ps        -> any (mayContainRefiningPat symt) ps
+          CPstruct _ _ ips  -> any (mayContainRefiningPat symt . snd) ips
+          CPOper ops        -> any (\op -> case op of { CPRand p -> mayContainRefiningPat symt p; CPRator {} -> False }) ops
+          _                 -> False
+
+mayContainRefiningQual :: SymTab -> CQual -> Bool
+mayContainRefiningQual symt (CQGen _ p e) =
+    (case e of { CVar v -> isRefNormVar v; _ -> False }) || mayContainRefiningPat symt p
+mayContainRefiningQual _    (CQFilter _)  = False
+
+-- Allocate a source-inaccessible synthetic variable marked with compiler
+-- provenance so tiQualsBody checks normalized sub-pattern bindings with NoRead
+-- (preserving Reg values without unintended implicit _read, independent of
+-- -trace-tcvar and immune to user variable naming).
+newRefNormVar :: Position -> TI Id
+newRefNormVar pos = do
+    (n, _) <- newTVarId "refNormPat" KStar pos
+    return (setInternal (setBadId (mkId pos (mkFString ("_refNorm#" ++ show n)))))
+
+isRefNormVar :: Id -> Bool
+isRefNormVar i = isInternal i && "_refNorm#" `isPrefixOf` getIdBaseString i
+
+isPossiblyRefiningCon :: SymTab -> Id -> Bool
+isPossiblyRefiningCon symt c =
+    case findCon symt c of
+      Nothing -> False
+      Just cis -> any hasRefPayload cis
+  where
+    hasRefPayload (ConInfo { ci_assump = (_ :>: Forall _ (_ :=> conTy)) }) =
+        case fst (getArrows conTy) of
+          [argTy] | Just (TyCon _ _ (TIstruct (SDataCon _ _ (Just _)) _)) <- leftTyCon argTy -> True
+          _ -> False
+
+peelAsPat :: CPat -> ([Id], CPat)
+peelAsPat (CPAs x p) =
+    let (xs, core) = peelAsPat p
+    in  (x : xs, core)
+peelAsPat p = ([], p)
+
+isRootPossiblyRefining :: SymTab -> CPat -> Bool
+isRootPossiblyRefining symt p =
+    case snd (peelAsPat p) of
+      CPCon c _              -> isPossiblyRefiningCon symt c
+      CPstruct (Just True) _ _ -> False
+      CPstruct _ c _         -> isPossiblyRefiningCon symt c
+      _                      -> False
+
+-- Extract nested refining constructor patterns (and any subsequent sibling
+-- sub-patterns whose types could depend on the refinement) into left-to-right
+-- CQGen qualifiers.
+splitRefiningPat :: SymTab -> CPat -> TI (CPat, [CQual], Bool)
+splitRefiningPat symt pat
+    | isRootPossiblyRefining symt pat = do
+        v <- newRefNormVar (getPosition pat)
+        return (CPVar v, [CQGen noType pat (CVar v)], True)
+    | otherwise = splitRefiningPatChildren symt pat
+
+-- Inspect only strict children of a pattern whose root constructor has already
+-- been resolved as non-refining, guaranteeing structural decrease.
+splitRefiningPatChildren :: SymTab -> CPat -> TI (CPat, [CQual], Bool)
+splitRefiningPatChildren symt (CPAs x p) = do
+    (p', qs, hasRef) <- splitRefiningPatChildren symt p
+    return (CPAs x p', qs, hasRef)
+splitRefiningPatChildren symt (CPCon1 ti c p) = do
+    (p', qs, hasRef) <- splitRefiningPat symt p
+    return (CPCon1 ti c p', qs, hasRef)
+splitRefiningPatChildren symt (CPCon c ps) = do
+    (ps', qs, hasRef) <- splitRefiningPatList symt ps
+    return (CPCon c ps', qs, hasRef)
+splitRefiningPatChildren symt (CPstruct mb c ips) = do
+    let (fids, fps) = unzip ips
+    (fps', qs, hasRef) <- splitRefiningPatList symt fps
+    return (CPstruct mb c (zip fids fps'), qs, hasRef)
+splitRefiningPatChildren _ pat = return (pat, [], False)
+
+splitRefiningPatList :: SymTab -> [CPat] -> TI ([CPat], [CQual], Bool)
+splitRefiningPatList _ [] = return ([], [], False)
+splitRefiningPatList symt (p : ps) = do
+    (p', qs1, hasRef1) <- splitRefiningPat symt p
+    if hasRef1
+      then do
+        let floatSib sp =
+              case sp of
+                CPAny _ -> return (sp, [])
+                CPVar _ -> return (sp, [])
+                _ -> do
+                  v <- newRefNormVar (getPosition sp)
+                  return (CPVar v, [CQGen noType sp (CVar v)])
+        sibPairs <- mapM floatSib ps
+        let (ps', qss2) = unzip sibPairs
+        return (p' : ps', qs1 ++ concat qss2, True)
+      else do
+        (ps', qs2, hasRef2) <- splitRefiningPatList symt ps
+        return (p' : ps', qs2, hasRef2)
+
+normalizeClausePats :: SymTab -> [Type] -> [CPat] -> TI ([CPat], [CQual])
+normalizeClausePats symt = go
+  where
+    go [] [] = return ([], [])
+    go (ty : tys) (p : ps) = do
+        (p', qs1, hasRef1) <- splitRefiningPat symt p
+        if hasRef1
+          then do
+            let pQuals1 = case (p', qs1) of
+                            (CPVar v, [CQGen _ origP (CVar v')]) | v == v' ->
+                                [CQGen ty origP (CVar v)]
+                            _ -> qs1
+                floatLater (lty, lp) =
+                  case lp of
+                    CPAny _ -> return (lp, [])
+                    _ -> do
+                      v <- newRefNormVar (getPosition lp)
+                      return (CPVar v, [CQGen lty lp (CVar v)])
+            laterPairs <- mapM floatLater (zip tys ps)
+            let (laterPats, laterQualss) = unzip laterPairs
+            return (p' : laterPats, pQuals1 ++ concat laterQualss)
+          else do
+            (ps', qsRest) <- go tys ps
+            return (p' : ps', qsRest)
+    go _ _ = internalError "TCheck.normalizeClausePats: length mismatch"
+
+tiQualsBody :: [Assump] -> Type -> [CQual] -> CExpr -> TI ([VPred], [CQual], CExpr)
+tiQualsBody as resTy [] bodyExpr = do
+    (ps, bodyExpr') <- tiExpr as resTy bodyExpr
+    return (ps, [], bodyExpr')
+tiQualsBody as resTy (CQFilter fExpr : restQuals) bodyExpr = do
+    fQuals <- rmQualLit (CQFilter fExpr)
+    case fQuals of
+      [CQFilter fExpr1] -> do
+        (ps1, fExpr') <- tiExpr as tBool fExpr1
+        (psRest, restQuals', bodyExpr') <- tiQualsBody as resTy restQuals bodyExpr
+        return (ps1 ++ psRest, CQFilter fExpr' : restQuals', bodyExpr')
+      _ -> tiQualsBody as resTy (fQuals ++ restQuals) bodyExpr
+tiQualsBody as resTy (CQGen qTy pat0 scrutExpr : restQuals) bodyExpr = do
+    let isNormScrut = case scrutExpr of
+                        CVar v -> isRefNormVar v
+                        _      -> False
+    unless isNormScrut $ do
+        _ <- detectDuplicatePV emptyPVEnv pat0
+        return ()
+    scrutTy0 <- if qTy == noType
+                then newTVar "tiQualsBody CQGen" KStar pat0
+                else return qTy
+    (psScrut, scrutExpr') <-
+        if isNormScrut
+        then tiVar NoRead as scrutTy0 scrutExpr
+        else tiExpr as scrutTy0 scrutExpr
+    mRef <- matchRefiningPat scrutTy0 pat0
+    case mRef of
+      Just refInfo -> do
+        (psArm, armQuals, bodyExpr') <-
+            tiRefinedArm as resTy scrutExpr' scrutTy0 pat0 refInfo restQuals bodyExpr
+        return (psScrut ++ psArm, armQuals, bodyExpr')
+      Nothing -> do
+        symt <- getSymTab
+        (pat1, nestedRefQuals, hasNestedRef) <- splitRefiningPatChildren symt pat0
+        (pat2, litQuals) <- rmPatLit pat1
+        (psPat, asPat, pat') <- tiPat scrutTy0 pat2
+        let nextQuals = if hasNestedRef
+                        then litQuals ++ nestedRefQuals ++ restQuals
+                        else litQuals ++ restQuals
+        (psRest, restQuals', bodyExpr') <-
+            tiQualsBody (asPat ++ as) resTy nextQuals bodyExpr
+        return (psScrut ++ psPat ++ psRest,
+                CQGen scrutTy0 pat' scrutExpr' : restQuals',
+                bodyExpr')
+
+data RefinedPatInfo = RefinedPatInfo
+    { rpi_data_id    :: Id
+    , rpi_con_id     :: Id
+    , rpi_payload_id :: Id
+    , rpi_ev_count   :: Int
+    , rpi_all_qfs    :: [Id]
+    , rpi_field_pats :: [(Id, CPat)]
+    }
+
+matchRefiningPat :: Type -> CPat -> TI (Maybe RefinedPatInfo)
+matchRefiningPat scrutTy0 pat0 = do
+    scrutTy <- apSubTI scrutTy0 >>= apEqSubTI >>= expandFullType
+    symt <- getSymTab
+    let (_, corePat) = peelAsPat pat0
+    case corePat of
+      CPCon c subPats | c /= idComma -> do
+        (c' :>: sc, ti) <- findCons scrutTy c
+        (_ :=> conFnTy, _) <- freshInst "R" c sc
+        case fst (getArrows conFnTy) of
+          [argTy] | Just (TyCon payloadTcId _ (TIstruct (SDataCon _ False (Just evCount)) qfs)) <- leftTyCon argTy -> do
+              let userQfs = drop evCount qfs
+                  expectedArgs = length userQfs
+                  givenArgs = length subPats
+              when (givenArgs /= expectedArgs) $
+                  err (getPosition c,
+                       EConPatArgs (pfpString c) (Just $ pfpString $ niceTypes scrutTy)
+                                   expectedArgs givenArgs)
+              let fieldPats = zipWith (\qf p -> (setIdPosition (getPosition p) (unQualId qf), p))
+                                      userQfs subPats
+              return $ Just RefinedPatInfo
+                  { rpi_data_id    = ti
+                  , rpi_con_id     = c'
+                  , rpi_payload_id = payloadTcId
+                  , rpi_ev_count   = evCount
+                  , rpi_all_qfs    = qfs
+                  , rpi_field_pats = fieldPats
+                  }
+          _ -> return Nothing
+      CPstruct mb c ips -> do
+        disamb <- disambiguateStruct mb scrutTy c (map fst ips)
+        case disamb of
+          Left _ -> return Nothing
+          Right payloadTcId ->
+            case findType symt payloadTcId of
+              Just (TypeInfo (Just qPayloadTc) _ _ (TIstruct (SDataCon _ _ (Just evCount)) qfs) _) -> do
+                (c' :>: _, ti) <- findCons scrutTy c
+                let userQfs = drop evCount qfs
+                    updids  = map fst ips
+                case findDup (map unQualId updids) of
+                  dupI : _ -> err (getPosition dupI, EDupField (pfpString dupI))
+                  [] ->
+                    case deleteFirstsBy qualEq updids userQfs of
+                      badI : _ -> err (getPosition badI,
+                                       ENotField (pfpString qPayloadTc) (pfpString badI))
+                      [] -> return $ Just RefinedPatInfo
+                              { rpi_data_id    = ti
+                              , rpi_con_id     = c'
+                              , rpi_payload_id = qPayloadTc
+                              , rpi_ev_count   = evCount
+                              , rpi_all_qfs    = qfs
+                              , rpi_field_pats = ips
+                              }
+              _ -> return Nothing
+      _ -> return Nothing
+
+freshDisjointExIds :: Position -> S.Set Id -> [Id] -> [Id]
+freshDisjointExIds pos used0 = snd . mapAccumL pickOne used0
+  where
+    pickOne used origId =
+        let baseStr = getIdBaseString origId
+            cand0   = mkId pos (mkFString baseStr)
+            tryIdx !n =
+                let candN = mkId pos (mkFString (baseStr ++ "_" ++ show n))
+                in  if S.member candN used then tryIdx (n + 1) else candN
+            chosen = if S.member cand0 used then tryIdx (0 :: Int) else cand0
+        in  (S.insert chosen used, chosen)
+
+isIrrefutableQuals :: [CQual] -> Bool
+isIrrefutableQuals = all isIrrefQual
+  where
+    isIrrefQual (CQFilter _)    = False
+    isIrrefQual (CQGen _ p _)   = isIrrefPat p
+    isIrrefPat (CPVar _)        = True
+    isIrrefPat (CPAny _)        = True
+    isIrrefPat (CPAs _ p)       = isIrrefPat p
+    isIrrefPat (CPstruct _ _ fs) = all (isIrrefPat . snd) fs
+    isIrrefPat _                = False
+
+tiExplRefined :: [Assump] -> Id -> [TyVar] -> Qual Type -> [CClause] -> TI ([VPred], CDefl, ExplParts)
+tiExplRefined as kId es' qt@(qs :=> _) alts = do
+    let sc = quantify es' qt
+    eqs <- mapM (mkEPred . removePredPositions) qs
+    addBoundTVs es'
+    addExplPreds eqs
+    enterEqScope (getPosition kId)
+    (trim_point, _) <- newTVarId "tiExplRefined" KStar kId
+    (ps, parts) <- tiExplCore ((kId :>: sc) : as) kId sc alts [] (qt, map TVar es')
+    d_k <- wrapExplParts kId parts
+    updSubst (trimSubst trim_point)
+    return (ps, d_k, parts)
+
+buildRefinedWrapper :: Position -> [TyVar] -> [Type] -> Type -> Type -> Id -> [Id] -> CDefl -> TI (Id, CDefl)
+buildRefinedWrapper pos es' us payloadTy resTy qPayloadTc evQfs d_fn = do
+    s <- getSubst
+    let us'        = apSub s us
+        payloadTy' = apSub s payloadTy
+        resTy'     = apSub s resTy
+        (fnId, fnNgs) =
+            case d_fn of
+              CLValueSign (CDefT fi ngs _ _) _ -> (fi, ngs)
+              _ -> internalError ("TCheck.buildRefinedWrapper: " ++ ppReadable d_fn)
+    wId <- newVar pos "refWrap"
+    bId <- newVar pos "refPayload"
+    let selArgs = us' ++ map TVar es'
+        evSels  = [ CApply (cTApply (CSelectT qPayloadTc qf) selArgs) [CVar bId]
+                  | qf <- evQfs ]
+        fnAp    = CApply (cTApply (CVar fnId) (map TVar fnNgs)) (evSels ++ [CVar bId])
+        wDef    = CLValueSign
+                    (CDefT wId es' (CQType [] (payloadTy' `fn` resTy'))
+                       [CClause [CPVar bId] [] fnAp])
+                    []
+    return (wId, wDef)
+
+buildRefinedTestDef :: Position -> [PredWithPositions] -> Type -> ExplParts -> TI (Maybe CDefl)
+buildRefinedTestDef pos evPwps payloadTy0 parts =
+    case ep_alts parts of
+      [CClause [bPat] typedQuals _] ->
+        if isIrrefutableQuals typedQuals
+        then return Nothing
+        else do
+          s <- getSubst
+          let payloadTy = apSub s payloadTy0
+              evPs      = apSub s evPwps
+          (_, trueExpr)  <- tiExpr [] tBool (CCon (setIdPosition pos idTrue) [])
+          (_, falseExpr) <- tiExpr [] tBool (CCon (setIdPosition pos idFalse) [])
+          tId <- setKeepId <$> newVar pos "refTest"
+          let testParts = parts
+                { ep_nqs  = evPs
+                , ep_nt   = payloadTy `fn` tBool
+                , ep_alts = [ CClause [bPat] typedQuals trueExpr
+                            , CClause [CPAny pos] [] falseExpr ]
+                , ep_me   = []
+                }
+          Just <$> wrapExplParts tId testParts
+      other -> internalError ("TCheck.buildRefinedTestDef: unexpected clauses: " ++ ppReadable other)
+
+tiRefinedArm :: [Assump] -> Type -> CExpr -> Type -> CPat -> RefinedPatInfo
+             -> [CQual] -> CExpr -> TI ([VPred], [CQual], CExpr)
+tiRefinedArm as resTy scrutExpr scrutTy0 pat0 rpi restQuals bodyExpr = do
+    let pos         = getPosition pat0
+        (asVars, corePat) = peelAsPat pat0
+        ti          = rpi_data_id rpi
+        c'          = rpi_con_id rpi
+        payloadTcId = rpi_payload_id rpi
+        evCount     = rpi_ev_count rpi
+        qfs         = rpi_all_qfs rpi
+        fieldPats   = rpi_field_pats rpi
+        (evQfs, _)  = splitAt evCount qfs
+
+    symt <- getSymTab
+    (qDataId, dataKind, hdrVarIds, dataSort) <-
+        case findType symt ti of
+          Just (TypeInfo (Just qti) dk hvs dsort _) -> return (qti, dk, hvs, dsort)
+          _ -> internalError ("TCheck.tiRefinedArm data type: " ++ ppReadable ti)
+    (qPayloadTc, payloadKind, payloadVarIds, payloadSort) <-
+        case findType symt payloadTcId of
+          Just (TypeInfo (Just qptc) pk pvs psort _) -> return (qptc, pk, pvs, psort)
+          _ -> internalError ("TCheck.tiRefinedArm payload type: " ++ ppReadable payloadTcId)
+
+    let m       = length hdrVarIds
+        hdrKnds = take m (getArgKinds dataKind)
+        exOrigs = drop m payloadVarIds
+        exKnds  = drop m (getArgKinds payloadKind)
+
+    -- Unify scrutinee type with T applied to fresh metavariables, then expand.
+    uFresh <- mapM (\hk -> newTVar "tiRefinedArm hdr" hk corePat) hdrKnds
+    let dataTyCon = TyCon qDataId (Just dataKind) dataSort
+        expectedScrutTy = foldl TAp (TCon dataTyCon) uFresh
+    eqPsScrut <- unify corePat scrutTy0 expectedScrutTy
+    us <- mapM (\u -> apSubTI u >>= apEqSubTI >>= expandFullType) uFresh
+    let scrutTy = foldl TAp (TCon dataTyCon) us
+
+    -- Allocate fresh rigid existential TyVars disjoint from outer scope.
+    bvs <- getBoundTVs
+    sCur <- getSubst
+    let outerTvIds = S.fromList $ map getTyVarId $
+                       bvs ++ tv us ++ tv (apSub sCur resTy)
+        probeIds   = [ mkId noPosition (mkFString ("_hdrProbe#" ++ show idx))
+                     | idx <- [0 .. m - 1] ]
+        hdrProbes  = zipWith tVarKind probeIds hdrKnds
+        exIds      = freshDisjointExIds pos (outerTvIds `S.union` S.fromList probeIds) exOrigs
+        es'        = zipWith tVarKind exIds exKnds
+
+    -- Inspect evidence field schemes at hdrProbes ++ es' to identify which
+    -- header indices are constrained, and at us ++ es' to build given Preds.
+    let lookupEvField evQf = do
+            (_ :>: Forall _ (_ :=> fnTy), _, _) <- findFields payloadProbeTy (setInternal (unQualId evQf))
+            return fnTy
+        payloadTyCon   = TyCon qPayloadTc (Just payloadKind) payloadSort
+        probeArgs      = map TVar hdrProbes ++ map TVar es'
+        payloadProbeTy = foldl TAp (TCon payloadTyCon) probeArgs
+        instArgs       = us ++ map TVar es'
+        payloadTy      = foldl TAp (TCon payloadTyCon) instArgs
+    rawEvFnTys <- mapM lookupEvField evQfs
+    let extractResTy fnTy =
+            case fnTy of
+              TAp (TAp _ _) dt -> dt
+              _ -> internalError ("TCheck.tiRefinedArm evFnTy: " ++ ppReadable fnTy)
+        probeDictTys = map (extractResTy . inst probeArgs) rawEvFnTys
+        probeFvSet   = S.fromList (tv probeDictTys)
+        bvsSet       = S.fromList bvs
+        hasUnsolvedMeta (hp, u) =
+            S.member hp probeFvSet &&
+            any (\v -> isGeneratedTVar v && not (S.member v bvsSet)) (tv u)
+    when (any hasUnsolvedMeta (zip hdrProbes us)) $
+        err (pos, ERefinedScrutinee (pfpString (unQualId c')) (pfpString (niceTypes scrutTy)))
+
+    let instDictTys = map (extractResTy . inst instArgs) rawEvFnTys
+    evPreds <- mapM dictTypeToPred instDictTys
+    let evPwps = map (mkPredWithPositions [pos]) evPreds
+
+    -- Bind non-variable scrutinee once, plus any CPAs aliases.
+    (xVar, preQuals) <-
+        case scrutExpr of
+          CVar x0 -> return (x0, [])
+          _       -> do
+            xNew <- newVar (getPosition scrutExpr) "refScrut"
+            return (xNew, [CQGen scrutTy (CPVar xNew) scrutExpr])
+    let asQuals = [ CQGen scrutTy (CPVar z) (CVar xVar) | z <- asVars ]
+        asEnv   = [ z :>: toScheme scrutTy | z <- asVars ] ++ as
+
+    -- Typecheck the arm body inside a local function k :: forall es'. evidence => T_K us es' -> R.
+    -- Mark kId with setKeepId so Simplify does not inline k into w_k and erase
+    -- its dictionary lambda parameters before IConv and ISyntaxCheck.
+    kId <- setKeepId <$> newVar pos "refBody"
+    bPayload <- newVar pos "refArg"
+    let isAllWild = all (\(_, p) -> case p of { CPAny _ -> True; _ -> False }) fieldPats
+        qualsInK
+            | null fieldPats || isAllWild = restQuals
+            | otherwise =
+                CQGen payloadTy (CPstruct (Just True) qPayloadTc fieldPats) (CVar bPayload) : restQuals
+    (psK, d_k, kParts) <- tiExplRefined asEnv kId es'
+                            (evPwps :=> (payloadTy `fn` resTy))
+                            [CClause [CPVar bPayload] qualsInK bodyExpr]
+    (wKId, d_w_k) <- buildRefinedWrapper pos es' us payloadTy resTy qPayloadTc evQfs d_k
+
+    -- If sub-patterns or remaining qualifiers can fail, synthesize Boolean test wrapper w_t.
+    mTestDef <- buildRefinedTestDef pos evPwps payloadTy kParts
+    filterQuals <-
+        case mTestDef of
+          Nothing -> return []
+          Just d_t -> do
+            (wTId, d_w_t) <- buildRefinedWrapper pos es' us payloadTy tBool qPayloadTc evQfs d_t
+            sF <- getSubst
+            let unpackT = CApply (cTApply (CConOutT qDataId c') (apSub sF us ++ [tBool]))
+                                 [CVar xVar, CVar wTId]
+            return [CQFilter (Cletseq [d_t, d_w_t] unpackT)]
+
+    sFinal <- getSubst
+    let usFinal   = apSub sFinal us
+        resFinal  = apSub sFinal resTy
+        scrutFinal = apSub sFinal scrutTy
+        tagQual   = CQGen scrutFinal (CPConTs qDataId c' usFinal [CPAny pos]) (CVar xVar)
+        unpackK   = CApply (cTApply (CConOutT qDataId c') (usFinal ++ [resFinal]))
+                           [CVar xVar, CVar wKId]
+        bodyOut   = Cletseq [d_k, d_w_k] unpackK
+    return (eqPsScrut ++ psK, preQuals ++ asQuals ++ [tagQual] ++ filterQuals, bodyOut)
 
 tiQuals :: [Assump] -> [VPred] -> [CQual] -> [CQual] -> TI ([VPred], [Assump], [CQual])
 tiQuals as ps r [] = return (ps, as, reverse r)
@@ -2430,9 +2907,53 @@ tiExpl'' as0 i sc alts me oqtvts = do
 --      (an empty list for non-interfaces)
 -- oqt        instantiated scheme
 -- vts        variables used to instantiate sc to oqt
+data ExplParts = ExplParts
+    { ep_ngs    :: [TyVar]
+    , ep_nqs    :: [PredWithPositions]
+    , ep_nt     :: Type
+    , ep_vs     :: [Id]
+    , ep_alts   :: [CClause]
+    , ep_me     :: [CQual]
+    , ep_rec    :: [CDefl]
+    , ep_nonrec :: [CDefl]
+    }
+
+wrapExplParts :: Id -> ExplParts -> TI CDefl
+wrapExplParts i parts =
+    let ngs         = ep_ngs parts
+        nqs         = ep_nqs parts
+        nt          = ep_nt parts
+        vs          = ep_vs parts
+        alts'''     = ep_alts parts
+        me'''       = ep_me parts
+        rem_rec'    = ep_rec parts
+        rem_nonrec' = ep_nonrec parts
+    in  if null nqs && null rem_rec' && null rem_nonrec'
+        then return $ CLValueSign (CDefT i ngs (CQType [] nt) alts''') me'''
+        else do
+          ii <- newVar (getPosition i) "tiExpl"
+          let ldef = CLValueSign (CDefT ii [] (CQType [] nt) alts''') []
+              -- Generate code: nonrec outside (letseq), rec inside (letrec)
+              -- Local binding is separate to maintain the separation of
+              -- dictionary and non-dictionary binding groups.
+              body = CClause (map CPVar vs) []
+                       (cLetSeq rem_nonrec'
+                         (cLetRec rem_rec'
+                           (cLetSeq [ldef] (CVar ii))))
+          return $ CLValueSign
+                     (CDefT i ngs (CQType [] (qualToType (nqs :=> nt))) [body])
+                     me'''
+
 tiExpl''' :: [Assump] -> Id -> Scheme -> [CClause] -> [CQual] ->
              (Qual Type, [Type]) -> TI ([VPred], CDefl)
-tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
+tiExpl''' as0 i sc alts me oqtvts = do
+    (rds, parts) <- tiExplCore as0 i sc alts me oqtvts
+    ldef <- wrapExplParts i parts
+    return (rds, ldef)
+
+tiExplCore :: [Assump] -> Id -> Scheme -> [CClause] -> [CQual] ->
+              (Qual Type, [Type]) -> TI ([VPred], ExplParts)
+tiExplCore as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
 
     etrace ("tiExpl: " ++ ppReadable (i, getIdPosition i, length as0, sc)) $
         return ()
@@ -2813,7 +3334,6 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     let
         -- "n" stands for "new"?
         -- Here: nqt@(nqs :=> nt) = apSub s oqt
-        nqt = qt'
         nqs = qs'
         nt = t'
         -- The generic variables
@@ -2886,28 +3406,17 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
                 me''' = cSubstQualsN s me''
                 rem_rec' = cSubstN s rem_rec
                 rem_nonrec' = cSubstN s rem_nonrec
-            in --traces (ppReadable s) $
-               if null nqs && null rem_rec' && null rem_nonrec' then
-                   -- simplify special case (no context, no new bindings)
-                   let ldef = CLValueSign
-                                 (CDefT i ngs (CQType [] nt) alts''') me'''
-                   in  return (rds, ldef)
-               else do
-                  --posCheck "G" i
-                  ii <- newVar (getPosition i) "tiExpl"
-                  let ldef = CLValueSign
-                                 (CDefT ii [] (CQType [] nt) alts''') []
-                      -- Generate code: nonrec outside (letseq), rec inside (letrec)
-                      -- Local binding is separate to maintain the separation of
-                      -- dictionary and non-dictionary binding groups.
-                      body = CClause (map CPVar vs) []
-                               (cLetSeq rem_nonrec'
-                                 (cLetRec rem_rec'
-                                   (cLetSeq [ldef] (CVar ii))))
-                  --traceM ("tiExpl''' " ++ ppReadable (i, ii, asbs))
-                  return (rds, CLValueSign
-                                 (CDefT i ngs (CQType [] (qualToType nqt))
-                                     [body]) me''')
+                parts = ExplParts
+                    { ep_ngs    = ngs
+                    , ep_nqs    = nqs
+                    , ep_nt     = nt
+                    , ep_vs     = vs
+                    , ep_alts   = alts'''
+                    , ep_me     = me'''
+                    , ep_rec    = rem_rec'
+                    , ep_nonrec = rem_nonrec'
+                    }
+             in return (rds, parts)
 
 
 -- The way we typecheck, sub-expr checking doesn't know what bindings
@@ -3612,7 +4121,11 @@ expCLMatch keepPolyFields (CLMatch p0 e0) =
           tc <- findTyCon i
           -- Then confirm that it is a struct
           case tc of
-            (TyCon qc (Just {}) (TIstruct _ qfs)) -> return (qc, qfs, origQId)
+            (TyCon qc (Just {}) (TIstruct ss qfs)) ->
+                let userQfs = case ss of
+                                SDataCon _ _ (Just n) -> drop n qfs
+                                _ -> qfs
+                in  return (qc, userQfs, origQId)
             _ -> err (getPosition i, ENotStructId (pfpString i))
         expComma (CPCon comma [p1, p2]) | comma == idComma =
                 CPstruct (Just True) (setIdPosition (getIdPosition comma) idPrimPair)

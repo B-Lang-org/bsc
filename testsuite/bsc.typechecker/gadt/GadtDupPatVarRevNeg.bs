@@ -1,0 +1,8 @@
+package GadtDupPatVarRevNeg where
+
+data Tag a where
+    KBool :: Bool -> Tag Bool
+
+-- Reverse-order duplicate pattern variable via CPAs must fail with T0011.
+bad :: Bool -> Tag a -> Bool
+bad x x@(KBool _) = x

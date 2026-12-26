@@ -1,0 +1,14 @@
+package GadtResultUnknown where
+
+data Tag a where
+    TagBool :: Tag Bool
+    TagUInt :: Tag (UInt 8)
+
+-- Outer metavariable for result type must not be bound by local GADT equality (T0175)
+bad :: Tag a -> a -> Bool
+bad t x =
+    let f y =
+            case t of
+                TagBool -> y && True
+                TagUInt -> (y == 0)
+    in  f x

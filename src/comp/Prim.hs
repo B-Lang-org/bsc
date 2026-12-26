@@ -321,6 +321,8 @@ data PrimOp =
         | PrimGetParamName -- get the parameter name associated with the function value
 
         | PrimEQ3 -- === / Verilog case equality
+        | PrimCmpNat
+        | PrimEqStr
         deriving (Eq, Ord, Show, Enum, Bounded, Generic.Data, Generic.Typeable)
 
 -- Just some size, have to be coordinated with Prelude.bs
@@ -373,6 +375,8 @@ toPrim i = tp (getIdBaseString i)                -- XXXXX
         tp "primWhen" = PrimWhen
         tp "primValueOf" = PrimValueOf
         tp "primStringOf" = PrimStringOf
+        tp "primCmpNat" = PrimCmpNat
+        tp "primEqStr" = PrimEqStr
         tp "primOrd" = PrimOrd
         tp "primChr" = PrimChr
         tp "primIf" = PrimIf
@@ -605,6 +609,8 @@ toString PrimIf = "_if_"
 toString PrimSelect = "select"
 toString PrimValueOf = "valueOf"
 toString PrimStringOf = "stringOf"
+toString PrimCmpNat = "primCmpNat"
+toString PrimEqStr = "primEqStr"
 toString PrimOrd = "ord"
 toString PrimChr = "chr"
 toString PrimError = "_error"
@@ -644,6 +650,8 @@ toWString PrimIf = "_if_"
 toWString PrimSelect = "select"
 toWString PrimValueOf = "valueOf"
 toWString PrimStringOf = "stringOf"
+toWString PrimCmpNat = "primCmpNat"
+toWString PrimEqStr = "primEqStr"
 toWString PrimOrd = "ord"
 toWString PrimChr = "chr"
 toWString PrimError = "_error"
@@ -873,6 +881,8 @@ instance NFData PrimOp where
     rnf PrimSetSelPosition = ()
     rnf PrimGetParamName = ()
     rnf PrimEQ3 = ()
+    rnf PrimCmpNat = ()
+    rnf PrimEqStr = ()
 
 -----
 

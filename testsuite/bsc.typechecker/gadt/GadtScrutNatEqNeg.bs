@@ -1,0 +1,12 @@
+package GadtScrutNatEqNeg where
+
+-- Matching NatEq when one index of NatCmp is still an unresolved metavariable
+-- must be rejected with T0177.
+badNatEq :: Bool
+badNatEq =
+    let c = cmpNat
+        fixSecond :: NatCmp a 8 -> NatCmp a 8
+        fixSecond x = x
+    in  case fixSecond c of
+            NatEq -> True
+            _     -> False

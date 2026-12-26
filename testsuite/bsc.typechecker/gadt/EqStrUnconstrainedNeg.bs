@@ -1,0 +1,6 @@
+package EqStrUnconstrainedNeg where
+
+-- Unconstrained string-kinded type arguments on `eqStr` must report a located
+-- type ambiguity diagnostic (T0033) rather than reaching an internal error.
+bad :: Bool
+bad = const True eqStr

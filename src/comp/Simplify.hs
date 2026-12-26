@@ -67,6 +67,7 @@ isSimple :: CExpr -> Bool
 isSimple (CAnyT {}) = True
 isSimple (CVar _) = True
 isSimple (CConT _ _ []) = True
+isSimple (CConOutT _ _) = True
 isSimple (CTApply e _) = isSimple e
 isSimple _ = False
 
@@ -218,6 +219,7 @@ instance Simp CExpr where
          in traced ("Simplify.Simp(CExpr).simp[4]\n"++blurb++"\n") orig $
             cLetRec capturedDefs (cLetRec ds' (simp r' e))
     simp r (CSelectT ti i) = CSelectT ti i
+    simp r (CConOutT ti i) = CConOutT ti i
     simp r (CConT t i es) = CConT t i (simp r es)
 --  simp r (Ccase _ _ _) =
     simp r (CStructT i fs) = CStructT i (mapSnd (simp r) fs)

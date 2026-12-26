@@ -1,0 +1,10 @@
+Expr#(a)
+TaggedUnion {GadtConBuild::Expr#(type a)} polymorphic {members {{{GadtConBuild::Expr_$LitBool#(a)} LitBool} {{GadtConBuild::Expr_$LitBits#(a, b)} LitBits} {{GadtConBuild::Expr_$AddUInt#(a)} AddUInt} {a Plain}}} {position {GadtConBuild.bs 7 5}}
+GadtConBuild Expr
+GadtConBuild {Expr_$LitBool}
+GadtConBuild {Expr_$LitBits}
+GadtConBuild {Expr_$AddUInt}
+NatCmp#(a, b)
+TaggedUnion {NatCmp#(numeric type a, numeric type b)} polymorphic {members {{{NatCmp_$NatLt#(a, b, c, d, e)} NatLt} {{NatCmp_$NatEq#(a, b)} NatEq} {{NatCmp_$NatGt#(a, b, c, d, e)} NatGt}}} {position {%/Libraries/Prelude.bs NNNN N {Library Prelude}}}
+TaggedUnion {GadtMixedExBluetcl::MixedEx#(type a)} {members {{{GadtMixedExBluetcl::MixedEx_$MkMixed#(Bool, a)} MkMixed}}} {position {GadtMixedExBluetcl.bs 5 5}}
+TaggedUnion {GadtMixedExBluetcl::DropFirst#(type a, numeric type n)} {members {{Bit#(8) MkDrop {width 8}}}} {position {GadtMixedExBluetcl.bs 10 5}}

@@ -1,0 +1,6 @@
+package ProvisoAnonCaptureNeg where
+
+-- A source variable named `_wild_<line>_<col>_<idx>` cannot capture the
+-- internal `#`-namespaced wildcard variable generated for `_`.
+bad :: (Eq _) => _wild_5_12_0 -> Bool
+bad _ = True

@@ -12,7 +12,7 @@ import FStringCompat
 import PreStrings(fsBar, fsStar, fsHash, fsDollar, fsLT, fsLTGT, fsLsh, fsNoinline, fsMinus,
                   fsASSERT, fsFire, fsEnabled, fsNo, fsImplicit, fsConditions,
                   fsCan, fsSchedule, fsFirst, fsClockCrossing, fsRule,
-                  fsEmpty, fsConfOp, fsHide, fsHideAll,
+                  fsEmpty, fsUnderscore, fsConfOp, fsHide, fsHideAll,
                   fsAggressiveImplicitConditions, fsConservativeImplicitConditions,
                   fsNoWarn, fsWarnAllConflicts)
 import Position
@@ -20,6 +20,7 @@ import Error(internalError, EMsg, ErrMsg(..))
 import CSyntax
 import CSyntaxUtil
 import CType(cTNum, cTStr)
+import Util(itos)
 import VModInfo(VPathInfo(..), VSchedInfo, VPort,
                 VFieldInfo(..), VeriPortProp(..), VName(..),
                 VMethodConflictInfo)
@@ -235,11 +236,44 @@ pQType :: CParser CQType
 pQType = pPreds +.+ pType                          >>> CQType
 
 pPreds :: CParser [CPred]
-pPreds = lp ..+ sepBy1 pPred cm +.. rp +.. l L_irarrow
+pPreds = (lp ..+ sepBy1 pPred cm +.. rp +.. l L_irarrow >>- numberPredWildcards)
      ||| succeed []
 
 pPred :: CParser CPred
-pPred = pTypeclass +.+ many atyp                   >>> CPred
+pPred = pTypeclass +.+ many (atypG True)           >>> CPred
+
+mkWildPredId :: Position -> Int -> Id
+mkWildPredId pos idx =
+    setBadId $
+    mkId pos $
+    mkFString ("_wild#" ++ itos (getPositionLine pos) ++ "_"
+                        ++ itos (getPositionColumn pos) ++ "_"
+                        ++ itos idx)
+
+numberPredWildcards :: [CPred] -> [CPred]
+numberPredWildcards ps0 = snd (stepPreds 0 ps0)
+  where
+    stepPreds n [] = (n, [])
+    stepPreds n (CPred tc ts : rest) =
+        let (n1, ts')   = stepTypes n ts
+            (n2, rest') = stepPreds n1 rest
+        in  (n2, CPred tc ts' : rest')
+
+    stepTypes n [] = (n, [])
+    stepTypes n (t : ts) =
+        let (n1, t')  = stepType n t
+            (n2, ts') = stepTypes n1 ts
+        in  (n2, t' : ts')
+
+    stepType n (TVar (TyVar u _ _))
+        | getIdFString u == fsUnderscore =
+            let !n' = n + 1
+            in  (n', cTVar (mkWildPredId (getIdPosition u) n))
+    stepType n (TAp f a) =
+        let (n1, f') = stepType n f
+            (n2, a') = stepType n1 a
+        in  (n2, TAp f' a')
+    stepType n t = (n, t)
 
 pTypeclass :: CParser CTypeclass
 pTypeclass = pTyConId                              >>- CTypeclass
@@ -248,21 +282,31 @@ pType :: CParser CType
 pType = typ0
 
 atyp :: CParser CType
-atyp =      pTyConId                               >>- cTCon
-        ||! pTyVarId                               >>- cTVar
+atyp = atypG False
+
+atypG :: Bool -> CParser CType
+atypG allowWild =
+            pTyConId                                                 >>- cTCon
+        ||! pTyVarId                                                 >>- cTVar
+        ||! (if allowWild
+             then l L_uscore >>- (\pos -> cTVar (mkId pos fsUnderscore))
+             else token (\_ -> Left "<type>"))
         ||! pTyNumId
         ||! pTyStrId
-        ||! lp +.+ sepBy typ0 (l L_comma) +.. rp   >>> tMkTuple
+        ||! lp +.+ sepBy (typ0G allowWild) (l L_comma) +.. rp        >>> tMkTuple
 
 typ0 :: CParser CType
-typ0 = typ10 `into` \ t ->
-            l L_rarrow +.+ typ0                    >>> (\ p r -> cTApplys (cTCon (idArrow p)) [t,r])
+typ0 = typ0G False
+
+typ0G :: Bool -> CParser CType
+typ0G allowWild = typ10G allowWild `into` \ t ->
+            l L_rarrow +.+ typ0G allowWild         >>> (\ p r -> cTApplys (cTCon (idArrow p)) [t,r])
         ||! succeed                                t
 
 --mkTBinOp l op r = cTApplys (cTCon op) [l, r]
 
-typ10 :: CParser CType
-typ10 = atyp +.+ many atyp                         >>> cTApplys
+typ10G :: Bool -> CParser CType
+typ10G allowWild = atypG allowWild +.+ many (atypG allowWild) >>> cTApplys
 
 pDeflM :: CParser CDefl
 pDeflM = pDefl
@@ -451,7 +495,11 @@ pData :: CParser [CDefn]
 pData = pDataB True
 
 pDataB :: Bool -> CParser [CDefn]
-pDataB b = l L_data ..+ pTyConIdK +.+ many pTyVarId +.+ eql b +.+ sepBy1 pSummand' bar +.+ pDer         >>- mkData
+pDataB b =
+    l L_data ..+ pTyConIdK +.+ many pTyVarId `into` \(tik, vs) ->
+            eql b +.+ sepBy1 pSummand' bar +.+ pDer >>- (\ (vis, (xs, ids)) -> mkData (tik, (vs, (vis, (xs, ids)))))
+        ||! pDataWhereVis b +.+ (l L_where ..+ startBlock noTrig ..+ hBlock (sepBy1 pWhereSummand dsm +.. osm)) +.+ pDer
+                >>- (\ (vis, (wxs, ids)) -> encodeWhereData b vis tik vs wxs ids)
   where mkData (tik, (vs, (vis, (xs, ids)))) =
             Cdata { cd_visible = vis,
                     cd_name = tik,
@@ -483,7 +531,7 @@ pDataB b = l L_data ..+ pTyConIdK +.+ many pTyVarId +.+ eql b +.+ sepBy1 pSumman
                                 case fs of
                                 [] -> ([], cTCon idPrimUnit)
                                 [(_, CQType [] t)] | isLeft x -> ([], t)
-                                _ -> ([Cstruct True (SDataCon (iKName tik) (not $ isLeft x))
+                                _ -> ([Cstruct True (SDataCon (iKName tik) (not $ isLeft x) Nothing)
                                          ctik vs
                                          [(CField { cf_name = name,
                                                     cf_pragmas = Nothing,
@@ -497,14 +545,25 @@ pDataB b = l L_data ..+ pTyConIdK +.+ many pTyVarId +.+ eql b +.+ sepBy1 pSumman
                     COriginalSummand { cos_names = constr_names,
                                        cos_tag_encoding = Nothing,
                                        cos_arg_types = ts,
-                                       cos_field_names = Nothing }
+                                       cos_field_names = Nothing,
+                                       cos_con_type = Nothing }
                 getTs (constr_names, Right its) =
                     COriginalSummand { cos_names = constr_names,
                                        cos_tag_encoding = Nothing,
                                        cos_arg_types = map snd its,
-                                       cos_field_names = Just $ map fst its }
+                                       cos_field_names = Just $ map fst its,
+                                       cos_con_type = Nothing }
                 isLeft (Left _) = True
                 isLeft (Right _) = False
+
+pDataWhereVis :: Bool -> CParser Bool
+pDataWhereVis True  = succeed True
+pDataWhereVis False = eqeq .> False ||! succeed True
+
+pWhereSummand :: CParser ([Id], CQType)
+pWhereSummand = pWhereConIds +.+ dc ..+ pQType
+  where pWhereConIds = pConId >>- (:[])
+                   ||! lp ..+ sepBy1 pConId cm +.. rp
 
 eql :: Bool -> CParser Bool
 eql True = eq .> True

@@ -1,0 +1,38 @@
+package ProvisoAnon where
+
+roundTrip :: (Bits a _) => a -> a
+roundTrip x = unpack (pack x)
+
+padByte :: (Add _ 4 8, Bits b _) => Bit 4 -> b -> Bit 8
+padByte x _ = zeroExtend x
+
+nestedWild :: (Bits (Maybe a) _, Bits a _) => a -> Maybe a
+nestedWild x = unpack (pack (Valid x))
+
+class Packable a where
+  roundPack :: (Bits b _) => a -> b -> (a, b)
+
+instance Packable (Bit 8) where
+  roundPack x y = (unpack (pack x), unpack (pack y))
+
+instance (Packable a, Bits a _) => Packable (Maybe a) where
+  roundPack (Valid x) y =
+    let (x', y') = roundPack x y
+    in  (Valid (unpack (pack x')), y')
+  roundPack Invalid y = (Invalid, unpack (pack y))
+
+struct RoundBox =
+  runRound :: (Bits a _) => a -> a
+
+sysProvisoAnon :: Module Empty
+sysProvisoAnon = module
+  rules
+    "run": when True ==> do
+      let box = RoundBox { runRound = \z -> unpack (pack z) }
+          a1 = roundTrip (8'h5C)
+          a2 = padByte (4'hA) True
+          a3 = nestedWild (8'h33)
+          (p1, p2) = roundPack (Valid (8'h12)) (16'hBEEF)
+          b1 = box.runRound (8'h77)
+      $display "a1=%0h a2=%0h a3=%0h p1=%0h p2=%0h b1=%0h" a1 a2 (unJust a3) (unJust p1) p2 b1
+      $finish 0

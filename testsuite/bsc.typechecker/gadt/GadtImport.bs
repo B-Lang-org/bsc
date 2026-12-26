@@ -1,0 +1,31 @@
+package GadtImport where
+
+import GadtExport
+
+bitLen :: (Bits a n) => a -> Integer
+bitLen _ = valueOf n
+
+boxWidth :: Boxed -> UInt 16
+boxWidth (MkBoxed v) = if v == v then fromInteger (bitLen v) else 0
+
+evalIx :: ExprIx a -> a
+evalIx (IxBool b) = b
+evalIx (IxPair l r) = (evalIx l, evalIx r)
+
+pickImportedAlias :: ExpMulti a -> Bool
+pickImportedAlias (GadtExport.ExpSecondary _ b) = b
+
+{-# verilog sysGadtImport #-}
+sysGadtImport :: Module Empty
+sysGadtImport = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            let b1 = mkBoxed8 99
+                b2 = MkBoxed (True, 16'hCAFE :: Bit 16)
+                (p, q) = evalIx (IxPair (IxBool True) (IxBool False))
+                okAlias = pickImportedAlias (GadtExport.ExpSecondary (8'h77 :: Bit 8) True)
+            $display "bw1=%0d bw2=%0d p=%0d q=%0d"
+                (boxWidth b1) (boxWidth b2) (pack (p && okAlias)) (pack q)
+            done := True
+            $finish 0

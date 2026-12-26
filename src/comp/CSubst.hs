@@ -209,6 +209,8 @@ instance CSubst CExpr where
         -- XXX should we be substituting field name?
         -- XXX getFVE does not return it
         CSelectT (cSubstTConId r ti) i
+    cSubst r (CConOutT ti ci) =
+        CConOutT (cSubstTConId r ti) (cSubstConId r ci)
     cSubst r (CLitT t l) = CLitT (cSubst r t) l
     cSubst r (CAnyT p uk t) = CAnyT p uk (cSubst r t)
     cSubst r (CmoduleVerilogT t m ui cs rs ses fs sch ps) =

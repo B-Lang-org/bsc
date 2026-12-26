@@ -1,0 +1,9 @@
+package GadtContradictNumNeg where
+
+-- Contradictory numeric evidence in an unreachable branch must not discharge
+-- unrelated false ground numeric equalities.
+data Impossible where
+    MkImp :: (Add 1 d 0) => Impossible
+
+badCoerce :: Impossible -> Bit 2 -> Bit 3
+badCoerce MkImp x = x

@@ -1,0 +1,9 @@
+package GadtNever where
+
+data Tag a where
+    TagBool :: Bool -> Tag Bool
+    TagUInt :: UInt 8 -> Tag (UInt 8)
+
+-- Impossible GADT index equality Bool ~ UInt 8 reports T0174
+bad :: Tag Bool -> Bool
+bad (TagUInt _) = False

@@ -773,7 +773,10 @@ In the above example, the class {\te{Ord}} had only one type parameter
 have multiple type parameters.  For example, in {\BH} we frequently
 use the class {\mbox{\qbs{Bits a n}}} which constrains the type
 represented by {\te{a}} to be representable in bit strings of length
-represented by the type {\te{n}}.
+represented by the type {\te{n}}.  When a context parameter is uniquely
+determined by functional dependencies and is not referenced elsewhere in
+the signature, an underscore wildcard ({\qbs{_}}) may be written in
+place of a named type variable, e.g., {\mbox{\qbs{Bits a _}}}.
 
 \begin{NOTE}
 When using an overloaded identifier {\te{x}} there is always a
@@ -1035,6 +1038,44 @@ to:
  struct Instruction_$Register = { op::Op; target::UInt26; }
 \end{verbatim}
 \end{NOTE}
+
+\subsubsection*{Generalized algebraic data types ({\te{data ... where}})}
+
+\index{GADT|see{generalized algebraic data types}}
+\index{generalized algebraic data types|textbf}
+\index{where@\te{where} (in \te{data} declarations)}
+A {\te{data}} declaration may also give full constructor type signatures
+after {\te{where}}:
+\begin{verbatim}
+ data Term a where
+     IntLit  :: Int 32 -> Term (Int 32)
+     BoolLit :: Bool -> Term Bool
+     Pair    :: Term x -> Term y -> Term (x, y)
+     Pack    :: (Bits x _) => x -> Term (Bit 0)
+\end{verbatim}
+Each constructor signature must return the declared type constructor
+applied to the same number of type arguments as the {\te{data}} header.
+Constructors may specialize result type indices, introduce existentially
+quantified type variables, and store context provisos.  Pattern matching
+on such constructors in {\te{case}} expressions or function clauses
+brings the existential variables and stored equality or class evidence
+into scope for that branch, provided the scrutinee is statically known
+during elaboration.
+
+The Standard Prelude provides two built-in GADT witness families for
+type-level reflection:
+\begin{verbatim}
+ data NatCmp a b where
+     NatLt :: (Add a d b, Add 1 e d, Add 1 _ b) => NatCmp a b
+     NatEq :: NatCmp a a
+     NatGt :: (Add b d a, Add 1 e d, Add 1 _ a) => NatCmp a b
+ cmpNat :: NatCmp a b
+
+ data (StrEq :: $ -> $ -> *) a b where
+     StrSame :: StrEq a a
+     StrDiff :: StrEq a b
+ eqStr :: StrEq a b
+\end{verbatim}
 
 % ----------------------------------------------------------------
 

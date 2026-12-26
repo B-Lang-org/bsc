@@ -51,7 +51,7 @@ import Prelude hiding ((<>))
 #endif
 
 import Data.Char(toLower)
-import Data.List(genericReplicate)
+import Data.List(genericReplicate, isPrefixOf)
 import Lex(isIdChar)
 import PPrint
 import PVPrint
@@ -670,6 +670,7 @@ instance PVPrint CExpr where
     pvPrint d p (CStructT ty ies) = pvPrint d p (CStruct (Just True) tyc ies)
         where tyc = fromJustOrErr "pvPrint CStructT" (leftCon ty)
     pvPrint d p (CSelectT _ i) = text "." <> pvpId d i
+    pvPrint d p (CConOutT _ i) = text "out_" <> pvpId d i
     pvPrint d p (CLitT _ l) = pvPrint d p l
     pvPrint d p (CAnyT pos uk t) = text "?"
     pvPrint d p (CmoduleVerilogT _ m ui c r ses fs sch ps) =
@@ -819,8 +820,10 @@ ppQuals d qs = t"&&&" <+> sepList (map (pp d) qs) (t" && ")
 ppOSummands :: PDetail -> [COriginalSummand] -> Doc
 ppOSummands d cs = sepList (map (nest 2 . ppOCon) cs) (t"; ")
   where ppOCon summand =
-            sep (pvpId d (getCOSName summand) -- XXX print all the names?
-                 : map (pvPrint d maxPrec) (cos_arg_types summand))
+            case cos_con_type summand of
+              Just cqt -> pvpId d (getCOSName summand) <+> t "::" <+> pvPrint d 0 cqt
+              Nothing  -> sep (pvpId d (getCOSName summand) -- XXX print all the names?
+                               : map (pvPrint d maxPrec) (cos_arg_types summand))
 
 --ppSummands d cs = sepList (map (nest 2 . ppCon) cs) (t"; ")
 --  where ppCon (i, t) = pvPrint d maxPrec t <> pvpId d i
@@ -1252,7 +1255,10 @@ instance PVPrint Type where
     pvPrint d p (TDefMonad _) = text "default_module_type"
 
 instance PVPrint TyVar where
-    pvPrint d _ (TyVar i _ _) = pvpId d i
+    pvPrint d _ (TyVar i _ _)
+        | isBadId i, let s = getIdBaseString i, "_wild#" `isPrefixOf` s =
+            text ("_wild_" ++ drop 6 s)
+        | otherwise = pvpId d i
 
 instance PVPrint TyCon where
     pvPrint d _ (TyCon i _ _) = pvpId d i
