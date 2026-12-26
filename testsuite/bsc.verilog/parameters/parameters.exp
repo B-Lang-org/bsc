@@ -103,3 +103,13 @@ if { $vtest == 1 } {
 }
 
 # ----------
+# Test that a module parameter of width zero is not declared
+# (the instantiation already leaves it out)
+test_c_veri_bsv_modules ParamZeroWidth \
+    {mkParamZeroWidth_Sub mkParamZeroWidth_Leaf}
+if { $vtest == 1 } {
+    find_n_strings mkParamZeroWidth_Sub.v {[-1 : 0]} 0
+    find_n_strings mkParamZeroWidth_Leaf.v {[-1 : 0]} 0
+}
+
+# ----------
