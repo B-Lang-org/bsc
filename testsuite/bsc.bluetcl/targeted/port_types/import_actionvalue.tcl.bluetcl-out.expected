@@ -1,0 +1,26 @@
+-verilog
+mkImportActionValue_Sub sysImportActionValue
+----------
+m1 MOD
+  RST Reset
+  CLK Clock
+  CLK_GATE Bool
+  TEST_OUT Bool
+  EN_TEST Bool
+  PEEK_OUT Bool
+  TAKE_N Bit#(3)
+  TAKE_OUT Bit#(5)
+  EN_TAKE Bool
+m2 mkImportActionValue_Sub
+  CLK Clock
+  RST_N Reset
+  test Bool
+  EN_test Bool
+  RDY_test Bool
+  peek Bool
+  RDY_peek Bool
+  take_n Bit#(3)
+  take Bit#(5)
+  EN_take Bool
+  RDY_take Bool
+----------
