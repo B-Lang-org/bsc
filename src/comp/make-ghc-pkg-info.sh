@@ -97,7 +97,7 @@ add_pkg() {
 
 	if [ "${PKG_LIC}" != "BSD-3-Clause" ] ; then
 	    if [ "${PKG_LIC}" != "BSD-2-Clause" ] ; then
-		echo "Unexpected license for ${PKG_ID}: ${PKG_LIC}"
+		echo "Unexpected license for ${PKG_ID}: ${PKG_LIC}" >&2
 		exit 1
 	    fi
 	fi
