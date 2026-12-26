@@ -1,0 +1,11 @@
+oa_oob_conc=11 rag1=0/0
+oa_oob_sym=11 rag2=11/11
+vl_a=bb,bb,bb,bb
+dr_a=c0,d2 tr_a=40
+oa_in=77 rag3=22/22
+vl_b=bb dr_b=c2,d3 tr_b=41
+c12=10,12,1b,15,16,17,18,19
+nb=b1,a0,b1 gs=30,ff
+rag4=22/22 dr_c=c3 tr_c=00
+rag5=22/22
+rag6=33/33

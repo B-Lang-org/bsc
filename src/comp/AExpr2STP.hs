@@ -32,7 +32,8 @@ import PFPrint
 import Util(itos, map_insertMany, makePairs)
 import TopUtils(withElapsed)
 
-import AExpr2Util(getSingleMethodOutputPort, getMethodOutputPortAt)
+import AExpr2Util(getSingleMethodOutputPort, getMethodOutputPortAt,
+                  SatOps(..), satSymWidth, satTrySymCmp, satTryClampIf, satTryClampedAnd)
 
 import Debug.Trace(traceM)
 import IOUtil(progArgs)
@@ -495,6 +496,36 @@ getBitType e = case (ae_type e) of
 
 -- -------------------------
 
+convSymAtomS :: AExpr -> SM S.Expr
+convSymAtomS (ASInt _ _ (IntLit { ilValue = 0 })) = do
+    ctx <- gets context
+    liftIO $ S.mkBVConstantFromInteger ctx satSymWidth 0
+convSymAtomS (ASAny _ _) = do
+    str <- getAnyName
+    fst <$> makeDeclAndVar (Just (SBits satSymWidth)) str satSymWidth
+convSymAtomS e =
+    fst <$> addUnknownExpr (Just (SBits satSymWidth)) e satSymWidth
+
+satOpsS :: SM (SatOps SM S.Expr SType)
+satOpsS = do
+    ctx <- gets context
+    return SatOps {
+        soGetDefMap   = gets defMap,
+        soGetStateMap = gets stateMap,
+        soConvSymAtom = convSymAtomS,
+        soConvBool    = fmap fst . convAExpr2SExpr_Force True,
+        soMkBitsTy    = SBits,
+        soBoolTy      = SBool,
+        soMkFalse     = liftIO $ S.mkFalse ctx,
+        soMkBVConst   = \w v -> liftIO $ S.mkBVConstantFromInteger ctx w v,
+        soMkEq        = \a b -> liftIO $ S.mkEq ctx a b,
+        soMkBVLe      = \a b -> liftIO $ S.mkBVLe ctx a b,
+        soMkBVLt      = \a b -> liftIO $ S.mkBVLt ctx a b,
+        soMkBVExtract = \e lo hi -> liftIO $ S.mkBVExtract ctx lo hi e,
+        soMkIte       = \c t f -> liftIO $ S.mkIte ctx c t f,
+        soMkAnd2      = \a b -> liftIO $ S.mkAndMany ctx [a, b]
+    }
+
 convAExpr2SExpr :: Maybe SType -> AExpr -> SM (S.Expr, SType)
 
 -- If the context expects Bool, create a Bool value
@@ -577,8 +608,10 @@ convAExpr2SExpr mty (ASAny (ATBitC width) _) = do
     makeDeclAndVar mty str width
 
 convAExpr2SExpr mty orig@(APrim i (ATBitC width) p args)
-    | any (not . isConcreteSize . aSize) args =
-    addUnknownExpr mty orig width
+    | any (not . isConcreteSize . aSize) args = do
+        ops <- satOpsS
+        mres <- satTrySymCmp ops p args
+        maybe (addUnknownExpr mty orig width) (convType mty) mres
 convAExpr2SExpr mty (APrim i (ATBitC width) p args) = do
     when traceConv $ traceM("conv prim " ++ ppString p)
     convPrim2SExpr mty p i width args
@@ -643,22 +676,27 @@ convAExpr2SExpr_Force False e =
 
 convPrim2SExpr :: Maybe SType ->
                   PrimOp -> AId -> Integer -> [AExpr] -> SM (S.Expr, SType)
-convPrim2SExpr mty PrimIf _ _ [c, t, f] = do
-    -- force "c" to be Bool
-    (yc, _) <- convAExpr2SExpr_Force True c
-    res0_t@(y0_t, ty0_t) <- convAExpr2SExpr mty t
-    res0_f@(y0_f, ty0_f) <- convAExpr2SExpr mty f
-    -- if the types of the arms don't match, force them to the expected type
-    (yt, yf, ty) <- if (ty0_t == ty0_f)
-                    then return (y0_t, y0_f, ty0_t)
-                    else do (y1_t, ty1_t) <- convType mty res0_t
-                            -- feed in ty1_t, in case mty is Nothing,
-                            -- so that at least both arms match
-                            (y1_f, ty1_f) <- convType (Just ty1_t) res0_f
-                            return (y1_t, y1_f, ty1_f)
-    ctx <- gets context
-    yif <- liftIO $ S.mkIte ctx yc yt yf
-    return (yif, ty)
+convPrim2SExpr mty PrimIf _ width args@[c, t, f] = do
+    ops <- satOpsS
+    mres <- satTryClampIf ops width args
+    case mres of
+      Just res -> convType mty res
+      Nothing -> do
+          -- force "c" to be Bool
+          (yc, _) <- convAExpr2SExpr_Force True c
+          res0_t@(y0_t, ty0_t) <- convAExpr2SExpr mty t
+          res0_f@(y0_f, ty0_f) <- convAExpr2SExpr mty f
+          -- if the types of the arms don't match, force them to the expected type
+          (yt, yf, ty) <- if (ty0_t == ty0_f)
+                          then return (y0_t, y0_f, ty0_t)
+                          else do (y1_t, ty1_t) <- convType mty res0_t
+                                  -- feed in ty1_t, in case mty is Nothing,
+                                  -- so that at least both arms match
+                                  (y1_f, ty1_f) <- convType (Just ty1_t) res0_f
+                                  return (y1_t, y1_f, ty1_f)
+          ctx <- gets context
+          yif <- liftIO $ S.mkIte ctx yc yt yf
+          return (yif, ty)
 
 -- XXX what if the type of the case is String etc?
 convPrim2SExpr mty PrimCase i w (idx : dflt : ces) =
@@ -750,7 +788,10 @@ convPrim2SExpr _ PrimEQ   _ _ args =
 
 -- Bool arguments, Bool result
 convPrim2SExpr _ PrimBOr  _ w args = doBinManyPrim_BoolBool S.mkOrMany args
-convPrim2SExpr _ PrimBAnd _ w args = doBinManyPrim_BoolBool S.mkAndMany args
+convPrim2SExpr mty PrimBAnd i w args = do
+    ops <- satOpsS
+    mres <- satTryClampedAnd ops args (convPrim2SExpr mty PrimBAnd i w)
+    maybe (doBinManyPrim_BoolBool S.mkAndMany args) return mres
 convPrim2SExpr _ PrimBNot _ w args = doUnPrim_BoolBool S.mkNot args
 
 -- Bit arguments, Bool result
