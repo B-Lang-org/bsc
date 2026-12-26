@@ -1,3 +1,8 @@
+# Integer and Real constants keep their exact values when they are read
+# back from a .bo file (the import) and from a .ba file (the Bluesim link)
+compile_pass BinIntDefs.bsv
+test_c_veri_bsv BinInt
+
 if [info exists env(GHCRTS)] {
   set ghcrts_save $env(GHCRTS)
 }
