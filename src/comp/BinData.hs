@@ -544,7 +544,7 @@ instance Bin Int where
                         then return (negate n)
                         else if b == endPos
                               then return n
-                              else loop (n * 254 + fromIntegral b)
+                              else loop (n * baseInt + fromIntegral b)
 
 instance Bin Integer where
   writeBytes i = if i < 0
@@ -558,26 +558,30 @@ instance Bin Integer where
     where small :: Int -> In Integer
           small !n = do b <- getB
                         if b == endNeg
-                         then return (negate (toInteger n))
+                         then return (toInteger (negate n))
                          else if b == endPos
                                then return (toInteger n)
                                else if n <= smallLimit
-                                     then small (n * 254 + fromIntegral b)
+                                     then small (n * baseInt + fromIntegral b)
                                      else loop (toInteger n * baseI + toInteger b)
-          loop n = do b <- getB
-                      if b == endNeg
-                       then return (-n)
+          loop !n = do b <- getB
+                       if b == endNeg
+                        then return $! negate n
                        else if b == endPos
                              then return n
                              else loop (n * baseI + toInteger b)
-          -- the largest n for which n * 254 + 253 still fits in an Int
-          smallLimit = (maxBound - 253) `div` 254 :: Int
+          -- the largest n for which n * baseInt + (baseInt - 1) still fits
+          -- in an Int
+          smallLimit = (maxBound - (baseInt - 1)) `div` baseInt :: Int
 
 endNeg, endPos :: Word8
 endNeg = 255
 endPos = 254
 baseI :: Integer
 baseI = 254
+-- the same base as an Int, for the readers that accumulate in Int
+baseInt :: Int
+baseInt = fromInteger baseI
 
 -- Write a Word32 value as 4 bytes with LSB first
 instance Bin Word32 where
