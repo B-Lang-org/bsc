@@ -314,6 +314,16 @@ data PrimOp =
         | PrimArrayUpdate
         | PrimArrayDynSelect
         | PrimArrayDynUpdate
+        | PrimArrayGen
+        | PrimArrayPack
+        | PrimArrayFoldl
+        | PrimArrayFoldr
+        | PrimArrayFoldl1
+        | PrimArrayFoldr1
+        | PrimArrayScanl
+        | PrimArrayScanr
+        | PrimGenPack   -- internal: parameterized generate-for pack (after IExpand)
+        | PrimGenFold   -- internal: parameterized generate-for fold/scan (after IExpand)
         | PrimBuildArray -- only exists after IExpand and in ASyntax
 
         | PrimSetSelPosition
@@ -562,6 +572,16 @@ toPrim i = tp (getIdBaseString i)                -- XXXXX
         tp "primArrayUpdate" = PrimArrayUpdate
         tp "primArrayDynSelect" = PrimArrayDynSelect
         tp "primArrayDynUpdate" = PrimArrayDynUpdate
+        tp "primArrayGen" = PrimArrayGen
+        tp "primArrayPack" = PrimArrayPack
+        tp "primArrayFoldl" = PrimArrayFoldl
+        tp "primArrayFoldr" = PrimArrayFoldr
+        tp "primArrayFoldl1" = PrimArrayFoldl1
+        tp "primArrayFoldr1" = PrimArrayFoldr1
+        tp "primArrayScanl" = PrimArrayScanl
+        tp "primArrayScanr" = PrimArrayScanr
+        tp "primGenPack" = PrimGenPack
+        tp "primGenFold" = PrimGenFold
         tp "primBuildArray" = PrimBuildArray
 
         tp "primSetSelPosition" = PrimSetSelPosition
@@ -869,6 +889,16 @@ instance NFData PrimOp where
     rnf PrimArrayUpdate = ()
     rnf PrimArrayDynSelect = ()
     rnf PrimArrayDynUpdate = ()
+    rnf PrimArrayGen = ()
+    rnf PrimArrayPack = ()
+    rnf PrimArrayFoldl = ()
+    rnf PrimArrayFoldr = ()
+    rnf PrimArrayFoldl1 = ()
+    rnf PrimArrayFoldr1 = ()
+    rnf PrimArrayScanl = ()
+    rnf PrimArrayScanr = ()
+    rnf PrimGenPack = ()
+    rnf PrimGenFold = ()
     rnf PrimBuildArray = ()
     rnf PrimSetSelPosition = ()
     rnf PrimGetParamName = ()

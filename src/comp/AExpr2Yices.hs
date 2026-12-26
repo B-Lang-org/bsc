@@ -663,6 +663,8 @@ convAExpr2YExpr mty e@(AFunCall (ATBitC width) _ _ _ _ ) =
     addUnknownExpr mty e width
 convAExpr2YExpr mty e@(ATaskValue (ATBitC width) _ _ _ _) =
     addUnknownExpr mty e width
+convAExpr2YExpr mty e@(AGenFor (ATBitC width) _ _ _ _ _) =
+    addUnknownExpr mty e width
 
 -- For unknown abstract types, error out
 convAExpr2YExpr _ e =

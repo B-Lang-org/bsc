@@ -460,6 +460,21 @@ aQExp top e@(ASDef _ _)            = return e
 aQExp top e@(ASAny _ _)            = return e
 aQExp True  e@(ATaskValue _ _ _ _ _) = return e
 aQExp False e@(ATaskValue _ _ _ _ _) = internalError("AVerilog.aQExp: ATaskValue must not be inlined - " ++ ppReadable e)
+aQExp True  (AGenFor t gv len kind body lds) = do
+    kind' <- case kind of
+               AGKPack {} -> return kind
+               AGKFold { agk_init = mi, agk_base = mb } -> do
+                   mi' <- mapM (aQExp False) mi
+                   mb' <- mapM (aQExp False) mb
+                   return kind { agk_init = mi', agk_base = mb' }
+    st0 <- get
+    put st0 { defs = [], qs_sizeParams = S.insert gv (qs_sizeParams st0) }
+    mapM_ aQDef lds
+    body' <- aQExp False body
+    st1 <- get
+    put st0 { uniqueId = uniqueId st1 }
+    return (AGenFor t gv len kind' body' (reverse (defs st1)))
+aQExp False e@(AGenFor {}) = internalError ("AVeriQuirks.aQExp: AGenFor must not be inlined - " ++ ppReadable e)
 aQExp _ (ASClock { })              = internalError("AVerilog.aQExp: unexpected clock")
 aQExp _ (ASReset { })              = internalError("AVerilog.aQExp: unexpected reset")
 aQExp _ (ASInout { })              = internalError("AVerilog.aQExp: unexpected inout")

@@ -155,6 +155,39 @@ test_c_veri_bsv_modules SymVecIndexEdgeBSV {mkOobActionFwd mkVarLenArrUpd mkVarL
 # 16. Classic BH symbolic-width dynamic Vector select and update
 test_c_veri_multi SymVecIndexBH sysSymVecIndexBH {mkSymVecBH}
 
+# 17. Pure symbolic-length Vector combinators, 2D nested generate-for, dynamic
+#     indexing on Reg#(Vector#(n, a)), folds/scans, and symbolic-width Prelude
+#     bit utilities under both Yices and STP (0 G0010/G0004/G0036/G0117 warnings)
+test_c_veri_bsv_modules_options SymVecGenForBSV {mkSymVecOps mkSymVecDynIdx mkSymVec2D mkSymVecFolds mkSymBitOps} "-sat-yices"
+if { $vtest == 1 } {
+    find_n_strings SymVecGenForBSV.bsv.bsc-vcomp-out "G0010" 0
+    find_n_strings SymVecGenForBSV.bsv.bsc-vcomp-out "G0004" 0
+    find_n_strings SymVecGenForBSV.bsv.bsc-vcomp-out "G0036" 0
+    find_n_strings SymVecGenForBSV.bsv.bsc-vcomp-out "G0117" 0
+    find_regexp mkSymVecOps.v {generate}
+    find_regexp mkSymVecOps.v {for \(}
+    find_regexp mkSymVecOps.v {if \(}
+    find_regexp mkSymVecOps.v {\+:}
+    find_regexp mkSymVec2D.v {for \(}
+    find_regexp mkSymVecFolds.v {_chain}
+    find_regexp mkSymBitOps.v {for \(}
+}
+test_c_veri_bsv_modules_options SymVecGenForBSV {mkSymVecOps mkSymVecDynIdx mkSymVec2D mkSymVecFolds mkSymBitOps} "-sat-stp"
+if { $vtest == 1 } {
+    find_n_strings SymVecGenForBSV.bsv.bsc-vcomp-out "G0010" 0
+    find_n_strings SymVecGenForBSV.bsv.bsc-vcomp-out "G0004" 0
+    find_n_strings SymVecGenForBSV.bsv.bsc-vcomp-out "G0036" 0
+    find_n_strings SymVecGenForBSV.bsv.bsc-vcomp-out "G0117" 0
+}
+
+# 18. Classic BH symbolic-length Vector generate-for combinators, folds/scans,
+#     and symbolic-width Prelude bit utilities
+test_c_veri_multi SymVecGenForBH sysSymVecGenForBH {mkSymVecGenForBH}
+if { $vtest == 1 } {
+    find_regexp mkSymVecGenForBH.v {generate}
+    find_regexp mkSymVecGenForBH.v {if \(}
+}
+
 # ----------
 # Negative tests (clean user-facing errors, no internal errors)
 
@@ -215,11 +248,16 @@ compile_verilog_fail_error BadPortClashBSV.bsv G0107
 # Symbolic-length Vector of subinterfaces is not supported
 compile_verilog_fail_error BadSymVecIfcBSV.bsv T0043
 
-# Dynamic indexing into symbolic-length Vectors and static loops inside
-# fixed-length Vectors fail cleanly (G0013)
+# Misattributed symbolic-length static loop inside a fixed-length Vector fails cleanly (G0013)
 compile_verilog_fail_error BadSymVecIdxBSV.bsv G0013 1 mkMisattr
-compile_verilog_fail_error BadSymVecIdxBSV.bsv G0013 1 mkBadSymLenIdx
-compile_verilog_fail_error BadSymVecIdxBSV.bsv G0013 1 mkBadSymLenUpd
+
+# Out-of-scope symbolic-length Vector operations fail cleanly (no internal errors)
+compile_verilog_fail_error BadSymVecGenForBSV.bsv G0013 1 mkBadSymVecReg
+compile_verilog_fail_error BadSymVecGenForBSV.bsv G0129 1 mkBadFoldAction
+compile_verilog_fail_error BadSymVecGenForBSV.bsv G0129 1 mkBadGenSubCall
+compile_verilog_fail_error BadSymVecGenForBSV.bsv G0129 1 mkBadDynSelNonBit
+compile_verilog_fail_error BadSymVecGenForBSV.bsv G0129 1 mkBadAccPred
+compile_verilog_fail_error BadSymVecGenForBSV.bsv G0129 1 mkBadNoInlineReg "-no-inline-reg"
 
 # Provably-zero symbolic divisor is rejected at compile time (G0059)
 compile_verilog_fail_error BadCompileDivZeroBSV.bsv G0059

@@ -21,7 +21,7 @@ import PPrint(PPrint(..), ppReadable)
 
 import Flags
 import ASyntax
-import ASyntaxUtil(AExprs(..), aAnd)
+import ASyntaxUtil(AExprs(..), aAnd, aExprSubExprs, genKindExprs)
 import Pragma
 
 import VModInfo(VModInfo)
@@ -298,6 +298,27 @@ buildSupportMap adefs avis rs = --trace ("XXX support map:" ++ ppReadable res) $
     findSupport e@(ASInout {ae_expi = aio})              = findAExprs findSupport wires
         where wires = ainout_wire aio
     findSupport e@(AMGate {ae_objid = id, ae_clkid=clk}) = [DClkGate id clk]
+    findSupport e@(AGenFor {})                           = findGenSupport S.empty e
+      where
+        findGenSupport locs (ASDef _ i)
+          | S.member i locs = []
+          | otherwise       = [DDef (M.findWithDefault (err i) i idToDef) i]
+        findGenSupport locs (ASParam _ i)
+          | S.member i locs = []
+          | otherwise       = [DLeaf i]
+        findGenSupport locs (AGenFor _ gv _ kind body lds) =
+            let locs' = S.union locs (S.fromList ([gv] ++
+                                                  [ av | AGKFold { agk_acc_var = av } <- [kind] ] ++
+                                                  [ i | ADef i _ _ _ <- lds ]))
+            in  concatMap (findGenSupport locs) (genKindExprs kind) ++
+                concatMap (findGenSupport locs') (body : [ de | ADef _ _ de _ <- lds ])
+        findGenSupport locs x@(AMethCall { ae_args = es }) =
+            concatMap (findGenSupport locs) es ++ findSupport x { ae_args = [] }
+        findGenSupport locs (ATupleSel ty x@(AMethCall { ae_args = es }) idx) =
+            concatMap (findGenSupport locs) es ++ findSupport (ATupleSel ty (x { ae_args = [] }) idx)
+        findGenSupport locs x = case aExprSubExprs x of
+            [] -> findSupport x
+            xs -> concatMap (findGenSupport locs) xs
     findSupport _                                        = []
 
 -- -------------------------

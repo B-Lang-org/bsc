@@ -18,6 +18,11 @@ dVars = findAExprs dVarsE
         dVarsE (AFunCall { ae_args = es }) = dVars es
         dVarsE (ATuple _ es) = dVars es
         dVarsE (ATupleSel _ e _) = dVars e
+        dVarsE (AGenFor _ _ _ kind body lds) =
+            let locs = S.fromList ([ i | ADef i _ _ _ <- lds ] ++
+                                   [ av | AGKFold { agk_acc_var = av } <- [kind] ])
+            in  dVars (genKindExprs kind) ++
+                filter (`S.notMember` locs) (dVars body ++ concatMap (dVars . adef_expr) lds)
         dVarsE _ = []
 
 aDropDefs :: ASPackage -> ASPackage

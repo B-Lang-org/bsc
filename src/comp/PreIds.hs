@@ -381,6 +381,19 @@ idPrimInv = prelude_id_no fsPrimInv
 idPrimIf = prelude_id_no fsPrimIf
 idPrimCase = prelude_id_no fsPrimCase
 idPrimArrayDynSelect = prelude_id_no fsPrimArrayDynSelect
+idPrimArrayGen, idPrimArrayPack, idPrimGenPack, idPrimGenFold :: Id
+idPrimArrayGen = prelude_id_no fsPrimArrayGen
+idPrimArrayPack = prelude_id_no fsPrimArrayPack
+idPrimGenPack = prelude_id_no fsPrimGenPack
+idPrimGenFold = prelude_id_no fsPrimGenFold
+idPrimArrayFoldl, idPrimArrayFoldr, idPrimArrayFoldl1, idPrimArrayFoldr1 :: Id
+idPrimArrayFoldl = prelude_id_no fsPrimArrayFoldl
+idPrimArrayFoldr = prelude_id_no fsPrimArrayFoldr
+idPrimArrayFoldl1 = prelude_id_no fsPrimArrayFoldl1
+idPrimArrayFoldr1 = prelude_id_no fsPrimArrayFoldr1
+idPrimArrayScanl, idPrimArrayScanr :: Id
+idPrimArrayScanl = prelude_id_no fsPrimArrayScanl
+idPrimArrayScanr = prelude_id_no fsPrimArrayScanr
 idPrimBuildArray = prelude_id_no fsPrimBuildArray
 idPrimWhen, idPrimSelect :: Id
 idPrimWhen = prelude_id_no fsPrimWhen

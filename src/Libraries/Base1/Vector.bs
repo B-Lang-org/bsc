@@ -116,7 +116,11 @@ markVectorUninitialized pos name (V v) = V (primMarkArrayUninitialized pos name 
 instance (PrimMakeUninitialized a) => PrimMakeUninitialized (Vector n a)
   where
     primMakeUninitialized pos name =
-      let f i = primMakeUninitialized pos (name + "[" + integerToString(i) + "]")
+      let f i =
+            let nm = if isStaticInteger (valueOf n)
+                     then name + "[" + integerToString(i) + "]"
+                     else name + "[_]"
+            in primMakeUninitialized pos nm
       in markVectorUninitialized pos name (genWith f)
 
 --@
@@ -166,7 +170,7 @@ newVector = V (primArrayNewU (valueOf n))
 --@ Vector#(vsize, Integer) genVector;
 --@ \end{libverbatim}
 genVector :: Vector n Integer
-genVector = V (Array.genWith (valueOf n) id)
+genVector = genWith id
 
 genList :: Vector n Integer
 genList = genVector
@@ -178,7 +182,7 @@ genList = genVector
 --@ function Vector#(vsize, a_type) replicate(a_type c);
 --@ \end{libverbatim}
 replicate :: a -> Vector n a
-replicate c = V (Array.genWith (valueOf n) (const c))
+replicate c = genWith (const c)
 
 --@ Generate a Vector of elements by applying the
 --@ given function to 0 through N-1.
@@ -187,7 +191,9 @@ replicate c = V (Array.genWith (valueOf n) (const c))
 --@ function Vector#(vsize, a_type) genWith(function a_type func(Integer x1));
 --@ \end{libverbatim}
 genWith :: (Integer -> a) -> Vector n a
-genWith f = V (Array.genWith (valueOf n) f)
+genWith f = if isStaticInteger (valueOf n)
+            then V (Array.genWith (valueOf n) f)
+            else V (primArrayGen (valueOf n) f)
 
 
 --@
@@ -201,7 +207,9 @@ genWith f = V (Array.genWith (valueOf n) f)
 --@   provisos (Add#(1, vsize, vsize1));
 --@ \end{libverbatim}
 cons :: (Add 1 n n1) => a -> Vector n a -> Vector n1 a
-cons x (V v) = if (valueOf n) == 0
+cons x (V v) = if not (isStaticInteger (valueOf n))
+                 then V (primArrayGen (valueOf n1) (\i -> if i == 0 then x else primArraySelect v (i - 1)))
+                 else if (valueOf n) == 0
                  then V (primArrayNew 1 x)
                  else V (primUpdateFn (getStringPosition "") (growRight v 1) 0 x)
 
@@ -242,7 +250,10 @@ append (V v1) (V v2) = V (Array.append v2 v1)
 --@   provisos (Mul#(m, n, mvsize));
 --@ \end{libverbatim}
 concat :: (Mul m n mn) => Vector m (Vector n a) -> Vector mn a
-concat (V v) = V (Array.concat (Array.map flatten v))
+concat (V v) = if not (isStaticInteger (valueOf m)) || not (isStaticInteger (valueOf n))
+                 then let ln2 = valueOf n
+                      in  V (primArrayGen (valueOf mn) (\k -> primArraySelect (flatten (primArraySelect v (div k ln2))) (mod k ln2)))
+                 else V (Array.concat (Array.map flatten v))
 
 
 ------------------------------------------------------------------------------
@@ -339,7 +350,7 @@ init (V v) = V (Array.shrinkLeft v 1)
 --@   provisos (Add#(vsize2,xxx,vsize)); // vsize2 <= vsize
 --@ \end{libverbatim}
 take :: (Add m k n) => Vector n a -> Vector m a
-take (V v) = if (valueOf m) == 0
+take (V v) = if isStaticInteger (valueOf m) && ((valueOf m) == 0)
                 then V (primArrayNewU 0)
                 else V (Array.shrinkLeft v (valueOf k))
 
@@ -351,7 +362,7 @@ take (V v) = if (valueOf m) == 0
 --@   provisos (Add#(vsize2,xxx,vsize)); // vsize2 <= vsize
 --@ \end{libverbatim}
 takeTail ::  (Add m k n) => Vector n a -> Vector m a
-takeTail (V v) = if (valueOf m) == 0
+takeTail (V v) = if isStaticInteger (valueOf m) && ((valueOf m) == 0)
                  then V (primArrayNewU 0)
                  else V (Array.shrinkRight v (valueOf k))
 
@@ -370,14 +381,24 @@ drop = takeTail
 --@   provisos (Add#(vsize2,xxx,vsize)); // vsize2 <= vsize
 --@ \end{libverbatim}
 takeAt :: (Add m k n) => Integer -> Vector n a -> Vector m a
-takeAt start (V v) = if (valueOf m) == 0
-                     then V (primArrayNewU 0)
-                     else if ( start > (valueOf k) )
-                          then error ("Vector::takeAt start element (" +++ integerToString(start)
-                                      +++ ") plus result size (" +++ integerToString(valueOf m)
-                                      +++ ") is greater than the source vector size ("
-                                      +++ integerToString(valueOf n) +++ ")."  )
-                          else V (Array.takeAt v (start + valueOf(m) - 1) start )
+takeAt start (V v) =
+    if isStaticInteger (valueOf m) && ((valueOf m) == 0)
+    then V (primArrayNewU 0)
+    else if isStaticInteger start && isStaticInteger (valueOf k) && (start > (valueOf k))
+    then error ("Vector::takeAt start element (" +++ integerToString(start)
+                +++ ") plus result size (" +++ integerToString(valueOf m)
+                +++ ") is greater than the source vector size ("
+                +++ integerToString(valueOf n) +++ ")."  )
+    else if not (isStaticInteger start) || not (isStaticInteger (valueOf k)) || not (isStaticInteger (valueOf m))
+    then let dummy :: Array ()
+             dummy = primArrayNew (valueOf n) ()
+             chk0  = primArraySelect dummy start
+             chk1  = primArraySelect dummy (start + (valueOf m) - 1)
+             res   = V (Array.takeAt v (start + valueOf(m) - 1) start)
+         in if isStaticInteger (valueOf m) && ((valueOf m) == 0)
+            then V (primArrayNewU 0)
+            else primSeq chk0 (primSeq chk1 res)
+    else V (Array.takeAt v (start + valueOf(m) - 1) start )
 
 
 ---------------------------------------------------------------------------------
@@ -696,7 +717,9 @@ rotate (V v) =
   let k = (valueOf n) - 1
       tmp = primSelectFn (getStringPosition "") v 0
       v2 = Array.growLeft (Array.shrinkRight v 1) 1
-  in if (valueOf n) == 0 || (valueOf n) == 1
+  in if not (isStaticInteger (valueOf n))
+     then V (primArrayGen (valueOf n) (\i -> if i == k then primArraySelect v 0 else primArraySelect v (i + 1)))
+     else if (valueOf n) == 0 || (valueOf n) == 1
      then V v
      else V (primUpdateFn (getStringPosition "") v2 k tmp)
 
@@ -711,7 +734,9 @@ rotateR (V v) =
   let k = (valueOf n) - 1
       tmp = primSelectFn (getStringPosition "") v k
       v2 = Array.growRight (Array.shrinkLeft v 1) 1
-  in if (valueOf n) == 0 || (valueOf n) == 1
+  in if not (isStaticInteger (valueOf n))
+     then V (primArrayGen (valueOf n) (\i -> if i == 0 then primArraySelect v k else primArraySelect v (i - 1)))
+     else if (valueOf n) == 0 || (valueOf n) == 1
      then V v
      else V (primUpdateFn (getStringPosition "") v2 0 tmp)
 
@@ -758,7 +783,9 @@ shiftInAt0 (V ain) new =
       newA = primArrayNew 1 new
       part = Array.takeAt ain ((valueOf n) - 2) 0
       joined = Array.append part newA
-    in if ( valueOf(n) == 0 )
+    in if not (isStaticInteger (valueOf n))
+       then V (primArrayGen (valueOf n) (\i -> if i == 0 then new else primArraySelect ain (i - 1)))
+       else if ( valueOf(n) == 0 )
        then (V ain)
        else if ( valueOf(n) == 1 )
             then (V newA)
@@ -777,7 +804,9 @@ shiftInAtN (V vin) new =
       newA = primArrayNew 1 new
       part = Array.takeAt vin ((valueOf n ) - 1) 1
       joined = Array.append newA part
-    in if ( valueOf(n) == 0 )
+    in if not (isStaticInteger (valueOf n))
+       then V (primArrayGen (valueOf n) (\i -> if i == ((valueOf n) - 1) then new else primArraySelect vin (i + 1)))
+       else if ( valueOf(n) == 0 )
        then (V vin)
        else if ( valueOf(n) == 1 )
             then (V newA)
@@ -823,8 +852,12 @@ reverse (V v) = V (Array.reverse v)
 --@ \end{libverbatim}
 transpose :: Vector m (Vector n a) -> Vector n (Vector m a)
 transpose v =
-    let l = toList (map toList v)
-    in  V (Array.listToArray (List.map (\ vx -> V (Array.listToArray vx)) (List.transpose l)))
+    if not (isStaticInteger (valueOf m)) || not (isStaticInteger (valueOf n))
+    then V (primArrayGen (valueOf n) (\j -> V (primArrayGen (valueOf m) (\i -> primArraySelect (flatten (primArraySelect (flatten v) i)) j))))
+    else if (valueOf m) == 0
+    then replicate (V (primArrayNewU 0))
+    else let l = toList (map toList v)
+         in  V (Array.listToArray (List.map (\ vx -> V (Array.listToArray vx)) (List.transpose l)))
 
 --@ Matrix transposition of a Vector of Lists.
 --@ \index{transposeLN@\te{transposeLN} (\te{Vector} function)}
@@ -1063,7 +1096,7 @@ find pred v =
     let combine :: Maybe a -> a -> Maybe a
         combine Nothing y = if (pred y) then (Just y) else Nothing
         combine x       _ = x
-    in if (valueOf n) == 0
+    in if isStaticInteger (valueOf n) && ((valueOf n) == 0)
        then Nothing
        else foldl combine Nothing v
 
@@ -1082,7 +1115,9 @@ findIndex pred v =
         combine :: Maybe (UInt lgn) -> Maybe (UInt lgn) -> Maybe (UInt lgn)
         combine Nothing x = x
         combine x       _ = x
-    in if (valueOf n) == 0
+    in if not (isStaticInteger (valueOf n))
+       then Array.foldl combine Nothing (vectorToArray results)
+       else if (valueOf n) == 0
        then Nothing
        else Array.fold combine (vectorToArray results)
 
@@ -1096,7 +1131,9 @@ countIf pred v =
     let z :: UInt lgn1 = 0
         o :: UInt lgn1 = 1
         v01 = map (\e -> if (pred e) then o else z) v
-    in if (valueOf n) == 0
+    in if not (isStaticInteger (valueOf n))
+       then Array.foldl (+) 0 (vectorToArray v01)
+       else if (valueOf n) == 0
        then 0
        else Array.fold (+) (vectorToArray v01)
 
@@ -1434,8 +1471,15 @@ instance (PrimMakeUndefined'' r) => PrimMakeUndefined'' (Vector n r) where
 
 instance (PrimMakeUninitialized'' r) => PrimMakeUninitialized'' (Vector n r) where
   primMakeUninitialized'' _ pos name =
-    let f i = primMakeUninitialized'' _ pos (name + "[" + integerToString(i) + "]")
+    let f i =
+          let nm = if isStaticInteger (valueOf n)
+                   then name + "[" + integerToString(i) + "]"
+                   else name + "[_]"
+          in primMakeUninitialized'' _ pos nm
     in genWith f
 
 instance (PrimDeepSeqCond' r) => PrimDeepSeqCond' (Vector n r) where
-  primDeepSeqCond' = flip $ foldr primDeepSeqCond'
+  primDeepSeqCond' v@(V xs) b =
+    if isStaticInteger (valueOf n)
+    then foldr primDeepSeqCond' b v
+    else primSeqCond xs b

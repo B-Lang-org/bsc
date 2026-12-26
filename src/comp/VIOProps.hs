@@ -412,6 +412,7 @@ okUse i (ASPort _ _)                      = True
 okUse i (ASParam _ _)                     = True
 okUse i (ASDef _ _)                       = True
 okUse i (ASAny _ _)                       = True
+okUse i e@(AGenFor {})                    = noUse i e
 okUse i e                                 = internalError ("getIOProps.okUse " ++ show (i,e))
 
 
@@ -428,6 +429,9 @@ noUse i (AMethCall _ _ _ es) = and (map (noUse i) es)
 noUse i (ASPort _ i')        = i /= i'
 noUse i (ASParam _ i')       = i /= i'
 noUse i (ASDef _ i')         = i /= i'
+noUse i (AGenFor _ _ _ kind body lds) =
+    let kEs = case kind of { AGKFold { agk_init = mi, agk_base = mb } -> maybe [] (:[]) mi ++ maybe [] (:[]) mb; _ -> [] }
+    in  all (noUse i) (kEs ++ [body] ++ map adef_expr lds)
 noUse _ _                    = True
 
 -- compute the size of a port

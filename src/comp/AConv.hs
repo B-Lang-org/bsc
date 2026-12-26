@@ -2,6 +2,7 @@ module AConv (aConv, aTypeConv, isLocalAId) where
 
 import Util(itos, headOrErr, initOrErr, lastOrErr, log2, concatMapM, makePairs)
 import qualified Data.Map as M
+import qualified Data.Set as S
 import Control.Monad(when, liftM, forM, zipWithM)
 import Data.Bits(shiftL)
 import Classic(isClassic)
@@ -21,7 +22,7 @@ import PreIds(idBit, idActionValue_, idAVAction_, idAVValue_, idClockOsc, idCloc
 import Pragma
 import Error(internalError, EMsg, WMsg, ErrMsg(..),
              ErrorHandle, bsError, bsWarning)
-import ISyntax
+import ISyntax hiding (aVars)
 import ISyntaxUtil
 import IExpandUtils(isNumericIType)
 import ITransform(iTransExpr, iTransBoolExpr)
@@ -67,12 +68,20 @@ isLocalAId i = isBadId i || isFromRHSId i
 type CSEMap = M.Map AExpr (AId, AType, AExpr)
 
 type IEDefMap = M.Map Id (AExpr, [DefProp])
+data GenScope = GenScope {
+        gsBound :: S.Set AId, -- gvId, optional accId, plus local def IDs in this scope
+        gsDefs  :: [ADef],    -- accumulated local defs (reverse creation order)
+        gsCse   :: CSEMap,    -- CSE map for regular defs in this scope
+        gsLpCse :: CSEMap     -- CSE map for DefP_LocalParam defs in this scope
+        }
+
 data AState = AState {
         errHandle :: ErrorHandle,
         varNo :: !Int, -- for new variable names
         cseMap :: CSEMap, -- for CSE
         lpCseMap :: CSEMap, -- for DefP_LocalParam CSE (param / $clog2 helpers)
         lpDefList :: [ADef], -- accumulated DefP_LocalParam defs (reverse order)
+        acGenScopes :: [GenScope], -- active generate-for scopes (innermost first)
         stVarMap :: IdMap, -- I-expr names to A-expr names
         ieDefMap :: IEDefMap, -- accumulated definitions
         flags :: Flags, -- to hold the flags on the Monad
@@ -91,6 +100,7 @@ aInitState errh svm flags =
              cseMap = M.empty,
              lpCseMap = M.empty,
              lpDefList = [],
+             acGenScopes = [],
              stVarMap = svm,
              ieDefMap = M.empty,
              flags = flags,
@@ -119,19 +129,78 @@ newAIdFromAExpr p expr = do
 addMap :: AExpr -> AId -> AType -> M ()
 addMap e i t = do
         s <- get
-        put (s { cseMap = M.insert e (i, t, e) (cseMap s) })
+        put (s { cseMap = M.insert (canonGenForKey e) (i, t, e) (cseMap s) })
+
+-- Find the index of the innermost active GenScope whose bound variables
+-- intersect `vs` (Nothing if `vs` is completely free of all active scopes).
+findTargetGenScope :: S.Set AId -> [GenScope] -> Maybe Int
+findTargetGenScope vs = go 0
+  where
+    go _ [] = Nothing
+    go k (gs:rest)
+      | not (S.disjoint vs (gsBound gs)) = Just k
+      | otherwise                        = go (k + 1) rest
+
+findInGenScope :: Bool -> Int -> AExpr -> AType -> Position -> M (AId, AType, AExpr)
+findInGenScope isLp idx e t pos = do
+    scopes <- gets acGenScopes
+    let gs  = scopes !! idx
+        mp  = if isLp then gsLpCse gs else gsCse gs
+        key = if isLp then e else canonGenForKey e
+    case M.lookup key mp of
+      Just ite -> return ite
+      Nothing -> do
+        i <- newAIdFromAExpr pos e
+        let props = [DefP_LocalParam | isLp]
+            d     = ADef i t e props
+            updGs g = g { gsBound = S.insert i (gsBound g)
+                        , gsDefs  = d : gsDefs g
+                        , gsCse   = if isLp then gsCse g else M.insert key (i, t, e) (gsCse g)
+                        , gsLpCse = if isLp then M.insert key (i, t, e) (gsLpCse g) else gsLpCse g }
+            updAt 0 (x:xs) = updGs x : xs
+            updAt k (x:xs) = x : updAt (k - 1) xs
+            updAt _ []     = []
+        modify $ \s -> s { acGenScopes = updAt idx (acGenScopes s) }
+        return (i, t, e)
+
+withGenScope :: [AId] -> M a -> M (a, [ADef])
+withGenScope boundIds act = do
+    let gs0 = GenScope { gsBound = S.fromList boundIds, gsDefs = [], gsCse = M.empty, gsLpCse = M.empty }
+    modify $ \s -> s { acGenScopes = gs0 : acGenScopes s }
+    res <- act
+    s1 <- get
+    case acGenScopes s1 of
+      (gs:rest) -> do
+          put (s1 { acGenScopes = rest })
+          return (res, reverse (gsDefs gs))
+      [] -> internalError "AConv.withGenScope: empty scope stack"
+
+checkGenNoDepArgs :: Position -> String -> [AExpr] -> M ()
+checkGenNoDepArgs pos what args = do
+    scopes <- gets acGenScopes
+    let bound = S.unions (map gsBound scopes)
+    when (not (S.null bound) && any (\a -> not (S.disjoint bound (S.fromList (aVars a)))) args) $ do
+        let attrWord = if isClassic () then "the `{-# verilog #-}' pragma" else "the synthesize attribute"
+        throwError (pos, ESizePolyUnsupported what []
+            ("Only pure expressions and loop-independent or zero-argument submodule reads are allowed inside a symbolic-length Vector, or remove " ++
+             attrWord ++ " so the module is specialized per call site."))
 
 findLocalParam :: AExpr -> AType -> Position -> M (AId, AType, AExpr)
 findLocalParam e t pos = do
-        s0 <- get
-        case M.lookup e (lpCseMap s0) of
-          Just ite -> return ite
+        scopes <- gets acGenScopes
+        let vs = S.fromList (aVars e)
+        case findTargetGenScope vs scopes of
+          Just idx -> findInGenScope True idx e t pos
           Nothing -> do
-            i <- newAIdFromAExpr pos e
-            let d = ADef i t e [DefP_LocalParam]
-            modify $ \s -> s { lpCseMap = M.insert e (i, t, e) (lpCseMap s)
-                             , lpDefList = d : lpDefList s }
-            return (i, t, e)
+            s0 <- get
+            case M.lookup e (lpCseMap s0) of
+              Just ite -> return ite
+              Nothing -> do
+                i <- newAIdFromAExpr pos e
+                let d = ADef i t e [DefP_LocalParam]
+                modify $ \s -> s { lpCseMap = M.insert e (i, t, e) (lpCseMap s)
+                                 , lpDefList = d : lpDefList s }
+                return (i, t, e)
 
 transId :: Id -> M Id
 transId i = do s <- get
@@ -589,14 +658,56 @@ aExpr (IAps (ICon i (ICPrim _ op)) [t] [e])
         let pos = getIdPosition i
         (nn, e64) <- aSymInt64 i pos e
         resizeAExpr i pos (not nn) 64 (ASize t) e64
+-- Lower parameterized generate-for pack (PrimGenPack) to an AGenFor ADef.
+aExpr (IAps (ICon ci (ICPrim _ PrimGenPack)) [len_t, sa_t, vsz_t]
+            [ICon gvId (ICSize _ _), bodyE])
+    | isNumericIType len_t && isNumericIType sa_t && isNumericIType vsz_t = do
+        let pos    = getIdPosition ci
+            lenSz  = ASize (normNumIType len_t)
+            elemSz = ASize (normNumIType sa_t)
+            totSz  = ASize (normNumIType vsz_t)
+            outTy  = ATBit totSz
+        (body', lds) <- withGenScope [gvId] (withReaderT (const False) (aExpr bodyE))
+        let genE = AGenFor outTy gvId lenSz (AGKPack elemSz) body' lds
+        (outId, _, _) <- find genE outTy pos
+        return (ASDef outTy outId)
+-- Lower parameterized generate-for fold/scan (PrimGenFold) to an AGenFor ADef.
+aExpr (IAps (ICon ci (ICPrim _ PrimGenFold)) [len_t, acc_t, out_t]
+            [ICon _ (ICInt { iVal = IntLit _ _ flCode }), ICon gvId (ICSize _ _),
+             ICon accId (ICModParam _), stepE, initOrBaseE])
+    | isNumericIType len_t && isNumericIType acc_t && isNumericIType out_t = do
+        let pos     = getIdPosition ci
+            lenSz   = ASize (normNumIType len_t)
+            accSz   = ASize (normNumIType acc_t)
+            outSz   = ASize (normNumIType out_t)
+            outTy   = ATBit outSz
+            hasInit = (flCode `mod` 2) == 1
+            isRight = ((flCode `div` 2) `mod` 2) == 1
+            isScan  = ((flCode `div` 4) `mod` 2) == 1
+        initOrBase' <- aSExpr initOrBaseE
+        (step', lds) <- withGenScope [gvId, accId] (withReaderT (const False) (aExpr stepE))
+        let kind = AGKFold { agk_acc_var  = accId
+                           , agk_acc_w    = accSz
+                           , agk_is_right = isRight
+                           , agk_is_scan  = isScan
+                           , agk_init     = if hasInit then Just initOrBase' else Nothing
+                           , agk_base     = if hasInit then Nothing else Just initOrBase' }
+            genE = AGenFor outTy gvId lenSz kind step' lds
+        (outId, _, _) <- find genE outTy pos
+        return (ASDef outTy outId)
 -- Lower undecided symbolic Integer comparisons (==, <=, <) to hardware 64-bit comparisons.
+-- Inside a generate-for scope, keep pure constant/genvar operands inline so
+-- AVerilog can split genvar-only guards into Verilog-2001 `generate if`.
 aExpr (IAps (ICon i (ICPrim _ op)) _ [e1, e2])
     | op `elem` [PrimIntegerEQ, PrimIntegerLE, PrimIntegerLT] = do
         let pos = getIdPosition i
-        (nn1, ea0) <- aSymInt64 i pos e1
-        (nn2, eb0) <- aSymInt64 i pos e2
-        ea <- mkSimpleAExpr pos ea0
-        eb <- mkSimpleAExpr pos eb0
+        inGen <- not . null <$> gets acGenScopes
+        let runSide e = if inGen then withReaderT (const True) (aSymInt64 i pos e)
+                        else do (nn, ea0) <- aSymInt64 i pos e
+                                ea <- mkSimpleAExpr pos ea0
+                                return (nn, ea)
+        (nn1, ea) <- runSide e1
+        (nn2, eb) <- runSide e2
         let needSigned = not (nn1 && nn2)
             aop = case (op, needSigned) of
                     (PrimIntegerEQ, _)     -> PrimEQ
@@ -643,14 +754,14 @@ aExpr (IAps (ICon _ (ICCon { iConType = ITAp _ t, conTagInfo = cti })) _ _) | t 
         return $ aSBool (conNo cti /= 0)
 aExpr e@(IAps (ICon i (ICForeign { fName = name, isC = isC, foports = Nothing})) ts es) = do
         es' <- mapM aSExpr es
-        -- XXX should this ever happen?
-        -- assume we do not need applied types,
-        -- the foreign function is truly polymorphic
-        --let ns = [ n | ITNum n <- ts]
-        --traceM("AFunCall1: " ++ name)
+        when isC $
+            checkGenNoDepArgs (getPosition i)
+                "Calling a foreign function with a loop-index-dependent argument inside a symbolic-length Vector" es'
         return $ AFunCall (aTypeConvE e (iGetType e)) i name isC es'
 aExpr e@(IAps (ICon i (ICForeign { fName = name, isC = False, foports = (Just ops)})) ts es) = do
         es' <- mapM aMethodArgExpr es
+        checkGenNoDepArgs (getPosition i)
+            "Calling a noinline foreign function with a loop-index-dependent argument inside a symbolic-length Vector" es'
         let ns = [ n | ITNum n <- ts ]
         let t = aTypeConvE e (iGetType e)
             -- because Classic allows foreign functions to be declared,
@@ -787,6 +898,9 @@ aSelExpr sels (ICon i (ICStateVar { }) : es)
     | (pfx@((_, atype) : _), [(m, atypeTup)]) <- span (isTupleSelector . fst) sels = do
   i' <- transId i
   es' <- mapM aMethodArgExpr es
+  when (not (null es')) $
+      checkGenNoDepArgs (getPosition m)
+          "Calling a submodule value method with a loop-index-dependent argument inside a symbolic-length Vector" es'
   let idx = toInteger $ length (filter ((== idPrimSnd) . fst) pfx)
   if isZeroSizedAType atype
     then return $ aZeroExpr i atype
@@ -823,6 +937,9 @@ aSelExpr [(m, atype)] (ICon i (ICStateVar { }) : es) = do
   i' <- transId i
   -- one AExpr per source argument; SplitPorts args are ATuple AExprs
   args <- mapM aMethodArgExpr es
+  when (not (null args)) $
+      checkGenNoDepArgs (getPosition m)
+          "Calling a submodule value method with a loop-index-dependent argument inside a symbolic-length Vector" args
   if isZeroSizedAType atype
     then return $ aZeroExpr i atype
     else return $ AMethCall atype i' m args
@@ -1150,13 +1267,18 @@ aAction1 r cond e = internalError ("aAction1 end: " ++ ppReadable (r, cond, e) +
 
 find :: AExpr -> AType -> Position -> M (AId, AType, AExpr)
 find e t pos = do
-        m <- getMap
-        case M.lookup e m of
-         Just ite -> return ite
-         Nothing -> do
-                i <- newAIdFromAExpr pos e
-                addMap e i t
-                return (i, t, e)
+        scopes <- gets acGenScopes
+        let vs = S.fromList (aVars e)
+        case findTargetGenScope vs scopes of
+          Just idx -> findInGenScope False idx e t pos
+          Nothing -> do
+            m <- getMap
+            case M.lookup (canonGenForKey e) m of
+             Just ite -> return ite
+             Nothing -> do
+                    i <- newAIdFromAExpr pos e
+                    addMap e i t
+                    return (i, t, e)
 
 -----
 

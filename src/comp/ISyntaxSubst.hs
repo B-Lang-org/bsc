@@ -292,6 +292,12 @@ etSubstIConInfo tsubFn esubFn ii@(ICLazyArray { uninit = mu }) =
   changed2 (\ct mu' -> ii { iConType = ct, uninit = mu' })
            (iConType ii) mu
            (tsubFn (iConType ii)) (mapMaybeChanged (subPair esubFn) mu)
+-- ICSymArray: substitute types, symbolic length, generating function, and uninit
+etSubstIConInfo tsubFn esubFn ii@(ICSymArray { iSymLen = len, iSymElemT = et, iSymGenFn = fn, iSymUninit = mu }) =
+  changed2 (\(ct, l', et') (fn', mu') -> ii { iConType = ct, iSymLen = l', iSymElemT = et', iSymGenFn = fn', iSymUninit = mu' })
+           (iConType ii, len, et) (fn, mu)
+           (changed3 (,,) (iConType ii) len et (tsubFn (iConType ii)) (tsubFn len) (tsubFn et))
+           (changed2 (,) fn mu (esubFn fn) (mapMaybeChanged (subPair esubFn) mu))
 -- ICDef: top-level definition; don't follow recursive references
 etSubstIConInfo _ _ ii@(ICDef { }) = Unchanged
 -- ICValue: evaluator-created definition; too late to substitute

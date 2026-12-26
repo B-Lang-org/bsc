@@ -107,7 +107,7 @@ import ErrorMonad(ErrorMonad(..), convErrorMonadToIO)
 import PFPrint
 import Flags(Flags)
 import ASyntax
-import ASyntaxUtil(argInputPorts)
+import ASyntaxUtil(argInputPorts, genKindExprs, tsortADefs)
 import Error(internalError, EMsg, ErrMsg(..), ErrorHandle)
 import VModInfo(vPath, vFields, vArgs,
                 VPathInfo(..), VName(..), VFieldInfo(..),
@@ -1353,6 +1353,17 @@ findEdges env (ASReset _ _) = ([],[],[]) -- XXX recurse into the rst?
 findEdges env (ASInout _ _) = ([],[],[])
 -- output osc, gate, and reset
 findEdges env (AMGate _ i c) = ([PNStateClkGate i c], [], [])
+findEdges env (AGenFor _ gv _ kind body lds) =
+    let (initNs, initEs, initMs) = concatUnzip3 (map (findEdges env) (genKindExprs kind))
+        env0 = M.insert gv [] $ case kind of
+                 AGKFold { agk_acc_var = av } -> M.insert av initNs env
+                 AGKPack {}                   -> env
+        step (eMap, accEs, accMs) (ADef li _ le _) =
+            let (lNs, lEs, lMs) = findEdges eMap le
+            in  (M.insert li lNs eMap, accEs ++ lEs, accMs ++ lMs)
+        (env1, ldEs, ldMs) = foldl step (env0, initEs, initMs) (tsortADefs lds)
+        (bNs, bEs, bMs) = findEdges env1 body
+    in  (initNs ++ bNs, ldEs ++ bEs, ldMs ++ bMs)
 
 -- ====================================
 

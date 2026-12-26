@@ -87,6 +87,7 @@ signalNameFromAExpr' (expr@AFunCall { ae_funname = fun_name }) =
     connectWith "_" (map signalNameFromAExpr' (ae_args expr))
 signalNameFromAExpr' (expr@ATaskValue { ae_funname = fun_name }) =
     "TASK_" ++ fun_name
+signalNameFromAExpr' (AGenFor {}) = "GEN"
 signalNameFromAExpr' (expr@ASPort { }) =
     dropGeneratedSuffixes (ppString (ae_objid expr))
 signalNameFromAExpr' (expr@ASParam { }) =
@@ -94,7 +95,10 @@ signalNameFromAExpr' (expr@ASParam { }) =
 signalNameFromAExpr' (expr@ASDef { }) =
     dropGeneratedSuffixes (ppString (ae_objid expr))
 signalNameFromAExpr' (expr@ASInt { }) =
-    dropGeneratedSuffixes (ppString (ae_ival expr))
+    let s = case ppString (ae_ival expr) of
+              ('-':cs) -> "NEG_" ++ cs
+              cs       -> cs
+    in  dropGeneratedSuffixes s
 signalNameFromAExpr' (expr@ASReal { }) =
     -- replace decimal point with 'd'
     -- replace negative sign with 'neg' (for example in "1e-2")

@@ -34,7 +34,7 @@ import qualified Data.ByteString as B
 -- .ba file tag -- change this whenever the .ba format changes
 -- See also GenBin.header
 header :: [Byte]
-header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-ba-20261221-1"
+header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-ba-20261226-1"
 
 headerBS :: B.ByteString
 headerBS = B.pack header
@@ -793,6 +793,7 @@ instance Bin VExpr where
     writeBytes (VEMacro m)        = do putI 16; toBin m
     writeBytes (VEWConstSym w b v)= do putI 17; toBin w; toBin b; toBin v
     writeBytes (VEUnknownSym w s) = do putI 18; toBin w; toBin s
+    writeBytes (VEIndexedPartSelect e b w) = do putI 19; toBin e; toBin b; toBin w
     readBytes = do
       i <- getI
       case i of
@@ -819,6 +820,8 @@ instance Bin VExpr where
         17 -> do w <- fromBin; b <- fromBin; v <- fromBin;
                  return (VEWConstSym w b v)
         18 -> do w <- fromBin; s <- fromBin; return (VEUnknownSym w s)
+        19 -> do e <- fromBin; b <- fromBin; w <- fromBin;
+                 return (VEIndexedPartSelect e b w)
         n -> internalError $ "GenABin(VExpr).readBytes: " ++ show n
 
 instance Bin VTri where
@@ -840,6 +843,11 @@ instance Bin VMItem where
                                          toBin m
     writeBytes (VMGroup a body)     = do putI 6; toBin a; toBin body
     writeBytes (VMFunction f)       = do putI 7; toBin f
+    writeBytes (VMGenvar v)         = do putI 8; toBin v
+    writeBytes (VMGenerateFor v lo hi lbl body) =
+        do putI 9; toBin v; toBin lo; toBin hi; toBin lbl; toBin body
+    writeBytes (VMGenerateIf c tl tb el eb) =
+        do putI 10; toBin c; toBin tl; toBin tb; toBin el; toBin eb
     readBytes = do
       i <- getI
       case i of
@@ -853,6 +861,11 @@ instance Bin VMItem where
                 return (VMRegGroup i s c m)
         6 -> do a <- fromBin; body <- fromBin; return (VMGroup a body)
         7 -> do f <- fromBin; return (VMFunction f)
+        8 -> do v <- fromBin; return (VMGenvar v)
+        9 -> do v <- fromBin; lo <- fromBin; hi <- fromBin; lbl <- fromBin;
+                body <- fromBin; return (VMGenerateFor v lo hi lbl body)
+        10 -> do c <- fromBin; tl <- fromBin; tb <- fromBin; el <- fromBin;
+                 eb <- fromBin; return (VMGenerateIf c tl tb el eb)
         n -> internalError $ "GenABin(VMItem).readBytes: " ++ show n
 
 instance Bin VVDecl where
@@ -888,12 +901,15 @@ instance Bin VLValue where
     writeBytes (VLId i)      = do putI 0; toBin i
     writeBytes (VLConcat vs) = do putI 1; toBin vs
     writeBytes (VLSub v e)   = do putI 2; toBin v; toBin e
+    writeBytes (VLIndexedPartSelect v b w) = do putI 3; toBin v; toBin b; toBin w
     readBytes = do
       i <- getI
       case i of
         0 -> do i <- fromBin; return (VLId i)
         1 -> do vs <- fromBin; return (VLConcat vs)
         2 -> do v <- fromBin; e <- fromBin; return (VLSub v e)
+        3 -> do v <- fromBin; b <- fromBin; w <- fromBin;
+                return (VLIndexedPartSelect v b w)
         n -> internalError $ "GenABin(VLValue).readBytes: " ++ show n
 
 instance Bin VStmt where

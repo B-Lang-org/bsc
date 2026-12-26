@@ -30,6 +30,7 @@ module ASyntax(
         mkOutputWire,
         mkIfcInoutN,
         AExpr(..),
+        AGenKind(..),
         ADef(..),
         ASPackage(..),
         ASPSignalInfo(..),
@@ -1171,7 +1172,35 @@ data AExpr
             ae_objid :: AId,
             ae_clkid :: AId
         }
+        -- parameterized combinational Verilog-2001 generate-for expression
+        -- (lives as the RHS of a top-level or nested local ADef; never inlined)
+        | AGenFor {
+            ae_type        :: AType,
+            agf_var        :: AId,
+            agf_len        :: ASize,
+            agf_kind       :: AGenKind,
+            agf_body       :: AExpr,
+            agf_local_defs :: [ADef]
+        }
         deriving (Ord, Show)
+
+data AGenKind
+    = AGKPack {
+        agk_elem_w :: ASize
+      }
+    | AGKFold {
+        agk_acc_var  :: AId,
+        agk_acc_w    :: ASize,
+        agk_is_right :: Bool,
+        agk_is_scan  :: Bool,
+        agk_init     :: Maybe AExpr,
+        agk_base     :: Maybe AExpr
+      }
+    deriving (Eq, Ord, Show)
+
+instance NFData AGenKind where
+    rnf (AGKPack ew) = rnf ew
+    rnf (AGKFold av aw ir isc mi mb) = rnf6 av aw ir isc mi mb
 
 instance NFData AExpr where
     rnf (APrim oid typ prim args) = rnf4 oid typ prim args
@@ -1193,6 +1222,7 @@ instance NFData AExpr where
     rnf (ASReset typ rst) = rnf2 typ rst
     rnf (ASInout typ inout) = rnf2 typ inout
     rnf (AMGate typ oid clkid) = rnf3 typ oid clkid
+    rnf (AGenFor typ gv len kind body lds) = rnf6 typ gv len kind body lds
 
 instance Eq AExpr where
     APrim _ t op aexprs == APrim _ t' op' aexprs' =
@@ -1249,6 +1279,9 @@ instance Eq AExpr where
     AMGate t oid cid == AMGate t' oid' cid' =
         (t == t') && (oid == oid') && (cid == cid')
 
+    AGenFor t gv len k b ds == AGenFor t' gv' len' k' b' ds' =
+        (t == t') && (gv == gv') && (len == len') && (k == k') && (b == b') && (ds == ds')
+
     aexpr == aexpr' = False
 
 instance HasPosition AExpr where
@@ -1272,6 +1305,7 @@ instance HasPosition AExpr where
     getPosition ASReset{}                   = noPosition -- Is there something better?
     getPosition ASInout{}                   = noPosition -- Is there something better?
     getPosition AMGate{ ae_objid = p }      = getPosition p
+    getPosition AGenFor{ agf_var = p }      = getPosition p
 
 
 -- noinlined function
@@ -1621,6 +1655,18 @@ instance PPrint AExpr where
     pPrint d p (ASInout _ r) = text "inout" <+> pPrint d p r
     pPrint d p (AMGate _ o c) =
         pPrint d 1 o <> text "." <> pPrint d 1 c <> text ".gate"
+    pPrint d _ (AGenFor _ gv len kind body lds) =
+        let pp x = pPrint d 0 x
+            hdr = case kind of
+                    AGKPack ew ->
+                        text "genpack for" <+> pp gv <+> text "<" <+> pp len <+>
+                        text "elemW=" <> pp ew <+> text "=" <+> pp body
+                    AGKFold av aw ir isc mi mb ->
+                        text ((if isc then "genscan" else "genfold") ++ if ir then "r" else "l") <+>
+                        text "for" <+> pp gv <+> text "<" <+> pp len <+>
+                        text "acc=" <> pp av <+> text "accW=" <> pp aw <+>
+                        text "init=" <> pp mi <+> text "base=" <> pp mb <+> text "step=" <> pp body
+        in  hdr $+$ vcat (map pp lds)
 
 ppMethId :: PDetail -> Id -> Doc
 ppMethId d@PDReadable m = ppId d (unQualId m)
@@ -1928,6 +1974,7 @@ instance PPrintExpand AExpr where
     pPrintExpand m d ec r@(ASReset { }) = pPrint d (getP ec) r
     pPrintExpand m d ec r@(ASInout { }) = pPrint d (getP ec) r
     pPrintExpand m d ec g@(AMGate { })  = pPrint d (getP ec) g
+    pPrintExpand m d ec g@(AGenFor { }) = pPrint d (getP ec) g
 
 defLookup :: AId -> PExpandDef -> AExpr
 defLookup d ped = M.findWithDefault err d (defmap ped)

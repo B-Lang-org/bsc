@@ -536,6 +536,32 @@ icPrimBuildArray sz = ICon idPrimBuildArray (ICPrim t PrimBuildArray)
         t = ITForAll i IKStar $ foldr (\ e f -> elem_ty `itFun` f) arr_ty [1..sz]
         i = take1tmpVarIds
 
+icPrimArrayGen :: IExpr a
+icPrimArrayGen = ICon idPrimArrayGen (ICPrim t PrimArrayGen)
+  where a = take1tmpVarIds
+        t = ITForAll a IKStar $
+              itInteger `itFun` (itInteger `itFun` ITVar a) `itFun` ITAp itPrimArray (ITVar a)
+
+icPrimArrayPack :: IExpr a
+icPrimArrayPack = ICon idPrimArrayPack (ICPrim t PrimArrayPack)
+  where (sa, vsz) = take2tmpVarIds
+        t = ITForAll sa IKNum $ ITForAll vsz IKNum $
+              ITAp itPrimArray (aitBit (ITVar sa)) `itFun` aitBit (ITVar vsz)
+
+icPrimGenPack :: IExpr a
+icPrimGenPack = ICon idPrimGenPack (ICPrim t PrimGenPack)
+  where (len, sa, vsz) = take3tmpVarIds
+        t = ITForAll len IKNum $ ITForAll sa IKNum $ ITForAll vsz IKNum $
+              itInteger `itFun` aitBit (ITVar sa) `itFun` aitBit (ITVar vsz)
+
+icPrimGenFold :: IExpr a
+icPrimGenFold = ICon idPrimGenFold (ICPrim t PrimGenFold)
+  where (len, accW, outW) = take3tmpVarIds
+        t = ITForAll len IKNum $ ITForAll accW IKNum $ ITForAll outW IKNum $
+              itInteger `itFun` itInteger `itFun` aitBit (ITVar accW)
+              `itFun` aitBit (ITVar accW) `itFun` aitBit (ITVar accW)
+              `itFun` aitBit (ITVar outW)
+
 -- n is the number of explicit arms, not counting the default arm
 icPrimCase :: (Num a, Enum a) => a -> IExpr b
 icPrimCase sz = ICon idPrimCase (ICPrim t PrimCase)

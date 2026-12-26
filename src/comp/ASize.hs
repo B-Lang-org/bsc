@@ -128,7 +128,7 @@ aSizeMin (ASize a) (ASize b)     = ASize (normITAp (ITAp iTMin a) b)
 -- Algebraic equality over linear combinations of numeric ITypes (using
 -- existing Ord IType internally; returns only Bool so intern order cannot leak).
 eqASize :: ASize -> ASize -> Bool
-eqASize (ASize a) (ASize b) = a == b || toLin a == toLin b
+eqASize (ASize a) (ASize b) = a == b || toLin (normNumIType a) == toLin (normNumIType b)
 
 type Lin = (M.Map IType Integer, Integer)
 

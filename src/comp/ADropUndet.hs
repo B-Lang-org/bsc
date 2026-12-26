@@ -1,6 +1,7 @@
 {-# LANGUAGE CPP #-}
 module ADropUndet(aDropUndet) where
 
+import qualified Data.List as L
 import qualified Data.Map.Lazy as M
 import Error(ErrMsg(..), ErrorHandle, bsErrorUnsafe, internalError)
 import PPrint
@@ -40,7 +41,7 @@ aDropUndet errh flags apkg =
 
 
 fixUndet :: ErrorHandle -> Flags -> M.Map AId AExpr -> AExpr -> AExpr
-fixUndet errh flags defmap = g
+fixUndet errh flags defmap = go avmap
   where
         -- whether to pick values for undets without a recommended value
         b = optUndet flags
@@ -51,28 +52,46 @@ fixUndet errh flags defmap = g
         avmap :: M.Map AId Bool
         avmap = M.map (hasNoActionValue avmap) defmap
 
-        -- recursively apply "f" to an expression
-        g = exprMap f
+        -- recursively apply "f" with a scoped avmap to an expression
+        go avm = exprMap (f avm)
 
         -- handle an expression
-        f :: AExpr -> Maybe AExpr
+        f :: M.Map AId Bool -> AExpr -> Maybe AExpr
         -- if the Undet has a recommended value, use it
-        f (ASAny _ (Just e)) = Just (g e)
+        f avm (ASAny _ (Just e)) = Just (go avm e)
         -- if it doesn't, and the backends are not allowed to diverge,
         -- then replace it with a constant
-        f (ASAny t Nothing) | (not b) = Just (mkUnspec errh tgt t)
+        f _   (ASAny t Nothing) | (not b) = Just (mkUnspec errh tgt t)
         -- XXX This is a fixup for ITransform not picking the best value.
         -- XXX The long-term solution is to not pick values in ITransform,
         -- XXX but to wait until the Path Graph is available.
-        f (APrim i t PrimIf [_, tt, ff]) =
-            let tt'  = g tt
-                ff'  = g ff
+        f avm (APrim _ _ PrimIf [_, tt, ff]) =
+            let tt'  = go avm tt
+                ff'  = go avm ff
             in  case (tt,ff) of
-                  ((ASAny _ _), _) | canFixUndet flags avmap ff' -> Just ff'
-                  (_, (ASAny _ _)) | canFixUndet flags avmap tt' -> Just tt'
+                  ((ASAny _ _), _) | canFixUndet flags avm ff' -> Just ff'
+                  (_, (ASAny _ _)) | canFixUndet flags avm tt' -> Just tt'
                   _ -> Nothing
+        -- Extend avm with loop-local defs and fold accumulator before descending
+        f avm (AGenFor t gv len kind body lds) =
+            let kind' = case kind of
+                          AGKPack {} -> kind
+                          AGKFold { agk_init = mi, agk_base = mb } ->
+                              kind { agk_init = fmap (go avm) mi
+                                   , agk_base = fmap (go avm) mb }
+                initOk = all (hasNoActionValue avm) (genKindExprs kind')
+                avm0   = case kind' of
+                           AGKFold { agk_acc_var = av } -> M.insert av initOk avm
+                           AGKPack {}                   -> avm
+                step (m, revDs) (ADef i dt e ps) =
+                    let e' = go m e
+                        ok = hasNoActionValue m e'
+                    in  (M.insert i ok m, ADef i dt e' ps : revDs)
+                (avm', revLds') = L.foldl' step (avm0, []) (tsortADefs lds)
+                body' = go avm' body
+            in  Just (AGenFor t gv len kind' body' (reverse revLds'))
         -- otherwise, don't change it
-        f _ = Nothing
+        f _ _ = Nothing
 
 
 mkUnspec :: ErrorHandle -> String -> AType -> AExpr
@@ -128,3 +147,13 @@ hasNoActionValue avm (ASClock {}) = True
 hasNoActionValue avm (ASReset {}) = True
 hasNoActionValue avm (ASInout {}) = True
 hasNoActionValue avm (AMGate {}) = True
+hasNoActionValue avm (AGenFor _ _ _ kind body lds) =
+    let initOk = all (hasNoActionValue avm) (genKindExprs kind)
+        avm0   = case kind of
+                   AGKFold { agk_acc_var = av } -> M.insert av initOk avm
+                   AGKPack {}                   -> avm
+        step (m, ok) (ADef i _ e _) =
+            let b = hasNoActionValue m e
+            in  (M.insert i b m, ok && b)
+        (avm', ldsOk) = L.foldl' step (avm0, initOk) (tsortADefs lds)
+    in  ldsOk && hasNoActionValue avm' body

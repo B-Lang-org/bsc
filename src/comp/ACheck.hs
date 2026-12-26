@@ -61,21 +61,28 @@ chkAVInst defMap hasSizeParams aa =
       -- Verify a parameter expression is constant, resolving DefP_LocalParam
       -- helpers (and, for inlined register init values in size-parameterized
       -- modules, wire helpers) cycle-safely against defMap.
-      isConstViaDefs allowWireDef vis e = case e of
+      isConstViaDefs allowWireDef dmap vis e = case e of
           ASDef _ i
             | S.member i vis -> False
-            | Just (ADef _ _ rhs props) <- M.lookup i defMap
+            | Just (ADef _ _ rhs props) <- M.lookup i dmap
             , defPropsIsLocalParam props || allowWireDef ->
-                isConstViaDefs allowWireDef (S.insert i vis) rhs
+                isConstViaDefs allowWireDef dmap (S.insert i vis) rhs
             | otherwise -> not allowWireDef && isConstAExpr [] e
-          APrim _ _ op es -> isConstOp op && all (isConstViaDefs allowWireDef vis) es
-          AFunCall _ _ fn False es | fn == clog2FunName -> all (isConstViaDefs allowWireDef vis) es
+          APrim _ _ op es -> isConstOp op && all (isConstViaDefs allowWireDef dmap vis) es
+          AFunCall _ _ fn False es | fn == clog2FunName -> all (isConstViaDefs allowWireDef dmap vis) es
+          AGenFor _ _ _ kind body lds | allowWireDef ->
+              let accDef = [ (av, ADef av (ATBit aw) (ASInt defaultAId (ATBit aw) (ilDec 0)) [])
+                           | AGKFold { agk_acc_var = av, agk_acc_w = aw } <- [kind] ]
+                  dmap'  = M.union (M.fromList (accDef ++ [ (i, d) | d@(ADef i _ _ _) <- lds ])) dmap
+              in  all (isConstViaDefs True dmap vis) (genKindExprs kind) &&
+                  isConstViaDefs True dmap' vis body &&
+                  all (\(ADef _ _ de _) -> isConstViaDefs True dmap' vis de) lds
           _ -> isConstAExpr [] e
 
       chkParam (ai, e) =
           let t = chkAExpr e
               allowWireDef = isRegInst aa && hasSizeParams && ai == Param (VName "init")
-          in  isConstViaDefs allowWireDef S.empty e && (isBit t || isString t || isReal t)
+          in  isConstViaDefs allowWireDef defMap S.empty e && (isBit t || isString t || isReal t)
       paramArgs = [ p | p@(ai, _) <- zip (vArgs (avi_vmi aa)) (avi_iargs aa), isParam ai ]
   in
     (tracePP "chkAVInst Params" aa $ all chkParam paramArgs) &&
@@ -329,6 +336,11 @@ chkAExpr e@(AMGate t _ _) =
         then t
         else internalError ("chkAExpr: invalid clock gate: " ++ ppReadable e)
 
+chkAExpr (AGenFor t _ _ kind body lds) =
+        let ok = all chkADef lds &&
+                 all (\e -> chkAExpr e `seq` True) (genKindExprs kind ++ [body])
+        in  if ok then t else internalError "chkAExpr: AGenFor"
+
 chkAExpr e = aType e
 
 chkAClock :: AClock -> Bool
@@ -481,6 +493,11 @@ checkUse ds is ps (ASReset _ (AReset { areset_wire = wire })) =
 checkUse ds is ps (ASInout _ (AInout { ainout_wire = wire })) =
                                        checkUse ds is ps wire
 checkUse ds is ps (AMGate _ i c) = []  -- XXX check i and c ?
+checkUse ds is ps (AGenFor _ gv _ kind body lds) =
+    let ps' = S.union ps (S.fromList (gv : [ av | AGKFold { agk_acc_var = av } <- [kind] ]))
+        ds' = S.union ds (S.fromList [ i | ADef i _ _ _ <- lds ])
+    in  checkUses ds is ps (genKindExprs kind) ++
+        checkUses ds' is ps' (body : [ e | ADef _ _ e _ <- lds ])
 
 ------
 
@@ -509,6 +526,8 @@ chkMethAExpr e@(AMGate { }) =
     internalError ("chkMethAExpr: mgate " ++ ppReadable e)
 chkMethAExpr (APrim _ _ _ es) = all chkMethAExpr es
 chkMethAExpr (AFunCall { ae_args = es }) = all chkMethAExpr es
+chkMethAExpr (AGenFor _ _ _ kind body lds) =
+    all chkMethAExpr (genKindExprs kind ++ [body] ++ [ e | ADef _ _ e _ <- lds ])
 chkMethAExpr (ATaskValue { }) = True
 -- Others don't have arguments to recurse
 chkMethAExpr _ = True
