@@ -1,5 +1,6 @@
 module Flags(
              Flags(..),
+             storedFlagsPaths,
              redSteps,
              ResourceFlag(..), SATFlag(..), MsgListFlag(..),
 
@@ -325,3 +326,29 @@ dumpInfo :: Flags -> DumpFlag -> Maybe (Maybe FilePath)
 dumpInfo f d = lookup d (dumps f) <|> dumpAll f
 
 -- -------------------------
+
+-- Only path fields in the .ba copy are relative to the build or installation
+-- directory.  Other tools interpret -D, -l, -X and -verilog-filter arguments,
+-- so paths embedded in those strings must stay as given.
+storedFlagsPaths :: (FilePath -> FilePath) -> Flags -> Flags
+storedFlagsPaths r flags =
+    let rM = fmap r
+        rL = map r
+    in  flags {
+            bdir = rM (bdir flags),
+            bluespecDir = r (bluespecDir flags),
+            cIncPath = rL (cIncPath flags),
+            cLibPath = rL (cLibPath flags),
+            cdir = rM (cdir flags),
+            fdir = rM (fdir flags),
+            ifcPathRaw = rL (ifcPathRaw flags),
+            ifcPath = rL (ifcPath flags),
+            infoDir = rM (infoDir flags),
+            oFile = r (oFile flags),
+            vdir = rM (vdir flags),
+            vPathRaw = rL (vPathRaw flags),
+            vPath = rL (vPath flags),
+            vsim = rM (vsim flags),
+            dumps = [ (d, rM mf) | (d, mf) <- dumps flags ],
+            dumpAll = fmap rM (dumpAll flags)
+        }
