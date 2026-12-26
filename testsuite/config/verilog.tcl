@@ -50,6 +50,8 @@ proc bsc_link_verilog { objects toplevel { options "" } } {
     global verilog_compiler
     global vcomp_flags
 
+    bsc_initialize
+
     set here [absolute $srcdir]
     cd [file join $here $subdir]
     set output [make_bsc_vcomp_output_name $toplevel]
