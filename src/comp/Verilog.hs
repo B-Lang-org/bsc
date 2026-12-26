@@ -48,13 +48,12 @@ module Verilog(
 import Prelude hiding ((<>))
 #endif
 
-import Data.List(nub)
 import Data.Maybe(fromMaybe)
 import Eval
 import PPrint
 import Fixity(Fixity(..))
 import IntegerUtil(integerFormat, aaaa)
-import Util(itos, to_quoted_string)
+import Util(itos, to_quoted_string, stableOrdNub)
 import ErrorUtil(internalError)
 import Id
 import Position
@@ -1145,7 +1144,7 @@ ppOp d pd vid@(VId string id _) p1 op p2 =
 -------
 
 getVeriInsts :: VProgram -> [String]
-getVeriInsts (VProgram ms _ _) = nub (concatMap getInstsFromVModule ms)
+getVeriInsts (VProgram ms _ _) = stableOrdNub (concatMap getInstsFromVModule ms)
   where
       getInstsFromVModule vmod = concatMap getInstsFromVMItem (vm_body vmod)
       -- extract module names from instances in VMItem
