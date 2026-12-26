@@ -1,0 +1,23 @@
+package LetChainBatch(sysLetChainBatch) where
+
+addPair :: Bit 16 -> Bit 16 -> Bit 16
+addPair u v = u + v
+
+chainCalc :: Bit 16 -> Bit 16
+chainCalc x0 =
+  let x1 = x0 + 1
+      x2 = x1 + 2
+      -- shadow x1 while passing the outer x1 as the second argument
+      r  = (\ x1 y -> addPair x1 y) (x2 + 3) x1
+  in  r + x2
+
+sysLetChainBatch :: Module Empty
+sysLetChainBatch =
+  module
+    done :: Reg Bool <- mkReg False
+    rules
+      when not done ==>
+        action
+          $display "%0d" (chainCalc 10)
+          done := True
+          $finish 0
