@@ -1,0 +1,5 @@
+package LexErrorAfterModuleVerilog where
+
+-- The lexical error should be reported, not a syntax error at verilog
+g :: Module Empty
+g = module verilog 'ab'
