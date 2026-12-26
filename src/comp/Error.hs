@@ -843,6 +843,14 @@ data ErrMsg =
             String -- ^ method_name
         | EForeignModTooFewPorts
             String -- ^ method_name
+        | EForeignModPathNotInput
+            String -- source port of the path
+            String -- destination port of the path
+            String -- mod
+        | EForeignModPathNotOutput
+            String -- source port of the path
+            String -- destination port of the path
+            String -- mod
         | EForeignModEmptyBody
         | EForeignModOutputOrEnable
             String -- ^ method_name
@@ -2183,6 +2191,16 @@ getErrorText (EForeignModTooManyPorts method) =
     (Type 57, empty, s2par ("The method " ++ ishow method ++ " is connected to too many foreign module ports."))
 getErrorText (EForeignModTooFewPorts method) =
     (Type 58, empty, s2par ("The method " ++ ishow method ++ " is connected to too few foreign module ports."))
+getErrorText (EForeignModPathNotInput src dst mod) =
+    (Type 164, empty,
+     s2par ("The foreign module " ++ quote mod ++ " declares a path from " ++
+            quote src ++ " to " ++ quote dst ++ ", but " ++ quote src ++
+            " is not one of its input ports."))
+getErrorText (EForeignModPathNotOutput src dst mod) =
+    (Type 165, empty,
+     s2par ("The foreign module " ++ quote mod ++ " declares a path from " ++
+            quote src ++ " to " ++ quote dst ++ ", but " ++ quote dst ++
+            " is not one of its output ports."))
 -- Removed Type 59 EBindDummyId b/c "_" variable name is now valid in BSV
 getErrorText (ECtxRedWrongBitSize t tsz sz2 positions) =
     (Type 60, empty,

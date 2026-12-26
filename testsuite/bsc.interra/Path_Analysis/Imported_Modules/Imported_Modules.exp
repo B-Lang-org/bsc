@@ -28,3 +28,39 @@ compile_verilog_fail_error En2ReturnValue.bsv G0033
 compile_verilog_fail_error Ten_Inverters.bsv G0032
 compile_verilog_fail_error Ten_Inverters.bsv G0032
 
+# Modules imported in Classic syntax declare their paths in a "path" clause
+compile_verilog_fail_error ClassicArgument2ReturnValue.bs G0032
+if {$vtest == 1} {
+compare_file "ClassicArgument2ReturnValue.bs.bsc-vcomp-out"
+}
+
+compile_verilog_pass ClassicPathInfo.bs "" "-dpathsPostSched"
+if {$vtest == 1} {
+compare_file "ClassicPathInfo.bs.bsc-vcomp-out"
+}
+compare_verilog mkClassicPathInfo.v
+compare_verilog mkClassicOnePathInfo.v
+compare_verilog mkClassicNoPathInfo.v
+
+# The port names in a "path" entry are checked, in Classic and in BSV
+compile_fail ClassicPathBadNames.bs
+compare_file [make_bsc_output_name ClassicPathBadNames.bs]
+compile_fail PathBadNames.bsv
+compare_file [make_bsc_output_name PathBadNames.bsv]
+
+# A method with several ports is a single node in the path analysis
+compile_verilog_pass ClassicPathMultiPort.bs "" "-dpathsPostSched"
+if {$vtest == 1} {
+compare_file "ClassicPathMultiPort.bs.bsc-vcomp-out"
+}
+compile_verilog_fail_error ClassicPathMultiPortChain.bs G0032
+if {$vtest == 1} {
+compare_file "ClassicPathMultiPortChain.bs.bsc-vcomp-out"
+}
+
+# Paths from the port arguments of an imported module
+compile_verilog_pass ClassicPathPortArg.bs "" "-dpathsPostSched"
+if {$vtest == 1} {
+compare_file "ClassicPathPortArg.bs.bsc-vcomp-out"
+}
+

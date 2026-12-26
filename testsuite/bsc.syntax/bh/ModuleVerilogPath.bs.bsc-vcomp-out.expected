@@ -1,0 +1,147 @@
+checking package dependencies
+=== parsed (ModuleVerilogPath):
+package ModuleVerilogPath where {
+interface Bypass = {
+    put :: Bit 8 -> PrimAction;
+    get :: Bit 8;
+    has :: Bit 1
+};
+ 
+vBypass :: Module Bypass;
+vBypass = 
+    module {
+      _clk__ :: Prelude.Clock <- Prelude.exposeCurrentClock;
+      _rst__ :: Prelude.Reset <- Prelude.exposeCurrentReset;
+      module verilog "bypass" clock _clk__1(CLK, {-unused-}); reset _rst__1(RST) clocked_by(_clk__1); 
+	  ((clockarg _clk__1;
+, _clk__), (resetarg _rst__1;
+, _rst__))
+	  {
+	    put = VName "DIN" VName "EN" clocked_by _clk__1 reset_by _rst__1;
+	    get = VName "DOUT" clocked_by _clk__1 reset_by _rst__1;
+	    has = VName "VALID" clocked_by _clk__1 reset_by _rst__1
+	  }
+	  SchedInfo [[get, has] CF [get, has], [get, has] SB put, put SBR put] [] [] []
+	  path ["DIN" -> "DOUT", "EN" -> "DOUT", "EN" -> "VALID"]
+    };;
+      
+vBypassData :: Module Bypass;
+vBypassData = 
+    module {
+      _clk__ :: Prelude.Clock <- Prelude.exposeCurrentClock;
+      _rst__ :: Prelude.Reset <- Prelude.exposeCurrentReset;
+      module verilog "bypass" clock _clk__1(CLK, {-unused-}); reset _rst__1(RST) clocked_by(_clk__1); 
+	  ((clockarg _clk__1;
+, _clk__), (resetarg _rst__1;
+, _rst__))
+	  {
+	    put = VName "DIN" VName "EN" clocked_by _clk__1 reset_by _rst__1;
+	    get = VName "DOUT" clocked_by _clk__1 reset_by _rst__1;
+	    has = VName "VALID" clocked_by _clk__1 reset_by _rst__1
+	  }
+	  SchedInfo [[get, has] CF [get, has], [get, has] SB put, put SBR put] [] [] []
+	  path ["DIN" -> "DOUT"]
+    };;
+      
+vBypassNone :: Module Bypass;
+vBypassNone = 
+    module {
+      _clk__ :: Prelude.Clock <- Prelude.exposeCurrentClock;
+      _rst__ :: Prelude.Reset <- Prelude.exposeCurrentReset;
+      module verilog "bypass" clock _clk__1(CLK, {-unused-}); reset _rst__1(RST) clocked_by(_clk__1); 
+	  ((clockarg _clk__1;
+, _clk__), (resetarg _rst__1;
+, _rst__))
+	  {
+	    put = VName "DIN" VName "EN" clocked_by _clk__1 reset_by _rst__1;
+	    get = VName "DOUT" clocked_by _clk__1 reset_by _rst__1;
+	    has = VName "VALID" clocked_by _clk__1 reset_by _rst__1
+	  }
+	  SchedInfo [[get, has] CF [get, has], [get, has] SB put, put SBR put] [] [] []
+    };;
+      
+vBypassPlain :: Module Bypass;
+vBypassPlain = 
+    module {
+      _clk__ :: Prelude.Clock <- Prelude.exposeCurrentClock;
+      _rst__ :: Prelude.Reset <- Prelude.exposeCurrentReset;
+      module verilog "bypass" clock _clk__1(CLK, {-unused-}); reset _rst__1(RST) clocked_by(_clk__1); 
+	  ((clockarg _clk__1;
+, _clk__), (resetarg _rst__1;
+, _rst__))
+	  {
+	    put = VName "DIN" VName "EN" clocked_by _clk__1 reset_by _rst__1;
+	    get = VName "DOUT" clocked_by _clk__1 reset_by _rst__1;
+	    has = VName "VALID" clocked_by _clk__1 reset_by _rst__1
+	  }
+	  SchedInfo [[get, has] CF [get, has], [get, has] SB put, put SBR put] [] [] []
+    };;
+      
+vBypassClock :: Module Bypass;
+vBypassClock = 
+    module {
+      _clk__ :: Prelude.Clock <- Prelude.exposeCurrentClock;
+      _rst__ :: Prelude.Reset <- Prelude.exposeCurrentReset;
+      module verilog "bypass" clock _clk__1(CLK, {-unused-}); reset _rst__1(RST) clocked_by(_clk__1); 
+	  ((clockarg _clk__1;
+, _clk__), (resetarg _rst__1;
+, _rst__))
+	  {
+	    put = VName "DIN" VName "EN" clocked_by _clk__1 reset_by _rst__1;
+	    get = VName "DOUT" clocked_by _clk__1 reset_by _rst__1;
+	    has = VName "VALID" clocked_by _clk__1 reset_by _rst__1
+	  }
+	  SchedInfo [[get, has] CF [get, has], [get, has] SB put, put SBR put] [] [] []
+	  path ["CLK" -> "VALID", "RST" -> "VALID"]
+    };;
+      
+vSink :: Bit 8 -> Module Empty;
+vSink x = 
+    module {
+      _clk__ :: Prelude.Clock <- Prelude.exposeCurrentClock;
+      _rst__ :: Prelude.Reset <- Prelude.exposeCurrentReset;
+      module verilog "sink" clock _clk__1(CLK, {-unused-}); reset _rst__1(RST) clocked_by(_clk__1); 
+	  ((clockarg _clk__1;
+, _clk__),
+	   (resetarg _rst__1;
+, _rst__),
+	   (port (DIN, []) clocked_by (_clk__1) reset_by (_rst__1);
+, x))
+	  {
+	  }
+	  SchedInfo [] [] [] []
+    };;
+      
+path :: Bit 8;
+path =  17;;
+	   
+{-# properties mkModuleVerilogPath = { verilog } #-};
+						    
+mkModuleVerilogPath :: Module Empty;
+mkModuleVerilogPath = 
+    module {
+      b1 :: Bypass <- vBypass;
+      b2 :: Bypass <- vBypassData;
+      b3 :: Bypass <- vBypassNone;
+      b4 :: Bypass <- vBypassPlain;
+      b5 :: Bypass <- vBypassClock;
+      vSink b5.get;
+      rules {
+        
+	"r1":  when b1.has == 1   ==> fromPrimAction (b2.put (b1.get + path));
+	
+	"r2":  when b2.has == 1   ==> fromPrimAction (b3.put b2.get);
+	
+	"r3":  when b3.has == 1   ==> fromPrimAction (b4.put b3.get);
+	
+	"r4":  when b4.has == 1   ==> fromPrimAction (b5.put b4.get)
+      }
+    };
+}
+
+-----
+
+compiling ModuleVerilogPath.bs
+code generation for mkModuleVerilogPath starts
+Verilog file created: mkModuleVerilogPath.v
+All packages are up to date.

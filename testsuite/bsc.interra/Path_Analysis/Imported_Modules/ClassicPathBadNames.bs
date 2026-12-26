@@ -1,0 +1,61 @@
+-- The port names in a "path" entry are checked against the ports of the
+-- imported module.  An entry runs from one of its input ports to one of
+-- its output ports.
+
+package ClassicPathBadNames where
+
+interface Adder =
+    sum :: Bit 8 -> Bit 8 -> Bit 8
+
+-- "AA" is not a port
+vAdderBadSource :: Module Adder
+vAdderBadSource =
+    module verilog "adder8" "CLK" {
+        sum = "A" "B" "SUM";
+    } [ sum <> sum ]
+      path [ "AA" -> "SUM" ]
+
+-- "SUMM" is not a port
+vAdderBadDest :: Module Adder
+vAdderBadDest =
+    module verilog "adder8" "CLK" {
+        sum = "A" "B" "SUM";
+    } [ sum <> sum ]
+      path [ "A" -> "SUMM" ]
+
+-- from the output to an input
+vAdderReversed :: Module Adder
+vAdderReversed =
+    module verilog "adder8" "CLK" {
+        sum = "A" "B" "SUM";
+    } [ sum <> sum ]
+      path [ "SUM" -> "A" ]
+
+-- the ports of a method with several ports are named without a suffix
+vAdderSuffixed :: Module Adder
+vAdderSuffixed =
+    module verilog "adder8x2" "CLK" {
+        sum[2] = "A" "B" "SUM";
+    } [ sum <> sum ]
+      path [ "A_1" -> "SUM_1" ]
+
+interface Strobe =
+    poke :: PrimAction
+    out  :: Bit 8
+
+-- an enable marked "inhigh" is a placeholder and not a port
+vStrobeInhigh :: Module Strobe
+vStrobeInhigh =
+    module verilog "strobe8" "CLK" {
+        poke = "EN"{inhigh};
+        out  = "OUT";
+    } [ out <> out, out < poke, poke << poke ]
+      path [ "EN" -> "OUT" ]
+
+-- the name of the module need not be a string literal
+vAdderNamed :: String -> Module Adder
+vAdderNamed name =
+    module verilog name "CLK" {
+        sum = "A" "B" "SUM";
+    } [ sum <> sum ]
+      path [ "AA" -> "SUM" ]

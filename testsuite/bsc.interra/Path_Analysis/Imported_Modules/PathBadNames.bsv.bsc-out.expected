@@ -1,0 +1,11 @@
+checking package dependencies
+compiling PathBadNames.bsv
+Error: "PathBadNames.bsv", line 10, column 1: (T0164)
+  The foreign module `adder8' declares a path from `AA' to `SUM', but `AA' is
+  not one of its input ports.
+Error: "PathBadNames.bsv", line 20, column 1: (T0165)
+  The foreign module `adder8' declares a path from `A' to `SUMM', but `SUMM'
+  is not one of its output ports.
+Error: "PathBadNames.bsv", line 45, column 1: (T0164)
+  The foreign module `strobe8' declares a path from `EN' to `OUT', but `EN' is
+  not one of its input ports.

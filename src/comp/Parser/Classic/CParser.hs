@@ -132,8 +132,14 @@ pModule = l L_module `into` \ pos ->
                 sepBy1 pString cm +.+ sepBy pString cm +.+
                 pOParen (sepBy1 (pParen (pString +.+ pVeriPortProps +.+ cm ..+ pExpr)) cm) +.+
                 blockOf noTrig pField +.+ pSchedInfo +.+ pPathInfo   >>>>>>>>> xClassicModuleVerilog
-  where pPathInfo :: CParser VPathInfo
-        pPathInfo = succeed (VPathInfo [])
+  where -- combinational paths from input ports to output ports:
+        --   path [ "A" -> "SUM", "B" -> "SUM" ]
+        pPathInfo :: CParser VPathInfo
+        pPathInfo = literal (mkFString "path") ..+
+                    l L_lbra ..+ sepBy pPath cm +.. l L_rbra         >>- VPathInfo
+                ||! succeed (VPathInfo [])
+        pPath :: CParser (VName, VName)
+        pPath = (pString >>- VName) +.+ l L_rarrow ..+ (pString >>- VName)
         pField :: CParser VFieldInfo
         pField = pFieldId +.+ pOMult +.+ eq ..+ many pVeriPort
                  +.+ pOPort "output" +.+ pOPort "enable"             >>>>>> mkMethod

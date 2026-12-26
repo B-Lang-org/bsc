@@ -12054,7 +12054,8 @@ Example:
 \index{path@\te{path}(BVI import statement)}
 
 The \te{path} statement  indicates that there is a combinational path from the
-first port to the second port. 
+first port to the second port.  It is an error if the first port is not an
+input port of the module or the second port is not an output port.
 
 \gram{pathBVIStmt} {\term{path} \term{(} \nterm{portId}\term{,} \nterm{portId}
 \term{)} \term{;}}

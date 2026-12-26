@@ -1,0 +1,27 @@
+-- The result of one port of a two-port method feeds the other port.
+-- The path analysis has a single node for the method, whatever its
+-- number of ports, so the declared path closes a cycle through it.
+-- Reports an error with -verilog flag
+
+package ClassicPathMultiPortChain where
+
+interface Adder =
+    sum :: Bit 8 -> Bit 8 -> Bit 8
+
+vAdder2 :: Module Adder
+vAdder2 =
+    module verilog "adder8x2" "CLK" {
+        sum[2] = "A" "B" "SUM";
+    } [ sum <> sum ]
+      path [ "A" -> "SUM", "B" -> "SUM" ]
+
+interface Chain =
+    chain :: Bit 8 -> Bit 8
+
+{-# verilog mkClassicPathMultiPortChain #-}
+mkClassicPathMultiPortChain :: Module Chain
+mkClassicPathMultiPortChain =
+    module
+        a :: Adder <- vAdder2
+        interface
+            chain x = a.sum (a.sum x 1) 2
