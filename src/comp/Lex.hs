@@ -445,10 +445,14 @@ skipToEOL lf f l ""        = lexerr f l 0 LexMissingNL
 lexLitChar'                :: String -> Maybe (Char, Int, String)
 lexLitChar' ('\\':s)        = lexEsc s
         where
-        -- \x with no hex digits is an error, not '\NUL' (readN [] is a bottom)
+        -- Check the Integer before narrowing it to Int for chr.  A long
+        -- escape can otherwise wrap to a valid code point.
         lexEsc ('x':s)        = case span isHexDigit s of
                                   ([], _) -> Nothing
-                                  (n, s') -> Just (chr (fromInteger (readN 16 n)), 2+length n, s')
+                                  (n, s') -> let v = readN 16 n
+                                             in  if isCharCode v
+                                                 then Just (chr (fromInteger v), 2+length n, s')
+                                                 else Nothing
         lexEsc ('n':s)  = Just ('\n', 1, s)
         lexEsc ('t':s)  = Just ('\t', 1, s)
         lexEsc ('r':s)  = Just ('\r', 1, s)
@@ -466,6 +470,10 @@ readN :: Integer -> String -> Integer
 readN radix s =
      foldl1 (\n d -> n * radix + d)
             (map (toInteger . digitToInt) s)
+
+-- Surrogates have no UTF-8 encoding and cannot round-trip through a .bo file.
+isCharCode :: Integer -> Bool
+isCharCode v = 0 <= v && v <= 0x10FFFF && (v < 0xD800 || v > 0xDFFF)
 
 -- maxexp = 10000 :: Int                -- don't allow exponents greater than this since it would take up too much memory
 

@@ -1828,8 +1828,13 @@ the following backslash notations:
  \te{{\BSL}t}           \> tab \\
  \te{{\BSL}{\BSL}}      \> backslash \\
  \te{{\BSL}"}           \> double quote \\
- \te{{\BSL}x$HH$}       \> any hexadecimal character code $HH$
+ \te{{\BSL}x$H\ldots$} \> the character with hexadecimal code $H\ldots$
 \end{tabbing}
+The \te{{\BSL}x} notation consumes one or more hexadecimal digits,
+stopping at the first non-hexadecimal character.  For example,
+\te{"{\BSL}x41B"} denotes a single character with code \te{41B}.
+The code must be a Unicode scalar value in the range \te{0} through
+\te{10FFFF}, excluding \te{D800} through \te{DFFF}.
 
 % ----------------------------------------------------------------
 

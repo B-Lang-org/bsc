@@ -1,0 +1,4 @@
+package StringEscSurrogate where
+
+s :: String
+s = "a\xDFFFz"

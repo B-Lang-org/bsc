@@ -131,6 +131,21 @@ compile_fail LexPos_Task.bs
 check_lex_pos LexPos_Task.bs 7 14
 check_lex_pos LexPos_Task.bs 10 14
 
+# Reject invalid scalar values at the opening quote, including values
+# that would wrap to valid characters when converted to a machine word.
+compile_fail_error StringEscTooBig.bs P0001
+check_lex_pos StringEscTooBig.bs 4 4 P0001
+compile_fail_error CharEscTooBig.bs P0000
+check_lex_pos CharEscTooBig.bs 4 4 P0000
+compile_fail_error StringEscWrap.bs P0001
+check_lex_pos StringEscWrap.bs 5 4 P0001
+compile_fail_error CharEscSurrogate.bs P0000
+check_lex_pos CharEscSurrogate.bs 4 4 P0000
+compile_fail_error StringEscSurrogate.bs P0001
+check_lex_pos StringEscSurrogate.bs 4 4 P0001
+# ... and the codes next to those limits are accepted
+compile_pass HexEscRange.bs
+
 # A \x escape with no hex digits is a lexical error at the literal's
 # position (bsc used to crash with "Prelude.foldl1: empty list")
 compile_fail_error StringEscNoDigits.bs P0001
