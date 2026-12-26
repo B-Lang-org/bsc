@@ -485,69 +485,69 @@ instance Show (IExpr a) where
   show (ICon i ic)    = "(ICon " ++ show i ++ " " ++ show ic ++ ")"
   show (IRefT t p _ _)  = "(IRefT " ++ show t ++ " " ++ "_" ++ show p ++ ")"
 
+-- Compare constructor rank first so Ord (IExpr a) is a total preorder
+-- (modulo IEEE NaN payloads in ICReal).
 cmpE :: IExpr a -> IExpr a -> Ordering
-cmpE (ILam i1 _ e1)  (ILam i2 _ e2)  =
-        case compare i1 i2 of
-        EQ -> cmpE e1 e2
-        o  -> o
-cmpE (ILam _ _ _)    _               = LT
+cmpE x y =
+    case compare (rankE x) (rankE y) of
+    EQ -> cmpSameRank x y
+    o  -> o
 
-cmpE (IAps _  _ _)   (ILam _ _ _)    = GT
-cmpE (IAps e1 ts1 es1) (IAps e2 ts2 es2) =
-        case compare e1 e2 of
-        EQ ->
-                case compare es1 es2 of
-                EQ -> compare ts1 ts2
-                o -> o
-{-
-                case compare ts1 ts2 of
-                EQ -> compare es1 es2
-                o  -> o
--}
-        o  -> o
-cmpE (IAps _  _ _)   _               = LT
+rankE :: IExpr a -> Int
+rankE (ILam _ _ _)    = 0
+rankE (IAps _ _ _)    = 1
+rankE (IVar _)        = 2
+rankE (ICon _ _)      = 3
+rankE (IRefT _ _ _ _) = 4
+rankE (ILAM _ _ _)    = 5
 
-cmpE (IVar _)        (ILam _ _ _)    = GT
-cmpE (IVar _)        (IAps _ _ _)    = GT
-cmpE (IVar i1)       (IVar i2)       = compare i1 i2
-cmpE (IVar _)        _               = LT
-
-cmpE (ILAM _ _ _)    (ILam _ _ _)    = GT
-cmpE (ILAM _ _ _)    (IAps _ _ _)    = GT
-cmpE (ILAM _ _ _)    (IVar _)        = GT
-cmpE (ILAM i1 _ e1)  (ILAM i2 _ e2)  =
-        case compare i1 i2 of
-        EQ -> cmpE e1 e2
-        o  -> o
-cmpE (ILAM _ _ _)    (IRefT _ _ _ _)   = GT -- ???????
-
-cmpE (ILAM _  _ _)   _               = LT
-
-cmpE (ICon _ _)      (ILam _ _ _)    = GT
-cmpE (ICon _ _)      (IAps _ _ _)    = GT
-cmpE (ICon _ _)      (IVar _)        = GT
-cmpE (ICon i1 ic1) (ICon i2 ic2)     =
-        case compare i1 i2 of
-        EQ -> case (cmpC ic1 ic2) of
-                -- inlined positions need to be considered in equality tests
-                EQ -> let mposs1 = getIdInlinedPositions i1
-                          mposs2 = getIdInlinedPositions i2
-                      in  compare mposs1 mposs2
-                o  -> o
-        o  -> o
-cmpE (ICon _ _)      _               = LT
-
-cmpE (IRefT _ _ _ _)   (ILam _ _ _)    = GT
-cmpE (IRefT _ _ _ _)   (IAps _ _ _)    = GT
-cmpE (IRefT _ _ _ _)   (IVar _)        = GT
-cmpE (IRefT _ _ _ _)   (ICon _ _)      = GT
-cmpE (IRefT _ p1 _ _)  (IRefT _ p2 _ _)  = compare p1 p2                -- XXX
-
-cmpE (IRefT _ _ _ _)     (ILAM _ _ _)  = LT -- ??????????
-
-{- all cases are covered above, so the compiler complains about this line:
-cmpE e1              e2              = internalError ("not match in cmpE " ++ ppReadable (e1,e2))
--}
+cmpSameRank :: IExpr a -> IExpr a -> Ordering
+cmpSameRank x y =
+    case x of
+      ILam i1 _ e1 ->
+        case y of
+          ILam i2 _ e2 ->
+            case compare i1 i2 of
+              EQ -> cmpE e1 e2
+              o  -> o
+          _ -> mismatch
+      IAps e1 ts1 es1 ->
+        case y of
+          IAps e2 ts2 es2 ->
+            case compare e1 e2 of
+              EQ -> case compare es1 es2 of
+                      EQ -> compare ts1 ts2
+                      o  -> o
+              o  -> o
+          _ -> mismatch
+      IVar i1 ->
+        case y of
+          IVar i2 -> compare i1 i2
+          _ -> mismatch
+      ICon i1 ic1 ->
+        case y of
+          ICon i2 ic2 ->
+            case compare i1 i2 of
+              EQ -> case cmpC ic1 ic2 of
+                      -- inlined positions need to be considered in equality tests
+                      EQ -> compare (getIdInlinedPositions i1)
+                                    (getIdInlinedPositions i2)
+                      o  -> o
+              o  -> o
+          _ -> mismatch
+      IRefT _ p1 _ _ ->
+        case y of
+          IRefT _ p2 _ _ -> compare p1 p2
+          _ -> mismatch
+      ILAM i1 _ e1 ->
+        case y of
+          ILAM i2 _ e2 ->
+            case compare i1 i2 of
+              EQ -> cmpE e1 e2
+              o  -> o
+          _ -> mismatch
+  where
+    mismatch = internalError ("ISyntax.cmpSameRank: rank mismatch " ++ ppReadable (x, y))
 
 instance Eq (IExpr a) where
     x == y  =  cmpE x y == EQ
