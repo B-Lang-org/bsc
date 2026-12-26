@@ -1,0 +1,54 @@
+package TestPortNames where
+
+import Vector
+
+struct Fields =
+  hi :: Bit 5
+  lo :: Bit 3
+ deriving (Bits)
+
+struct Packet =
+  dataBits :: Fields
+  tag :: Bit 4
+ deriving (Bits)
+
+-- "size" and "type" are both physical pins and keys in the merged record.
+instance SplitPorts Packet (Port Fields, Port (Bit 0), Port (Bit 4)) where
+  splitPorts x = (Port x.dataBits, Port 0, Port x.tag)
+  unsplitPorts (Port d, _, Port t) = Packet { dataBits = d; tag = t }
+  portNames _ base =
+    if base == "results" then Cons "size" $ Cons "unused" $ Cons "type" Nil
+    else Cons (base +++ "_data") $ Cons (base +++ "_unused") $ Cons (base +++ "_tag") Nil
+
+interface Lane =
+  swap :: Packet -> ActionValue Packet
+
+-- Positional names must not hide tagged fields or compare as Tcl numbers.
+interface TestPortNames =
+  results :: ActionValue Packet
+  result :: Bit 8
+  args :: Bit 3 -> Bit 3
+  enable :: Action
+  ready :: Bool
+  clock :: Bit 2
+  reset :: Bit 3
+  method :: Bit 4
+  nan :: Bit 5
+  lanes :: Vector 2 Lane
+
+{-# synthesize mkTestPortNames #-}
+mkTestPortNames :: Module TestPortNames
+mkTestPortNames = module
+  let lane = interface Lane
+               swap x = return x
+  interface
+    results = return (unpack 0)
+    result = 1
+    args x = x
+    enable = noAction
+    ready = True
+    clock = 2
+    reset = 3
+    method = 4
+    nan = 5
+    lanes = replicate lane
