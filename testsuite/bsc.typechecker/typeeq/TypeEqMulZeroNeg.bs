@@ -1,0 +1,7 @@
+package TypeEqMulZeroNeg where
+
+-- Commuting the second Mul prevents CtxRed's initial joinCtxs from merging x
+-- and y; inside TCheck, bySuperE supplies Mul k y n, which must NOT equate x
+-- and y because k = n = 0 admits distinct widths x and y.
+castMul :: (Mul k x n, Mul y k n) => Bit k -> Bit n -> Bit x -> Bit y
+castMul _ _ v = v

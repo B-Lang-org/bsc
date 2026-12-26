@@ -1,0 +1,17 @@
+package TypeEqOpenWorldImport where
+
+import TypeEqOpenWorldLib
+
+data Fresh = Fresh
+
+-- A separate client package can declare a disjoint uncovered instance (T0160
+-- warning); valid refinements justified by Rel Bool Bool continue to work.
+instance Rel Fresh z where {}
+
+sysTypeEqOpenWorldImport :: Module Empty
+sysTypeEqOpenWorldImport = module
+  rules
+    "run": when True ==> do
+      let b = castBool True False
+      $display "b=%0d" b
+      $finish 0

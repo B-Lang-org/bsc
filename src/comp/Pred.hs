@@ -8,7 +8,7 @@ module Pred(
             expandSyn, predToType, qualToType, mkInst,
             Instantiate(..),
             predToCPred, qualTypeToCQType,
-            pureInputPositions,
+            pureInputPositions, computeSoundFDRows,
             ) where
 
 #if defined(__GLASGOW_HASKELL__) && (__GLASGOW_HASKELL__ >= 804)
@@ -16,11 +16,15 @@ import Prelude hiding ((<>))
 #endif
 
 import Data.List(union, genericSplitAt, genericLength)
+import qualified Data.List as List
+import Data.Maybe(fromMaybe)
 import qualified Data.Set as S
 import Eval
 import Error(ErrMsg(..), internalError, bsErrorReallyUnsafe)
 import Position
 import Id
+import PreIds(idAdd, idMax, idMin, idMul, idDiv, idLog, idNumEq, idTypeEq, isTypeEqDictId)
+import Changed(Changed(..), changed2, changed3, changedOrId)
 import IdPrint
 import Type
 import TypeOps
@@ -61,7 +65,7 @@ instance (NFData a) => NFData (Qual a) where
     rnf (ps :=> t) = rnf2 ps t
 
 qualTypeToCQType :: Qual Type -> CQType
-qualTypeToCQType (pwps :=> t) = CQType ps t
+qualTypeToCQType (pwps :=> t) = CQType ps (restoreTypeEqId t)
   where ps = map (predToCPred . removePredPositions) pwps
 
 -----
@@ -175,7 +179,30 @@ instance NFData Pred where
     rnf (IsIn c ts) = rnf2 c ts
 
 predToCPred :: Pred -> CPred
-predToCPred (IsIn c ts) = CPred (name c) ts
+predToCPred (IsIn c ts) = CPred (name c) (map restoreTypeEqId ts)
+
+restoreTypeEqId :: Type -> Type
+restoreTypeEqId = changedOrId restoreTypeEqIdC
+
+restoreTypeEqIdC :: Type -> Changed Type
+restoreTypeEqIdC (TCon (TyCon i mk s))
+    | isTypeEqDictId i =
+        let i' = setIdPosition (getPosition i) idTypeEq
+        in  if i' == i then Unchanged else Changed (TCon (TyCon i' mk s))
+restoreTypeEqIdC (TAp l r) =
+    changed2 TAp l r (restoreTypeEqIdC l) (restoreTypeEqIdC r)
+restoreTypeEqIdC (TForall vs (CQType ps body)) =
+    let mapLC _ [] = Unchanged
+        mapLC f (x : xs) = changed2 (:) x xs (f x) (mapLC f xs)
+        restCP (CPred c ts) =
+            case mapLC restoreTypeEqIdC ts of
+              Unchanged   -> Unchanged
+              Changed ts' -> Changed (CPred c ts')
+        psC   = mapLC restCP ps
+        bodyC = restoreTypeEqIdC body
+    in  changed3 (\vs' ps' b' -> TForall vs' (CQType ps' b'))
+                 vs ps body Unchanged psC bodyC
+restoreTypeEqIdC _ = Unchanged
 
 -----------------------------------------------------------------------------
 
@@ -196,7 +223,9 @@ data Class
                                            -- Nothing = flag-controlled
             isComm :: Bool, -- if the class is commutative (used for Add and Mul)
             pkg_src :: Maybe Id, -- package from which this class came
-            assocTypes :: [(TyCon, [Int], Int)]
+            assocTypes :: [(TyCon, [Int], Int)],
+            cs_sound_fds_strict :: [[Bool]], -- cached sound FD rows (ai = False)
+            cs_sound_fds_incoh  :: [[Bool]]  -- cached sound FD rows (ai = True)
         }
 
 instance Show Class where
@@ -237,7 +266,7 @@ instance NFData Class where
             rnf (tyConOf c)         `seq`
             rnf (funDeps c)         `seq`
             rnf (inputPositions c)  `seq`
-            -- funDeps2, genInsts, getInsts intentionally not forced
+            -- funDeps2, genInsts, getInsts, cs_sound_fds_* intentionally not forced
             rnf (allowIncoherent c) `seq`
             rnf (isComm c)          `seq`
             rnf (pkg_src c)         `seq`
@@ -256,6 +285,52 @@ instance Ord Class where
 -- degenerates to a flat list and returns all instances for any query.
 pureInputPositions :: [[Bool]] -> Int -> [Int]
 pureInputPositions bss n = [ i | i <- [0 .. n - 1], not (any (!! i) bss) ]
+
+-- Precompute the functional-dependency rows of a class whose outputs are
+-- uniquely covered across all visible instances under strict (`ai = False`)
+-- or incoherent (`ai = True`) resolution.  Stored lazily on `Class` so each
+-- class's instance list is inspected at most once per compile.
+computeSoundFDRows :: Bool -> Class -> [[Bool]]
+computeSoundFDRows ai c0 =
+    [ bs | bs <- funDeps c0, checkRow S.empty c0 bs ]
+  where
+    isBuiltInPreCls cls =
+        let CTypeclass cid = name cls
+        in  cid == idAdd || cid == idMax || cid == idMin ||
+            cid == idMul || cid == idDiv || cid == idLog || cid == idNumEq
+    checkRow visited c row
+        | not (or row) = False
+        | fromMaybe ai (allowIncoherent c) = False
+        | name c == CTypeclass idTypeEq || name c == CTypeclass idNumEq = False
+        | isBuiltInPreCls c =
+            name c == CTypeclass idAdd ||
+            row == replicate (length row - 1) False ++ [True]
+        | S.member (tyConOf c, row) visited = True
+        | otherwise =
+            let visited' = S.insert (tyConOf c, row) visited
+                instCovers (Inst _ _ (pwps :=> IsIn _ args) _)
+                    | length args /= length row = False
+                    | otherwise =
+                        let sideVars det = S.fromList
+                                [ v | (a, d) <- zip args row, d == det, v <- tv a ]
+                            inp_vs = sideVars False
+                            det_vs = sideVars True
+                            predAdds acc (PredWithPositions (IsIn pcls pts) _ _) =
+                                List.foldl' (rowAdd pts) acc
+                                  [ prow | prow <- funDeps pcls
+                                         , length prow == length pts
+                                         , checkRow visited' pcls prow ]
+                            rowAdd pts acc prow =
+                                let p_in  = S.fromList [ v | (a, d) <- zip pts prow, not d, v <- tv a ]
+                                    p_out = S.fromList [ v | (a, d) <- zip pts prow, d, v <- tv a ]
+                                in  if p_in `S.isSubsetOf` acc
+                                    then acc `S.union` p_out
+                                    else acc
+                            closure vs =
+                                let vs' = List.foldl' predAdds vs pwps
+                                in  if S.size vs' == S.size vs then vs else closure vs'
+                        in  det_vs `S.isSubsetOf` closure inp_vs
+            in  not (null (getInsts c)) && all instCovers (getInsts c)
 
 -- someone should comment what all these
 -- things are that go into an Inst.

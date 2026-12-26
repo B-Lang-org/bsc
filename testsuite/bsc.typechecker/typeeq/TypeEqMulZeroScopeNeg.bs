@@ -1,0 +1,6 @@
+package TypeEqMulZeroScopeNeg where
+
+-- Same non-injective zero-multiplier shape inside an active TypeEq scope so
+-- enterEqScope's saturation path is exercised directly.
+castMulScope :: (TypeEq u Bool, Mul k x n, Mul y k n) => u -> Bit k -> Bit n -> Bit x -> Bit y
+castMulScope _ _ _ v = v

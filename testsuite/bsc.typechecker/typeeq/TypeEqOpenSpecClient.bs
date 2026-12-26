@@ -1,0 +1,31 @@
+package TypeEqOpenSpecClient where
+
+import TypeEqOpenSpecExport
+
+-- Client owns Fresh and legally specializes `Rel (Maybe Fresh) Integer`, and
+-- also specializes `Rel (Maybe Bool) Integer` at a ground input.
+data Fresh = Fresh
+instance Rel (Maybe Fresh) Integer where {}
+instance Rel (Maybe Bool) Integer where {}
+
+-- Client supplies `HasOut KeyTag Bool` and `HasGate KeyTag (Maybe Bool)`.
+instance HasOut KeyTag Bool where {}
+instance HasGate KeyTag (Maybe Bool) where {}
+
+useRel :: (Rel a x) => a -> x -> x
+useRel _ v = v
+
+{-# verilog sysTypeEqOpenSpecClient #-}
+sysTypeEqOpenSpecClient :: Module Empty
+sysTypeEqOpenSpecClient = module
+  rules
+    "run": when True ==> do
+      let n :: Integer = useRel (Valid Fresh) 42 + useRel (Valid True) 0
+          b1 = makeSealed1 KeyTag False && projOut KeyTag True && (mkGuardedOk True).pingOk True
+          b2 = makeSealed2 KeyTag True
+          boxT :: AppBox Maybe Bool = AppBox { unAppBox = Valid True }
+          boxF :: AppBox Maybe Bool = AppBox { unAppBox = Valid False }
+          b3 = makeApp1 KeyTag boxT False
+          b4 = makeApp2 KeyTag boxF True
+      $display "n=%0d b1=%0d b2=%0d b3=%0d b4=%0d" n b1 b2 b3 b4
+      $finish 0

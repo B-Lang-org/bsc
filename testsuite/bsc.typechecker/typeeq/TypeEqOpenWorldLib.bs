@@ -1,0 +1,7 @@
+package TypeEqOpenWorldLib where
+
+class Rel a b | a -> b where {}
+instance Rel Bool Bool where {}
+
+castBool :: (TypeEq a Bool, Rel a x) => a -> x -> Bool
+castBool _ x = x

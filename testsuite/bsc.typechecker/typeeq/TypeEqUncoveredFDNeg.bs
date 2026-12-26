@@ -1,0 +1,9 @@
+package TypeEqUncoveredFDNeg where
+
+-- An instance leaving a fundep output variable uncovered (warning T0160) does
+-- not determine its output, so pairwise improvement must not equate x and y.
+class BadFD a b | a -> b where {}
+instance BadFD Bool b where {}
+
+cast :: (TypeEq a b, BadFD a x, BadFD b y) => a -> b -> x -> y
+cast _ _ x = x

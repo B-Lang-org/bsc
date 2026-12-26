@@ -1,0 +1,32 @@
+package TypeEqApplyArrow where
+
+apply :: (TypeEq a (Bool -> Bool)) => a -> Bool -> Bool
+apply f x = f x
+
+applyDirect :: (TypeEq a (Bool -> Bool)) => a
+applyDirect x = not x
+
+-- Whole-type opaque arrow equality with the function variable bound outside
+-- the TypeEq dictionary scope, for both closed (Bool -> Bool) and open (y -> Bool)
+-- arrow targets.
+struct OpaqueAp f x =
+  runOpaqueClosed :: (TypeEq (f x) (Bool -> Bool)) => Bool -> Bool
+  runOpaqueOpen   :: (TypeEq (f x) (y -> Bool)) => y -> Bool
+
+mkOpaqueAp :: f x -> OpaqueAp f x
+mkOpaqueAp g =
+  let closed :: (TypeEq (f x) (Bool -> Bool)) => Bool -> Bool
+      closed z = g z
+      openFn :: (TypeEq (f x) (y -> Bool)) => y -> Bool
+      openFn z = g z
+  in OpaqueAp { runOpaqueClosed = closed; runOpaqueOpen = openFn }
+
+sysTypeEqApplyArrow :: Module Empty
+sysTypeEqApplyArrow = module
+  rules
+    "run": when True ==> do
+      let apBox = mkOpaqueAp not
+          b1 = apply not False && apBox.runOpaqueClosed False && apBox.runOpaqueOpen False
+          b2 = applyDirect False
+      $display "b1=%0d b2=%0d" b1 b2
+      $finish 0

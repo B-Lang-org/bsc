@@ -1,0 +1,21 @@
+package TypeEqSymmetry where
+
+needBA :: (TypeEq b a) => b -> a
+needBA x = x
+
+haveAB :: (TypeEq a b) => b -> a
+haveAB x = needBA x
+
+chainEq :: (TypeEq a b, TypeEq b c) => a -> c
+chainEq x = x
+
+sysTypeEqSymmetry :: Module Empty
+sysTypeEqSymmetry = module
+  rules
+    "run": when True ==> do
+      let u :: Bit 8
+          u = haveAB (8'h7E)
+          w :: Bit 8
+          w = chainEq (8'h91)
+      $display "u=%0h w=%0h" u w
+      $finish 0

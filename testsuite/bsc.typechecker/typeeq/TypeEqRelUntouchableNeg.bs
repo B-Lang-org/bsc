@@ -1,0 +1,18 @@
+package TypeEqRelUntouchableNeg where
+
+class Rel a b | a -> b where {}
+instance Rel Bool Bool where {}
+
+-- Nested coherent FD refinement `Rel t y` (unlocked by outer `TypeEq t Bool`)
+-- introduces a local substitution `y +-> Bool` and must mark outer unsolved
+-- metavariables untouchable (T0175).
+bad :: Bool
+bad =
+    let outer :: (TypeEq t Bool) => t -> Bool
+        outer _ =
+            letseq x = _
+                   ok = let h :: (Rel t y) => y -> Bool
+                            h y = (x == y)
+                        in  h True
+            in  ok && x
+    in  outer True

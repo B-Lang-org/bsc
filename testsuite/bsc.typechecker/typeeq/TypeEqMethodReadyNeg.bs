@@ -1,0 +1,12 @@
+package TypeEqMethodReadyNeg where
+
+-- An interface method's `when` condition elaborates to a separate `RDY_`
+-- method that does NOT receive the method's own `TypeEq` dictionary parameter,
+-- so `when` must NOT rely on method-local `TypeEq a Bool`.
+interface GuardedEq a =
+  ping :: (TypeEq a Bool) => a -> Bool
+
+badIfc :: a -> GuardedEq a
+badIfc x =
+  interface GuardedEq
+    ping _ = True when x

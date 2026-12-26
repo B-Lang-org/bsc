@@ -1,0 +1,9 @@
+package TypeEqOpenSpecNeg where
+
+import TypeEqOpenSpecExport
+
+-- Rel (Maybe t) Bool has a non-ground FD input `Maybe t`, so a downstream
+-- package can legally declare `instance Rel (Maybe Fresh) Integer`.  The
+-- producer must NOT treat `x ~ Bool` as proved.
+cast :: (TypeEq a (Maybe t), Rel a x) => a -> t -> x -> Bool
+cast _ _ v = v

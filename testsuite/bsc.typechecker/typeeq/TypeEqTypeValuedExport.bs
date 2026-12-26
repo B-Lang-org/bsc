@@ -1,0 +1,13 @@
+package TypeEqTypeValuedExport where
+
+data (Wrap :: ($ -> $ -> *) -> *) p = Wrap (Bit 8)
+data SatDict = SatDict (TypeEq "hello" "hello")
+
+keepWrap :: Wrap TypeEq -> Wrap TypeEq
+keepWrap x = x
+
+unWrap :: Wrap p -> Bit 8
+unWrap (Wrap v) = v
+
+keepSat :: SatDict -> Bool
+keepSat _ = True

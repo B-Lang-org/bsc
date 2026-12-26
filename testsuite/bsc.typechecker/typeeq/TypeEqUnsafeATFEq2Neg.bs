@@ -1,0 +1,17 @@
+package TypeEqUnsafeATFEq2Neg where
+
+class incoherent UnsafeC a b | a -> b where
+  type UnsafeOut a = b
+
+struct Inner t y =
+  runInner :: (TypeEq u Bool, UnsafeC t x) => u -> x -> y
+
+-- Order 2 with an unrelated TypeEq given forcing full saturation.
+bad :: (UnsafeC t y) => t -> Inner t y
+bad _ =
+  let inner :: (TypeEq u Bool, UnsafeC t x) => u -> x -> y
+      inner _ v =
+        let mid :: UnsafeOut t
+            mid = v
+        in  mid
+  in  Inner { runInner = inner }

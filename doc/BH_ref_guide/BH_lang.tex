@@ -2826,6 +2826,23 @@ There is also a function to split bit fields
 
 % ----------------------------------------------------------------
 
+\subsection{The \te{TypeEq} class}
+
+\index{TypeEq@\te{TypeEq} (type class)|textbf}
+The built-in \te{TypeEq t1 t2} context states that two types \te{t1}
+and \te{t2} of the same kind (\te{*}, \te{\#}, \te{\$}, or any
+higher-order kind \te{k1 -> k2}) are equal; at numeric kind \te{\#},
+\te{TypeEq} is equivalent to \te{NumEq}.  User-declared instances of
+\te{TypeEq} are rejected.  Within a definition carrying a \te{TypeEq}
+context (directly or through a superclass), the compiler refines the
+constrained types locally, decomposing generative injective type
+constructors and normalizing associated type functions without
+decomposing non-injective type functions such as \te{TStrCat}.  Outer
+type variables inferred for enclosing unannotated bindings are
+untouchable inside a local equality scope unless annotated.
+
+% ----------------------------------------------------------------
+
 \subsection{The \te{Bits} class}
 
 \index{Bits@\te{Bits} (type class)|textbf}

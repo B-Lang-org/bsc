@@ -1,0 +1,14 @@
+package TypeEqTypeValuedImport where
+
+import TypeEqTypeValuedExport
+
+useImportedWrap :: Wrap TypeEq -> Bit 8
+useImportedWrap w = unWrap (keepWrap w)
+
+sysTypeEqTypeValuedImport :: Module Empty
+sysTypeEqTypeValuedImport = module
+  rules
+    "run": when True ==> do
+      let v = useImportedWrap (Wrap 8'h6E)
+      $display "v=%0h" v
+      $finish 0

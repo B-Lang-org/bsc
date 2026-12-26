@@ -1,0 +1,9 @@
+package TypeEqRelIncoherentNeg where
+
+-- An incoherent class does not guarantee output uniqueness, so pairwise
+-- improvement under TypeEq a b must not equate x and y.
+class incoherent Rel a b | a -> b where {}
+instance Rel Bool b where {}
+
+cast :: (TypeEq a b, Rel a x, Rel b y) => a -> b -> x -> y
+cast _ _ x = x

@@ -4848,6 +4848,32 @@ such code should instead declare the affected typeclasses
 
 % ----------------------------------------------------------------
 
+\subsection{The \texttt{TypeEq} type class}
+
+\label{sec-TypeEq-typeclass}
+
+\index{TypeEq@\te{TypeEq} (type class)}
+\index{type classes!\te{TypeEq}}
+
+The built-in \texttt{TypeEq\#(t1, t2)} proviso states that two types
+\texttt{t1} and \texttt{t2} of the same kind (value kind \texttt{*},
+numeric kind \texttt{\#}, string kind \texttt{\$}, or any higher-order
+kind \texttt{k1 -> k2}) are equal.  At numeric kind \texttt{\#},
+\texttt{TypeEq\#(n1, n2)} is equivalent to \texttt{NumEq\#(n1, n2)}.
+User-defined \texttt{instance} declarations for \texttt{TypeEq} are
+not permitted.
+
+Within the scope of a definition carrying a \texttt{TypeEq} proviso
+(directly or via a superclass), the compiler refines the constrained
+types locally, decomposing generative injective type constructors and
+canonicalizing enclosing provisos and associated type functions without
+decomposing non-injective type functions such as \texttt{TStrCat}.
+Outer type variables inferred for enclosing unannotated bindings
+cannot be unified using a local equality scope without an explicit
+type annotation.
+
+% ----------------------------------------------------------------
+
 \subsection{The \texttt{Bits} type class (overloading group)}
 
 \label{sec-Bits-typeclass}

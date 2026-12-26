@@ -1,0 +1,12 @@
+package TypeEqShadowBinderNeg where
+
+only8 :: Bit 8 -> Bool
+only8 x = x == 8'h00
+
+struct InnerNum =
+  -- Reuses binder name n; must NOT inherit outer NumEq n 8.
+  runInner :: Bit n -> Bool
+
+badShadow :: (NumEq n 8) => Bit n -> InnerNum
+badShadow outerX =
+  InnerNum { runInner = \ innerX -> only8 outerX && only8 innerX }

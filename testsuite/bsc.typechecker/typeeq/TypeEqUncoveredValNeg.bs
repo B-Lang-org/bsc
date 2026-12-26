@@ -1,0 +1,7 @@
+package TypeEqUncoveredValNeg where
+
+class WidthStar a b | a -> b where {}
+instance WidthStar Bool b where {}
+
+probe :: (TypeEq a Bool, WidthStar a b) => a -> b -> Integer
+probe _ x = x

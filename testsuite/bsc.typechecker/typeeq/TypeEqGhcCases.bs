@@ -1,0 +1,56 @@
+package TypeEqGhcCases where
+
+-- 1. TypeEq a (IdATF a) and TypeEq (IdATF a) (Maybe (IdATF a)) must neither
+-- trigger a false generative-injective occurs-check nor loop during equality
+-- saturation because IdATF is an associated type function.
+class SelfATF a b | a -> b where
+  type IdATF a = b
+  selfTag :: a -> Bit 8
+
+instance SelfATF Bool Bool where
+  selfTag x = if x then 8'd11 else 8'd10
+
+useSelfATF :: (SelfATF a b, TypeEq a (IdATF a)) => a -> IdATF a -> Bit 8
+useSelfATF _ x = selfTag x
+
+
+-- Also test an unreduced unary non-injective type op (`TLog n ~ n` style)
+-- where `a` occurs inside `TStrCat a ""` without false T0174 occurs-check.
+useStrATF :: (TypeEq s (TStrCat s "")) => Proxy s -> Bool
+useStrATF _ = True
+
+data (Proxy :: $ -> *) s = MkProxy
+
+-- 2. Canonicalized outer given (Eq a under TypeEq a (List b)) must discharge
+-- wanted Eq (List b) directly without committing to the top-level recursive
+-- instance `Eq x => Eq (List x)` (which would demand unprovable `Eq b`).
+eqViaOuterGiven :: (Eq a, TypeEq a (List b)) => a -> List b -> List b -> Bool
+eqViaOuterGiven _ xs ys = xs == ys
+
+-- 3. Multi-step symmetry + transitivity across TypeEq and ATF.
+class BoxATF c u | c -> u where
+  type UnboxATF c = u
+  boxSeed :: c -> u
+
+instance BoxATF (Bit 4) (UInt 8) where
+  boxSeed v = unpack (zeroExtend v)
+
+transSymATF1 :: (Arith u, TypeEq a b, TypeEq (UnboxATF c) b, BoxATF c u) => c -> a -> u
+transSymATF1 c x = boxSeed c + x
+
+transSymATF2 :: (BoxATF c u, TypeEq b a, TypeEq b (UnboxATF c), TypeEq (UnboxATF c) (UInt 8)) => c -> a -> UInt 8
+transSymATF2 c x = boxSeed c + x
+
+{-# verilog sysTypeEqGhcCases #-}
+sysTypeEqGhcCases :: Module Empty
+sysTypeEqGhcCases = module
+  rules
+    "run": when True ==> do
+      let v1 = if useStrATF (MkProxy :: Proxy "ok") then useSelfATF True True else 0
+          xs :: List Bool = Cons True Nil
+          ys :: List Bool = Cons False Nil
+          b2 = eqViaOuterGiven xs xs xs && not (eqViaOuterGiven xs xs ys)
+          v3 :: UInt 8 = transSymATF1 (4'd5 :: Bit 4) (8'd10 :: UInt 8)
+          v4 = transSymATF2 (4'd7 :: Bit 4) (8'd20 :: UInt 8)
+      $display "v1=%0d b2=%0d v3=%0d v4=%0d" v1 b2 v3 v4
+      $finish 0

@@ -1,0 +1,39 @@
+package TypeEqOuterGiven where
+
+-- MyClass deliberately has only a Bit 8 instance here (no Bool instance),
+-- proving that the inner TypeEq a (Bit 8) helper discharges MyClass (Bit 8)
+-- via the enclosing function's MyClass a dictionary.
+class MyClass a where
+  myTag :: a -> Bit 8
+
+instance MyClass (Bit 8) where
+  myTag x = x + 3
+
+struct Runner a =
+  runIt :: (TypeEq a (Bit 8)) => () -> Bit 8
+
+-- AbstractCls has ZERO global instances anywhere, so discharging
+-- AbstractCls (Bit 8) inside inner can only come from canonicalizing the
+-- enclosing function's AbstractCls a dictionary under TypeEq a (Bit 8).
+class AbstractCls a where
+  absVal :: a -> Bit 8
+
+compileOnlyIsolated :: (AbstractCls a) => a -> Runner a
+compileOnlyIsolated x =
+  let inner :: (TypeEq a (Bit 8)) => () -> Bit 8
+      inner _ = absVal (x + 1)
+  in Runner { runIt = inner }
+
+runOuter :: (MyClass a) => a -> Runner a
+runOuter x =
+  let inner :: (TypeEq a (Bit 8)) => () -> Bit 8
+      inner _ = myTag (x + 1)
+  in Runner { runIt = inner }
+
+sysTypeEqOuterGiven :: Module Empty
+sysTypeEqOuterGiven = module
+  rules
+    "run": when True ==> do
+      let res = (runOuter (8'h10)).runIt ()
+      $display "res=%0h" res
+      $finish 0

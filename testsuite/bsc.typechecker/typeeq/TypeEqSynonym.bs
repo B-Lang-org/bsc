@@ -1,0 +1,19 @@
+package TypeEqSynonym where
+
+type ConstBool x = Bool
+type MyPair a = (a, Bool)
+
+useConst :: (TypeEq (ConstBool a) (ConstBool Integer)) => a -> a
+useConst x = x
+
+usePair :: (TypeEq (MyPair a) (Bit 8, Bool)) => a -> Bit 8
+usePair x = x + 5
+
+sysTypeEqSynonym :: Module Empty
+sysTypeEqSynonym = module
+  rules
+    "run": when True ==> do
+      let x = useConst True
+          y = usePair (8'h20)
+      $display "x=%0d y=%0h" x y
+      $finish 0

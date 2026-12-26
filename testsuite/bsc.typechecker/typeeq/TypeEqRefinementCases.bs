@@ -1,0 +1,129 @@
+package TypeEqRefinementCases where
+
+-- 1. Non-* TypeEq inside TForall (auto-derived Generic on higher-rank fields
+--    with kind $, kind #, and kind * -> * TypeEq provisos, plus iToCT via _).
+struct StrEqField =
+    strFn   :: (TypeEq s "hello") => proxy s -> Bit 8
+    strZero :: (TypeEq s "hello") => proxy s -> Bit 0
+
+struct HkEqField =
+    hkFn :: (TypeEq m Maybe) => m (Bit 8) -> Bit 8
+
+struct NumEqField =
+    numFn :: (TypeEq n 8) => Bit n -> Bit 8
+
+data (StrProxy :: $ -> *) s = StrProxy
+
+mkStrEqField :: StrEqField
+mkStrEqField = StrEqField { strFn = \_ -> 42; strZero = \_ -> 0 }
+
+mkHkEqField :: HkEqField
+mkHkEqField = HkEqField { hkFn = \mv -> case mv of { Valid v -> v; Invalid -> 0 } }
+
+mkNumEqField :: NumEqField
+mkNumEqField = NumEqField { numFn = \x -> x + 1 }
+
+useGenericStrEq :: StrEqField -> Bit 8
+useGenericStrEq r =
+    case from r of
+      Meta (Meta (Meta (ConcPoly f), _)) -> f (StrProxy :: StrProxy "hello")
+
+useGenericStrZero :: StrEqField -> Bit 0
+useGenericStrZero r =
+    case from r of
+      Meta (Meta (_, Meta (ConcPoly z))) -> z (StrProxy :: StrProxy "hello")
+
+useGenericHkEq :: HkEqField -> Bit 8
+useGenericHkEq r =
+    case from r of
+      Meta (Meta (Meta (ConcPoly g))) -> g (Valid 19)
+
+-- 2. Non-TypeEq coherent FD refinement in IConv (struct pattern) and ISyntaxCheck.
+data KeyTag = KeyTag
+
+struct Box =
+    val :: Bit 8
+
+class Seal a b | a -> b where {}
+instance Seal KeyTag Box where {}
+
+struct SealedReader b =
+    readBox :: (Seal KeyTag b) => b -> Bit 8
+
+mkSealedReader :: SealedReader b
+mkSealedReader =
+    SealedReader { readBox = \x -> case x of { Box { val = v } -> v } }
+
+class SealBool a b | a -> b where {}
+instance SealBool KeyTag Bool where {}
+
+struct SealedBool b =
+    flipBool :: (SealBool KeyTag b) => b -> Bool
+
+mkSealedBool :: SealedBool b
+mkSealedBool =
+    SealedBool { flipBool = \x -> not x }
+
+-- Top-level coherent FD refinement without any companion TypeEq proviso.
+topRelCast :: (SealBool KeyTag y) => y -> Bool
+topRelCast y = not y
+
+-- 3. Self-containing opaque equalities: smaller term chosen as canonical rep.
+shrink :: (TypeEq (f x) (f (f x))) => f (f x) -> f x
+shrink v = v
+
+expand :: (TypeEq (f x) (f (f x))) => f x -> f (f x)
+expand v = v
+
+shrinkStrCat :: (TypeEq (TStrCat a b) (TStrCat (TStrCat a b) b))
+             => StrProxy a -> StrProxy b
+             -> StrProxy (TStrCat (TStrCat a b) b) -> StrProxy (TStrCat a b)
+shrinkStrCat _ _ v = v
+
+expandStrCat :: (TypeEq (TStrCat a b) (TStrCat (TStrCat a b) b))
+             => StrProxy a -> StrProxy b
+             -> StrProxy (TStrCat a b) -> StrProxy (TStrCat (TStrCat a b) b)
+expandStrCat _ _ v = v
+
+readHiProxy :: StrProxy "hi" -> Bit 8
+readHiProxy _ = 55
+
+-- 4. Multi-step ground obligation solved in final satisfy pass (sbs_uds).
+class Step a b | a -> b where
+    stepVal :: a -> b
+
+class Use a where
+    useVal :: a -> Bit 8
+
+instance Step Bool (Bit 8) where
+    stepVal b = if b then 77 else 11
+
+instance (Step a b, TypeEq b (Bit 8)) => Use a where
+    useVal x = stepVal x
+
+runStaleUds :: (TypeEq a Bool) => a -> Bit 8
+runStaleUds x =
+    let g :: (TypeEq c (UInt 4)) => c -> Bit 8
+        g _ = useVal (x :: a)
+    in  g (0 :: UInt 4)
+
+sysTypeEqRefinementCases :: Module Empty
+sysTypeEqRefinementCases = module
+    rules
+        when True ==> do
+            let undefStr :: StrEqField = _
+            let z0 = useGenericStrZero undefStr
+            let s0 = useGenericStrEq mkStrEqField + zeroExtend z0
+            let s1 = useGenericHkEq mkHkEqField
+            let s2 = (mkNumEqField.numFn) (8'd9)
+            let s3 = (mkSealedReader.readBox) (Box { val = 33 })
+            let b1 = (mkSealedBool.flipBool) False
+            let b2 = topRelCast True
+            let pHi = StrProxy :: StrProxy "hi"
+            let pEmp = StrProxy :: StrProxy ""
+            let u0 = readHiProxy (shrinkStrCat pHi pEmp pHi)
+            let u1 = readHiProxy (expandStrCat pHi pEmp pHi) + 11
+            let u2 = runStaleUds True
+            $display "s0=%0d s1=%0d s2=%0d s3=%0d b1=%0d b2=%0d u0=%0d u1=%0d u2=%0d"
+                     s0 s1 s2 s3 b1 b2 u0 u1 u2
+            $finish 0

@@ -1,0 +1,61 @@
+package TypeEqOpaquePositive where
+
+data (StrArg :: $ -> *) s = StrArg (Bit 8)
+data (NumArg :: # -> *) n = NumArg
+
+class HasOpATF a b | a -> b where
+  type OpATF a = b
+
+instance HasOpATF Bool (Bit 8) where {}
+
+transport :: (TypeEq (TStrCat a b) (TStrCat c d)) =>
+             StrArg a -> StrArg b -> StrArg c -> StrArg d ->
+             StrArg (TStrCat a b) -> StrArg (TStrCat c d)
+transport _ _ _ _ x = x
+
+transportSym :: (TypeEq (TStrCat c d) (TStrCat a b)) =>
+                StrArg a -> StrArg b -> StrArg c -> StrArg d ->
+                StrArg (TStrCat a b) -> StrArg (TStrCat c d)
+transportSym _ _ _ _ x = x
+
+numToStrEq :: (TypeEq (TNumToStr n) (TStrCat a b)) =>
+              NumArg n -> StrArg a -> StrArg b ->
+              StrArg (TNumToStr n) -> StrArg (TStrCat a b)
+numToStrEq _ _ _ x = x
+
+through :: (TypeEq (f x) (f y)) => x -> y -> f x -> f y
+through _ _ z = z
+
+transOpaque :: (TypeEq (f x) (g y), TypeEq (h z) (g y)) =>
+               g y -> f x -> h z
+transOpaque _ w = w
+
+atfOpaque :: (TypeEq (OpATF a) (OpATF b)) => a -> b -> OpATF a -> OpATF b
+atfOpaque _ _ v = v
+
+unStrArg :: StrArg s -> Bit 8
+unStrArg (StrArg v) = v
+
+sysTypeEqOpaquePositive :: Module Empty
+sysTypeEqOpaquePositive = module
+  rules
+    "run": when True ==> do
+      let pa :: StrArg "ab"  = StrArg 0
+          pb :: StrArg "cd"  = StrArg 0
+          pc :: StrArg "a"   = StrArg 0
+          pd :: StrArg "bcd" = StrArg 0
+          pe :: StrArg "abc" = StrArg 0
+          pf :: StrArg "d"   = StrArg 0
+          pn :: NumArg 42    = NumArg
+          p4 :: StrArg "4"   = StrArg 0
+          p2 :: StrArg "2"   = StrArg 0
+          s1 :: StrArg "abcd" = StrArg 8'h11
+          s2 :: StrArg "abcd" = transport pa pb pc pd s1
+          s3 :: StrArg "abcd" = transportSym pc pd pe pf s2
+          s4 :: StrArg "42"   = StrArg 8'h22
+          s5 :: StrArg "42"   = numToStrEq pn p4 p2 s4
+          m1 :: Maybe Bool    = through True False ((Valid True) :: Maybe Bool)
+          m2 :: Maybe Bool    = transOpaque ((Valid True) :: Maybe Bool) ((Valid False) :: Maybe Bool)
+          a1 :: Bit 8         = atfOpaque True False 8'h33
+      $display "s3=%0h s5=%0h m1=%0d m2=%0d a1=%0h" (unStrArg s3) (unStrArg s5) (unJust m1) (unJust m2) a1
+      $finish 0

@@ -1,0 +1,28 @@
+package TypeEqKinds where
+
+data (TagStr :: $ -> *) s = TagStr
+
+transport1 :: (TypeEq a b, TypeEq f g) => f a -> g b
+transport1 x = x
+
+transport2 :: (TypeEq f g, TypeEq a b) => f a -> g b
+transport2 x = x
+
+castStr :: (TypeEq s "hello") => TagStr s -> String
+castStr _ = stringOf s
+
+castWidth :: (TypeEq (Bit n) (Bit 8)) => Bit n -> Bit 8
+castWidth x = x + 1
+
+sysTypeEqKinds :: Module Empty
+sysTypeEqKinds = module
+  rules
+    "run": when True ==> do
+      let m1 :: Maybe (Bit 8)
+          m1 = transport1 (Valid (8'h11))
+          m2 :: Maybe (Bit 8)
+          m2 = transport2 (Valid (8'h22))
+          str = castStr (TagStr :: TagStr "hello")
+          w   = castWidth (8'h41)
+      $display "m1=%0h m2=%0h str=%s w=%0h" (unJust m1) (unJust m2) str w
+      $finish 0

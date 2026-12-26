@@ -1,0 +1,7 @@
+package TypeEqWantedNeg where
+
+reqPair :: (TypeEq a b) => (a, b) -> Bool
+reqPair _ = True
+
+bad :: Bool
+bad = reqPair (True, 42 :: Integer)

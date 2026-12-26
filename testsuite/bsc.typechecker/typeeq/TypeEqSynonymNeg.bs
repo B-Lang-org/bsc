@@ -1,0 +1,7 @@
+package TypeEqSynonymNeg where
+
+type ConstBool x = Bool
+
+-- Parameter-dropping synonym must NOT imply a ~ Integer from ConstBool a ~ ConstBool Integer.
+bad :: (TypeEq (ConstBool a) (ConstBool Integer)) => a -> Integer
+bad x = x

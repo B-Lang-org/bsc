@@ -1,0 +1,8 @@
+package TypeEqNoInstFDNeg where
+
+-- An open user class with no visible instances must not equate pairwise
+-- outputs, since an importing package may later add an uncovered instance.
+class NoInstFD a b | a -> b where {}
+
+pairNoInst :: (TypeEq a b, NoInstFD a (Bool -> Bool), NoInstFD b c) => a -> c
+pairNoInst _ x = not x

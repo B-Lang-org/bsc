@@ -16,8 +16,8 @@ import Prelude hiding ((<>))
 
 import qualified Data.Map as M
 import ErrorUtil(internalError)
-import Id(Id, enumId)
-import PreIds(idArrow, idConcPoly)
+import Id(Id, enumId, setIdPosition)
+import PreIds(idArrow, idConcPoly, idTypeEq, isTypeEqDictId)
 import CType(Type(..), CType, TyVar(..), TyCon(..), Kind(..),
              TISort(..), StructSubType(..), CQType(..), CPred(..), CTypeclass(..),
              boundTyVarNo, mkTForall, splitTAp,
@@ -26,7 +26,7 @@ import StdPrel(tiArrow)
 import Eval(NFData(..), rnf3, rnf2, rnf)
 import PPrint
 import PFPrint
-import Position(noPosition)
+import Position(noPosition, getPosition)
 import Util(itos)
 import FStringCompat(FString)
 import qualified Data.Generics as Generic
@@ -177,8 +177,11 @@ iToCT = iToCTEnv 0 M.empty
         | arr == itArrow
         , let dCTy = iToCTEnv d e dTy
         , (TCon (TyCon clsId _ (TIstruct SClass _)), args) <- splitTAp dCTy =
-            let (ps, body) = peelDicts d e rest
-            in  (CPred (CTypeclass clsId) args : ps, body)
+            let clsId' = if isTypeEqDictId clsId
+                         then setIdPosition (getPosition clsId) idTypeEq
+                         else clsId
+                (ps, body) = peelDicts d e rest
+            in  (CPred (CTypeclass clsId') args : ps, body)
     peelDicts _ _ body = ([], body)
     iToCTEnv !d env (ITAp c@(ITCon ic _ _) arg)
         | ic == idConcPoly =

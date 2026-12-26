@@ -1,0 +1,15 @@
+package TypeEqExport(TagStr(..), expValEq, expConEq, expStrEq, expNumEq) where
+
+data (TagStr :: $ -> *) s = TagStr
+
+expValEq :: (TypeEq a (Bit 8)) => a -> Bit 8
+expValEq x = x + 7
+
+expConEq :: (TypeEq f Maybe, TypeEq a Bool) => f a -> Bool
+expConEq m = isValid m
+
+expStrEq :: (TypeEq s "exported") => TagStr s -> String
+expStrEq _ = stringOf s
+
+expNumEq :: (TypeEq n 8) => Bit n -> Bit 8
+expNumEq x = x + 1

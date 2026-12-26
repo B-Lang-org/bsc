@@ -1,23 +1,32 @@
 {-# LANGUAGE RankNTypes, ScopedTypeVariables, PatternGuards #-}
 module IConv(
              iConvPackage, iConvT, iConvExpr, iConvSc, iConvDef,
-             lookupSelType
+             lookupSelType,
+             PreFDMap,
+             isClassDictIType, hasITForAll, hasITAtf, isInjectiveITCon, isTypeEqIType,
+             isGroundInjectiveIType, mayTriggerCoherentFD, mayRefineIDict,
+             insertPreFD, rebuildPreFDMap, maskPreFDs,
+             occursProperISubterm,
+             expandISuperDicts, atfEqsFromDict, rewriteIATFs, saturateITypeEqs,
+             pairwiseIFDImprovements, coherentIInstImprovements
             ) where
 
-import Data.List(union, findIndex, foldl')
+import Data.List(union, findIndex)
 import Data.Maybe(catMaybes)
+import Data.Ord(comparing)
 import qualified Data.Map as M
 import qualified Data.Set as S
 import qualified Data.List as List
+import qualified EquivalenceClass as EC
 
-import Util(fromJustOrErr)
+import Util(fromJustOrErr, boolCompress)
 import qualified SCC(tsort,Graph)
 --import Util(findDup,traces)
 --import Util(trace_answer)
 import FStringCompat(getFString)
 import PPrint(ppReadable, ppString)
 import Error(internalError, ErrorHandle)
-import Flags(Flags)
+import Flags(Flags, allowIncoherentMatches)
 import Position
 import CSyntax
 import CSyntaxTypes
@@ -25,21 +34,27 @@ import CFreeVars(getFVDl)
 import Id
 import PreStrings(fsTilde)
 import PreIds
+import StdPrel(clsTypeEq)
 
 import Scheme
 import Assump
 import Pred
 import SymTab
 import Type(tPrimPair, tBit, HasKind(..))
-import CType(cTVarKind, typeclassId, cTVarNum)
-import TIMonad(CATFCache)
+import CType(cTVarKind, typeclassId, cTVarNum, getTyVarId, noTyVarNo)
+import TypeOps(isPrimTFunName)
+import StdPrel(isPreClass, mkNumInstBody)
+import Subst(nullSubst)
+import TIMonad(CATFCache, runTI, TIResult(..), addBoundTVs, addExplPreds,
+               mkEPred, EPred(..), EqCanon, apEqSub, buildEqCanon, numEqCls)
 import VModInfo(mkVModInfo, VName(..), VFieldInfo(..))
 import Type(tString, fn, tName, tAttributes)
-import TCMisc(expandSynN)
+import TCMisc(expandSynN, soundFDRows, soundPreClassFDRows, isSoundATF,
+              probeCoherentGivenImprovement)
 import ISyntax
 import ISyntaxSubst
 import ISyntaxUtil
-import Changed(Changed(..), changed2)
+import Changed(Changed(..), changed2, changedOrId)
 import Undefined
 import Prim
 import Pragma(CSchedulePragma, Pragma(..))
@@ -53,54 +68,716 @@ import IConvLet(docycles, reorderDs, unpoly)
 
 type Env a = M.Map Id (IExpr a)
 
-data CEnv a = CEnv (Env a) (M.Map IType IType)
+type PreFDMap = M.Map (Id, Int, [IType]) (S.Set [IType])
+
+data CEnv a = CEnv {
+    ce_vars     :: Env a,
+    ce_kinds    :: M.Map Id IKind,
+    _ce_varSub  :: M.Map Id IType,
+    _ce_opaque  :: M.Map IType IType,
+    _ce_hasEq   :: !Bool,
+    _ce_pendFD  :: !Bool,
+    _ce_dicts   :: [IType],
+    _ce_dictSet :: !(S.Set IType),
+    _ce_preFDs  :: !PreFDMap
+}
 
 mkCEnv :: Env a -> CEnv a
-mkCEnv m = CEnv m M.empty
+mkCEnv m = CEnv m M.empty M.empty M.empty False False [] S.empty M.empty
 
-addDictATFs :: SymTab -> IType -> CEnv a -> CEnv a
-addDictATFs symt dictTy (CEnv m atfs) =
-    let (hd, classArgs) = splitITAp dictTy
+hasITForAll :: IType -> Bool
+hasITForAll (ITForAll {}) = True
+hasITForAll (ITAp f a)    = hasITForAll f || hasITForAll a
+hasITForAll _             = False
+
+isClassDictIType :: IType -> Bool
+isClassDictIType dt =
+    case splitITAp dt of
+      (ITCon _ _ (TIstruct SClass _), _) -> True
+      _ -> False
+
+isInjectiveITCon :: IType -> Bool
+isInjectiveITCon (ITNum _) = True
+isInjectiveITCon (ITStr _) = True
+isInjectiveITCon (ITCon _ _ (TItype {})) = False
+isInjectiveITCon (ITCon _ _ (TIatf {})) = False
+isInjectiveITCon (ITCon _ _ (TIstruct SClass _)) = False
+isInjectiveITCon (ITCon i _ _)
+    | isPrimTFunName i || i == idId = False
+    | otherwise = True
+isInjectiveITCon _ = False
+
+isTypeEqIType :: IType -> Bool
+isTypeEqIType dt =
+    case splitITAp dt of
+      (ITCon cid _ _, [_, _]) -> isTypeEqDictId cid
+      _ -> False
+
+hasITAtf :: IType -> Bool
+hasITAtf (ITCon _ _ (TIatf {})) = True
+hasITAtf (ITAp f a)             = hasITAtf f || hasITAtf a
+hasITAtf (ITForAll _ _ b)       = hasITAtf b
+hasITAtf _                      = False
+
+isGroundInjectiveIType :: IType -> Bool
+isGroundInjectiveIType (ITNum _)     = True
+isGroundInjectiveIType (ITStr _)     = True
+isGroundInjectiveIType (ITVar _)     = False
+isGroundInjectiveIType (ITForAll {}) = False
+isGroundInjectiveIType t@(ITCon {})  = isInjectiveITCon t
+isGroundInjectiveIType t@(ITAp _ _)  =
+    case splitITAp t of
+      (hd, args) -> isInjectiveITCon hd && all isGroundInjectiveIType args
+
+mayTriggerCoherentFD :: Bool -> SymTab -> IType -> Bool
+mayTriggerCoherentFD ai symt dt =
+    case splitITAp dt of
+      (ITCon cid _ (TIstruct SClass _), args)
+        | not (isTypeEqDictId cid)
+        , not (any hasITForAll args)
+        , Just cls <- findSClass symt (CTypeclass cid)
+        , not (isPreClass cls)
+        , length args == length (csig cls) ->
+            any (\bs -> any (not . S.null . fTVars) (boolCompress bs args))
+                (soundFDRows ai cls)
+      _ -> False
+
+mayRefineIDict :: Bool -> SymTab -> (IType -> IType) -> IType -> Bool
+mayRefineIDict ai symt normFn dt =
+    isTypeEqIType dt ||
+    case splitITAp dt of
+      (ITCon cid _ (TIstruct SClass _), args)
+        | not (isTypeEqDictId cid)
+        , not (any hasITForAll args)
+        , Just cls <- findSClass symt (CTypeclass cid)
+        , not (isPreClass cls)
+        , length args == length (csig cls) ->
+            let inpIsClosed x =
+                    S.null (fTVars x) ||
+                    (hasITAtf x && S.null (fTVars (normFn x)))
+            in  any (\bs ->
+                       let outs = boolCompress bs args
+                           inps = boolCompress (map not bs) args
+                       in  any (not . S.null . fTVars) outs &&
+                           all inpIsClosed inps)
+                    (soundFDRows ai cls)
+      _ -> False
+
+-- Expand a class dictionary type into any unseen dictionary types among itself
+-- and its transitively implied superclasses, threading and returning the
+-- accumulated dictionary set so duplicate `_tcdict` types short-circuit in
+-- O(log |dictSet|).
+expandISuperDicts :: Flags -> SymTab -> S.Set IType -> IType -> (S.Set IType, [IType])
+expandISuperDicts flags symt initVis dt0
+    | S.member dt0 initVis = (initVis, [])
+    | otherwise =
+        let (vis', revSupers) = go initVis [] dt0
+        in  (vis', reverse revSupers)
+  where
+    go !vis acc dt
+        | S.member dt vis = (vis, acc)
+        | otherwise =
+            let vis1 = S.insert dt vis
+                acc1 = dt : acc
+            in  case splitITAp dt of
+                  (ITCon cid _ (TIstruct SClass _), args)
+                    | not (isTypeEqDictId cid)
+                    , Just cls <- findSClass symt (CTypeclass cid)
+                    , length args == length (csig cls) ->
+                      let vMap = M.fromList [ (getTyVarId v, a) | (v, a) <- zip (csig cls) args ]
+                          mkSup (_, pSup) = tSubstBatch vMap (iConvT flags symt (predToType pSup))
+                          sups = map mkSup (super cls)
+                      in  List.foldl' (\(v, a) s -> go v a s) (vis1, acc1) sups
+                  _ -> (vis1, acc1)
+
+insertPreFD :: Bool -> SymTab -> (IType -> IType) -> IType -> PreFDMap -> (PreFDMap, Bool)
+insertPreFD ai symt normFn dt mp0
+    | isTypeEqIType dt = (mp0, False)
+    | otherwise =
+        case splitITAp dt of
+          (ITCon cid _ (TIstruct SClass _), rawArgs)
+            | Just cls <- findSClass symt (CTypeclass cid)
+            , isPreClass cls
+            , length rawArgs == length (csig cls) ->
+                let args = map normFn rawArgs
+                in  List.foldl'
+                      (\(m, !changed) (rowIdx, bs) ->
+                         let key  = (cid, rowIdx, boolCompress (map not bs) args)
+                             outs = boolCompress bs args
+                         in  case M.lookup key m of
+                               Nothing -> (M.insert key (S.singleton outs) m, changed)
+                               Just prevSet
+                                 | S.member outs prevSet -> (m, changed)
+                                 | otherwise -> (M.insert key (S.insert outs prevSet) m, True))
+                      (mp0, False)
+                      (zip [0 :: Int ..] (soundPreClassFDRows ai cls))
+          _ -> (mp0, False)
+
+rebuildPreFDMap :: Bool -> SymTab -> (IType -> IType) -> [IType] -> (PreFDMap, Bool)
+rebuildPreFDMap ai symt normFn dicts =
+    List.foldl' (\(mp, !ch) dt ->
+                   let (mp1, ch1) = insertPreFD ai symt normFn dt mp
+                   in  (mp1, ch || ch1))
+                (M.empty, False)
+                (reverse dicts)
+
+maskPreFDs :: (IType -> Bool) -> PreFDMap -> PreFDMap
+maskPreFDs touches =
+    M.mapMaybeWithKey
+      (\(_, _, inps) outSet ->
+         if any touches inps
+         then Nothing
+         else let outSet' = S.filter (not . any touches) outSet
+              in  if S.null outSet' then Nothing else Just outSet')
+
+-- Sound pairwise functional-dependency improvements across normalized class
+-- dictionaries in scope (closed-world built-in numeric preclasses only).
+pairwiseIFDImprovements :: Bool -> SymTab -> [IType] -> [(IType, IType)]
+pairwiseIFDImprovements ai symt normDicts =
+    let stepFD (mp, pairs) dt =
+            if isTypeEqIType dt then (mp, pairs)
+            else case splitITAp dt of
+                   (ITCon cid _ (TIstruct SClass _), args)
+                     | Just cls <- findSClass symt (CTypeclass cid)
+                     , isPreClass cls
+                     , length args == length (csig cls) ->
+                       List.foldl'
+                         (\(m, acc) (rowIdx, bs) ->
+                            let key = (cid, rowIdx, boolCompress (map not bs) args)
+                                outs = boolCompress bs args
+                            in  case M.lookup key m of
+                                  Nothing -> (M.insert key outs m, acc)
+                                  Just prevOuts ->
+                                      let diffPairs = [ (o1, o2)
+                                                      | (o1, o2) <- zip prevOuts outs
+                                                      , o1 /= o2 ]
+                                      in  (m, reverse diffPairs ++ acc))
+                         (mp, pairs)
+                         (zip [0 :: Int ..] (soundPreClassFDRows ai cls))
+                   _ -> (mp, pairs)
+    in  reverse (snd (List.foldl' stepFD (M.empty, []) normDicts))
+
+ikToCKind :: IKind -> Kind
+ikToCKind IKStar        = KStar
+ikToCKind IKNum         = KNum
+ikToCKind IKStr         = KStr
+ikToCKind (IKFun k1 k2) = Kfun (ikToCKind k1) (ikToCKind k2)
+
+-- Sound coherent global-instance output improvements for a normalized class
+-- dictionary in scope, delegating directly to TCMisc.probeCoherentGivenImprovement
+-- so TCheck, IConv, and ISyntaxCheck share ordered lookup and premise solving.
+coherentIInstImprovements
+    :: Flags -> SymTab -> M.Map Id IKind
+    -> EC.EquivClasses IType -> [(IType, IType)] -> [IType] -> IType
+    -> [(IType, IType)]
+coherentIInstImprovements flags symt km opaqueEC extraNumPairs allNormDicts dt =
+    case splitITAp dt of
+      (ITCon cid _ (TIstruct SClass _), iArgs)
+        | not (isTypeEqDictId cid)
+        , not (any hasITForAll iArgs)
+        , Just cls <- findSClass symt (CTypeclass cid)
+        , not (isPreClass cls)
+        , length iArgs == length (csig cls) ->
+            let ai = allowIncoherentMatches flags
+                rows = soundFDRows ai cls
+            in  if not (any (\bs -> not (all isGroundInjectiveIType (boolCompress bs iArgs))) rows)
+                then []
+                else case convDictsAndTarget dt of
+                       Nothing -> []
+                       Just (boundTVs, givenPreds, curCanon, numPairsC, pGiven) ->
+                         let boundSet = S.fromList boundTVs
+                             probeTI = do
+                                 addBoundTVs boundTVs
+                                 expls <- mapM mkEPred givenPreds
+                                 addExplPreds expls
+                                 clsNum <- numEqCls
+                                 let curDer =
+                                       [ EPred (mkNumInstBody (predToType pNum)) pNum
+                                       | (nl, nr) <- numPairsC
+                                       , let pNum = IsIn clsNum [nl, nr] ]
+                                 probeCoherentGivenImprovement
+                                     noPosition ai boundTVs boundSet expls
+                                     curCanon curDer Nothing pGiven
+                         in  case tiResult (runTI flags False symt probeTI) of
+                               Right outPairs ->
+                                   [ (iConvT flags symt l, iConvT flags symt r)
+                                   | (l, r) <- outPairs ]
+                               Left _ -> []
+      _ -> []
+  where
+    convArg :: Maybe Kind -> (M.Map Id TyVar, [TyVar]) -> IType
+            -> Maybe ((M.Map Id TyVar, [TyVar]), Type)
+    convArg _ _ (ITForAll {}) = Nothing
+    convArg _ st (ITNum n)    = Just (st, TCon (TyNum n noPosition))
+    convArg _ st (ITStr s)    = Just (st, TCon (TyStr s noPosition))
+    convArg _ st (ITCon i ik s) =
+        Just (st, TCon (TyCon i (Just (ikToCKind ik)) s))
+    convArg mExpK st@(vMap, revTVs) (ITVar v) =
+        case M.lookup v vMap of
+          Just tv0 -> Just (st, TVar tv0)
+          Nothing ->
+              case fmap ikToCKind (M.lookup v km) of
+                Just ck ->
+                    let tv0 = TyVar v noTyVarNo ck
+                    in  Just ((M.insert v tv0 vMap, tv0 : revTVs), TVar tv0)
+                Nothing ->
+                    case mExpK of
+                      Just ck ->
+                          let tv0 = TyVar v noTyVarNo ck
+                          in  Just ((M.insert v tv0 vMap, tv0 : revTVs), TVar tv0)
+                      Nothing -> Nothing
+    convArg _ st0 (ITAp f a) = do
+        (st1, tf) <- convArg Nothing st0 f
+        let mArgK = case kind tf of
+                      Kfun ka _ -> Just ka
+                      _         -> Nothing
+        (st2, ta) <- convArg mArgK st1 a
+        return (st2, TAp tf ta)
+
+    convArgs :: [Kind] -> (M.Map Id TyVar, [TyVar]) -> [IType]
+             -> Maybe ((M.Map Id TyVar, [TyVar]), [Type])
+    convArgs [] st [] = Just (st, [])
+    convArgs (k : ks) st0 (x : xs) = do
+        (st1, tx) <- convArg (Just k) st0 x
+        (st2, txs) <- convArgs ks st1 xs
+        return (st2, tx : txs)
+    convArgs _ _ _ = Nothing
+
+    convDict :: (M.Map Id TyVar, [TyVar]) -> IType
+             -> Maybe ((M.Map Id TyVar, [TyVar]), Pred.Pred)
+    convDict st0 dTy =
+        case splitITAp dTy of
+          (ITCon cid _ (TIstruct SClass _), as)
+            | not (isTypeEqDictId cid)
+            , Just cls <- findSClass symt (CTypeclass cid)
+            , length as == length (csig cls) -> do
+                (st1, tas) <- convArgs (map tv_kind (csig cls)) st0 as
+                return (st1, IsIn cls tas)
+          _ -> Nothing
+
+    convDictsAndTarget
+        :: IType -> Maybe ([TyVar], [Pred.Pred], EqCanon, [(Type, Type)], Pred.Pred)
+    convDictsAndTarget targetDt = do
+        (st1, pGiven) <- convDict (M.empty, []) targetDt
+        let stepGivens (stAcc, accPs) dG =
+                case convDict stAcc dG of
+                  Just (stNext, pG) -> (stNext, pG : accPs)
+                  Nothing           -> (stAcc, accPs)
+            (st2, revGivens) = List.foldl' stepGivens (st1, []) allNormDicts
+            stepCls (stAcc, ecAcc, numAcc) cls =
+                let convMembers stM [] = (stM, [])
+                    convMembers stM (m : ms) =
+                        case convArg Nothing stM m of
+                          Just (stM', tm) ->
+                              let (stM'', tms) = convMembers stM' ms
+                              in  (stM'', tm : tms)
+                          Nothing -> convMembers stM ms
+                    (stNext, cMembers) = convMembers stAcc cls
+                in  case cMembers of
+                      (tm0 : tms@(_ : _))
+                        | kind tm0 == KNum ->
+                            let kPairs = [ (tm0, tm) | tm <- tms, kind tm == KNum ]
+                            in  (stNext, ecAcc, reverse kPairs ++ numAcc)
+                        | otherwise ->
+                            let ecNext = List.foldl' (\e tm ->
+                                                       if kind tm == kind tm0 && tm /= tm0
+                                                       then EC.equate tm0 tm e
+                                                       else e)
+                                                     ecAcc tms
+                            in  (stNext, ecNext, numAcc)
+                      _ -> (stNext, ecAcc, numAcc)
+            (st3, cEC, revNumFromEC) = List.foldl' stepCls (st2, EC.empty, []) (EC.classes opaqueEC)
+            stepNumPair (stAcc, accN) (nl, nr) =
+                case convArg (Just KNum) stAcc nl of
+                  Just (stA, tl) ->
+                      case convArg (Just KNum) stA nr of
+                        Just (stB, tr) -> (stB, (tl, tr) : accN)
+                        Nothing        -> (stAcc, accN)
+                  Nothing -> (stAcc, accN)
+            ((_, revFinalTVs), revAllNums) = List.foldl' stepNumPair (st3, revNumFromEC) extraNumPairs
+            curCanon = buildEqCanon nullSubst cEC
+        return (reverse revFinalTVs, reverse revGivens, curCanon, reverse revAllNums,
+                apEqSub curCanon pGiven)
+
+-- Generate type-function equivalences `(isSound, ATF params, target)` from a
+-- class dictionary type.  Shared between IConv and ISyntaxCheck.
+atfEqsFromDict :: Bool -> SymTab -> IType -> [(Bool, IType, IType)]
+atfEqsFromDict ai symt dictType =
+    let (hd, classArgs) = splitITAp dictType
         nthMaybe idx xs
             | idx < 0   = Nothing
             | otherwise = case drop idx xs of
                             (x : _) -> Just x
                             []      -> Nothing
-        newEqs = case hd of
-                   ITCon cid _ _
-                     | Just cls <- findSClass symt (CTypeclass cid) ->
-                       [ (foldl' ITAp (ITCon atfId (iConvK atfK) ti) paramArgs, targetArg)
-                       | (TyCon atfId (Just atfK) ti, pIdxs, tIdx) <- assocTypes cls
-                       , Just targetArg <- [nthMaybe tIdx classArgs]
-                       , Just paramArgs <- [mapM (`nthMaybe` classArgs) pIdxs]
-                       ]
-                   _ -> []
-        atfs' = foldl' (\acc (lhs, rhs) -> M.insert lhs rhs acc) atfs newEqs
-    in  CEnv m atfs'
+    in case hd of
+         ITCon cid _ _
+           | not (isTypeEqDictId cid)
+           , Just cls <- findSClass symt (CTypeclass cid) ->
+             [ (isSoundATF ai cls pIdxs tIdx,
+                List.foldl' ITAp (ITCon atfId (iConvK atfK) ti) paramArgs,
+                targetArg)
+             | (TyCon atfId (Just atfK) ti, pIdxs, tIdx) <- assocTypes cls
+             , Just targetArg <- [nthMaybe tIdx classArgs]
+             , Just paramArgs <- [mapM (`nthMaybe` classArgs) pIdxs]
+             ]
+         _ -> []
+
+occursProperISubterm :: IType -> IType -> Bool
+occursProperISubterm needle haystack =
+    needle /= haystack && hasSub haystack
+  where
+    hasSub t = t == needle || case t of
+                                ITAp f a -> hasSub f || hasSub a
+                                _        -> False
+
+-- Rewrite whole opaque/associated-type IType terms using Changed sharing.
+-- Every recursive `depth + 1` step inserts a distinct key `t1` of `atfMap`
+-- into `vis`, so `depth` is bounded by `M.size atfMap`.
+rewriteIATFs :: M.Map IType IType -> IType -> IType
+rewriteIATFs atfMap t0
+    | M.null atfMap = t0
+    | otherwise     = changedOrId (go (0 :: Int) S.empty) t0
+  where
+    maxDepth = M.size atfMap
+    go _      _   (ITForAll {}) = Unchanged
+    go !depth vis t
+        | depth > maxDepth =
+            internalError ("IConv.rewriteIATFs: exceeded map size bound: " ++
+                           ppReadable (depth, maxDepth, t))
+        | S.member t vis = Unchanged
+        | otherwise =
+            let subC = case t of
+                         ITAp f a -> changed2 normITAp f a (go depth vis f) (go depth vis a)
+                         _        -> Unchanged
+                t1 = case subC of
+                       Changed x -> x
+                       Unchanged -> t
+            in  case M.lookup t1 atfMap of
+                  Just rep
+                    | rep /= t1
+                    , not (S.member t1 vis)
+                    , not (S.member rep vis) ->
+                        case go (depth + 1) (S.insert t1 vis) rep of
+                          Changed rep' -> Changed rep'
+                          Unchanged    -> Changed rep
+                  _ -> subC
+
+-- Shared IType equality-saturation engine used by both IConv and ISyntaxCheck.
+-- When `mKind` is `Just kc` (ISyntaxCheck), kind-# pairs are diverted to
+-- `numPairs` and variable bindings check `km` and `kc`; when `mKind` is
+-- `Nothing` (IConv), type-checked dictionary equalities normalize directly.
+-- Non-terminating user equalities are already rejected by TCheck.enterEqScope
+-- (`ETypeStackOverflow`), so exceeding `maxRounds` here is a broken compiler
+-- invariant (`internalError`).
+saturateITypeEqs
+    :: Flags -> SymTab
+    -> (IType -> IType)
+    -> Maybe (IType -> Maybe IKind)
+    -> M.Map Id IKind
+    -> [IType]
+    -> M.Map Id IType
+    -> M.Map IType IType
+    -> (M.Map Id IType, EC.EquivClasses IType, M.Map IType IType, [(IType, IType)])
+saturateITypeEqs flags symt normBase mKind km dicts' initEqMap initOpMap =
+    let ai = allowIncoherentMatches flags
+        isIAp (ITAp _ _) = True
+        isIAp _          = False
+        isATFRoot x =
+            case splitITAp x of
+              (ITCon _ _ (TIatf {}), _) -> True
+              _ -> False
+        hasInjHead x =
+            case splitITAp x of
+              (hd, _) -> isInjectiveITCon hd
+        itypeSize :: IType -> Int
+        itypeSize (ITAp f a) = 1 + itypeSize f + itypeSize a
+        itypeSize (ITForAll _ _ b) = 1 + itypeSize b
+        itypeSize _ = 1
+        cmpIdLex i1 i2 =
+            compare (getIdBaseString i1, getIdQualString i1)
+                    (getIdBaseString i2, getIdQualString i2)
+        cmpITypeLex (ITCon i1 k1 _) (ITCon i2 k2 _) =
+            case cmpIdLex i1 i2 of
+              EQ -> compare (ikToCKind k1) (ikToCKind k2)
+              o  -> o
+        cmpITypeLex (ITCon {}) _          = LT
+        cmpITypeLex _          (ITCon {}) = GT
+        cmpITypeLex (ITNum n1) (ITNum n2) = compare n1 n2
+        cmpITypeLex (ITNum _)  _          = LT
+        cmpITypeLex _          (ITNum _)  = GT
+        cmpITypeLex (ITStr s1) (ITStr s2) = compare (getFString s1) (getFString s2)
+        cmpITypeLex (ITStr _)  _          = LT
+        cmpITypeLex _          (ITStr _)  = GT
+        cmpITypeLex (ITVar i1) (ITVar i2) = cmpIdLex i1 i2
+        cmpITypeLex (ITVar _)  _          = LT
+        cmpITypeLex _          (ITVar _)  = GT
+        cmpITypeLex (ITAp f1 a1) (ITAp f2 a2) =
+            case cmpITypeLex f1 f2 of
+              EQ -> cmpITypeLex a1 a2
+              o  -> o
+        cmpITypeLex (ITAp _ _) _          = LT
+        cmpITypeLex _          (ITAp _ _) = GT
+        cmpITypeLex (ITForAll i1 k1 b1) (ITForAll i2 k2 b2) =
+            case cmpIdLex i1 i2 of
+              EQ -> case compare (ikToCKind k1) (ikToCKind k2) of
+                      EQ -> cmpITypeLex b1 b2
+                      o  -> o
+              o  -> o
+        repTuple cls x =
+            (any (\y -> occursProperISubterm y x) cls,
+             isATFRoot x,
+             not (hasInjHead x),
+             isIAp x,
+             not (S.null (fTVars x)),
+             itypeSize x)
+        cmpRep cls x1 x2 =
+            case comparing (repTuple cls) x1 x2 of
+              EQ -> cmpITypeLex x1 x2
+              o  -> o
+        subEq eqm x = if M.null eqm then x else tSubstBatch eqm x
+        normWith eqm opMap t0 =
+            let t1 = normBase (subEq eqm t0)
+                t2 = rewriteIATFs opMap t1
+            in  if t2 == t1 then t1 else normBase (subEq eqm t2)
+        buildOpMap eqm ecRaw =
+            let normM x = normBase (subEq eqm x)
+                reEq acc cls =
+                    case map normM cls of
+                      (m0 : ms) -> List.foldl' (\ecA m -> if m == m0 then ecA else EC.equate m0 m ecA) acc ms
+                      []        -> acc
+                ecNorm = List.foldl' reEq EC.empty (EC.classes ecRaw)
+                addCls mp cls =
+                    case cls of
+                      (_ : _ : _) ->
+                          let rep = List.minimumBy (cmpRep cls) cls
+                          in  List.foldl' (\m x -> if x == rep || hasInjHead x || occursProperISubterm x rep
+                                                   then m
+                                                   else M.insert x rep m)
+                                          mp cls
+                      _ -> mp
+            in  (ecNorm, List.foldl' addCls M.empty (EC.classes ecNorm))
+        composeISub u rhs eqm =
+            let eqm1 = M.map (normBase . tSubst u rhs) eqm
+            in  M.insert u rhs eqm1
+        sameKind a b =
+            case mKind of
+              Nothing -> True
+              Just kc -> kc a == kc b
+        isNumPair a b =
+            case mKind of
+              Nothing -> False
+              Just kc -> kc a == Just IKNum && kc b == Just IKNum
+        canBindKind u rhs =
+            case mKind of
+              Nothing -> True
+              Just kc -> M.member u km && kc (ITVar u) == kc rhs && kc (ITVar u) /= Just IKNum
+        decomposePair visPairs st@(eqm, opEC, opMap, numPairs, numSet) (rawL, rawR)
+            | hasITForAll rawL || hasITForAll rawR = st
+            | otherwise =
+                let l = normWith eqm opMap rawL
+                    r = normWith eqm opMap rawR
+                in  if l == r || S.member (l, r) visPairs
+                    then st
+                    else if isNumPair l r
+                    then if S.member (l, r) numSet
+                         then st
+                         else (eqm, opEC, opMap, (l, r) : numPairs, S.insert (l, r) numSet)
+                    else case (splitITAp l, splitITAp r) of
+                           ((hd1, as1), (hd2, as2))
+                             | isInjectiveITCon hd1 && isInjectiveITCon hd2
+                             , hd1 == hd2 && length as1 == length as2
+                             , and (zipWith sameKind as1 as2) ->
+                               let visPairs' = S.insert (l, r) visPairs
+                               in  List.foldl' (decomposePair visPairs') st (zip as1 as2)
+                           _ ->
+                               let canBind u rhs =
+                                       canBindKind u rhs &&
+                                       not (M.member u eqm) &&
+                                       not (S.member u (fTVars rhs)) &&
+                                       all (\v -> not (M.member v eqm)) (S.toList (fTVars rhs))
+                               in  case (l, r) of
+                                     (ITVar u, rhs) | canBind u rhs ->
+                                         let eqm' = composeISub u rhs eqm
+                                             (opEC', opMap') = buildOpMap eqm' opEC
+                                         in  (eqm', opEC', opMap', numPairs, numSet)
+                                     (lhs, ITVar v) | canBind v lhs ->
+                                         let eqm' = composeISub v lhs eqm
+                                             (opEC', opMap') = buildOpMap eqm' opEC
+                                         in  (eqm', opEC', opMap', numPairs, numSet)
+                                     _ | sameKind l r ->
+                                         let opEC1 = EC.equate l r opEC
+                                             (opEC', opMap') = buildOpMap eqm opEC1
+                                         in  (eqm, opEC', opMap', numPairs, numSet)
+                                       | otherwise -> st
+        ecPairs ecVal =
+            [ (m0, m)
+            | (m0 : ms) <- EC.classes ecVal
+            , m <- ms ]
+        maxRounds = 2 * max (M.size km) 8 + 32
+        saturate !roundNo (eqm, opEC, opMap, prevAtf, numPairs, numSet)
+            | roundNo >= maxRounds =
+                internalError ("IConv.saturateITypeEqs: exceeded round bound: " ++
+                               ppReadable (roundNo, maxRounds, dicts'))
+            | otherwise =
+                let (atfDirect, opEC1, opMap1) =
+                        List.foldl'
+                          (\(dirM, ecAcc, mAcc) dt ->
+                             if isTypeEqIType dt then (dirM, ecAcc, mAcc)
+                             else let curOp = M.union mAcc dirM
+                                      dt' = normWith eqm curOp dt
+                                  in  List.foldl'
+                                        (\(dm, ea, ma) (sound, lhs, rhs) ->
+                                           if not sound || hasITForAll lhs || hasITForAll rhs
+                                           then (dm, ea, ma)
+                                           else let curOpInner = M.union ma dm
+                                                    lhs' = case splitITAp lhs of
+                                                             (atfCon, pArgs) ->
+                                                               List.foldl' ITAp atfCon (map (normWith eqm curOpInner) pArgs)
+                                                    rhs' = normWith eqm curOpInner rhs
+                                                in  case M.lookup lhs' dm of
+                                                      Just _  -> (dm, ea, ma)
+                                                      Nothing ->
+                                                          let dm' = M.insert lhs' rhs' dm
+                                                          in  if S.null (fTVars lhs')
+                                                              then let ea1 = EC.equate lhs' rhs' ea
+                                                                       (ea', ma') = buildOpMap eqm ea1
+                                                                   in  (dm', ea', ma')
+                                                              else (dm', ea, ma))
+                                        (dirM, ecAcc, mAcc)
+                                        (atfEqsFromDict ai symt dt'))
+                          (M.empty, opEC, opMap)
+                          dicts'
+                    combinedOp1 = M.union opMap1 atfDirect
+                    normDicts = map (normWith eqm combinedOp1) dicts'
+                    fdInputs = pairwiseIFDImprovements ai symt normDicts
+                    instInputs = concatMap (coherentIInstImprovements flags symt km opEC1 numPairs normDicts) normDicts
+                    eqInputs =
+                        [ (a, b)
+                        | dt <- dicts'
+                        , (ITCon cid _ _, [a, b]) <- [splitITAp dt]
+                        , isTypeEqDictId cid ]
+                        ++ fdInputs
+                        ++ instInputs
+                        ++ ecPairs opEC1
+                    (eqm1, opEC2, opMap2, numPairs1, numSet1) =
+                        List.foldl' (decomposePair S.empty) (eqm, opEC1, opMap1, numPairs, numSet) eqInputs
+                    atfDirect1 = M.map (normWith eqm1 opMap2) atfDirect
+                in  if eqm1 == eqm && opMap2 == opMap && atfDirect1 == prevAtf && S.size numSet1 == S.size numSet
+                    then (eqm1, opEC2, M.union opMap2 atfDirect1, numPairs1)
+                    else saturate (roundNo + 1) (eqm1, opEC2, opMap2, atfDirect1, numPairs1, numSet1)
+        initEC = List.foldl' (\ecA (k, v) -> if S.null (fTVars k) then EC.equate k v ecA else ecA)
+                             EC.empty (M.toList initOpMap)
+        initOp = M.filterWithKey (\k v -> S.null (fTVars k) && not (hasInjHead k) && not (occursProperISubterm k v))
+                                 initOpMap
+    in  saturate 0 (initEqMap, initEC, initOp, M.empty, [], S.empty)
+
+addDictATFs :: Flags -> SymTab -> IType -> CEnv a -> CEnv a
+addDictATFs flags symt dictTy cenv@(CEnv m km varSub opaqueMap hasEq pendFD dicts dictSet preFDs)
+    | not (isClassDictIType dictTy) = cenv
+    | S.member dictTy dictSet       = cenv
+    | otherwise =
+        let (dictSet', freshSupers) = expandISuperDicts flags symt dictSet dictTy
+        in  if null freshSupers
+            then cenv
+            else
+              let ai = allowIncoherentMatches flags
+                  revFresh = reverse freshSupers
+                  dicts' = revFresh ++ dicts
+                  hasAnyAtf = any (not . null . atfEqsFromDict ai symt) revFresh
+                  prelimOp =
+                      if not hasAnyAtf || hasEq || not (M.null varSub)
+                      then opaqueMap
+                      else List.foldl'
+                             (\acc dt ->
+                                let dt' = normCEnvMaps varSub acc dt
+                                in  List.foldl'
+                                      (\mAcc (sound, lhs, rhs) ->
+                                         if not sound || hasITForAll lhs || hasITForAll rhs
+                                         then mAcc
+                                         else let lhs' = case splitITAp lhs of
+                                                           (atfCon, pArgs) ->
+                                                             List.foldl' ITAp atfCon (map (normCEnvMaps varSub mAcc) pArgs)
+                                                  rhs' = normCEnvMaps varSub mAcc rhs
+                                              in  if lhs' == rhs' || occursProperISubterm lhs' rhs'
+                                                  then mAcc
+                                                  else M.insert lhs' rhs' mAcc)
+                                      acc
+                                      (atfEqsFromDict ai symt dt'))
+                             opaqueMap
+                             revFresh
+                  normPrelim = normCEnvMaps varSub prelimOp
+                  (preFDs', hasNewPreFD) =
+                      if hasAnyAtf && M.size prelimOp /= M.size opaqueMap
+                      then rebuildPreFDMap ai symt normPrelim dicts'
+                      else List.foldl'
+                             (\(mp, !ch) dSup ->
+                                let (mp1, ch1) = insertPreFD ai symt normPrelim dSup mp
+                                in  (mp1, ch || ch1))
+                             (preFDs, False)
+                             revFresh
+                  freshCoherentFD = any (mayTriggerCoherentFD ai symt . normPrelim) revFresh
+                  pendFD' = pendFD || freshCoherentFD
+                  newHasEq =
+                      hasEq ||
+                      hasNewPreFD ||
+                      any (mayRefineIDict ai symt normPrelim) revFresh
+              in  if not newHasEq && M.null varSub
+                  then CEnv m km varSub prelimOp False pendFD' dicts' dictSet' preFDs'
+                  else if (hasEq || not (M.null varSub)) &&
+                          not hasAnyAtf &&
+                          not hasNewPreFD &&
+                          not freshCoherentFD &&
+                          not pendFD &&
+                          not (any isTypeEqIType revFresh)
+                  then CEnv m km varSub opaqueMap True False dicts' dictSet' preFDs'
+                  else let (finalVSub, _, finalOpMap, _) =
+                               saturateITypeEqs flags symt id Nothing km dicts' varSub opaqueMap
+                           normPost = normCEnvMaps finalVSub finalOpMap
+                           pendAfter =
+                               pendFD' &&
+                               any (mayTriggerCoherentFD ai symt . normPost) dicts'
+                           (preFDsFinal, _) =
+                               if finalVSub == varSub && finalOpMap == prelimOp
+                               then (preFDs', False)
+                               else rebuildPreFDMap ai symt normPost dicts'
+                       in  CEnv m km finalVSub finalOpMap True pendAfter dicts' dictSet' preFDsFinal
+
+maskCEnvVars :: [TyVar] -> CEnv a -> CEnv a
+maskCEnvVars vs cenv@(CEnv m km varSub opMap hasEq pendFD dicts dictSet preFDs)
+    | null vs = cenv
+    | M.null varSub && M.null opMap && null dicts =
+        cenv { ce_kinds = List.foldl' (\acc (TyVar vId _ k) -> M.insert vId (iConvK k) acc) km vs }
+    | otherwise =
+        let vsSet   = S.fromList [ vId | TyVar vId _ _ <- vs ]
+            km'     = List.foldl' (\acc (TyVar vId _ k) -> M.insert vId (iConvK k) acc) km vs
+            touches t = not (S.disjoint vsSet (aTVars t))
+            anyDictTouches = any touches dicts
+            varSub' = if M.null varSub then varSub
+                      else M.filterWithKey (\k rhs -> not (S.member k vsSet) && not (touches rhs)) varSub
+            opMap'  = if M.null opMap then opMap
+                      else M.filterWithKey (\k rhs -> not (touches k) && not (touches rhs)) opMap
+        in  if not anyDictTouches && M.size varSub' == M.size varSub && M.size opMap' == M.size opMap
+            then cenv { ce_kinds = km' }
+            else
+              let dicts'   = if anyDictTouches then filter (not . touches) dicts else dicts
+                  dictSet' = if anyDictTouches then S.fromList dicts' else dictSet
+                  preFDs'  = if M.null preFDs then preFDs else maskPreFDs touches preFDs
+                  hasEq'   = (hasEq && not (null dicts')) || not (M.null varSub')
+                  pendFD'  = pendFD && not (null dicts')
+              in  CEnv m km' varSub' opMap' hasEq' pendFD' dicts' dictSet' preFDs'
+
+normCEnvMaps :: M.Map Id IType -> M.Map IType IType -> IType -> IType
+normCEnvMaps varSub opMap t0
+    | M.null varSub && M.null opMap = t0
+    | M.null opMap                  = tSubstBatch varSub t0
+    | M.null varSub                 = rewriteIATFs opMap t0
+    | otherwise =
+        let t1 = tSubstBatch varSub t0
+            t2 = rewriteIATFs opMap t1
+        in  if t2 == t1 then t1 else tSubstBatch varSub t2
 
 normCEnvType :: CEnv a -> IType -> IType
-normCEnvType (CEnv _ atfs) t0
-    | M.null atfs = t0
-    | otherwise   = go S.empty t0
-  where
-    stepC :: IType -> Changed IType
-    stepC t@(ITAp f a) =
-        case changed2 normITAp f a (stepC f) (stepC a) of
-          Changed t1 -> Changed (M.findWithDefault t1 t1 atfs)
-          Unchanged  ->
-              case M.lookup t atfs of
-                Just t1 | t1 /= t -> Changed t1
-                _                 -> Unchanged
-    stepC t =
-        case M.lookup t atfs of
-          Just t1 | t1 /= t -> Changed t1
-          _                 -> Unchanged
-    go visited t
-        | S.member t visited = t
-        | otherwise =
-            case stepC t of
-              Unchanged  -> t
-              Changed t' -> go (S.insert t visited) t'
+normCEnvType (CEnv _ _ varSub opMap _ _ _ _ _) = normCEnvMaps varSub opMap
 
 iConvPackage :: ErrorHandle -> Flags -> SymTab ->
                CATFCache -> CPackage -> IO (IPackage a)
@@ -126,9 +803,9 @@ iConvDef errh flags r (IPackage pi _ _ ds _) def =
         ds -> internalError ("iConvDef " ++ ppReadable ds ++ ppReadable def)
 
 iConvVar :: Flags -> SymTab -> CEnv a -> Id -> IExpr a
-iConvVar flags r (CEnv env _) i =
+iConvVar flags r cenv i =
         --trace ("lookup " ++ ppReadable i ++ show env) $
-        case M.lookup i env of
+        case M.lookup i (ce_vars cenv) of
         Just (IVar i') -> IVar (setIdPosition (getIdPosition i) i')
         Just e  -> e
         Nothing ->
@@ -178,9 +855,9 @@ iConvTask r i it =
 
 
 addVar :: Id -> IExpr a -> CEnv a -> CEnv a
-addVar i e (CEnv t atfs) =
+addVar i e cenv =
         --trace ("add " ++ ppReadable (i,e)) $
-        CEnv (M.insert i e t) atfs
+        cenv { ce_vars = M.insert i e (ce_vars cenv) }
 
 type IPVars a = [IExpr a]
 
@@ -214,9 +891,10 @@ iConvVS :: ErrorHandle
            -> [CClause]
            -> (Id, IType, IExpr a)
 iConvVS errh flags r env pvs i vs (CQType _ t) cs =
-        let t' = iConvT flags r t
+        let envMasked = maskCEnvVars vs env
+            t' = iConvT flags r t
             t'' = foldr (\ (TyVar i _ k) t -> ITForAll i (iConvK k) t) t' vs
-            e' = foldr (\ (TyVar i _ k) e -> ILAM i (iConvK k) e) (iConvCs errh flags r env pvs t' cs) vs
+            e' = foldr (\ (TyVar i _ k) e -> ILAM i (iConvK k) e) (iConvCs errh flags r envMasked pvs t' cs) vs
         in  --trace ("iConvCs: " ++ ppReadable vs)
             (i, t'', e')
 
@@ -232,7 +910,17 @@ iConvT' _ _ (TCon (TyNum n _)) = ITNum n
 iConvT' _ _ (TCon (TyStr s _)) = ITStr s
 iConvT' flags s (TAp t1 t2) = normITAp (iConvT' flags s t1) (iConvT' flags s t2)
 iConvT' flags s (TForall vs (CQType ps body)) =
-    let dictTys = [ cTApplys (TCon (tyConOf (mustFindClass s c))) args
+    let predTyCon c args =
+            let cid = typeclassId c
+            in  if cid == idTypeEq || isTypeEqDictId cid
+                then case args of
+                       (t1 : _) ->
+                         case kind t1 of
+                           KNum -> tyConOf (mustFindClass s (CTypeclass idNumEq))
+                           k    -> tyConOf (clsTypeEq s k)
+                       [] -> internalError ("IConv.iConvT': empty TypeEq args")
+                else tyConOf (mustFindClass s c)
+        dictTys = [ cTApplys (TCon (predTyCon c args)) args
                   | CPred c args <- ps ]
         arrowTy = foldr fn body dictTys
         bodyITy = iConvT flags s arrowTy
@@ -312,17 +1000,19 @@ iConvCs :: ErrorHandle -> Flags -> SymTab -> CEnv a ->
            IPVars a -> IType -> [CClause] -> IExpr a
 iConvCs errh flags r env pvs t cs@(CClause ps _ _ : _) =
     foldr (uncurry ILam) (iConvCs' errh flags r envWithDicts pos pvs' (map (IVar . fst) vts) ts rt cs) vts
-  where getArgs (_:ps) (ITAp (ITAp arr a) r) | arr == itArrow = a : getArgs ps r
-        getArgs (_:_) t = internalError ("getArgs: " ++ ppReadable t)
-        getArgs [] rt = [rt]
-        tsrt = getArgs ps t
-        ts = init tsrt
-        rt = last tsrt
+  where getArgs curEnv (_:restPs) t0 =
+          case normCEnvType curEnv t0 of
+            ITAp (ITAp arr a) r_ty | arr == itArrow ->
+                let nextEnv = addDictATFs flags r a curEnv
+                    (finalEnv, moreArgs, resTy) = getArgs nextEnv restPs r_ty
+                in  (finalEnv, a : moreArgs, resTy)
+            t_bad -> internalError ("getArgs: " ++ ppReadable t_bad)
+        getArgs curEnv [] rt0 = (curEnv, [], normCEnvType curEnv rt0)
+        (envWithDicts, ts, rt) = getArgs env ps t
         pickVar (CPVar v) _ = v
         pickVar _ (IVar v) = v
         pickVar p v = internalError ("iConvCs.pickVar: " ++ show (p, v))
-        vts = zipWith3 (\ p iv t -> (pickVar p iv, t)) ps pvs ts
-        envWithDicts = foldl (\e (_, dt) -> addDictATFs r dt e) env vts
+        vts = zipWith3 (\ p iv t_a -> (pickVar p iv, t_a)) ps pvs ts
         pvs' = drop (length ps) pvs
         pos = getPosition ps
 iConvCs errh flags r env pvs t [] = internalError "IConv.iConvCs: []"

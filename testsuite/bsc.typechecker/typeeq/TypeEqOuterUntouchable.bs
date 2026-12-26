@@ -1,0 +1,16 @@
+package TypeEqOuterUntouchable where
+
+useB :: (Bool, t) -> (t -> Bool) -> Bool
+useB (_, y) k = k y
+
+useI :: (Integer, t) -> (t -> Bool) -> Bool
+useI (_, y) k = k y
+
+demo :: (a, a) -> Bool
+demo p =
+  letseq sink z = True
+         armB :: (TypeEq a Bool) => () -> Bool
+         armB _ = useB p sink
+         armI :: (TypeEq a Integer) => () -> Bool
+         armI _ = useI p sink
+  in True

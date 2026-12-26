@@ -1,0 +1,104 @@
+package TypeEqATFCacheExport where
+
+data OkTag = OkTag
+data LocalTag = LocalTag
+data EnclTag = EnclTag
+
+class (Rel :: * -> # -> *) a n | a -> n where {}
+instance Rel OkTag 16 where {}
+
+class (Pick :: * -> # -> *) a n | a -> n where
+  type PickWidth a = n
+  encodePick :: a -> Bit n
+
+instance Pick OkTag 16 where
+  encodePick _ = 16'h1234
+
+instance (Pick a sa, Pick b sb) => Pick (a, b) (TAdd sa sb) where
+  encodePick (x, y) = encodePick x ++ encodePick y
+
+instance (Rel a n) => Pick (List a) n where
+  encodePick _ = 0
+
+class incoherent (IncohRel :: * -> # -> *) a n | a -> n where {}
+instance IncohRel (Maybe Bool) 8 where {}
+instance IncohRel (Maybe t) 16 where {}
+
+class (PickIncoh :: * -> # -> *) a n | a -> n where
+  type PickIncohWidth a = n
+  encodePickIncoh :: a -> Bit n
+
+instance (IncohRel a n) => PickIncoh a n where
+  encodePickIncoh _ = 0
+
+-- Coherent outer ATF class whose FD output `8` is already ground (so `isSoundATF`
+-- accepts the class!), while its instance premise uses an `incoherent` helper
+-- class, isolating the `sbHasIncoherent` subtree guard in `sat.recordATFs`.
+class incoherent (IncohGate :: * -> * -> *) a b | a -> b where {}
+instance IncohGate (Maybe Bool) Bool where {}
+instance IncohGate (Maybe t) (Bit 1) where {}
+
+class (PickViaIncoh :: * -> # -> *) a n | a -> n where
+  type PickViaIncohWidth a = n
+  encodeViaIncoh :: a -> Bit n
+
+instance (IncohGate a (Bit 1)) => PickViaIncoh a 8 where
+  encodeViaIncoh _ = 0
+
+data Encoded a = Encoded (Bit (PickWidth a))
+data EncodedIncoh a = EncodedIncoh (Bit (PickIncohWidth a))
+data EncodedViaIncoh a = EncodedViaIncoh (Bit (PickViaIncohWidth a))
+
+wrapPick :: (Pick a n) => a -> Encoded a
+wrapPick x = Encoded (encodePick x)
+
+wrapPickIncoh :: (PickIncoh a n) => a -> EncodedIncoh a
+wrapPickIncoh x = EncodedIncoh (encodePickIncoh x)
+
+checkPickPair :: (Pick a n) => a -> Bool
+checkPickPair x =
+  case wrapPick (x, x) of
+    Encoded b -> msb b == 0
+
+checkPickList :: (Rel a n) => a -> Integer
+checkPickList _ =
+  case wrapPick (Nil :: List a) of
+    Encoded b -> if msb b == 0 then valueOf (PickWidth (List a)) else 0
+
+checkIncohVal :: (PickIncoh a n) => a -> Integer
+checkIncohVal x =
+  case wrapPickIncoh x of
+    EncodedIncoh b -> if msb b == 0 then valueOf (PickIncohWidth a) else 0
+
+checkViaIncohVal :: (PickViaIncoh a n) => a -> Integer
+checkViaIncohVal x =
+  let enc :: EncodedViaIncoh a
+      enc = EncodedViaIncoh (encodeViaIncoh x)
+  in case enc of
+       EncodedViaIncoh b -> if msb b == 0 then valueOf (PickViaIncohWidth a) else 0
+
+-- 1. Closed coherent proof: PickWidth (OkTag, OkTag) = 32 SHOULD enter tsATFCache.
+closedCoherent :: Encoded (OkTag, OkTag)
+closedCoherent = wrapPick (OkTag, OkTag)
+
+-- 2. Direct local assumption: PickWidth (List LocalTag) = 8 MUST NOT enter tsATFCache.
+underLocal :: (Rel LocalTag 8) => Encoded (List LocalTag)
+underLocal = wrapPick (Nil :: List LocalTag)
+
+-- 3. Enclosing assumption frame (with proviso-free inner helper so only the
+-- ancestor frame's explicit assumption blocks caching):
+-- PickWidth (List EnclTag) = 16 MUST NOT enter tsATFCache.
+underEnclosing :: (Rel EnclTag 16) => () -> Encoded (List EnclTag)
+underEnclosing _ =
+  let inner :: () -> Encoded (List EnclTag)
+      inner _ = wrapPick (Nil :: List EnclTag)
+  in inner ()
+
+-- 4. Coherent parent with incoherent child (compiled with -demote-errors T0158):
+-- PickIncoh (Maybe Bool) 16 falls past IncohRel (Maybe Bool) 8 to IncohRel (Maybe t) 16;
+-- PickIncohWidth (Maybe Bool) = 16 MUST NOT enter tsATFCache (where coherent width is 8!).
+underIncohChild :: Bit 16
+underIncohChild = encodePickIncoh ((Valid True) :: Maybe Bool)
+
+underViaIncohChild :: Bit 8
+underViaIncohChild = encodeViaIncoh ((Valid True) :: Maybe Bool)
