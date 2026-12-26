@@ -8,6 +8,9 @@ module Pragma(
               -- Rule pragmas
               RulePragma(..), getRulePragmaName,
 
+              -- Printing the string argument of a pragma
+              pragmaString,
+
               -- Schedule pragmas
               SchedulePragma(..),
               CSchedulePragma, ISchedulePragma, ASchedulePragma,
@@ -65,7 +68,7 @@ import PVPrint
 import Id
 import PreIds(idDefaultClock, idDefaultReset)
 import ErrorUtil(internalError)
-import Util(itos, doubleQuote, findDup)
+import Util(itos, findDup)
 import SchedInfo
 import Position
 import IdPrint
@@ -80,6 +83,17 @@ data Pragma
         | Pnoinline [Id]        -- [Id] is a list of functions which should not be inlined
         deriving (Eq, Ord, Show, Generic.Data, Generic.Typeable)
 
+
+-- Print the string argument of a pragma as a literal that the Classic and
+-- the BSV parser both read back.  Only escapes that both lexers know are
+-- used; any other character is printed as it is.
+pragmaString :: String -> String
+pragmaString s = "\"" ++ concatMap esc s ++ "\""
+  where esc '"'  = "\\\""
+        esc '\\' = "\\\\"
+        esc '\n' = "\\n"
+        esc '\t' = "\\t"
+        esc c    = [c]
 
 instance PPrint Pragma where
     pPrint d p (Pproperties i pps) =
@@ -207,8 +221,8 @@ instance PPrint PProp where
         text "options = {"
         <> sepList (map (text . show) os) (text ",")
         <> text "}"
-    pPrint d _ (PPdoc comment) = text ("doc = " ++ doubleQuote comment)
-    pPrint d _ (PPdeprecate comment) = text ("deprecate = " ++ doubleQuote comment)
+    pPrint d _ (PPdoc comment) = text ("doc = " ++ pragmaString comment)
+    pPrint d _ (PPdeprecate comment) = text ("deprecate = " ++ pragmaString comment)
     pPrint d _ (PPinst_hide) = text "hide"
     pPrint d p v = text (drop 2 (show v))
 
@@ -276,8 +290,8 @@ instance PVPrint PProp where
     pvPrint d _ (PPalwaysEnabled ms) = text "always_enabled"
     pvPrint d _ (PPenabledWhenReady ms) = text "enabled_when_ready"
     pvPrint d _ (PPbitBlast) = text "bit_blast"
-    pvPrint d _ (PPdoc comment) = text ("doc = " ++ doubleQuote comment)
-    pvPrint d _ (PPdeprecate comment) = text ("deprecate = " ++ doubleQuote comment)
+    pvPrint d _ (PPdoc comment) = text ("doc = " ++ pragmaString comment)
+    pvPrint d _ (PPdeprecate comment) = text ("deprecate = " ++ pragmaString comment)
     pvPrint d _ (PPparam ids) = text "param = \"" <> sepList (map (pvpId d) ids) (text ",") <> text "\""
     pvPrint d _ (PPinst_name i) = text "inst_name = \"" <> pvpId d i <> text "\""
     pvPrint d _ (PPinst_hide) = text "inst_hide"
@@ -416,7 +430,7 @@ instance PPrint RulePragma where
     pPrint d p RPclockCrossingRule =
         text "{-# clock-crossing rule #-}"
     pPrint d p (RPdoc comment) =
-        text ("{-# doc = " ++ doubleQuote comment ++ " #-}")
+        text ("{-# doc = " ++ pragmaString comment ++ " #-}")
     pPrint d p RPhide =
         text ("{-# hide #-}")
 
