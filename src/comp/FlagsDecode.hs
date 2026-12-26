@@ -167,10 +167,9 @@ decodeArgs prog args cdir =
                            else -- We allow the file names to be omitted if the
                                 -- backend and entry point are both specified
                                 case (entry flags) of
-                                  (Just e) | (backend flags == Just Verilog)
-                                    -> (warnings, DVerLink flags e [] [] [])
-                                  (Just e) | (backend flags == Just Bluesim)
-                                    -> (warnings, DSimLink flags e [] [])
+                                  -- Validate link and backend flags even when input files are omitted.
+                                  (Just _)
+                                    -> (warnings, checkLinkFlags flags [])
                                   _ -> if (verbose flags)
                                        then -- handle -v without compilation
                                             (warnings, DNoSrc flags)
@@ -255,7 +254,7 @@ checkBSrcFlags flags filename =
 
 
 -- check that the flags are OK for linking generated files
--- filenames is guaranteed to be nonEmpty (and not contain .bs/.bsv files)
+-- filenames may be empty (when linking via -e) and never contains .bs/.bsv files
 checkLinkFlags :: Flags -> [String] -> Decoded
 checkLinkFlags flags names =
     let (anames, names') = partition isABinFile names

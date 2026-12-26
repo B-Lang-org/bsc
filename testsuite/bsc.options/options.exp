@@ -303,6 +303,22 @@ compile_fail_error NoOptUndet_UnspecToZ.bsv S0075 1 \
 link_objects_fail_error m.ba mkBluesimLink_UnspecToX S0043 1 {-unspecified-to x}
 link_objects_fail_error m.ba mkBluesimLink_UnspecToZ S0043 1 {-unspecified-to z}
 
+# Link flags are checked even when file names are omitted.
+compile_no_source_fail_error "sim_link_no_files_unspec_x" \
+    {-sim -e mkBluesimLink_UnspecToX -unspecified-to x} S0043
+compile_no_source_fail_error "sim_link_no_files_unspec_z" \
+    {-sim -e mkBluesimLink_UnspecToZ -unspecified-to z} S0043
+compile_no_source_fail_error "ver_link_no_files_remove_dollar" \
+    {-verilog -e mkVerilogLink_RemoveDollar -remove-dollar} S0057
+compile_no_source_fail_error "sim_link_no_files_remove_dollar" \
+    {-sim -e mkBluesimLink_RemoveDollar -remove-dollar} S0057
+compile_no_source_fail_error "sim_link_no_files_gen" \
+    {-sim -e mkTop -g mkTop} S0053
+compile_no_source_fail_error "ver_link_no_files_gen" \
+    {-verilog -e mkTop -g mkTop} S0053
+compile_no_source_fail_error "link_no_files_no_backend" \
+    {-e mkTop} S0049
+
 
 ## Test that BSC_OPTIONS are used
 set envopt $::env(BSC_OPTIONS)
@@ -381,4 +397,3 @@ if { $ctest == 1 } {
 # XXX
 
 ###########
-
