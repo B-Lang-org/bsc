@@ -1,0 +1,19 @@
+package FstDumpFile0 where
+
+-- The form of $dumpfile without a file name, which the Prelude does not
+-- declare.
+
+foreign __dumpfile0__ :: PrimAction = "$dumpfile"
+
+{-# synthesize sysFstDumpFile0 #-}
+sysFstDumpFile0 :: Module Empty
+sysFstDumpFile0 =
+  module
+    count :: Reg (UInt 8) <- mkReg 0
+    rules
+      "start": when count == 0 ==>
+        action
+          fromPrimAction __dumpfile0__
+          $dumpvars
+      "step": when True ==> count := count + 1
+      "done": when count == 20 ==> $finish 0

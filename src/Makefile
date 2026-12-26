@@ -18,7 +18,7 @@ TOOLS=$(CC_TOOLS) \
 
 GHC_PKGS=regex-compat syb old-time split strict-concurrency
 
-SUBMODS=vendor/yices/v2.6/yices2
+SUBMODS=vendor/yices/v2.6/yices2 vendor/libfst
 
 # Check all the necessary build tools are present
 pathsearch=$(firstword $(wildcard $(addsuffix /$(1),$(subst :, ,$(PATH)))))
@@ -32,7 +32,7 @@ $(foreach pkg,$(GHC_PKGS),$(call checkghcpkg,$(pkg)))
 # Check all submodules are initialized
 submodexists=$(shell git submodule status $(1) 2> /dev/null )
 in_git_repo:=$(foreach submod,$(SUBMODS),$(call submodexists,$(submod)))
-ifneq ($(in_git_repo),)
+ifneq ($(strip $(in_git_repo)),)
 define SUBMOD_MSG
 Submodule $(1) missing. Initialize with
     git submodule update --init --recursive
