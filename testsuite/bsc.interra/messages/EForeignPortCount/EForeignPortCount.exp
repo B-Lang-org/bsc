@@ -1,0 +1,12 @@
+# A foreign function that is bound to a module must name one input port
+# for each argument and one output port for the result
+compile_fail_error EForeignPortCount.bs T0174 4
+compare_file EForeignPortCount.bs.bsc-out
+
+# The arguments are counted after type synonyms are expanded; a value
+# without arguments has no input port
+compile_verilog_pass EForeignPortCount_OK.bs
+if { $vtest == 1 } {
+find_regexp sysEForeignPortCount_OK.v {Add8 instance_vadd_[0-9]+\(\.a\(8'd3\), \.b\(8'd4\), \.o\(}
+find_regexp sysEForeignPortCount_OK.v {Const8 instance_vconst_[0-9]+\(\.o\(}
+}

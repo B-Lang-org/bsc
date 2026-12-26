@@ -1,0 +1,22 @@
+checking package dependencies
+compiling EForeignPortCount.bs
+Error: "EForeignPortCount.bs", line 7, column 8: (T0174)
+  Foreign function `vfew' is bound to a module with 1 input port name and 1
+  output port name, but its type has 2 arguments and one result. The port list
+  must name one input port for each argument and one output port for the
+  result.
+Error: "EForeignPortCount.bs", line 10, column 8: (T0174)
+  Foreign function `vmany' is bound to a module with 2 input port names and 1
+  output port name, but its type has 1 argument and one result. The port list
+  must name one input port for each argument and one output port for the
+  result.
+Error: "EForeignPortCount.bs", line 13, column 8: (T0174)
+  Foreign function `vnone' is bound to a module with 0 input port names and 1
+  output port name, but its type has 1 argument and one result. The port list
+  must name one input port for each argument and one output port for the
+  result.
+Error: "EForeignPortCount.bs", line 16, column 8: (T0174)
+  Foreign function `vtwo' is bound to a module with 1 input port name and 2
+  output port names, but its type has 1 argument and one result. The port list
+  must name one input port for each argument and one output port for the
+  result.

@@ -703,6 +703,19 @@ chkTopDef r mi src_pkg isDep (Cforeign i qt on ops ni) = do
         isGoodType t = let (args, res) = getArrows t
                        in  (all isGoodArg args) && (isGoodResult res)
 
+    -- A function that is bound to a module connects each argument to the
+    -- input port in the same position and its result to the output port,
+    -- so the port list must name exactly these.
+    case ops of
+      Just (ips, outs)
+        | not ni, isGoodType (expandSyn t),
+          let nargs = length (fst (getArrows (expandSyn t))),
+          length ips /= nargs || length outs /= 1 ->
+            throwError (getPosition i,
+                        EForeignPortCount (pfpString i) (toInteger nargs)
+                            (toInteger (length ips)) (toInteger (length outs)))
+      _ -> return ()
+
     let i' = qual mi i
     -- This check is skipped for noinline-created foreign functions, since their type is
     -- determined by the WrapField type class, and a bad foreign type will raise an error in typecheck.

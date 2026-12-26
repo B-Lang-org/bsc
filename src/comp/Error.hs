@@ -728,6 +728,7 @@ data ErrMsg =
 
         | EForeignNotBit String String
         | EPartialTypeApp String Integer Integer -- synonym (# expected) (# given)
+        | EForeignPortCount String Integer Integer Integer -- function, (# arguments) (# input names) (# output names)
         | ENotStructId String
         | ENotStructUpd String
         | ENotStruct String String
@@ -1947,6 +1948,15 @@ getErrorText (EPartialTypeApp i expected given) =
      s2par ("Partially applied type synonym: " ++ ishow i) $$
      s2par ("The synonym expects " ++ show expected ++
             " arguments but was used with " ++ show given ++ " arguments."))
+getErrorText (EForeignPortCount i nargs nins nouts) =
+    (Type 174, empty,
+     s2par ("Foreign function " ++ ishow i ++ " is bound to a module with " ++
+            count nins "input port name" ++ " and " ++
+            count nouts "output port name" ++ ", but its type has " ++
+            count nargs "argument" ++ " and one result. The port list" ++
+            " must name one input port for each argument and one output" ++
+            " port for the result."))
+  where count n s = itos n ++ " " ++ s ++ (if n == 1 then "" else "s")
 getErrorText (ENotStructId c) =
     (Type 14, empty, s2par ("Identifier is not a struct name " ++ ishow c))
 getErrorText (ENotStructUpd e) =
