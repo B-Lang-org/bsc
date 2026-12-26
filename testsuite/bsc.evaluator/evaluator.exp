@@ -128,6 +128,16 @@ compile_verilog_pass ITransformConcatIf.bsv sysITransformConcatIf
 compare_verilog sysITransformConcatIf.v
 }
 
+# test that the cached expansions of shared and/or/compare definitions
+# follow the renaming of the definitions between the defs and the rules
+if {$vtest == 1} {
+compile_verilog_pass ITransformCachedCmp.bsv sysITransformCachedCmp
+# the Verilog has generated names, so match the three assignments
+find_n_regexp sysITransformCachedCmp.v {assign r1\$D_IN = en \? 8'd1 : 8'd0 ;} 1
+find_n_regexp sysITransformCachedCmp.v {assign r2\$D_IN = en \? 8'd1 : 8'd0 ;} 1
+find_n_regexp sysITransformCachedCmp.v {assign r3\$D_IN = \(!a_PLUS_b_ULE_10___d[0-9]+ && en\) \? 8'd1 : 8'd0 ;} 1
+}
+
 test_c_veri NormalMult
 test_c_veri FullMult
 
