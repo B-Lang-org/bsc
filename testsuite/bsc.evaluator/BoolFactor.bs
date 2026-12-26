@@ -1,0 +1,16 @@
+package BoolFactor where
+
+interface Factor =
+    factor :: Bool
+
+sysBoolFactor :: Module Factor
+sysBoolFactor =
+    module
+        c :: Reg Bool <- mkRegU
+        y :: Reg Bool <- mkRegU
+        p :: Reg Bool <- mkRegU
+        q :: Reg Bool <- mkRegU
+        interface
+            -- The conditional and explicit XOR have different primitive names.
+            factor = ((if c then not y else y) && p) ||
+                     (unpack (pack c ^ pack y) && q)

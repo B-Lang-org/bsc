@@ -1,0 +1,19 @@
+package WideBool where
+
+import Vector
+
+tree :: Integer -> Integer -> Bool -> Vector 251 (Reg Bool) -> Bool
+tree depth i useAnd rs =
+    if depth == 0
+    then (select rs ((i * i + 17 * i + 5) `mod` 251))._read
+    else let a = tree (depth - 1) (2 * i) (not useAnd) rs
+             b = tree (depth - 1) (2 * i + 1) (not useAnd) rs
+         in if useAnd then a && b else a || b
+
+sysWideBool :: Module Empty
+sysWideBool =
+    module
+        rs :: Vector 251 (Reg Bool) <- replicateM (mkReg False)
+        count :: Reg (Bit 8) <- mkReg 0
+        rules
+            when tree 17 0 True rs ==> count := count + 1
