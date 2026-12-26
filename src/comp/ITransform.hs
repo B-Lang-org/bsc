@@ -145,6 +145,10 @@ iTrExprL ctx idxs e = expandHRef e >>= iTrExpr ctx idxs
 -- Context queries occur while transforming applications.  Other nodes
 -- return directly or recurse through iTrExpr, so refresh the context's
 -- cached expansions only at applications.
+-- A context keeps the map it was given.  A query made before that
+-- (iTrRule adds the rule's predicate to an empty context) or about a
+-- def that CSE creates later in the same application finds no entry and
+-- expands the def as expValAndOrCmp does.  optBoolExpr does not use the map.
 iTrExpr :: Ctx a -> [(IExpr a, Integer)] -> IExpr a -> T (IExpr a) a
 iTrExpr ctx idxs e@(IAps _ _ _) = do
         m <- gets exp_map
@@ -1234,9 +1238,26 @@ expandWith m (ICon i (ICValue { iValDef = e@(IAps (ICon _ (ICPrim _ p)) _ _ )}))
                        Nothing -> expandWith m e
 expandWith _ e = e
 
+-- expandWith, evaluated as far as the entries of the map.  newExprT uses
+-- it for the entry of a new def.  Versions of a Data.Map share structure,
+-- so an unevaluated expansion, which refers to the version it was made
+-- from, would keep alive the nodes that later inserts replace.
+expandWithStrict :: ExpMap a -> IExpr a -> IExpr a
+expandWithStrict m (IAps e ts es) =
+    let es' = map (expandWithStrict m) es
+    in  foldr seq (IAps e ts es') es'
+expandWithStrict m (ICon i (ICValue { iValDef = e@(IAps (ICon _ (ICPrim _ p)) _ _ )}))
+    | isAndOrCmp p = case M.lookup i m of
+                       Just entry -> ce_expr entry
+                       Nothing -> expandWithStrict m e
+expandWithStrict _ e = e
+
 -- Expansions of the and/or/cmp defs created by CSE, by def name, with
 -- the facts the context tests derive from them (BExpr.bFacts), so a
 -- def queried many times has them computed once.  Fields are lazy.
+-- A name is entered once and then always means the same def: newExprT
+-- makes a new name for each def, and iTransFixupDefNames, which renames
+-- the defs, builds the map again.  The map lasts for one run of the pass.
 type ExpMap a = M.Map Id (CachedExpansion a)
 
 data CachedExpansion a = CachedExpansion {
@@ -1250,13 +1271,13 @@ data CachedExpansion a = CachedExpansion {
         ce_testFalseFacts :: BFacts a   -- bFacts (ieNot ce_expr)  (isF)
     }
 
-mkCachedExpansion :: ExpMap a -> IExpr a -> CachedExpansion a
-mkCachedExpansion m e =
-    let x = expandWith m e
-    in  CachedExpansion { ce_expr = x,
-                          ce_trueFacts = bFacts x,
-                          ce_addFalseFacts = bFacts (IAps iNot [] [x]),
-                          ce_testFalseFacts = bFacts (ieNot x) }
+-- The cache entry for a def, given its expansion.
+mkCachedExpansion :: IExpr a -> CachedExpansion a
+mkCachedExpansion x =
+    CachedExpansion { ce_expr = x,
+                      ce_trueFacts = bFacts x,
+                      ce_addFalseFacts = bFacts (IAps iNot [] [x]),
+                      ce_testFalseFacts = bFacts (ieNot x) }
 
 -- The cached expansion for a reference to an and/or/cmp CSE def.
 lookupCtxExpansion :: Ctx a -> IExpr a -> Maybe (CachedExpansion a)
@@ -1366,7 +1387,7 @@ instance PPrint (Ctx a) where
 
 {-
 bSetLess :: Ctx a -> Ctx a -> Bool
-bSetLess (Ctx sm e) (Ctx sm' e') =
+bSetLess (Ctx sm e _) (Ctx sm' e' _) =
         isOrdSubset (M.toList sm) (M.toList sm') && bImpliesB e' e
 -}
 
@@ -1551,10 +1572,11 @@ newExprT t e = do
             emap  = exp_map ts
             emap' = case e of
                       IAps (ICon _ (ICPrim _ p)) _ _ | isAndOrCmp p
-                        -> M.insertWith (\_ old -> old) i (mkCachedExpansion emap e) emap
+                        -> let x = expandWithStrict emap e
+                           in  x `seq` M.insert i (mkCachedExpansion x) emap
                       _ -> emap
             !n'   = n + 1
-        cmap' `seq` put $ ts { idNo = n', cse_map = cmap', exp_map = emap' }
+        cmap' `seq` emap' `seq` put $ ts { idNo = n', cse_map = cmap', exp_map = emap' }
         -- traceM ("newExprT " ++ ppString e ++ " -> " ++ ppString (e',d))
         return e'
 
@@ -1819,9 +1841,11 @@ iTransFixupDefNames flags = do
       -- The cached expansions name CSE defs by their old names, so
       -- rebuild them from the renamed CSE map. The expansions below the
       -- top node are lazy and find their subexpressions in the new map.
+      -- (The map is defined in terms of itself, so its entries cannot be
+      -- evaluated as it is built; they all refer to this one version.)
       new_expmap =
           M.fromList
-               [ (i, mkCachedExpansion new_expmap e)
+               [ (i, mkCachedExpansion (expandWith new_expmap e))
                  | (_, (ICon i (ICValue {}), IDef _ _ e@(IAps (ICon _ (ICPrim _ p)) _ _) _))
                        <- M.toList new_csemap
                  , isAndOrCmp p ]
