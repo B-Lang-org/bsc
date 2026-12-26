@@ -1,0 +1,2 @@
+split=a,5f log=3,4 div=4 dup=a mm=23,7 pkt=abc,5a
+addReg=3c

@@ -49,6 +49,7 @@ import SymTab
 import Pragma(PProp(..))
 import CSubst
 import ForeignFunctions(toAVId)
+import GenWrapUtils(isGenId)
 import CFreeVars(getFQTyVarsT)
 -------
 
@@ -2285,12 +2286,11 @@ tiExpl_1 as (i, cqt, alts, me) = do
     let sc       = quantify vs qt
 
     -- If there any explicit predicates with unsolvable variables,
-    -- report an error
-    -- XXX do we need to apply the subst?
-    --s <- getSubst
-    --let fvs = tv (apSub s as) `union` bs
+    -- report an error (skip GenWrap's generated outer wrapper def since the
+    -- wrapped user definition carries the same explicit predicates with the
+    -- user-facing type and avoids duplicate T0079 diagnostics).
     let fvs = tv as `union` bs
-    checkForAmbiguousPreds i fvs qt
+    when (not (isGenId i)) $ checkForAmbiguousPreds i fvs qt
 
 {-
     -- Make an instance "qt" and get back the names ("ts") of the type

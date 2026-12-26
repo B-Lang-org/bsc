@@ -57,6 +57,7 @@ module IExpandUtils(
         isNoInlinedFunc, isAggressive, setAggressive,
         getPragmas, setPragmas,
         getSizeParams, setSizeParams,
+        getSizeConstraints, setSizeConstraints,
         cleanupFinalRules,
         heapCellToHExpr,
         canLiftCond,
@@ -99,6 +100,7 @@ import CType(TISort(..), StructSubType(..))
 import VModInfo
 import ISyntax
 import ISyntaxUtil
+import SizeSolver(SizeConstraint)
 import Prim
 import Wires
 import IWireSet
@@ -613,7 +615,10 @@ data GState = GState {
         atfCache :: !IATFCache,
 
         -- synthesized numeric size parameters for the module being elaborated
-        g_size_params :: [Id]
+        g_size_params :: [Id],
+
+        -- numeric proviso constraints for the module being elaborated
+        g_size_constraints :: [SizeConstraint]
         }
 
 initGState :: ErrorHandle -> Flags ->
@@ -674,7 +679,8 @@ initGState errh flags symt alldefs atf_cache defId is_noinlined_func pps =
                       badEvaluation = False,
                       aggressive_cond = aggImpConds flags,
                       atfCache = atf_cache,
-                      g_size_params = []
+                      g_size_params = [],
+                      g_size_constraints = []
  }
     in  gs
 
@@ -683,6 +689,12 @@ getSizeParams = gets g_size_params
 
 setSizeParams :: [Id] -> G ()
 setSizeParams ps = modify (\s -> s { g_size_params = ps })
+
+getSizeConstraints :: G [SizeConstraint]
+getSizeConstraints = gets g_size_constraints
+
+setSizeConstraints :: [SizeConstraint] -> G ()
+setSizeConstraints cs = modify (\s -> s { g_size_constraints = cs })
 
 data GOutput a = GOutput { go_clock_domains :: [(ClockDomain, [HClock])],
                            go_resets   :: [HReset],
@@ -698,6 +710,7 @@ data GOutput a = GOutput { go_clock_domains :: [(ClockDomain, [HClock])],
                            go_backend_specific :: Bool,
                            go_ffcallNo :: Int,
                            go_atfCache :: IATFCache,
+                           go_size_constraints :: [SizeConstraint],
                            goutput :: a }
 
 runG :: ErrorHandle -> Flags ->
@@ -755,6 +768,7 @@ runG errh flags symt alldefs atf_cache defId is_noinlined_func pps gFn =
                      go_backend_specific = backend_specific gs',
                      go_ffcallNo = ffcallNo gs',
                      go_atfCache = atfCache gs',
+                     go_size_constraints = g_size_constraints gs',
                      goutput = retval
                     })
 

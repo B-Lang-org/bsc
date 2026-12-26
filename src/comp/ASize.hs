@@ -15,6 +15,8 @@ module ASize (
     aSizeMax,
     aSizeMin,
     eqASize,
+    normNumIType,
+    solveLinearVar,
     substITypeSizes,
     substASizeByName
 ) where
@@ -25,11 +27,12 @@ import Prelude hiding ((<>))
 
 import qualified Data.Generics as Generic
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 
 import ErrorUtil(internalError)
 import Eval(NFData(..))
 import Id(Id, getIdBaseString)
-import ISyntax(normITAp)
+import ISyntax(normITAp, fTVars)
 import ISyntaxUtil(iTAdd, iTSub, iTMul, iTDiv, iTLog, iTExp, iTMax, iTMin)
 import IType(IType(..))
 import PreIds(idTAdd, idTSub, idTMul, idTExp)
@@ -152,6 +155,52 @@ toLin (ITAp (ITAp (ITCon op _ _) a) b)
     | op == idTMul, ITNum k <- a, k /= 0 = scaleLin k (toLin b)
     | op == idTMul, ITNum k <- b, k /= 0 = scaleLin k (toLin a)
 toLin t = (M.singleton t 1, 0)
+
+-- Normalize a numeric IType recursively, folding concrete operators and
+-- linear addition/subtraction identities (e.g. TSub (TAdd w 1) 1 -> w).
+normNumIType :: IType -> IType
+normNumIType (ITAp (ITAp (ITCon op _ _) a) b)
+    | op == idTAdd = aSizeToIType (aSizeAdd (ASize (normNumIType a)) (ASize (normNumIType b)))
+    | op == idTSub = aSizeToIType (aSizeSub (ASize (normNumIType a)) (ASize (normNumIType b)))
+normNumIType (ITAp f a)       = normITAp (normNumIType f) (normNumIType a)
+normNumIType (ITForAll i k b) = ITForAll i k (normNumIType b)
+normNumIType t                = t
+
+-- Solve linear equation `lhs == rhs` for KNum variable `v` when `v` occurs
+-- linearly and does not appear inside any other remaining term.
+solveLinearVar :: Id -> IType -> IType -> Maybe IType
+solveLinearVar v lhs rhs =
+    let (m, c) = subLin (toLin lhs) (toLin rhs)
+    in  case M.lookup (ITVar v) m of
+          Just k | k /= 0 ->
+              let restM = M.delete (ITVar v) m
+              in  if any (S.member v . fTVars) (M.keys restM)
+                  then Nothing
+                  else
+                    let sgn = if k > 0 then -1 else 1
+                        d   = abs k
+                        c'  = sgn * c
+                        terms = [ (atom, sgn * coeff) | (atom, coeff) <- M.toList restM ]
+                        posTs = [ mkTerm atom coeff | (atom, coeff) <- terms, coeff > 0 ]
+                                ++ [ ITNum c' | c' > 0 ]
+                        negTs = [ mkTerm atom (-coeff) | (atom, coeff) <- terms, coeff < 0 ]
+                                ++ [ ITNum (-c') | c' < 0 ]
+                        mkTerm atom 1 = atom
+                        mkTerm atom n = normITAp (ITAp iTMul (ITNum n)) atom
+                        sumTs []     = ITNum 0
+                        sumTs (x:xs) = foldl (\acc t -> normITAp (ITAp iTAdd acc) t) x xs
+                    in  case (posTs, negTs) of
+                          ([], _:_) -> Nothing
+                          _ -> let posIT = sumTs posTs
+                                   negIT = sumTs negTs
+                                   numIT = if null negTs
+                                           then posIT
+                                           else normITAp (ITAp iTSub posIT) negIT
+                                   resIT = if d == 1
+                                           then numIT
+                                           else normITAp (ITAp iTDiv numIT) (ITNum d)
+                               in  Just (normNumIType resIT)
+          _ -> Nothing
 
 substITypeSizes :: M.Map String Integer -> IType -> IType
 substITypeSizes env = go

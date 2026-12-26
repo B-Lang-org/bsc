@@ -23,7 +23,7 @@ import ListMap(lookupWithDefault)
 import Util
 import FileNameUtil(hasSuf)
 import PFPrint
-import Error(internalError, ErrorHandle)
+import Error(internalError, ErrorHandle, ErrMsg(..), bsError)
 import Flags(Flags, removeInoutConnect, removeUnusedMods,
              useDPI, verilogDeclareAllFirst)
 import Id
@@ -37,6 +37,7 @@ import InlineReg
 import BackendNamingConventions(isInlinedRegInst, isInoutConnect)
 import ForeignFunctions(ForeignFuncMap, mkDPIDeclarations, getForeignFunctions)
 import qualified GraphWrapper as G
+import SizeSolver(SizeConstraint, collectPosHardwareWidths, findDefaultSizeParams)
 
 --import Debug.Trace
 --import Util(traces)
@@ -56,9 +57,25 @@ import qualified GraphWrapper as G
 -- Flags are the compiler flags
 -- [PProp] are the Pragmas
 -- XXX this function is too big
-aVerilog :: ErrorHandle -> Flags -> [PProp] -> ASPackage -> ForeignFuncMap ->
+aVerilog :: ErrorHandle -> Flags -> [PProp] -> [SizeConstraint] -> ASPackage -> ForeignFuncMap ->
             IO VProgram
-aVerilog errh flags pps aspack ffmap =
+aVerilog errh flags pps sizeConstraints aspack ffmap = do
+    defaultSizeMap <-
+        case aspkg_size_params aspack of
+          [] -> return M.empty
+          sps -> do
+              let posWidths = collectPosHardwareWidths aspack
+              res <- findDefaultSizeParams flags sps sizeConstraints posWidths
+              case res of
+                Right m  -> return m
+                Left msg -> bsError errh
+                    [(getIdPosition (aspkg_name aspack),
+                      ESizeProvisoUnsat (getIdBaseString (aspkg_name aspack)) [msg])]
+    aVerilog' errh flags pps aspack ffmap defaultSizeMap
+
+aVerilog' :: ErrorHandle -> Flags -> [PProp] -> ASPackage -> ForeignFuncMap ->
+             M.Map Id Integer -> IO VProgram
+aVerilog' errh flags pps aspack ffmap defaultSizeMap =
        return (VProgram (map renameInoutPorts mods) dpi_decls comments)
   where
         vco = (flagsToVco flags)
@@ -328,7 +345,8 @@ aVerilog errh flags pps aspack ffmap =
         -- XXX might be good to allow the user to specify a default
 
         args :: [VArg]
-        args =  [ VAParameter (vId i) (Just (VEConst 63, VEConst 0)) (VEConst 1)
+        args =  [ VAParameter (vId i) (Just (VEConst 63, VEConst 0))
+                              (sizeToVExpr (SizeConst (M.findWithDefault 1 i defaultSizeMap)))
                      | i <- aspkg_size_params aspack ] ++
                 [ VAParameter (vId i) r v
                      | (i, t) <- ps,

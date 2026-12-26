@@ -93,6 +93,27 @@ if { $ctest == 1 } {
     file delete -force [file join [absolute $srcdir] $subdir $sdir]
 }
 
+# 10. Numeric provisos (Add#, Mul#, Div#, Log#, Max#, Min#, NumEq#, struct args)
+#     in Verilog-2001 and Bluesim under both Yices and STP
+test_c_veri_bsv_modules_options NumericProvisosBSV {mkAddSplit mkAddReg mkLogMod mkDivMulMod mkMaxMinEqMod mkPktArg} "-sat-yices"
+test_c_veri_bsv_modules_options NumericProvisosBSV {mkAddSplit mkAddReg mkLogMod mkDivMulMod mkMaxMinEqMod mkPktArg} "-sat-stp"
+if { $vtest == 1 } {
+    find_regexp mkAddSplit.v {parameter \[63 : 0\] lo_w = 2;}
+    find_regexp mkAddReg.v {parameter \[63 : 0\] w = 5;}
+    find_regexp mkLogMod.v {parameter \[63 : 0\] w = 2;}
+    find_regexp mkLogMod.v {\$clog2\(w\)}
+    find_n_strings mkLogMod.v "parameter " 1
+    find_n_strings mkDivMulMod.v "parameter " 2
+    find_n_strings mkMaxMinEqMod.v "parameter " 2
+}
+
+# 11. Classic BH numeric provisos
+test_c_veri_multi NumericProvisosBH sysNumericProvisosBH {mkProvisoBH}
+if { $vtest == 1 } {
+    find_regexp mkProvisoBH.v {parameter \[63 : 0\] k = 1;}
+    find_n_strings mkProvisoBH.v "parameter " 1
+}
+
 # ----------
 # Negative tests (clean user-facing errors, no internal errors)
 
@@ -125,8 +146,18 @@ if { $ctest == 1 } {
     erase StaleBaChild.bsv
 }
 
-# Numeric provisos are not supported yet
-compile_verilog_fail_error BadProvisoBSV.bsv T0043
+# Non-numeric typeclass provisos on KNum modules are rejected
+compile_verilog_fail_error BadClassProvisoBSV.bsv T0043
+
+# Underdetermined auxiliary proviso variables are rejected
+compile_verilog_fail_error BadUnderdetProvisoBSV.bsv T0079
+
+# Unsatisfiable numeric provisos and impossible positive hardware widths are rejected
+compile_verilog_fail_error BadUnsatProvisoBSV.bsv G0132
+compile_verilog_fail_error BadUnsatWidthBSV.bsv G0132
+
+# Phantom numeric type parameters that do not determine any port width are rejected
+compile_verilog_fail_error BadPhantomParamBSV.bsv T0043
 
 # Type-kind (a :: *) polymorphism is not supported
 compile_verilog_fail_error BadPolyTypeBSV.bsv T0043

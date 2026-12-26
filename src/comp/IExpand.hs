@@ -12,7 +12,7 @@
 --  * if c 0 e  --> {n-bits}c & e
 --  * flatten & (in asyntax)?
 --  * check for name conflict in the generated IEFace
-module IExpand(iExpand) where
+module IExpand(iExpand, iExpandWithConstraints) where
 
 #if defined(__GLASGOW_HASKELL__) && (__GLASGOW_HASKELL__ >= 804)
 import Prelude hiding ((<>))
@@ -68,12 +68,16 @@ import VModInfo
 import Pragma
 import Changed(changedOrId)
 import ISyntax
-import ISyntaxSubst(eSubst, eSubstBatch, tSubstBatch)
+import ISyntaxSubst(eSubst, etSubst, eSubstBatch, tSubst, tSubstBatch)
 import IConv(iConvT, iConvSymNumT, iConvExpr)
 import ISyntaxUtil
 import ASize(ASize(..), pattern SizeConst, concreteSize,
-             aSizeAdd, aSizeSub, aSizeMul, aSizeLog2, aSizeExp2, eqASize)
+             aSizeAdd, aSizeSub, aSizeMul, aSizeLog2, aSizeExp2, eqASize,
+             normNumIType, solveLinearVar)
+import SizeSolver(SizeConstraint(..), SizeCheckResult(..),
+                  checkSizeProvisos, checkSizeComparison)
 import Classic(isClassic)
+import GenWrapUtils(dropGenSuffixId)
 import IExpandUtils
 import Wires
 import IWireSet
@@ -247,7 +251,15 @@ iExpand :: ErrorHandle -> Flags ->
            IATFCache ->
            Bool -> [PProp] -> [Id] -> HDef ->
            IO (IModule HeapData)
-iExpand errh flags symt alldefs atf_cache is_noinlined_func pps origParamOrder def@(IDef mi _ _ _) = do
+iExpand errh flags symt alldefs atf_cache is_noinlined_func pps origParamOrder def =
+  fst <$> iExpandWithConstraints errh flags symt alldefs atf_cache is_noinlined_func pps origParamOrder def
+
+iExpandWithConstraints :: ErrorHandle -> Flags ->
+                          SymTab -> M.Map Id HExpr ->
+                          IATFCache ->
+                          Bool -> [PProp] -> [Id] -> HDef ->
+                          IO (IModule HeapData, [SizeConstraint])
+iExpandWithConstraints errh flags symt alldefs atf_cache is_noinlined_func pps origParamOrder def@(IDef mi _ _ _) = do
   -- unbuffer output if we're tracing
   when (doAnyTrace || showElabProgress flags) $
       do hSetBuffering stdout LineBuffering
@@ -386,7 +398,7 @@ iExpand errh flags symt alldefs atf_cache is_noinlined_func pps origParamOrder d
       traceM ("iExpand done mod\n" ++ ppReadable imod)
   when doProfile $
       traceM ("iExpand profile\n" ++ ppReadable (go_profile go))
-  return imod
+  return (imod, go_size_constraints go)
 
 generateMethodPreds :: forall a . Bool -> IRules a -> [IDef a]
 generateMethodPreds flag (IRules _ rs) =
@@ -660,8 +672,9 @@ iExpandModuleDef origParamOrder (IDef i t e _) = do
     -- create the initial scope for scheduling attributes
     -- (putting the top-level method names into scope)
     pushTopModuleSchedNameScope t
-    (iks, e_stripped) <- prepareParameterizedModule origParamOrder i t e
+    (iks, size_cs, e_stripped) <- prepareParameterizedModule origParamOrder i t e
     setSizeParams (map fst iks)
+    setSizeConstraints size_cs
     fmod <- isNoInlinedFunc
     pps <- getPragmas
 
@@ -729,9 +742,14 @@ orderedFTVars ty = reverse (fst (go S.empty [] S.empty ty))
     go bound acc seen (ITForAll v _ b) = go (S.insert v bound) acc seen b
     go _ acc seen _ = (acc, seen)
 
--- Strip leading unconstrained IKNum type lambdas on a synthesized module and
--- order the resulting size parameters to match the user's module signature.
-prepareParameterizedModule :: [Id] -> Id -> IType -> HExpr -> G ([(Id, IKind)], HExpr)
+numericProvisoIds :: [Id]
+numericProvisoIds = [idAdd, idMul, idDiv, idLog, idMax, idMin, idNumEq]
+
+-- Strip leading IKNum type lambdas and numeric proviso dictionary lambdas on a
+-- synthesized module, solve auxiliary and fundep-determined KNum variables into
+-- ITypes over the minimal independent size parameters, and verify proviso
+-- satisfiability.
+prepareParameterizedModule :: [Id] -> Id -> IType -> HExpr -> G ([(Id, IKind)], [SizeConstraint], HExpr)
 prepareParameterizedModule origParamOrder modId modType modExpr0 = do
     modExpr <- evaleUH modExpr0
     when (not (null (getNonSynthTypes modExpr))) $
@@ -741,19 +759,138 @@ prepareParameterizedModule origParamOrder modId modType modExpr0 = do
         (ty_vars, body_after_ty) = stripILAMs [] modExpr
     when (any ((/= IKNum) . snd) ty_vars) $
         errG (reportNonSynthTypeInModuleArg modId modExpr)
-    if null ty_vars
-      then return ([], modExpr)
+    let stripDicts acc (ILam d_id d_ty b)
+            | (ITCon cid _ (TIstruct SClass _), cargs) <- splitITAp d_ty =
+                stripDicts ((d_id, d_ty, cid, cargs) : acc) b
+        stripDicts acc b = (reverse acc, b)
+        (dict_lams, body_core) = stripDicts [] body_after_ty
+    when (any (\(_, _, cid, _) -> cid `notElem` numericProvisoIds) dict_lams) $
+        errG (reportNonSynthTypeInModuleArg modId modExpr)
+    if null ty_vars && null dict_lams
+      then return ([], [], modExpr)
       else do
         let dropForAll (ITForAll _ _ b) = dropForAll b
             dropForAll b                = b
-            mod_ty = dropForAll modType
+            mod_ty = dropArrows (length dict_lams) (dropForAll modType)
             ty_var_ids = map fst ty_vars
             ty_var_set = S.fromList ty_var_ids
-            size_params0 = filter (`S.member` ty_var_set) (orderedFTVars mod_ty)
-            spByName = M.fromList [ (getIdBaseString v, v) | v <- size_params0 ]
+            iface_vars0 = filter (`S.member` ty_var_set) (orderedFTVars mod_ty)
+            spByName = M.fromList [ (getIdBaseString v, v) | v <- iface_vars0 ]
             orderedFromSrc = nub (mapMaybe ((`M.lookup` spByName) . getIdBaseString) origParamOrder)
-            size_params = orderedFromSrc ++ filter (`S.notMember` S.fromList orderedFromSrc) size_params0
-        return ([ (p, IKNum) | p <- size_params ], body_after_ty)
+            iface_vars = orderedFromSrc ++ filter (`S.notMember` S.fromList orderedFromSrc) iface_vars0
+            iface_var_set = S.fromList iface_vars
+            aux_vars = filter (`S.notMember` iface_var_set) ty_var_ids
+            raw_provisos = [ (cid, cargs) | (_, _, cid, cargs) <- dict_lams ]
+        -- 1. Solve auxiliary proviso-only KNum variables in terms of interface/arg vars.
+        (aux_sols, provisos_after_aux) <- solveNumericProvisos modId iface_var_set aux_vars raw_provisos
+        -- 2. Separate independent KNum parameters from fundep-determined interface/arg vars.
+        let (indep_vars, dep_sols, residual_provisos) =
+                eliminateDepParams iface_vars provisos_after_aux
+            all_sols = aux_sols ++ dep_sols
+            applyTySols ty = foldl' (\acc (v, s) -> normNumIType (tSubst v s acc)) ty all_sols
+            resolved_rhs = [ applyTySols s | (_, s) <- all_sols ]
+            size_cs = [ SCProviso cid args | (cid, args) <- residual_provisos ]
+                   ++ [ SCGe rhs (ITNum 0) | rhs <- resolved_rhs ]
+        flags <- getFlags
+        satRes <- liftIO $ checkSizeProvisos flags size_cs
+        case satRes of
+          SCUnsat ->
+              let pStrs = [ getIdBaseString cid ++ "#(" ++
+                            intercalate ", " (map (pfpString . iToCT) args) ++ ")"
+                          | (cid, args) <- raw_provisos ]
+                  detail = "The module's numeric provisos have no valid non-negative solution" ++
+                           if null pStrs then "." else ": " ++ intercalate ", " pStrs ++ "."
+              in  errG (getPosition modId,
+                        ESizeProvisoUnsat (getIdBaseString (dropGenSuffixId modId)) [detail])
+          _ -> return ()
+        let body_ty_subst = foldl' (\acc (v, s) -> etSubst v s acc) body_core all_sols
+            body_final    = foldl' (\acc (d_id, d_ty, _, _) ->
+                                      eSubst d_id (ICon d_id (ICTuple (applyTySols d_ty) [])) acc)
+                                   body_ty_subst dict_lams
+        return ([ (p, IKNum) | p <- indep_vars ], size_cs, body_final)
+
+-- Solve auxiliary KNum variables using exact functional dependencies and linear algebra.
+solveNumericProvisos :: Id -> S.Set Id -> [Id] -> [(Id, [IType])] -> G ([(Id, IType)], [(Id, [IType])])
+solveNumericProvisos modId known0 unsolved0 provisos = go known0 unsolved0 []
+  where
+    applyAll sols ty = foldl' (\acc (v, s) -> normNumIType (tSubst v s acc)) ty (reverse sols)
+    substAll sols = [ (cid, map (applyAll sols) args) | (cid, args) <- provisos ]
+    go _ [] sols = return (reverse sols, substAll sols)
+    go known unsolved sols =
+        let provisos' = substAll sols
+            -- Prefer exact forward definitions before subtractive/divisive inversions.
+            fwdCands = [ (v, normNumIType rhs)
+                       | v <- unsolved, (cid, args) <- provisos'
+                       , rhs <- solveForward v cid args, fTVars rhs `S.isSubsetOf` known ]
+            invCands = [ (v, normNumIType rhs)
+                       | v <- unsolved, (cid, args) <- provisos'
+                       , rhs <- solveInverse v cid args, fTVars rhs `S.isSubsetOf` known ]
+        in  case fwdCands ++ invCands of
+              (v, rhs) : _ -> go (S.insert v known) (filter (/= v) unsolved) ((v, rhs) : sols)
+              [] ->
+                let uSet = S.fromList unsolved
+                    rel  = [ getIdBaseString cid ++ "#(" ++
+                             intercalate ", " (map (pfpString . iToCT) args) ++ ")"
+                           | (cid, args) <- provisos'
+                           , not (S.disjoint uSet (S.unions (map fTVars args))) ]
+                    note = if null rel then "" else " Could not solve from proviso(s): " ++ intercalate ", " rel ++ "."
+                    msg  = "The numeric type variable(s) " ++ intercalate ", " (map (quote . pfpString) unsolved) ++
+                           " in the module's provisos cannot be uniquely determined from the module's interface or port types." ++ note
+                in  errG (getPosition modId, EBadIfcType (Just (getIdBaseString (dropGenSuffixId modId))) msg)
+
+    solveForward v cid [a, b, c]
+        | cid == idAdd = [ ITAp (ITAp iTAdd a) b | c == ITVar v ]
+        | cid == idMul = [ ITAp (ITAp iTMul a) b | c == ITVar v ]
+        | cid == idDiv = [ ITAp (ITAp iTDiv a) b | c == ITVar v ]
+        | cid == idMax = [ ITAp (ITAp iTMax a) b | c == ITVar v ]
+        | cid == idMin = [ ITAp (ITAp iTMin a) b | c == ITVar v ]
+    solveForward v cid [a, b]
+        | cid == idLog   = [ ITAp iTLog a | b == ITVar v ]
+        | cid == idNumEq = [ b | a == ITVar v ] ++ [ a | b == ITVar v ]
+    solveForward _ _ _ = []
+
+    solveInverse v cid [a, b, c]
+        | cid == idAdd = [ ITAp (ITAp iTSub c) b | a == ITVar v ]
+                      ++ [ ITAp (ITAp iTSub c) a | b == ITVar v ]
+                      ++ maybeToList (solveLinearVar v (ITAp (ITAp iTAdd a) b) c)
+        | cid == idMul = [ ITAp (ITAp iTDiv c) b | a == ITVar v ]
+                      ++ [ ITAp (ITAp iTDiv c) a | b == ITVar v ]
+    solveInverse v cid [a, b]
+        | cid == idNumEq = maybeToList (solveLinearVar v a b)
+    solveInverse _ _ _ = []
+
+-- Partition interface/argument KNum variables into independent Verilog parameters
+-- and dependent variables uniquely determined by an exact forward functional
+-- dependency over the remaining parameters.
+eliminateDepParams :: [Id] -> [(Id, [IType])] -> ([Id], [(Id, IType)], [(Id, [IType])])
+eliminateDepParams vars0 provisos0 = go vars0 [] provisos0
+  where
+    go vars sols provisos =
+        let vSet = S.fromList vars
+            -- Scan right-to-left so earlier-declared signature parameters stay independent.
+            cands = [ (v, normNumIType rhs)
+                    | v <- reverse vars
+                    , let rest = S.delete v vSet
+                    , (cid, args) <- provisos
+                    , rhs <- depForward v cid args
+                    , fTVars rhs `S.isSubsetOf` rest ]
+        in  case cands of
+              (v, rhs) : _ ->
+                  let provisos' = [ (cid, map (normNumIType . tSubst v rhs) args)
+                                  | (cid, args) <- provisos ]
+                  in  go (filter (/= v) vars) (sols ++ [(v, rhs)]) provisos'
+              [] -> (vars, sols, provisos)
+
+    depForward v cid [a, b, c]
+        | cid == idAdd = [ ITAp (ITAp iTAdd a) b | c == ITVar v ]
+        | cid == idMul = [ ITAp (ITAp iTMul a) b | c == ITVar v ]
+        | cid == idDiv = [ ITAp (ITAp iTDiv a) b | c == ITVar v ]
+        | cid == idMax = [ ITAp (ITAp iTMax a) b | c == ITVar v ]
+        | cid == idMin = [ ITAp (ITAp iTMin a) b | c == ITVar v ]
+    depForward v cid [a, b]
+        | cid == idLog   = [ ITAp iTLog a | b == ITVar v ]
+        | cid == idNumEq = [ b | a == ITVar v ] ++ [ a | b == ITVar v ]
+    depForward _ _ _ = []
 
 -- ----------
 
@@ -5718,20 +5855,34 @@ evalSymIntBinOp pos op fe e1' e2' s1 s2 =
           | SizeConst c <- s1, c <= 0, isPosASize s2 -> return $ pExpr $ iMkBoolAt pos False
           | SizeConst c <- s2, c < 0, isNonNegIT (aSizeToIType s1) -> return $ pExpr $ iMkBoolAt pos False
           | SizeConst c <- s1, c < 0, isNonNegIT (aSizeToIType s2) -> return $ pExpr $ iMkBoolAt pos False
+          | otherwise -> evalCmpViaSolver
       PrimIntegerLE
           | eqASize s1 s2 -> return $ pExpr $ iMkBoolAt pos True
           | SizeConst c <- s2, c <= 0, isPosASize s1 -> return $ pExpr $ iMkBoolAt pos False
           | SizeConst c <- s1, c <= 0, isNonNegIT (aSizeToIType s2) -> return $ pExpr $ iMkBoolAt pos True
           | SizeConst c <- s1, c <= 1, isPosASize s2 -> return $ pExpr $ iMkBoolAt pos True
+          | otherwise -> evalCmpViaSolver
       PrimIntegerLT
           | eqASize s1 s2 -> return $ pExpr $ iMkBoolAt pos False
           | SizeConst c <- s2, c <= 1, isPosASize s1 -> return $ pExpr $ iMkBoolAt pos False
           | SizeConst c <- s1, c <= 0, isPosASize s2 -> return $ pExpr $ iMkBoolAt pos True
+          | otherwise -> evalCmpViaSolver
       PrimIntegerExp
           | concreteSize s2 == Just 0 -> return $ pExpr $ iMkLitAt pos itInteger 1
           | concreteSize s2 == Just 1 -> mkICSizeResult pos s1
           | concreteSize s1 == Just 2 -> mkICSizeResult pos (aSizeExp2 s2)
       _ -> nfError "integer/realPrim 2" $ mkAp fe [E e1', E e2']
+  where
+    evalCmpViaSolver = do
+        cs <- getSizeConstraints
+        if null cs
+          then nfError "integer/realPrim 2" $ mkAp fe [E e1', E e2']
+          else do
+            flags <- getFlags
+            mres <- liftIO $ checkSizeComparison flags cs op (aSizeToIType s1) (aSizeToIType s2)
+            case mres of
+              Just b  -> return $ pExpr $ iMkBoolAt pos b
+              Nothing -> nfError "integer/realPrim 2" $ mkAp fe [E e1', E e2']
 
 handleIntToBits :: String -> String -> HExpr -> IType -> HExpr -> G PExpr
 handleIntToBits kindName fname fe ty e = evalStaticOp e resBitTy handleInt

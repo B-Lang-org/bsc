@@ -742,12 +742,13 @@ newInst ii@(Inst _ vs _ _) poss = do
 lookfor :: [TyVar] -> VPred -> [EPred] -> Maybe (Bind, (Subst, [(Type, Type)]))
 lookfor bound_tyvars _ [] = Nothing
 lookfor bound_tyvars v@(VPred i pp) eps@(EPred e pr':ps) =
-    let pr = removePredPositions pp
+    let pr@(IsIn c _) = removePredPositions pp
         meq x y = if x == y then Just nullSubst else Nothing
+        e' = if isPreClass c then mkNumInstBody (predToType pr) else e
     in  -- traces ("lookfor " ++ ppReadable (pr, pr', matchTop bound_tyvars meq pr pr', ps)) $
         case matchTop bound_tyvars meq pr pr' of
         Just (inst_subst, fd_subst_and_eqs) | isNullSubst inst_subst ->
-            Just ((i, predToType pr, e), fd_subst_and_eqs)
+            Just ((i, predToType pr, e'), fd_subst_and_eqs)
         Just (inst_subst, fd_subst) ->
             internalError ("lookfor bad: " ++
                            ppReadable (bound_tyvars, v, eps, inst_subst, fd_subst))
@@ -765,8 +766,9 @@ bySuperE ep@(EPred e p@(IsIn c ts)) = ep : eps ++ comm
                         let p' = apSub s p
                         in  EPred (CApply (cTApply (CSelectT (typeclassId $ name c) i) ts) [e]) p') (super c)
         eps     = concatMap bySuperE esupers
-        comm    = if (isComm c) then {- (traces ("expr: " ++ ppReadable e) $-}
-                     [(EPred e (IsIn c (commute ts)))]
+        comm    = if (isComm c) then
+                     let p_comm = IsIn c (commute ts)
+                     in  [EPred (mkNumInstBody (predToType p_comm)) p_comm]
                   else []
 
 -- Given:
