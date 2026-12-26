@@ -2525,7 +2525,7 @@ extractMEPairsSP sps =
         mkAllPairs (SPMutuallyExclusive ids) = mkMEPairs ids
         mkAllPairs (SPConflictFree ids) = []
     in
-        nub (map ordPair (concatMap mkAllPairs sps))
+        stableOrdNub (map ordPair (concatMap mkAllPairs sps))
 
 extractCFPairsSP :: [ASchedulePragma] -> [(ARuleId,ARuleId)]
 extractCFPairsSP sps =
@@ -2537,7 +2537,7 @@ extractCFPairsSP sps =
         mkAllPairs (SPMutuallyExclusive ids) = []
         mkAllPairs (SPConflictFree ids) = mkPairs ids
     in
-        nub (map ordPair (concatMap mkAllPairs sps))
+        stableOrdNub (map ordPair (concatMap mkAllPairs sps))
 
 createArbitraryMEPairs :: (ARuleId, [ARuleId]) -> [(ARuleId,ARuleId)]
 createArbitraryMEPairs (nid, aids) =
@@ -3146,12 +3146,30 @@ makeRuleBetweenEdges ruleBetweenMap ruleMethodUseMap ruleNames sched_id_order =
         -- its instance
         qualifyRuleId inst rule = addToBase inst rule
 
+        -- Two rules can only have a rule between their method calls if
+        -- both call methods of one instance which has such a rule.  So
+        -- the second rule of each pair is taken from the users of those
+        -- instances, instead of from all the rules.
+        rb_insts = S.fromList (concat [ [i1, i2]
+                                        | (MethodId i1 _, MethodId i2 _) <-
+                                              M.keys ruleBetweenMap ])
+        rb_inst_users =
+            M.fromListWith S.union
+                [ (inst, S.singleton r)
+                  | (r, (_, usemap)) <- M.toList ruleMethodUseMap,
+                    inst <- M.keys usemap,
+                    inst `S.member` rb_insts ]
+
         -- avoid computing the same pair twice by folding over the list
         checkOneRule :: [(ARuleId, (AExpr, M.Map AId [(AId, AExpr)]))] ->
                         [(CSNode, [(CSNode, CSNode)])]
         checkOneRule ((r1, (_, r1_usemap)):rest) =
           let
-              r2s = map fst rest
+              -- the rules after r1 (as "rest" has them, in the same
+              -- order) which share one of those instances with r1
+              r2s = S.toAscList $ snd $ S.split r1 $ S.unions
+                        [ M.findWithDefault S.empty inst rb_inst_users
+                          | inst <- M.keys r1_usemap ]
 
               checkSecondRule :: ARuleId -> Maybe (CSNode, [(CSNode, CSNode)])
               checkSecondRule r2 | (r1 == r2) = Nothing
