@@ -1694,7 +1694,8 @@ escMakeTarget tname =
 escMakeRecipe :: String -> String
 escMakeRecipe cmd =
     let -- hash in a command is OK
-        escChar '$' accum_str = "\044" ++ accum_str
+        -- a dollar sign is doubled, for "make" to pass it on to the shell
+        escChar '$' accum_str = "$$" ++ accum_str
         escChar c accum_str = (c:accum_str)
     in  foldr escChar "" cmd
 

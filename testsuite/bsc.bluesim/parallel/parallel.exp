@@ -59,3 +59,32 @@ test_c_only_bsv_multi_options TbGCD mkTbGCD {} \
 
 # -------------------------
 
+# Test that a dollar sign in a compile command is passed on to the shell,
+# as it is when the files are compiled serially
+
+if { $ctest == 1 } {
+
+if [info exists ::env(CXXFLAGS)] {
+    set cxxflags_save $::env(CXXFLAGS)
+}
+
+# The C++ compiler only gets a valid flag if the shell expands the variable
+set ::env(BSC_TEST_CXXFLAG) "-DFROM_SHELL_VARIABLE"
+set ::env(CXXFLAGS) {$BSC_TEST_CXXFLAG}
+
+# Remove the objects, so that all the files are compiled
+erase_many {*.o}
+link_objects_pass {} mkTbGCD {-v -parallel-sim-link 2}
+find_regexp mkTbGCD.bsc-ccomp-out {exec\: make}
+find_n_regexp mkTbGCD.bsc-ccomp-out {exec: .* \$BSC_TEST_CXXFLAG .*\.cxx"} 3
+
+unset ::env(BSC_TEST_CXXFLAG)
+if [info exists cxxflags_save] {
+    set ::env(CXXFLAGS) $cxxflags_save
+} else {
+    unset ::env(CXXFLAGS)
+}
+
+}
+
+# -------------------------
