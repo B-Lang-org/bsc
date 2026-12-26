@@ -10,6 +10,7 @@ module AScheduleInfo (
     SchedNode(..),
     areRulesDisjoint,
     areRulesExclusive,
+    computePortUsePri,
     defaultRuleRelationship,
     erdbFromList,
     erdbToList,
@@ -28,7 +29,7 @@ import Prelude hiding ((<>))
 import qualified Data.Map as M
 import qualified Data.Set as S
 import Data.List(intersperse)
-import Util(thd)
+import Util(thd, mapFst)
 import Eval
 
 import ErrorUtil
@@ -67,6 +68,11 @@ data AScheduleInfo = AScheduleInfo
 
       asi_resource_alloc_table :: RAT,
       asi_exclusive_rules_db   :: ExclusiveRulesDB,
+      -- Allocated (method, port) pairs whose multiple uses are not
+      -- pairwise mutually exclusive, requiring a priority mux in AState
+      -- (and modeled as such in VIOProps).  Cached so .ba codegen does
+      -- not need ExclusiveRulesDB.
+      asi_port_use_pri         :: S.Set (MethodId, Integer),
       asi_sched_order          :: [SchedNode],
       asi_schedule             :: ASchedule,
       asi_sched_graph          :: [(SchedNode, [SchedNode])],
@@ -96,8 +102,8 @@ instance PPrint AScheduleInfo where
             )
 
 instance NFData AScheduleInfo where
-  rnf (AScheduleInfo w m r rat er so sched graph rrdb vsi) =
-    rnf10 w m r rat er so sched graph rrdb vsi
+  rnf (AScheduleInfo w m r rat er pup so sched graph rrdb vsi) =
+    rnf11 w m r rat er pup so sched graph rrdb vsi
 
 
 -- ---------------
@@ -209,6 +215,29 @@ erdbFromList :: [(ARuleId,([ARuleId],[ARuleId]))] -> ExclusiveRulesDB
 erdbFromList xs =
     let conv (r, (ds, es)) = (r, (S.fromList ds, S.fromList es))
     in  ExclusiveRulesDB (M.fromList (map conv xs))
+
+
+-- Compute the set of (method, port) pairs in RAT whose multiple uses are
+-- not pairwise mutually exclusive, so AState and VIOProps know which muxes
+-- require priority arbitration without reading ExclusiveRulesDB.
+computePortUsePri :: MethodUsesMap -> RAT -> ExclusiveRulesDB
+                  -> S.Set (MethodId, Integer)
+computePortUsePri mumap rat erdb =
+    S.fromList
+        [ (method, port)
+        | (method, usedPortsMap) <- M.toList rat
+        , let methodUses = mapFst useDropCond (M.findWithDefault [] method mumap)
+              portUses = M.toList $
+                         M.fromListWith (flip (++))
+                             [ (port, [uUse]) | (uUse, port) <- M.toList usedPortsMap ]
+        , (port, uUses@(_:_:_)) <- portUses
+        , let arm_rules = [ r
+                          | uUse <- uUses
+                          , Just ([], rs, []) <- [lookup uUse methodUses]
+                          , r <- rs ]
+        , not (and [ areRulesExclusive erdb r r'
+                   | r <- arm_rules, r' <- arm_rules, r /= r' ])
+        ]
 
 instance Show ExclusiveRulesDB where
     show erdb = show (erdbToList erdb)
