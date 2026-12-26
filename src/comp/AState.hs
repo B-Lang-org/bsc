@@ -455,7 +455,7 @@ aState' flags pps schedule_info apkg = do
         subst e@(AMethCall vt modId methId es) =
             case (M.lookup e substs) of
               Nothing ->
-                  let ino = do mult <- M.lookup (modId, methId) omMultMap
+                  let ino = do mult <- M.lookup (modId, unQualId methId) omMultMap
                                -- send unused calls of multi-ported methods to port 0
                                toMaybe (mult > 1) 0
                   in Just (ASPort vt (mkMethId modId methId ino (MethodResult Nothing)))
@@ -463,7 +463,7 @@ aState' flags pps schedule_info apkg = do
         subst e@(ATupleSel vt (AMethCall _ modId methId es) idx) =
             case (M.lookup e substs) of
               Nothing ->
-                  let ino = do mult <- M.lookup (modId, methId) omMultMap
+                  let ino = do mult <- M.lookup (modId, unQualId methId) omMultMap
                                -- send unused calls of multi-ported methods to port 0
                                toMaybe (mult > 1) 0
                   in Just (ASPort vt (mkMethId modId methId ino (MethodResult (Just idx))))
