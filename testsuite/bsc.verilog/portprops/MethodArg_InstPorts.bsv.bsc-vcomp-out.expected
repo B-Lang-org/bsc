@@ -1,0 +1,25 @@
+checking package dependencies
+compiling MethodArg_InstPorts.bsv
+code generation for mkMethodArg_InstPorts_Sub starts
+=== IOproperties (MethodArg_InstPorts mkMethodArg_InstPorts_Sub):
+Name                         I/O  size props
+CLK                            I     1 clock
+RST_N                          I     1 reset
+m_b                            I    16 reg
+
+
+-----
+
+Verilog file created: mkMethodArg_InstPorts_Sub.v
+code generation for sysMethodArg_InstPorts starts
+=== IOproperties (MethodArg_InstPorts sysMethodArg_InstPorts):
+Name                         I/O  size props
+b                              I    16 reg
+CLK                            I     1 clock
+RST_N                          I     1 reset
+
+
+-----
+
+Verilog file created: sysMethodArg_InstPorts.v
+All packages are up to date.
