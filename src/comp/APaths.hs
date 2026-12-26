@@ -1128,16 +1128,16 @@ aPathsPostSched flags pps apkg pathGraphInfo (ASchedule scheds _) = do
   -- ====================
   -- Find paths from inputs to outputs
 
+  -- (with paths, for the trace only)
   let reachables = findReachables pathgraph mod_inputs
 
   -- pairs of PathNode
-  let out_set = S.fromList mod_outputs
-      pathpairs = [ (input, output) |
-                        -- we don't need to know the path
-                        (input, rs) <- zip mod_inputs reachables,
-                        let reached = S.fromList [ n | (n, _) <- rs, n `S.member` out_set ],
-                        output <- mod_outputs,
-                        output `S.member` reached ]
+  -- (an output is paired with an input iff it is among the nodes
+  -- reachable from the input; we don't need to know the path)
+  reached_outputs <- findReachableTargetsIO pathgraph mod_inputs mod_outputs
+  let pathpairs = [ (input, output) |
+                        (input, outputs) <- zip mod_inputs reached_outputs,
+                        output <- outputs ]
 
   -- --------------------
   -- Convert the path ids from PathNode to VName
