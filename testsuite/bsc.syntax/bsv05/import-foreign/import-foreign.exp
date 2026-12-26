@@ -199,7 +199,7 @@ compile_pass ImportForeignModule_InputClock_Underscore.bsv {-dparsed}
 compare_file [make_bsc_output_name ImportForeignModule_InputClock_Underscore.bsv]
 
 # Test that the user can't refer to the name given to unnamed clocks
-compile_fail ImportForeignModule_InputClock_NoName_NotInScope.bsv P0134
+compile_fail_error ImportForeignModule_InputClock_NoName_NotInScope.bsv P0134
 
 # ----------
 
@@ -282,7 +282,7 @@ compile_pass ImportForeignModule_InputReset_Underscore.bsv {-dparsed}
 compare_file [make_bsc_output_name ImportForeignModule_InputReset_Underscore.bsv]
 
 # Test that the user can't refer to the name given to unnamed resets
-compile_fail ImportForeignModule_InputReset_NoName_NotInScope.bsv P0137
+compile_fail_error ImportForeignModule_InputReset_NoName_NotInScope.bsv P0137
 
 # ----------
 
