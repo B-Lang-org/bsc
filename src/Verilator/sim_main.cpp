@@ -1,6 +1,7 @@
 // Top-level driver for "verilated" objects (Verilog compiled with verilator)
 
 #include <verilated.h>
+#include <cstring>
 
 #ifdef BSV_POSITIVE_RESET
 #define BSV_RESET_VALUE 1
@@ -24,6 +25,28 @@
 #if VM_TRACE
 # include <verilated_vcd_c.h>
 #endif
+
+// A dump request is the argument "+<name>" (dump into the default file) or
+// "+<name>=<file>".  Returns the file to write, or NULL when the arguments
+// hold no such request.  As in main.v, a file name given anywhere wins over
+// the default.  An argument that only starts with the name is not a request.
+static const char* dump_request (int argc, char** argv,
+                                 const char* name, const char* dflt)
+{
+    const size_t len = strlen(name);
+    const char* file = NULL;
+    for (int i = 1; i < argc; i++) {
+        const char* arg = argv[i];
+        if (arg[0] != '+' || strncmp(arg + 1, name, len) != 0)
+            continue;
+        const char* rest = arg + 1 + len;
+        if (rest[0] == '=' && rest[1] != '\0')
+            return rest + 1;
+        if (rest[0] == '\0' || rest[0] == '=')
+            file = dflt;
+    }
+    return file;
+}
 
 vluint64_t main_time = 0;    // Current simulation time
 
@@ -50,15 +73,16 @@ int main (int argc, char **argv, char **env) {
     VerilatedVcdC* tfp = NULL;    // pointer for tracing
 
 #if VM_TRACE
-    // If verilator was invoked with --trace argument,
-    // and if at run time passed the +bscvcd argument, turn on tracing
-    const char* flag = Verilated::commandArgsPlusMatch("bscvcd");
-    if (flag && 0==strcmp(flag, "+bscvcd")) {
+    // If verilator was invoked with --trace argument, and if at run time
+    // passed the +bscvcd or +bscvcd=<file> argument (as main.v accepts for
+    // the other simulators), turn on tracing
+    const char* dumpfile = dump_request(argc, argv, "bscvcd", "dump.vcd");
+    if (dumpfile) {
         Verilated::traceEverOn(true);  // Verilator must compute traced signals
-        VL_PRINTF("Enabling waves into dump.vcd...\n");
+        VL_PRINTF("Enabling waves into %s...\n", dumpfile);
         tfp = new VerilatedVcdC;
         TOP->trace(tfp, 99);  // Trace 99 levels of hierarchy
-        tfp->open("dump.vcd");  // Open the dump file
+        tfp->open(dumpfile);  // Open the dump file
     }
 #endif
 
