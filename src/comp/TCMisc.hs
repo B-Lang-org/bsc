@@ -1691,7 +1691,8 @@ isReduciblePred (VPred i pp@(PredWithPositions p@(IsIn c ts) pos)) = do
     let p' = IsIn c ts'
         pp' = PredWithPositions p' pos
         v' = VPred i pp'
-        f [] = getExplPreds >>= g
+        -- a given also provides its superclasses
+        f [] = getExplPreds >>= g . concatMap bySuperE
         f (i:is) = do isReducible <- byInstIsReducible v' i
                       -- if we discover that it could match or definitely
                       -- does not match, then stop; otherwise, try the

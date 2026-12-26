@@ -1,0 +1,19 @@
+package SuperclassGiven where
+
+-- A proviso also provides the superclasses of its class.  The use of
+-- "encode" is first checked while its argument type is still unknown.
+-- The proviso (Sub t (Bit 8)) provides (Encode t (Bit 8)), so the use
+-- must not be rejected at that point just because the one instance of
+-- Encode determines Bool.
+
+class Encode a b | a -> b where
+  encode :: a -> b
+
+instance Encode a Bool where
+  encode _ = True
+
+class (Encode a b) => Sub a b | a -> b where
+  sub :: a -> b
+
+f :: (Sub t (Bit 8)) => t -> Bit 8
+f x = encode $ x
