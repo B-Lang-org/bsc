@@ -97,13 +97,8 @@ jobs:
         if: ${{ inputs.hls_version != '' }}
         run: |
           ghcup install hls ${{ inputs.hls_version }}
-          ubuntu_ver=$(lsb_release -rs | cut -d '.' -f 1)
-          if [ "$ubuntu_ver" -ge "24" ]; then
-              sudo apt-get update
-              sudo apt-get install -y python3-yaml
-            else
-              pip3 install pyyaml
-            fi
+          sudo apt-get update
+          sudo apt-get install -y python3-yaml
           python3 util/haskell-language-server/gen_hie.py
           pushd src/comp
           haskell-language-server-${{ inputs.ghc_version }} bsc.hs
