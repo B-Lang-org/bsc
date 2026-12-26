@@ -1,0 +1,26 @@
+// Static-only elaboration constructs (Module, Rules, Clock, unbounded loop)
+// conditioned on a symbolic Integer comparison must be rejected cleanly (G0013).
+
+interface PlainWIfc#(numeric type w);
+   method Bit#(w) get;
+endinterface
+
+module mkBadSymModIf(PlainWIfc#(w)) provisos (Add#(1, _w, w));
+   Reg#(Bit#(w)) rg <- (valueOf(w) > 8) ? mkReg(1) : mkReg(0);
+   method get = rg;
+endmodule
+
+module mkBadSymRulesIf(PlainWIfc#(w)) provisos (Add#(1, _w, w));
+   Reg#(Bit#(w)) rg <- mkReg(0);
+   Rules r1 = rules rule a; rg <= rg + 1; endrule endrules;
+   Rules r2 = rules rule b; rg <= rg + 2; endrule endrules;
+   addRules((valueOf(w) > 8) ? r1 : r2);
+   method get = rg;
+endmodule
+
+module mkBadSymLoop(PlainWIfc#(w)) provisos (Add#(1, _w, w));
+   Integer acc = 0;
+   for (Integer i = 0; i < valueOf(w); i = i + 1)
+      acc = acc + i;
+   method Bit#(w) get = fromInteger(acc);
+endmodule
