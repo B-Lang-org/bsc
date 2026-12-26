@@ -26,6 +26,7 @@ module ISyntaxSubst(
         etSubst,
         tSubstBatch,
         eSubstBatch,
+        eSubstClosed,
         -- Internal types (exposed for testing/debugging)
         SubstContext(..),
         SomeCtx(..),
@@ -488,6 +489,19 @@ eSubstBatch norm exprMap typeMap e
                         ftxv = foldr (vsUnion . fTVarSet) vsEmpty (M.elems typeMap)
                         ftx = S.unions (map fTVars (M.elems typeMap))
                     in eSubstWith (BatchExpr exprMap fvx) (BatchTypeNorm typeMap ftxv norm) (fvx `S.union` ftx `S.union` aVars e) e
+
+-- Public API: batch expression substitution whose payloads are all closed.
+-- The same result as eSubstBatch with no type substitution, without the
+-- O(size of map) free-variable union per call: with closed payloads that
+-- union is empty, so no binder needs renaming.
+eSubstClosed :: forall a. M.Map Id (IExpr a) -> IExpr a -> IExpr a
+eSubstClosed exprMap e
+    | M.null exprMap = e
+    | M.size exprMap == 1
+    , let (i, x) = M.findMin exprMap =
+        changedOr e (eSubstWith (SingleExpr i x S.empty) EmptyType S.empty e)
+    | otherwise =
+        changedOr e (eSubstWith (BatchExpr exprMap S.empty) EmptyType S.empty e)
 
 {-# INLINE mapChanged #-}
 mapChanged :: (a -> Changed a) -> [a] -> Changed [a]
