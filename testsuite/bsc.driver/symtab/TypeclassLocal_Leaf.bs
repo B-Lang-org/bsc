@@ -1,0 +1,9 @@
+package TypeclassLocal_Leaf where
+
+class K a where
+  k1 :: a -> Bool
+  k2 :: a -> Bool
+  k3 :: a -> Bool
+
+leafFn :: Bool -> Bool
+leafFn x = not x
