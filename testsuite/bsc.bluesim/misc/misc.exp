@@ -100,3 +100,12 @@ if {$ctest == 1} {
     # Test that there were no warnings during C++ compilation
     compare_file [make_bsc_ccomp_output_name sysNestedIfBraces]
 }
+
+# A clock-crossing rule is scheduled by a function of its own, which
+# runs after the clock edge.  Test that the file with the schedule
+# functions declares an imported function that is only called there.
+if {$ctest == 1} {
+compile_object_pass ClockCrossingBDPI.bsv
+copy c_pred.c.keep c_pred.c
+link_objects_pass {} sysClockCrossingBDPI {c_pred.c}
+}

@@ -1,0 +1,4 @@
+unsigned char c_pred(unsigned char x)
+{
+  return (x < 4);
+}
