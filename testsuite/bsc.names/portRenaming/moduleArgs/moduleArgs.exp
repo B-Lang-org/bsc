@@ -160,6 +160,9 @@ compile_verilog_fail_error BadArgName.bsv P0182
 # check that we catch name clashes and verilog keyword clashes
 compile_verilog_fail_error NameClash.bsv P0183
 compile_verilog_fail_error NameClash2.bsv P0183
+# (including a gate port which is named and marked inhigh or unused)
+compile_verilog_fail_error NameClashGate.bsv P0183
+compile_verilog_fail_error NameClashGate2.bsv P0183
 compile_verilog_fail_error NameClashKeyword.bsv P0184
 
 # check that we catch conflicting gate requirements
