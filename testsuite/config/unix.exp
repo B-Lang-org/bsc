@@ -1,4 +1,3 @@
-
 #  Top 10 useful procs
 # also look for sibling proc such as:
 #  test_c_veri_bsv  test_c_only_bsv,  _bug _fail suffixes, etc.
@@ -1001,6 +1000,49 @@ proc make_patch_file_name { file } {
 # Compilation routines
 #
 
+# A test that caps the heap (+RTS -M<size>) is asserting a bound on live data,
+# so compact the old generation from the first major collection (+RTS -c)
+# unless an explicit GC mode (-c*, -G1, -xn, --nonmoving-gc) is already set.
+proc bsc_heap_cap_options {options} {
+    if {[string first "+RTS" $options] < 0 || [catch {llength $options} n]} {
+        return $options
+    }
+    if {[info exists ::env(GHCRTS)]} {
+        foreach w $::env(GHCRTS) {
+            if {[string match "-c*" $w] || $w eq "-G1" || $w eq "-xn" || $w eq "--nonmoving-gc"} {
+                return $options
+            }
+        }
+    }
+    set in_rts 0
+    set first_rts -1
+    set has_cap 0
+    for {set i 0} {$i < $n} {incr i} {
+        set tok [lindex $options $i]
+        if {$tok eq "--RTS"} {
+            break
+        } elseif {$tok eq "+RTS"} {
+            set in_rts 1
+            if {$first_rts < 0} {
+                set first_rts $i
+            }
+        } elseif {$tok eq "-RTS"} {
+            set in_rts 0
+        } elseif {$in_rts} {
+            if {[string match "-c*" $tok] || $tok eq "-G1" || $tok eq "-xn" || $tok eq "--nonmoving-gc"} {
+                return $options
+            }
+            if {[regexp {^-M[0-9]} $tok]} {
+                set has_cap 1
+            }
+        }
+    }
+    if {$has_cap && $first_rts >= 0} {
+        return [linsert $options [expr {$first_rts + 1}] -c]
+    }
+    return $options
+}
+
 # compile no source, just to test options
 proc gen_basic_output { options output } {
     global bsc
@@ -1012,6 +1054,7 @@ proc gen_basic_output { options output } {
     set here [absolute $srcdir]
     cd [file join $here $subdir]
 
+    set options [bsc_heap_cap_options $options]
     set status [exec_with_log "gen_basic_output" "$bsc $options >& $output" 2]
     cd $here
     return [expr $status == 0]
@@ -1060,6 +1103,7 @@ proc bsc_compile { source {options ""} {nodeps 0} } {
     if { ! $nodeps } {
         append bsc_compile_options " -u"
     }
+    set options [bsc_heap_cap_options $options]
     set cmd "$bsc $options $bsc_compile_options $source >& $output"
     verbose "Executing: $cmd" 4
     set status [exec_with_log "bsc_compile" $cmd 2]
@@ -1187,6 +1231,7 @@ proc bsc_compile_to_object { source { module ""} { options "" } } {
         append c_comp_options " -g $module"
     }
 
+    set options [bsc_heap_cap_options $options]
     set cmd "$bsc $options $c_comp_options $source >& $output"
     verbose "Executing: $cmd" 4
     set status [exec_with_log "bsc_compile_to_object" $cmd 2]
@@ -1223,6 +1268,7 @@ proc bsc_link_objects { objects toplevel { options "" } } {
     set objects $mods
 
     set link_options "-no-show-timestamps -no-show-version -sim -e $toplevel -o $exefile"
+    set options [bsc_heap_cap_options $options]
     set cmd "$bsc $link_options $options $objects >& $output"
     verbose "Executing: $cmd" 4
     set status [exec_with_log "bsc_link_objects" $cmd 2]
@@ -1249,6 +1295,7 @@ proc bsc_compile_verilog { source { module "" } { options "" } } {
         append v_comp_options " -g $module"
     }
 
+    set options [bsc_heap_cap_options $options]
     set cmd "$bsc $options $v_comp_options $source >& $output"
     verbose "Executing: $cmd" 4
     set status [exec_with_log "bsc_compile_verilog" "$cmd" 2]
@@ -1275,6 +1322,7 @@ proc bsc_compile_synthesize_verilog { source { module "" } { options "" } } {
         append v_comp_options " -g $module"
     }
 
+    set options [bsc_heap_cap_options $options]
     set cmd "$bsc $options $v_comp_options $source >& $output"
     verbose "Executing: $cmd" 4
     set status [exec_with_log "bsc_compile_synthesize_verilog" $cmd 2]
@@ -1301,6 +1349,7 @@ proc bsc_compile_verilog_dump_schedule { source { module "" } { options "" } } {
         append v_comp_options " -verilog -g $module"
     }
 
+    set options [bsc_heap_cap_options $options]
     set cmd "$bsc $options $v_comp_options $source >& $output"
     verbose "Executing: $cmd" 4
     set status [exec_with_log "bsc_compile_verilog_dump_schedule" $cmd 2]
@@ -1334,6 +1383,7 @@ proc bsc_create_systemc_objects { objects toplevel { options "" } } {
 
         set link_options "-no-show-timestamps -no-show-version -systemc -e $toplevel"
 
+        set options [bsc_heap_cap_options $options]
         set cmd "$bsc $cxx_options $options $link_options $objects >& $output"
         verbose "Executing: $cmd" 4
         set status [exec_with_log "bsc_create_systemc_objects" $cmd 2]

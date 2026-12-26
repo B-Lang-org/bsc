@@ -382,3 +382,19 @@ if { $ctest == 1 } {
 
 ###########
 
+# Unit checks for bsc_heap_cap_options
+proc check_heap_cap_helper {label in_opts expected} {
+    set got [bsc_heap_cap_options $in_opts]
+    if {$got eq $expected} {
+        pass "bsc_heap_cap_options: $label"
+    } else {
+        fail "bsc_heap_cap_options: $label (got '$got', expected '$expected')"
+    }
+}
+check_heap_cap_helper "numeric_cap" "+RTS -M48m -RTS" "+RTS -c -M48m -RTS"
+check_heap_cap_helper "stack_only" "+RTS -K10m -RTS" "+RTS -K10m -RTS"
+check_heap_cap_helper "cxx_md_after_rts" "+RTS -K10m -RTS -Xc++ -MD" "+RTS -K10m -RTS -Xc++ -MD"
+check_heap_cap_helper "mgrace_only" "+RTS -Mgrace=1m -RTS" "+RTS -Mgrace=1m -RTS"
+check_heap_cap_helper "nonmoving_gc" "+RTS -M48m -xn -RTS" "+RTS -M48m -xn -RTS"
+check_heap_cap_helper "explicit_c" "+RTS -c30 -M48m -RTS" "+RTS -c30 -M48m -RTS"
+check_heap_cap_helper "non_list_script" {-D FOO=[string toupper "abc"]} {-D FOO=[string toupper "abc"]}
