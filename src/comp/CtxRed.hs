@@ -6,11 +6,12 @@ import Control.Monad(when)
 import PFPrint
 import Id
 import PreIds(tmpTyVarIds)
-import Error(internalError, EMsg, ErrorHandle, bsWarning, bsError)
+import Error(internalError, EMsg, ErrMsg(..), ErrorHandle, bsWarning, bsError)
 import Flags(Flags)
 import CSyntax
 import Type
-import CType(getTyVarId, isGeneratedTVar, tVar, tVarKind)
+import CType(getTyVarId, isGeneratedTVar, tVar, tVarKind, splitTAp,
+             Type(..), TyCon(..), TISort(..))
 import Subst
 import Pred
 import TIMonad
@@ -375,6 +376,25 @@ ctxRedInstHead = ctxRedCQType' True
 ctxRedCQType :: CQType -> TI (Subst, CQType)
 ctxRedCQType = ctxRedCQType' False
 
+-- The type function applications in a type whose own arguments are ground
+groundTFunAps :: Type -> [(Id, Type)]
+groundTFunAps t =
+    case splitTAp t of
+      (f@(TCon (TyCon i _ (TIatf { atf_param_idxs = pIdxs }))), as)
+          | let as1 = take (length pIdxs) as
+          , length as1 == length pIdxs
+          , null (tv as1) -> (i, foldl TAp f as1) : concatMap groundTFunAps as
+      (_, as) -> concatMap groundTFunAps as
+
+-- Reject such an application when no instance gives its result
+chkGroundTFunAp :: (Id, Type) -> TI ()
+chkGroundTFunAp (i, a) = do
+    (vps, v) <- expTFun a
+    (_, _, s) <- reducePredsAggressive (Just (tv vps)) [] vps
+    case apSub s v of
+      TVar _ -> err (getPosition i, EATFInInstanceHead (pfpString i))
+      _ -> return ()
+
 ctxRedCQType' :: Bool -> CQType -> TI (Subst, CQType)
 ctxRedCQType' isInstHead cqt = do
 
@@ -406,6 +426,13 @@ ctxRedCQType' isInstHead cqt = do
                        let t' = if null vqs_extra then t0 else t1
                        return (qs0 ++ qs_extra, t')
                else return (qs0, t0)
+
+    -- A type function application with ground arguments is allowed in
+    -- an instance head behind a type synonym (see checkNoTypeFunInHead
+    -- in MakeSymTab), because it stands for the type that an instance
+    -- gives.  If no instance gives one, the head would keep a type
+    -- variable in its place and match every type.
+    when isInstHead $ mapM_ chkGroundTFunAp (groundTFunAps (expandSyn t0))
 
     -- construct the predicates and try to reduce them
     vqs <- concatMapM (mkVPred (getPosition cqt)) qs
