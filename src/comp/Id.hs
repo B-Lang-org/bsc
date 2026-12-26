@@ -271,7 +271,10 @@ cmpSuffixedIdByName x y =
             addJust (a, b) = (a, Just b)
             pair_x = if (count_x == 0) then default_x else addJust $ removeSuffix x
             pair_y = if (count_y == 0) then default_y else addJust $ removeSuffix y
-        in pair_x  `compare` pair_y
+            -- The names are compared as text, as in cmpIdByName: Ord Id
+            -- follows the order in which the process created the strings.
+            key (i, s) = (getIdBaseString i, getIdQualString i, s)
+        in key pair_x `compare` key pair_y
 
 instance HasPosition Id where
     getPosition i = getIdPosition i

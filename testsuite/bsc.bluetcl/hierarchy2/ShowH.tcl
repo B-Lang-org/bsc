@@ -25,8 +25,13 @@ proc show_hierarchy { {k 0} { prefix ""} } {
 }
 
 set bafile  [lindex $argv 0]
+# an optional package to load before the module
+set preload [lindex $argv 1]
 set flags ""
 
 eval Bluetcl::flags set -verilog $flags
+if { $preload ne "" } {
+    Bluetcl::bpackage load $preload
+}
 Bluetcl::module load $bafile
 show_hierarchy

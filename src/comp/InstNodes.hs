@@ -23,7 +23,8 @@ import ErrorUtil(internalError)
 import PreStrings(fsBody)
 import FStringCompat(getFString)
 import PPrint
-import Position(getPosition)
+import Position(getPosition, getPositionFile, getPositionLine,
+                getPositionColumn)
 import Id
 import GenWrapUtils(isGenId)
 import CType
@@ -343,7 +344,12 @@ nodeChildren' _ _ = []
 
 comparein ::   InstNode -> InstNode -> Ordering
 comparein l r =
- let res = comparing (getPosition . node_name) l r
+ let -- The file name is compared as text.  Ord Position compares the
+     -- interned file name, whose order is the order in which the
+     -- process first saw each file name.
+     posKey n = let p = getPosition (node_name n)
+                in  (getPositionFile p, getPositionLine p, getPositionColumn p)
+     res = comparing posKey l r
  in if (res == EQ) then cmpSuffixedIdByName (node_name l) (node_name r) else res
 
 -- -----------------------------------------------------------
