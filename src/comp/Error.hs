@@ -20,7 +20,7 @@ module Error(
              EMsgs(..),  -- a list of EMsg, to avoid overlapping instances
              bsWarningsAndErrors,
              bsError, bsErrorNoExit,
-             bsErrorDemotable,
+             bsErrorDemotable, splitDemotedErrors,
              bsWarning,
              bsMessage,
              -- version when not in the IO monad
@@ -299,6 +299,15 @@ bsErrorWithContext ref ctx es = do
 
 bsErrorDemotable :: ErrorHandle -> [EMsg] -> IO ()
 bsErrorDemotable ref ds = bsWarningsAndErrors ref [] ds []
+
+-- Split demotable errors into those that the user has asked to demote and
+-- those that remain errors, without reporting either.  This is for a caller
+-- that has more to do than report them, such as record the warnings.
+splitDemotedErrors :: ErrorHandle -> [EMsg] -> IO ([WMsg], [EMsg])
+splitDemotedErrors ref ds = do
+  state <- readErrorState ref
+  let isDemoted t = memberMsgSet t (demotionSet state)
+  return (partition (isDemoted . getErrMsgTag . snd) ds)
 
 bsErrorDemotableWithContext :: ErrorHandle -> MsgContext -> [EMsg] -> IO ()
 bsErrorDemotableWithContext ref ctx ds =

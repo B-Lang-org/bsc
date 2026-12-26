@@ -14,20 +14,35 @@ test_c_veri_bsv_modules_options AlwaysEnabledGated2 mkTestGated2 "-unsafe-always
 
 # G0129: always_enabled methods that conflict on a register
 compile_verilog_fail_error AlwaysEnabledConflict.bs G0129 1
+compile_object_fail_error AlwaysEnabledConflict.bs G0129 1
 # Demoted, the hardware matches no serial execution of the methods
-compile_verilog_pass_warning AlwaysEnabledConflict.bs G0129 1 mkAEConflict "-demote-errors G0129"
-link_verilog_no_main_pass {TbAlwaysEnabledConflict.v mkAEConflict.v} sysTbAlwaysEnabledConflict
-sim_verilog sysTbAlwaysEnabledConflict
-compare_file sysTbAlwaysEnabledConflict.out
+compile_verilog_pass_warning AlwaysEnabledConflict.bs G0129 1 mkAEConflict "-demote-errors G0129 -elab"
+test_veri_only_bsv TbAlwaysEnabledConflict sysTbAlwaysEnabledConflict.out.expected
+# The demoted error is recorded with the schedule warnings of the module
+if { $vtest == 1 } {
+bluetcl_run_bsv_compare_pass AlwaysEnabledConflict.tcl
+}
 # G0129 through a submodule method that conflicts with itself
 compile_verilog_fail_error AlwaysEnabledConflictSub.bs G0129 1
 # G0129 through one part of a split method
 compile_verilog_fail_error AlwaysEnabledConflictSplit.bs G0129 1
+# G0129 between an ActionValue method and an Action method
+compile_verilog_fail_error AlwaysEnabledConflictAV.bs G0129 1
+compile_object_fail_error AlwaysEnabledConflictAV.bs G0129 1
 # SB and CF methods, and a method that conflicts with itself, are accepted
 compile_verilog_pass AlwaysEnabledComposable.bs
+# SBR methods are accepted, and both backends give the later method's value
+test_c_veri_bsv_modules AlwaysEnabledSBR {mkAESBR}
 # Methods with valid-bit arguments: G0129, or a warning when demoted
 compile_verilog_fail_error AlwaysEnabledValid.bs G0129 1
 compile_verilog_pass_warning AlwaysEnabledValid.bs G0129 1 sysAlwaysEnabledValid "-demote-errors G0129"
+# A message flag in the options attribute of a module does not reach the
+# error handler, so G0129 stays an error; it is reported with the schedule
+# dump that its text points to
+compile_verilog_fail_error AlwaysEnabledConflictOption.bsv G0129 1 "" "-show-schedule"
+if { $vtest == 1 } {
+find_n_strings AlwaysEnabledConflictOption.bsv.bsc-vcomp-out {Schedule dump file created} 1
+}
 
 compile_verilog_pass TestEnableFail.bsv
 if { $vtest == 1 } {
@@ -86,3 +101,13 @@ compile_verilog_fail_error AlwaysReadyBlocked.bsv G0006 1 mkAlwaysReadyBlocked
 # With -unsafe-always-ready, the parent reads val while it is blocked and
 # gets a value no serialization gives (the UNSOUND lines)
 test_veri_only_bsv_modules_options AlwaysReadyBlocked {mkAlwaysReadyBlocked} "-unsafe-always-ready" sysAlwaysReadyBlocked.v.out.expected
+
+# G0006: a more urgent conflicting rule blocks an always_ready action method
+compile_verilog_fail_error AlwaysReadyBlockedAction.bsv G0006 1
+compile_object_fail_error AlwaysReadyBlockedAction.bsv G0006 1
+
+# A split method is always ready if its parts cover every case and none is
+# blocked; G0006 if a more urgent rule blocks one part.  (Verilog only:
+# Bluesim does not support split methods at synthesis boundaries.)
+compile_verilog_pass_no_warning AlwaysReadySplit.bsv
+compile_verilog_fail_error AlwaysReadySplitBlocked.bsv G0006 1

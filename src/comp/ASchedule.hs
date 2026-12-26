@@ -40,7 +40,7 @@ import Eval
 import Version(bscVersionStr)
 import Error(internalError, EMsg, WMsg, EMsgs(..), ErrMsg(..),
              ErrorHandle, bsError, bsErrorNoExit, bsWarning,
-             bsErrorDemotable,
+             splitDemotedErrors,
              showErrorList, showWarningList, getErrMsgTag)
 import ErrorMonad(ErrorMonad(..))
 import PFPrint
@@ -49,7 +49,7 @@ import SCC(scc,tsort)
 import Id(Id, emptyId, getIdString, getIdBaseString, getIdPosition,
           isRdyId, addToBase, mk_homeless_id, mkIdWillFire, addSuffix)
 import Position
-import Flags(Flags(..), MsgListFlag(..))
+import Flags(Flags(..))
 import VModInfo(vSched, vFields, VSchedInfo, VMethodConflictInfo, VFieldInfo(..))
 import SchedInfo(SchedInfo(..), MethodConflictInfo(..))
 import IOUtil(progArgs)
@@ -1738,16 +1738,14 @@ aSchedule_step3 errh flags prefix pps amod ( scConflictMap0
       traceM (pp $ sep [text "External Scheduling Info:",
                         nest 2 $ pPrint PDReadable 0 vSchedInfo])
 
-  -- G0129 is demotable, for environments that keep conflicting
-  -- always_enabled methods from acting in the same cycle
-  let ae_errs = checkAlwaysEnabledMethods nm pps ifs vSchedInfo
-      ae_demoted = case (demoteErrors flags) of
-                     AllMsgs -> True
-                     SomeMsgs tags -> "G0129" `elem` tags
-  when (not (null ae_errs)) $
-    if ae_demoted
-    then convIO $ bsErrorDemotable errh ae_errs
-    else throwError (EMsgs ae_errs)
+  -- This error is demotable, for environments that keep conflicting
+  -- always_enabled methods from acting in the same cycle.  The error
+  -- handle decides: demoted messages are recorded and reported as
+  -- warnings, and the others end scheduling like any other error.
+  (ae_warns, ae_errs) <- convIO $ splitDemotedErrors errh $
+                         checkAlwaysEnabledMethods nm pps ifs vSchedInfo
+  when (not (null ae_warns)) $ convEM errh (EMWarning ae_warns ())
+  when (not (null ae_errs)) $ throwError (EMsgs ae_errs)
 
   -- ====================
 
@@ -3366,25 +3364,28 @@ findUnsyncMethods ifcRuleNames sub_schedinfo_map method_meth_map =
 
 -- --------------------
 
--- always_enabled methods execute in every cycle, so each pair of them must be
--- CF, SB or SBR in vSchedInfo (split methods reassembled).
+-- always_enabled action methods execute in every cycle, so each pair of them
+-- must be CF, SB or SBR in vSchedInfo (split methods reassembled).  A method
+-- is not paired with itself: a method of a generated module has one enable,
+-- so it executes at most once per cycle.  Value methods are not checked,
+-- because a parent does not have to read them.  The check is pairwise: the
+-- parts of a split method can order three methods in a cycle, but only one
+-- part executes in a given cycle, and the scheduler has ordered the parts.
 checkAlwaysEnabledMethods :: AId -> [PProp] -> [AIFace] -> VSchedInfo ->
                              [EMsg]
 checkAlwaysEnabledMethods moduleId pps ifs vsi =
     let mci = methodConflictInfo vsi
-        ae_ifs = [ m | m <- ifs, aIfaceHasAction m,
-                       isAlwaysEn pps (aif_name m) ]
-        ae_meths = map aif_name ae_ifs
-        -- only a method with several ports can execute twice in one cycle
-        multiPorted m = case aif_fieldinfo m of
-                          Method { vf_mult = n } -> n > 1
-                          _ -> False
-        self_pairs = [ (aif_name m, aif_name m) | m <- ae_ifs, multiPorted m ]
-        composable = S.fromList (sCF mci ++ sSB mci ++ sSBR mci)
+        ae_meths = [ aif_name m | m <- ifs, aIfaceHasAction m,
+                                  isAlwaysEn pps (aif_name m) ]
+        ae_set = S.fromList ae_meths
+        isAEPair (m1,m2) = S.member m1 ae_set && S.member m2 ae_set
+        -- keep only the annotations between always_enabled methods, so that
+        -- the set does not grow with the rest of the interface
+        composable = S.fromList $ filter isAEPair $
+                     sCF mci ++ sSB mci ++ sSBR mci
         isComposable (m1,m2) = S.member (m1,m2) composable ||
                                S.member (m2,m1) composable
-        bad_pairs = filter (not . isComposable)
-                           (uniquePairs ae_meths ++ self_pairs)
+        bad_pairs = filter (not . isComposable) (uniquePairs ae_meths)
         mkErr (m1,m2) = (getPosition moduleId,
                          EAlwaysEnabledConflict (pfpString m1) (pfpString m2))
     in  map mkErr bad_pairs

@@ -149,7 +149,7 @@ aAddScheduleDefs flags pps pkg aschedinfo =
      -- always_ready is checked on the RDY after urgency: a more urgent
      -- conflicting rule r makes it CAN_FIRE_m && !WILL_FIRE_r.
      let final_rdy_map = readyExprMap ifc1
-         rdy_proof_obs = handleAlwaysReady (unsafeAlwaysRdy flags) pkgpos pps final_rdy_map
+         rdy_proof_obs = handleAlwaysReady (unsafeAlwaysRdy flags) pkgpos pps ifc0 final_rdy_map
 
      let proofs1        = proofs0 ++ rdy_proof_obs ++ enrdy_proof_obs ++
                           ensub_proof_obs
@@ -194,12 +194,15 @@ mustBeTrue warn pkgpos m e =
   in (po, MsgFn "ENotAlwaysReady" fn)
 
 -- Proof obligations that the RDY of each always_ready method is True.
-handleAlwaysReady :: Bool -> Position -> [PProp] -> ExprMap ->
+handleAlwaysReady :: Bool -> Position -> [PProp] -> [AIFace] -> ExprMap ->
                      [(ProofObligation AExpr, MsgFn)]
-handleAlwaysReady warn pkgpos pps rdy_map =
+handleAlwaysReady warn pkgpos pps ifcs rdy_map =
   [ mustBeTrue warn pkgpos n e
-  | (n,e) <- M.toList rdy_map
+  | m <- ifcs
+  , let n = aif_name m
+  , not (isRdyId n)
   , isAlwaysRdy pps (mkRdyId n)
+  , Just e <- [M.lookup n rdy_map]
   ]
 
 handleEnableWhenReady :: [PProp] -> ExprMap -> ExprMap ->
