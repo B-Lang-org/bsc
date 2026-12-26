@@ -1,4 +1,4 @@
-PWD:=$(shell pwd)
+export PWD := $(CURDIR)
 TOP:=$(PWD)/../..
 
 INSTALL ?= install
@@ -91,6 +91,21 @@ CDEBUG ?= -UUSE_ENTER
 CFLAGS += $(PROF) $(COPT) $(CDEBUG)
 CXXFLAGS += $(PROF) $(COPT) $(CDEBUG) 
 
+# Debug paths and __FILE__ must be relative to the checkout.
+PREFIX_MAP = -ffile-prefix-map=$(abspath $(TOP))/=./
+CFLAGS += $(PREFIX_MAP)
+CXXFLAGS += $(PREFIX_MAP)
+
+# Apple ar honors ZERO_AR_DATE. GNU ar needs D when configured without
+# deterministic archives by default.
+OSTYPE := $(shell $(TOP)/platform.sh ostype)
+ifeq ($(OSTYPE), Darwin)
+export ZERO_AR_DATE = 1
+ARFLAGS = cr
+else
+ARFLAGS = crD
+endif
+
 # Description of library of Bluesim primitives
 LIB_PRIM = libbsprim.a
 PRIM_OBJS = prim_ops.o wide_data.o mem_alloc.o target.o \
@@ -115,7 +130,7 @@ LIBS = $(LIB_PRIM) $(LIB_KERNEL)
 
 vpath %.cxx ../
 
-%.o:%.cxx
+%.o:%.cxx Makefile
 	$(CXX) -E -MM $< > $*.p
 	cp $*.p $*.d; \
 	sed -e 's/#.*//' -e 's/^[^:]*: *//' -e 's/ *\\$$//' \
@@ -125,13 +140,13 @@ vpath %.cxx ../
 
 # -------------------------
 
-$(LIB_PRIM): $(PRIM_OBJS)
+$(LIB_PRIM): $(PRIM_OBJS) Makefile
 	$(RM) $(LIB_PRIM)
-	$(AR) cr $(LIB_PRIM) $(PRIM_OBJS)
+	$(AR) $(ARFLAGS) $(LIB_PRIM) $(PRIM_OBJS)
 
-$(LIB_KERNEL): $(KERNEL_OBJS)
+$(LIB_KERNEL): $(KERNEL_OBJS) Makefile
 	$(RM) $(LIB_KERNEL)
-	$(AR) cr $(LIB_KERNEL) $(KERNEL_OBJS)
+	$(AR) $(ARFLAGS) $(LIB_KERNEL) $(KERNEL_OBJS)
 
 # Use the compiler's version name from the shared version script.
 .PHONY: version FORCE
