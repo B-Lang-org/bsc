@@ -1,0 +1,10 @@
+package GenericHRKnownMonoNeg where
+
+struct PolyBox =
+    ident :: a -> a
+
+same :: t -> t -> Bool
+same _ _ = True
+
+bad :: PolyBox -> Bool
+bad p = same (from p) (Meta (Meta (Meta (ConcPoly (\ x -> x && True)))))

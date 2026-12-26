@@ -216,10 +216,35 @@ instance Types Type where
                                      ppString (getPosition v))
         Nothing -> v
   apSub s (TAp l r) = normTAp (apSub s l) (apSub s r)
+  apSub (S seo _) tf@(TForall vs cqt)
+      | Map.null seo = tf
+      | otherwise =
+          let freeVars = tv tf
+              active = [ (w, rhs) | w <- freeVars, Just rhs <- [slookup w seo] ]
+          in  if null active
+              then tf
+              else
+                let activeSubst = S (Map.fromList active) Map.empty
+                    avoidIds = Set.unions (allTyVarIdsCQ cqt
+                                           : Set.fromList (map getTyVarId freeVars)
+                                           : [allTyVarIds rhs | (_, rhs) <- active])
+                    tmpVs = freshForallSkolems avoidIds (map kind vs)
+                    CQType ps' body' = replaceTyVarsCQ (zip vs (map TVar tmpVs)) cqt
+                in  mkTForall tmpVs
+                        (CQType [CPred c (map (apSub activeSubst) ts) | CPred c ts <- ps']
+                                (apSub activeSubst body'))
   apSub s t         = t
 
   tv (TVar u)  = [u]
   tv (TAp l r) = tv l `union` tv r
+  tv (TForall vs (CQType ps body)) =
+      let boundSet = Set.fromList vs
+          raw = concat [tv arg | CPred _ ts <- ps, arg <- ts] ++ tv body
+          dedup _ [] = []
+          dedup seen (u:us)
+            | Set.member u seen || Set.member u boundSet = dedup seen us
+            | otherwise = u : dedup (Set.insert u seen) us
+      in  dedup Set.empty raw
   tv t         = []
 
 instance Types a => Types [a] where

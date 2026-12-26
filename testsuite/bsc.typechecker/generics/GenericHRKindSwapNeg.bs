@@ -1,0 +1,20 @@
+package GenericHRKindSwapNeg where
+
+-- Multi-binder `TForall` representations with swapped binder kinds (`[#, *]`
+-- vs `[*, #]`) must not unify even when structural arity matches.
+data (ProxyN :: # -> *) n = MkProxyN
+
+struct KindNumStar =
+    fn :: ProxyN n -> a -> Bool
+
+struct KindStarNum =
+    fn :: a -> ProxyN n -> Bool
+
+unMeta3 :: Meta m1 (Meta m2 (Meta m3 x)) -> x
+unMeta3 (Meta (Meta (Meta x))) = x
+
+same :: t -> t -> Bool
+same _ _ = True
+
+badSwap :: KindNumStar -> KindStarNum -> Bool
+badSwap s1 s2 = same (unMeta3 (from s1)) (unMeta3 (from s2))

@@ -228,8 +228,6 @@ idOtherConArg = prelude_id_no fsOtherConArg
 idMetaConsNamed = prelude_id_no fsMetaConsNamed
 idMetaConsAnon = prelude_id_no fsMetaConsAnon
 idMetaField = prelude_id_no fsMetaField
-idPolyWrapField :: Id
-idPolyWrapField = mk_no fsPolyWrapField
 
 -- | Used by GenWrap for "polymorphic" modules
 idLiftModule :: Id

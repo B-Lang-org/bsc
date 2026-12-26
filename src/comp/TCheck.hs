@@ -148,6 +148,29 @@ tiExpr as td exp@(CLamT ei (CQType _ ty) e) = do
     x <- (err (getPosition ei, (internalError "TCheck.tiExpr: CLamT with context")))
     return x
 
+-- Direct application of Prelude.ConcPoly opens a known TForall payload via
+-- forallScheme + tiExpl' (note: ConcPoly must be applied directly, not via $).
+-- When the argument type is abstract (ConcPoly a), fall back to ordinary
+-- application checking so ConcPoly remains opaque outside derived Generic code.
+tiExpr as td exp@(CApply con@(CCon0 mti c) [e]) | c `qualEq` idConcPoly = do
+    let tdc = maybe td (\ti -> TCon (TyCon ti Nothing TIabstract)) mti
+    mResolved <- (Just <$> findCons tdc c) `handle` \_ -> return Nothing
+    case mResolved of
+      Just (c' :>: _, _) | c' == idConcPoly -> do
+        targ <- newTVar "tiExpr ConcPoly" KStar e
+        (ps_c, con') <- tiExpr as (targ `fn` td) con
+        targ' <- apSubTI targ
+        case targ' of
+          TForall vs cqt -> do
+            (ps_e, e') <- tiPolyArg as vs cqt e
+            ret_ps <- updateContexts (getPosition con) (ps_c ++ ps_e)
+            return (ret_ps, CApply con' [e'])
+          _ -> do
+            (ps_e, e') <- tiExpr as targ e
+            ret_ps <- updateContexts (getPosition con) (ps_c ++ ps_e)
+            return (ret_ps, cApply 3 con' [e'])
+      _ -> tiApply as td exp con e
+
 -- Monomorphic let binding used by deriving code
 -- XXX Is this necessary?  Instead of "ei" should this just match "Right i"?
 tiExpr type_env expected_type (CApply (CLam ei b) [e]) = do
@@ -3454,6 +3477,13 @@ chkUnsyncMeths field_set ms =
 
 cLet :: [(Id, CType, CExpr)] -> CExpr -> CExpr
 cLet ites e = Cletseq [ CLValueSign (CDefT i [] (CQType [] t) [CClause [] [] e]) [] | (i, t, e) <- ites ] e
+
+tiPolyArg :: [Assump] -> [TyVar] -> CQType -> CExpr -> TI ([VPred], CExpr)
+tiPolyArg as vs cqt e = do
+    sc <- forallScheme vs cqt
+    v <- newVar (getPosition e) "tiPolyArg"
+    (ps, d') <- tiExpl' ((v :>: sc) : as) (v, sc, [CClause [] [] e], [])
+    return (ps, Cletseq [d'] (CVar v))
 
 -- convert a CLMatch binding to non-pattern-matching let-bindings.
 -- When keepPolyFields is True (sequential letseq and monadic bind contexts),

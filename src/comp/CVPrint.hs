@@ -1243,6 +1243,12 @@ instance PVPrint Type where
         let (x, ys) = unravel (TAp e e')
         in pvPrint d 9 x <> t"#(" <> sepList (map (pvPrint d 0) ys) (text ",") <> t")"
     pvPrint d p (TGen _ n) = text ('_':show n)
+    pvPrint d p (TForall [] cqt@(CQType [] _)) = pvPrint d p cqt
+    pvPrint d p (TForall [] cqt) = pvparen (p > 0) (pvPrint d 0 cqt)
+    pvPrint d p (TForall vs cqt) =
+        let (dvs, dcqt) = displayForall vs cqt
+        in  pvparen (p > 0) $
+            text "forall" <+> sep (map (pvPrint d 0) dvs) <+> text "." <+> pvPrint d 0 dcqt
     pvPrint d p (TDefMonad _) = text "default_module_type"
 
 instance PVPrint TyVar where

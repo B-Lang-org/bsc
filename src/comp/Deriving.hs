@@ -8,7 +8,7 @@ import Position
 import Id
 import PreIds(
               -- identifiers
-              tmpTyVarIds, tmpVarXIds, tmpVarYIds, id_x, id_y, idPolyWrapField,
+              tmpTyVarIds, tmpVarXIds, tmpVarYIds, id_x, id_y,
               -- internal type constructors
               idId, idPrimPair, idArrow, idFmt,
               -- internal type fields
@@ -23,8 +23,6 @@ import PreIds(
               -- classes that are auto-derived
               autoderivedClasses,
               idGeneric,
-              -- internal classes defined in terms of Generic but still occasionally auto-derived
-              idClsUninitialized, idUndefined,
               -- class members
               idPack, idUnpack,
               idEqual, idNotEqual,
@@ -32,9 +30,6 @@ import PreIds(
               idMaxBound, idMinBound,
               id_defaultValue,
               idFrom, idTo,
-              -- internal class members
-              idPrimMakeUninitialized, idPrimUninitialized,
-              idMakeUndef, idBuildUndef,
               -- functions
               idPrimUnitAt,
               idFalse, idTrue, idNot, idAnd,
@@ -49,6 +44,8 @@ import Type(fn, tBool, tBit)
 -- never make a type without a kind in Deriving
 -- kind inference has already happened, so don't waste work
 import CType hiding (cTVar, cTCon)
+import Scheme(Scheme(..))
+import Assump(Assump(..))
 import Pred
 import Data.Maybe
 import PFPrint
@@ -726,8 +723,7 @@ doSGeneric :: SymTab -> Id -> Position -> Id -> [Type] -> CFields -> Either EMsg
 doSGeneric r packageid dpos i vs fs = mkGenericInstance r packageid dpos i vs False
   [(i, Just [fn | CField {cf_name=fn} <- fs], [fty | CField {cf_type=fty} <- fs])]
 
--- Build an instance of Generic for a struct / data declaration,
--- along with any needed poly field wrapper structs and instances
+-- Build an instance of Generic for a struct / data declaration.
 -- Arguments:
 --   r == the symbol table
 --   packageid == the name of the package
@@ -739,24 +735,38 @@ doSGeneric r packageid dpos i vs fs = mkGenericInstance r packageid dpos i vs Fa
 mkGenericInstance :: SymTab -> Id -> Position -> Id -> [Type] -> Bool -> [(Id, Maybe [Id], [CQType])] ->
                      Either EMsg [CDefn]
 mkGenericInstance r packageid dpos i vs isData summands =
-  fmap concat $ sequence $ wrapDcls ++ [Right [inst]]
+  Right [instDef]
   where ty  = cTApplys (cTCon i) vs
         tvset = S.fromList (tv ty)
 
         fieldHigherRank :: CQType -> Bool
-        fieldHigherRank fty = not $ S.fromList (tv fty) `S.isSubsetOf` tvset
+        fieldHigherRank fty@(CQType ps _) =
+            not (null ps) || not (S.fromList (tv fty) `S.isSubsetOf` tvset)
 
-        preds = concat [ps | (_, _, ftys) <- summands, fty@(CQType ps _) <- ftys,
-                        not $ fieldHigherRank fty]
+        fieldNames (Just fns) _ = fns
+        fieldNames Nothing pos = [mk_dangling_id ("_" ++ show (k :: Int)) pos
+                                 | k <- [1..]]  -- Infinite stream, but OK since this is always zipped with a list of field types
 
-        fieldNames (Just fns) dpos = fns
-        fieldNames Nothing dpos = [mk_dangling_id ("_" ++ show (k :: Int)) dpos
-                                  | k <- [1..]]  -- Infinite stream, but OK since this is always zipped with a list of field types
+        fieldForall :: Id -> Id -> Type
+        fieldForall cn fn =
+            let structQId = qualId packageid (if isData then mkTCId i cn else i)
+            in  case findField r fn of
+                  Just fis
+                    | [Forall ks (qs :=> fnTy)] <-
+                        [ sc
+                        | FieldInfo { fi_id = ti', fi_assump = (_ :>: sc) } <- fis
+                        , qualEq structQId ti' ] ->
+                        let n = length vs
+                            avoidIds = S.fromList (map getTyVarId (tv ty))
+                            tmpVs = freshForallSkolems avoidIds (drop n ks)
+                            targs = vs ++ map TVar tmpVs
+                            ps' = [predToCPred p | PredWithPositions p _ _ <- inst targs qs]
+                            resTy = case inst targs fnTy of
+                                      TAp (TAp _ _) rt -> rt
+                                      other -> internalError ("Deriving.mkGenericInstance: " ++ ppReadable other)
+                        in  mkTForall tmpVs (CQType ps' resTy)
+                  _ -> internalError ("Deriving.mkGenericInstance: missing field " ++ ppReadable (structQId, fn))
 
-        wrapDcls = concat [mkGenericRepWrap r dpos i isData cn fn vs fty
-                          | (cn, mfns, ftys) <- summands,
-                            (fn, fty@(CQType ps _)) <- zip (fieldNames mfns dpos) ftys,
-                            fieldHigherRank fty]
         rep = cTApplys (cTCon idMeta)
           [cTApplys (cTCon idMetaData)
            [cTStr (getIdBase i) dpos,
@@ -784,10 +794,9 @@ mkGenericInstance r packageid dpos i vs isData summands =
                   [cTApplys (cTCon idMetaField)
                     [cTStr (getIdBase fn) dpos, cTNum j dpos],
                     (if fieldHigherRank fty
-                     then TAp (cTCon idConcPoly) $
-                      cTApplys (cTCon $ genericRepWrapName dpos i isData cn fn) vs
-                     else TAp (cTCon idConc) ty)]
-                | (j, fn, fty@(CQType _ ty)) <- zip3 [0..] (fieldNames mfns dpos) ftys]]
+                     then TAp (cTCon idConcPoly) (fieldForall cn fn)
+                     else TAp (cTCon idConc) fty_base)]
+                | (j, fn, fty@(CQType _ fty_base)) <- zip3 [0..] (fieldNames mfns dpos) ftys]]
             | (k, (cn, mfns, ftys)) <- zip [0..] summands]]
         from = CLValue idFromNQ
           [CClause [if isData
@@ -799,10 +808,7 @@ mkGenericInstance r packageid dpos i vs isData summands =
               [mkTuple dpos
                [CCon idMeta
                 [if fieldHigherRank fty
-                 then CCon idConcPoly
-                  [CStruct (Just True)
-                    (genericRepWrapName dpos i isData cn fn)
-                    [(idPolyWrapField, CSelect (CVar id_x) fn)]]
+                 then CCon idConcPoly [CSelect (CVar id_x) fn]
                  else CCon idConc [if isJust mfns || length ftys > 1
                                    then CSelect (CVar id_x) fn
                                    else CVar id_x]]
@@ -818,61 +824,13 @@ mkGenericInstance r packageid dpos i vs isData summands =
                 [CPCon (if fieldHigherRank fty then idConcPoly else idConc)
                  [CPVar $ mkId dpos $ mkFString $ "a" ++ show (j :: Int)]]
                | (j, fty) <- zip [1..] ftys]]]] [] $
-            let args = [
-                  if fieldHigherRank fty
-                  then CSelect (CVar $ mkId dpos $ mkFString $ "a" ++ show j) idPolyWrapField
-                  else CVar $ mkId dpos $ mkFString $ "a" ++ show (j :: Int)
-                  | (j, fty) <- zip [1..] ftys]
+            let args = [CVar $ mkId dpos $ mkFString $ "a" ++ show (j :: Int)
+                       | (j, _) <- zip [1..] ftys]
             in case mfns of
               Nothing -> CCon cn args
               Just fns -> CStruct (Just (not isData)) cn $ zip fns args
-          | (k, (cn, mfns, ftys)) <- zip [0..] summands] []
-        inst = Cinstance (CQType preds (TAp (TAp (cTCon idGeneric) ty) rep)) [from, to]
-
--- Build a wrapper struct for generic representation of a polymorphic field.
--- Otherwise it isn't possible to handle such fields genericly, as the
--- representation type would contain free polymorphic type variables.
--- Arguments:
---   r == the symbol table
---   pos == the position of the struct / data declaration
---   tid == the name of the struct / data type containing the wrapped field
---   isData == is the type a data declaration (vs. struct)
---   cid == the name of the constructor containing the wrapped field
---   fid == the name of the wrapped field
---   ty_vars == the non-polymorphic type variables in the wrapped type
---   fty == the type of the wrapped field
-mkGenericRepWrap :: SymTab -> Position -> Id -> Bool -> Id -> Id -> [Type] -> CQType ->
-                    [Either EMsg [CDefn]]
-mkGenericRepWrap r pos tid isData cid fid ty_vars fty =
-  [Right [Cstruct True
-          (SPolyWrap tid (if isData then Just cid else Nothing) fid)
-          (IdK $ addIdProp i IdPInternal) vs fields []],
-   -- Need to generate instances of PrimMakeUninitialized, PrimMakeUndefined and PrimDeepSeqCond
-   -- for the wrapper, since the ConcPoly instances call to these through the evaluator primitives
-   Right [
-      Cinstance (CQType [] (TAp (cTCon idClsUninitialized) (cTApplys (cTCon i) ty_vars)))
-        [CLValue idMakeUninitializedNQ
-          [CClause [CPVar id_x, CPVar id_y] []
-            (CStruct (Just True) i [(idPolyWrapField, CApply (CVar idPrimUninitialized) [CVar id_x, CVar id_y])])] []],
-      Cinstance (CQType [] (TAp (cTCon idUndefined) (cTApplys (cTCon i) ty_vars)))
-        [CLValue idMakeUndefinedNQ
-          [CClause [CPVar id_x, CPVar id_y] []
-            (CStruct (Just True) i [(idPolyWrapField, CApply (CVar idBuildUndef) [CVar id_x, CVar id_y])])] []]]]
-  where i = genericRepWrapName pos tid isData cid fid
-        vs = map (getTyVarId . head . tv) ty_vars
-        fields =
-          [CField {cf_name = idPolyWrapField,
-                   cf_pragmas = Nothing,
-                   cf_type = fty,
-                   cf_default = [],
-                   cf_orig_type = Nothing}]
-
--- Get the name of the generated wrapper struct
-genericRepWrapName :: Position -> Id -> Bool -> Id -> Id -> Id
-genericRepWrapName pos tid isData cid fid = mkId pos $ concatFString $
-  [getIdBase tid, mkFString "_"] ++
-  (if isData then [getIdBase cid, mkFString "_"] else []) ++
-  [getIdBase fid]
+          | (k, (cn, mfns, ftys)) <- zip [0..] summands ] []
+        instDef = Cinstance (CQType [] (TAp (TAp (cTCon idGeneric) ty) rep)) [from, to]
 
 -- -------------------------
 
@@ -914,10 +872,6 @@ idMinBoundNQ :: Position -> Id
 idMinBoundNQ pos = setIdPosition pos (unQualId idMinBound)
 id_defaultValueNQ :: Id
 id_defaultValueNQ = unQualId id_defaultValue
-idMakeUndefinedNQ :: Id
-idMakeUndefinedNQ = unQualId idMakeUndef
-idMakeUninitializedNQ :: Id
-idMakeUninitializedNQ = unQualId idPrimMakeUninitialized
 idFromNQ :: Id
 idFromNQ = unQualId idFrom
 idToNQ :: Id

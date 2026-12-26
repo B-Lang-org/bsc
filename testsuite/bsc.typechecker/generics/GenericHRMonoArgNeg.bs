@@ -1,0 +1,7 @@
+package GenericHRMonoArgNeg where
+
+struct PolyBox =
+    ident :: a -> a
+
+bad :: PolyBox
+bad = to (Meta (Meta (Meta (ConcPoly (\ x -> x && True)))))

@@ -142,6 +142,7 @@ instance HasKind Type where
                         k        ->
                          internalError ("kind: " ++ ppReadable k ++ (show tt) ++ "\n")
     kind (TGen _ _)  = internalError "Type.HasKind(Type).kind: TGen"
+    kind (TForall _ _) = KStar
     kind (TDefMonad _) = internalError "Type.HasKind(Type).kind: TDefMonad"
 
 arrow :: Type -> Type -> Type

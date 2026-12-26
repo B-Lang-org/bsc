@@ -1,0 +1,6 @@
+package GenericHRAbstractHiddenNeg where
+
+import GenericHRAbstractLib
+
+badAccess :: AbsStruct -> Bit 1
+badAccess s = s.hiddenFn True

@@ -513,6 +513,7 @@ qualType s t@(TCon (TyStr _ _)) = t
 qualType s t@(TVar _) = t
 qualType s (TAp t t') = TAp (qualType s t) (qualType s t')
 qualType s t@(TGen _ _) = t
+qualType s (TForall vs cqt) = TForall vs (qualCQType s cqt)
 qualType s t@(TDefMonad _) = internalError "qualType: TDefMonad"
 
 qualTId :: SymTab -> Id -> Id

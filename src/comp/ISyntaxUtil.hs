@@ -627,6 +627,13 @@ icPrimRawUninitialized, icPrimUninitialized :: IExpr a
 icPrimRawUninitialized = ICon idPrimRawUninitialized (ICPrim itUninitialized PrimRawUninitialized)
 icPrimUninitialized = ICon idPrimUninitialized (ICPrim itUninitialized PrimUninitialized)
 
+itBuildUndefined :: IType
+itBuildUndefined = ITForAll i IKStar (itPosition `itFun` itInteger `itFun` ITVar i)
+  where i = take1tmpVarIds
+
+icPrimBuildUndefined :: IExpr a
+icPrimBuildUndefined = ICon idBuildUndef (ICPrim itBuildUndefined PrimBuildUndefined)
+
 icPrimSetSelPosition :: IExpr a
 icPrimSetSelPosition = ICon idPrimSetSelPosition (ICPrim t PrimSetSelPosition)
   where t = ITForAll i IKStar (itPosition `itFun` ITVar i `itFun` ITVar i)
@@ -1076,10 +1083,10 @@ isIfcType t = case (getITypeSort t) of
                 Just (TIstruct (SInterface _) _) -> True
                 _ -> False
 
-isPolyWrapType :: IType -> Bool
-isPolyWrapType t = case (getITypeSort t) of
-                Just (TIstruct (SPolyWrap _ _ _) _) -> True
-                _ -> False
+isDictIType :: IType -> Bool
+isDictIType t = case (getITypeSort t) of
+                  Just (TIstruct SClass _) -> True
+                  _ -> False
 
 isAbstractType :: IType -> Bool
 isAbstractType t = getITypeSort t == Just TIabstract
