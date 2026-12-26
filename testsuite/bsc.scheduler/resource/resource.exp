@@ -19,6 +19,11 @@ compare_file_filter_ids ResourceTwoRules.bs.bsc-sched-out
 compile_verilog_schedule_pass ResourceTwoRulesCond.bsv
 compare_file_filter_ids ResourceTwoRulesCond.bsv.bsc-sched-out
 
+# Uses of a two-port method that conflict along a path need two ports;
+# uses that conflict around a cycle of five need three.
+compile_verilog_pass ResourceTwoPortPath.bs sysResourceTwoPortPath
+compile_verilog_fail_error ResourceTwoPortCycle.bs G0002 1 sysResourceTwoPortCycle
+
 #don't use schedule because it will pass -resource-simple
 compile_verilog_fail ResourceTwoRulesFail.bs sysResourceTwoRulesFail
 

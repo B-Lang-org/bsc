@@ -280,33 +280,53 @@ simpleDropEdges moduleId areSimult (mId,uses) rMax st g =
 color :: Integer -> (StkL -> UUGraph -> ErrorMonad (StkL, UUGraph)) ->
          UUGraph -> ErrorMonad (M.Map UniqueUse Integer, [RRM])
 color rMax dropEdges g
-    | rMax > 0 = colorFw rMax dropEdges [] g >>= colorBk [1..rMax] M.empty []
+    | rMax > 0 =
+        -- colorable is a guess, so the backward pass can find no free
+        -- port for a vertex it accepted.  lowDegree is safe (a stacked
+        -- vertex has fewer neighbors than ports), so color again with it
+        -- rather than fail.
+        case colorWith colorable of
+            Just res -> res
+            Nothing ->
+                case colorWith lowDegree of
+                    Just res -> res
+                    Nothing -> internalError ("RSchedule.color: no port")
     | otherwise = return (M.fromList [(v,1) | v <- G.vertices g], [])
+  where colorWith ok =
+            case colorFw (ok rMax) dropEdges [] g of
+                EMError es -> Just (EMError es)
+                EMWarning ws st -> fmap (EMWarning ws) (colorBk rMaxL st)
+                EMResult st -> fmap EMResult (colorBk rMaxL st)
+        rMaxL = [1..rMax]
 
 
 -- forward pass: generate stack of colorable vertices and dropped edges
-colorFw :: Integer -> (StkL -> UUGraph -> ErrorMonad (StkL, UUGraph)) ->
+colorFw :: (UUGraph -> UniqueUse -> Bool) ->
+           (StkL -> UUGraph -> ErrorMonad (StkL, UUGraph)) ->
            StkL -> UUGraph -> ErrorMonad StkL
-colorFw rMax dropEdges st g
+colorFw ok dropEdges st g
     | G.null g = return st
     | otherwise =
-        case partition (colorable rMax g) (G.vertices g) of
-            (cv:_, _) -> colorFw rMax dropEdges
+        case partition (ok g) (G.vertices g) of
+            (cv:_, _) -> colorFw ok dropEdges
                              (Vertex (cv, G.neighbors g cv) : st)
                              (G.deleteVertex g cv)
-            (_, _) -> dropEdges st g >>= (uncurry $ colorFw rMax dropEdges)
+            (_, _) -> dropEdges st g >>= (uncurry $ colorFw ok dropEdges)
 
 
 -- backward pass: pick up vertices and color them
-colorBk :: [Integer] -> M.Map UniqueUse Integer -> [RRM] -> StkL ->
-           ErrorMonad (M.Map UniqueUse Integer, [RRM])
-colorBk _  cs es [] = return (cs,es)
-colorBk rMaxL cs es (Vertex vns@(v,_) : vs) =
-    -- We don't need to worry about keys conflicting as we build the
-    -- map because the keys are the distinct vertices of the GraphMap.
-    colorBk rMaxL (M.insert v (pickColor rMaxL cs vns) cs) es vs
--- XXX try to reintroduce edges
-colorBk rMaxL cs es (Edge e : vs) = colorBk rMaxL cs (e:es) vs
+-- (Nothing if a vertex is left without a port)
+colorBk :: [Integer] -> StkL -> Maybe (M.Map UniqueUse Integer, [RRM])
+colorBk rMaxL = go M.empty []
+  where go cs es [] = Just (cs,es)
+        go cs es (Vertex vns@(v,_) : vs) =
+            -- We don't need to worry about keys conflicting as we build the
+            -- map because the keys are the distinct vertices of the GraphMap.
+            case pickColor rMaxL cs vns of
+                Just c -> go (M.insert v c cs) es vs
+                Nothing -> Nothing
+        -- XXX try to reintroduce edges
+        go cs es (Edge e : vs) = go cs (e:es) vs
 
 
 colorable :: Integer -> UUGraph -> UniqueUse -> Bool
@@ -315,12 +335,16 @@ colorable rMax g v =
         G.filterVertices g (`elem` v:G.neighbors g v)) <= rMax
 
 
-pickColor :: [Integer] -> M.Map UniqueUse Integer -> (a, [UniqueUse]) -> Integer
+lowDegree :: Integer -> UUGraph -> UniqueUse -> Bool
+lowDegree rMax g v = toInteger (length (G.neighbors g v)) < rMax
+
+
+pickColor :: [Integer] -> M.Map UniqueUse Integer -> (a, [UniqueUse]) ->
+             Maybe Integer
 pickColor rMaxL cs (_,ns) =
     case rMaxL \\ [lookupRes n cs | n <- ns] of
-        (r:_) -> r
-        _     -> internalError ("pickColor\ncolors:" ++ ppReadable cs ++
-                                "available:" ++ ppReadable rMaxL)
+        (r:_) -> Just r
+        _     -> Nothing
 
 
 -- ==============================
