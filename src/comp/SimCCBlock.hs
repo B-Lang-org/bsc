@@ -768,7 +768,12 @@ mulPrim :: (Maybe (Bool,AId)) -> Integer -> String -> AExpr -> AExpr -> ExprConv
 mulPrim ret out_width op_name arg1 arg2 =
     let promote out_w in_w x
            | out_w > 64 && in_w <= 64 =
-                  (var "WideData") `cCall` [mkUInt32 in_w, x]
+                  -- Byte and Boolean operands are ambiguous between WideData
+                  -- constructors. The 32-bit overload writes just one word.
+                  let x' = if (in_w <= 8)
+                           then cCast (bitsType 32 CTunsigned) x
+                           else x
+                  in  (var "WideData") `cCall` [mkUInt32 in_w, x']
            | (bitsType out_w CTunsigned) /= (bitsType in_w CTunsigned) =
                   cCast (bitsType out_w CTunsigned) x
            | otherwise = x
