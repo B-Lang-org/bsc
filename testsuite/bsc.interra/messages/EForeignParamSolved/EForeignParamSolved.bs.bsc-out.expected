@@ -1,0 +1,9 @@
+checking package dependencies
+compiling EForeignParamSolved.bs
+Error: "EForeignParamSolved.bs", line 7, column 8: (T0173)
+  Foreign function `vsame' is bound to a module, and its provisos determine
+  the type variable `n' of its type. The module gets an instance parameter for
+  each numeric type variable of the type, and it would get none for a variable
+  that the provisos determine. Declare the function with the type that the
+  provisos leave:
+  Type: Prelude.Bit m -> Prelude.Bit m

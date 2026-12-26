@@ -1,0 +1,5 @@
+package EForeignParamSolved_Value(vfixed) where
+
+-- The proviso gives the type variable n a value (8), so the module
+-- would get no parameter for it.
+foreign vfixed :: (Add 4 4 n) => Bit n -> Bit m = "Mod",("i","o")

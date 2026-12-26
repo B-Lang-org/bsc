@@ -6,7 +6,7 @@ import Control.Monad(when)
 import PFPrint
 import Id
 import PreIds(tmpTyVarIds)
-import Error(internalError, EMsg, ErrorHandle, bsWarning, bsError)
+import Error(internalError, EMsg, ErrMsg(..), ErrorHandle, bsWarning, bsError)
 import Flags(Flags)
 import CSyntax
 import Type
@@ -97,6 +97,22 @@ instance CtxRed CDefn where
     ctxRed f@(Cforeign {}) = do
         (_, cqt') <- ctxRedCQType (cforg_type f)
         popBoundTVs  -- necessary after call to ctxRedCQType
+        -- A function that is bound to a module passes its sizes to the
+        -- module as instance parameters, one for each numeric type
+        -- variable of its type.  A proviso that is solved here can
+        -- determine such a variable (give it a value, or make it equal
+        -- to another one), and the module would then silently not get
+        -- that parameter.
+        let tvIds (CQType _ t) = map getTyVarId (tv t)
+            left = tvIds cqt'
+            lost = [ v | v <- tvIds (cforg_type f), v `notElem` left ]
+            CQType _ t' = cqt'
+        case (cforg_ports f, cforg_is_noinline f, lost) of
+          (Just _, False, (_:_)) ->
+              err (getPosition (cforg_name f),
+                   EForeignParamSolved (pfpString (cforg_name f))
+                                      (map pfpString lost) (pfpString t'))
+          _ -> return ()
         return (f { cforg_type = cqt' })
 
     ctxRed d@(Cclass incoh cpreds ik vs fds ats fs) = do

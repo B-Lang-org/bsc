@@ -1,0 +1,5 @@
+package EForeignParamSolved_Result(vzero) where
+
+-- The proviso makes the type variable of the result equal to the one
+-- of the argument (m becomes n).
+foreign vzero :: (Add n 0 m) => Bit n -> Bit m = "Mod",("i","o")

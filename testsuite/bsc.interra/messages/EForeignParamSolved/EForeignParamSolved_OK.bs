@@ -1,0 +1,21 @@
+package EForeignParamSolved_OK(sysEForeignParamSolved_OK, Ifc) where
+
+-- A proviso that is solved at the declaration and determines no type
+-- variable of the type is accepted.
+foreign vclosed :: (Add 2 2 4) => Bit n -> Bit n = "Mod",("i","o")
+
+-- A function that is not bound to a module passes no parameters, so a
+-- proviso may determine its type variables.
+foreign vfn :: (Add n 0 m) => Bit n -> Bit m = "fn"
+
+interface Ifc =
+  getClosed :: Bit 8
+  getFn     :: Bit 8
+
+{-# verilog sysEForeignParamSolved_OK #-}
+sysEForeignParamSolved_OK :: Module Ifc
+sysEForeignParamSolved_OK =
+  module
+    interface
+      getClosed = vclosed 3
+      getFn     = vfn 4

@@ -726,6 +726,7 @@ data ErrMsg =
             String -- ^ var name
             Position -- ^ previous decl position
 
+        | EForeignParamSolved String [String] String -- function, type variables, reduced type
         | EForeignNotBit String String
         | EPartialTypeApp String Integer Integer -- synonym (# expected) (# given)
         | ENotStructId String
@@ -1939,6 +1940,18 @@ getErrorText (EMultipleDecl name prevPos) =
     (Type 11, empty, s2par ("Declaration of " ++ ishow name ++
                             " conflicts with previous declaration at " ++
                             prPosition prevPos))
+getErrorText (EForeignParamSolved i vs t) =
+  (Type 173, empty, hdr $$ text "Type:" <+> nest 2 (text t))
+  where hdr = s2par ("Foreign function " ++ ishow i ++ " is bound to a" ++
+                     " module, and its provisos determine the type " ++
+                     vars ++ " of its type. The module gets an instance" ++
+                     " parameter for each numeric type variable of the" ++
+                     " type, and it would get none for a variable that" ++
+                     " the provisos determine. Declare the function" ++
+                     " with the type that the provisos leave:")
+        vars = case vs of
+                 [v] -> "variable " ++ quote v
+                 _ -> "variables " ++ unwordsAnd (map quote vs)
 getErrorText (EForeignNotBit i t) =
   (Type 12, empty, hdr $$ text "Type:" <+> nest 2 (text t))
   where hdr = s2par ("Foreign function " ++ ishow i ++ " has a non-Bit argument or result.")
