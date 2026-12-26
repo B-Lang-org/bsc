@@ -1,0 +1,20 @@
+package HRPatStruct where
+
+-- Regression test for B-Lang-org/bsc#277: matching a polymorphic struct field
+-- in a pattern must keep its quantified scheme rather than instantiating at
+-- the pattern and crashing ISyntaxCheck.
+
+struct PolyId =
+    ident :: a -> a
+
+applyBoth :: PolyId -> (Bool, Bit 8)
+applyBoth (PolyId { ident = f }) = (f True, f 8'hA5)
+
+sysHRPatStruct :: Module Empty
+sysHRPatStruct = module
+  rules
+    when True ==> do
+      let p = PolyId { ident = \ x -> x }
+      let (b, v) = applyBoth p
+      $display "b=%0d v=%0h" b v
+      $finish 0

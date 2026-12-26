@@ -1,0 +1,10 @@
+package HRPatHigherKindNeg where
+
+-- Nested constructor pattern directly inside a higher-rank field (including a
+-- higher-kinded outer parameter `c :: * -> *`) must be rejected with T0172.
+struct FA c =
+  runFA :: c x
+
+badNested :: FA Maybe -> Bool
+badNested (FA { runFA = Valid _ }) = True
+badNested _ = False

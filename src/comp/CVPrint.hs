@@ -247,10 +247,14 @@ instance PVPrint CDefn where
 
     pvPrint d p (Cstruct vis _ i as fs ds) =
       let typarams = pvParameterTypeVars d as
---          ppCon (i, ty) = pvPrint d 0 ty <+> pvpId d i
+          ppStructField fld =
+              let CQType _ fty = cf_type fld
+                  fnFlag = isFn fty
+                  intro  = if fnFlag then t"function" else empty
+              in  ppField' d intro False fnFlag fld
       in
         t"typedef struct" <+> t "{" $+$
-        pBlock d 4 False (map (ppField d empty False) fs)(t";") (t"} ") <>
+        pBlock d 4 False (map ppStructField fs)(t";") (t"} ") <>
         pp d i <+> typarams <+> ppDer d ds <> t";"
 
 {-        (t"typedef struct" <+>
@@ -361,31 +365,42 @@ ppUntypedId d i ids =
   (t"function") <+> i <> t"(" <> sepList ids (text ",") <> t")"
 
 ppTypedId :: PDetail -> Maybe Id -> Doc -> Type -> [Doc] -> Doc
-ppTypedId d mi i y = ppLabelledTypedId d (if isFn y then t"function" else empty) mi (isFn y) i y
+ppTypedId d mi i y = ppLabelledTypedId d (if isFn y then t"function" else empty) mi True Nothing (isFn y) i y
 
-ppLabelledTypedId :: PDetail -> Doc -> Maybe Id -> Bool -> Doc -> Type -> [Doc] -> Doc
-ppLabelledTypedId d intro modId isFnlike i ty ids =
-  let (ys, x) = getArrows ty
+getArrowsMax :: Maybe Int -> Type -> ([Type], Type)
+getArrowsMax Nothing ty = getArrows ty
+getArrowsMax (Just n) ty = go n [] ty
+  where
+    go k acc (TAp (TAp (TCon arr) a) r) | k > 0 && isTConArrow arr = go (k - 1) (a : acc) r
+    go _ acc r = (reverse acc, r)
+
+ppLabelledTypedId :: PDetail -> Doc -> Maybe Id -> Bool -> Maybe Int -> Bool -> Doc -> Type -> [Doc] -> Doc
+ppLabelledTypedId d intro modId allowMod maxArgs isFnlike i ty ids =
+  let (ys, x) = getArrowsMax maxArgs ty
       ity = case x of (TAp (TCon _) y) -> y;
                       z -> z
       g [] = empty
       g xs = t"#(" <>  sepList xs (t",") <> t")"
       f [] = intro <+> pp d x <+> i <> (if isFnlike then t"()" else empty)
-      f xs = if isModule modId x
+      f xs = if allowMod && isModule modId x
               then t"module" <+> i <> g xs <> t"(" <> pvPrint d 0 ity <> t")"
               else intro <+> pvPrint d 9 x <+> i <> t"(" <> sepList xs (text ",") <> t")"
       zs = zipWith (\ y i -> ppTypedId d Nothing i y newIds) ys ids
   in f zs
 
 ppField :: PDetail -> Doc -> Bool -> CField -> Doc
-ppField detail intro isFn field =
+ppField detail intro isFn field = ppField' detail intro True isFn field
+
+ppField' :: PDetail -> Doc -> Bool -> Bool -> CField -> Doc
+ppField' detail intro allowMod isFn field =
   let CQType f_provisos f_type = cf_type field
-      field_arg_ids = case (cf_pragmas field) of
-                      Just f_prags -> map (pvpId detail) argids
-                          where argids = filterIArgNames f_prags
-                      Nothing -> newIds
+      (maxArgs, field_arg_ids) =
+          case (cf_pragmas field) of
+            Just f_prags | let argids = filterIArgNames f_prags, not (null argids) ->
+                (Just (length argids), map (pvpId detail) argids)
+            _ -> (Nothing, newIds)
       pragmas = ppIfcPrags detail (cf_pragmas field)
-      types = ppLabelledTypedId detail intro Nothing isFn
+      types = ppLabelledTypedId detail intro Nothing allowMod maxArgs isFn
               (pvpId detail (cf_name field)) f_type field_arg_ids
       provisos | null f_provisos = empty
                | otherwise =

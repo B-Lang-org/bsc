@@ -438,4 +438,9 @@ compile_pass NakedExpr_Stmt.bsv
 #
 compile_pass NakedExpr_CaseExpr.bsv
 
+# Provisos on typedef struct fields, and forbidden provisos inside function types
+compile_pass StructFieldProvisos.bsv
+compile_fail_error StructFieldProvisosBad.bsv P0087
+compile_fail_error StructFieldProvisosBadEmpty.bsv P0087
+
 # ---------------

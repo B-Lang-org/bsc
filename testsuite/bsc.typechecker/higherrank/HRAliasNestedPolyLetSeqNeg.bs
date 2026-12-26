@@ -1,0 +1,16 @@
+package HRAliasNestedPolyLetSeqNeg where
+
+struct Inner =
+    ident :: a -> a
+
+struct Outer t =
+    inner :: Inner
+    val   :: t
+
+type Fixed = Outer Bool
+
+-- Nested polymorphic field pattern inside a concrete struct alias must still
+-- enforce the outer alias constraint Fixed = Outer Bool (T0020).
+bad :: Outer (Bit 8) -> Bool
+bad r = letseq Fixed { inner = Inner { ident = f } } = r
+        in f True

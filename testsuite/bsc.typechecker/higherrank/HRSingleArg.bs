@@ -1,0 +1,5 @@
+package HRSingleArg where
+
+-- A bare single positional constructor argument has no payload struct field
+-- to quantify; non-header type variables remain unbound (T0008).
+data BadSingle = BadSingle (a -> a)

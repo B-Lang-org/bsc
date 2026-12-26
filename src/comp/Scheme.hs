@@ -1,10 +1,11 @@
 {-# LANGUAGE CPP #-}
-module Scheme(Scheme(..), quantify, toScheme) where
+module Scheme(Scheme(..), quantify, quantifyInOrder, toScheme) where
 
 #if defined(__GLASGOW_HASKELL__) && (__GLASGOW_HASKELL__ >= 804)
 import Prelude hiding ((<>))
 #endif
 
+import qualified Data.Set as S
 import CType
 import Type
 import Subst
@@ -43,6 +44,31 @@ quantify vs qt@(ps :=> t) =
   where vs' = [ v | v <- tv qt, v `elem` vs ]
         ks  = map kind vs'
         s   = mkSubst (zipWith (\ v n -> (v, TGen (getPosition v) n)) vs' [0..])
+
+-- Quantify over the variables in vs that occur free in qt, preserving the
+-- first-occurrence order of vs rather than reordering by tv qt.
+quantifyInOrder :: [TyVar] -> Qual Type -> Scheme
+quantifyInOrder vs qt =
+        Forall ks (apSub s qt)
+  where freeSet = freeTyVarSet qt
+        dedup _ [] = []
+        dedup seen (v:rest)
+          | S.member v seen || not (S.member v freeSet) = dedup seen rest
+          | otherwise = v : dedup (S.insert v seen) rest
+        vs' = dedup S.empty vs
+        ks  = map kind vs'
+        s   = mkSubst (zipWith (\ v n -> (v, TGen (getPosition v) n)) vs' [0..])
+
+freeTyVarSet :: Qual Type -> S.Set TyVar
+freeTyVarSet (ps :=> t) =
+    foldr collectPred (collectType t S.empty) ps
+  where
+    collectPred p acc =
+        let IsIn _ args = removePredPositions p
+        in  foldr collectType acc args
+    collectType (TVar u) acc = S.insert u acc
+    collectType (TAp l r) acc = collectType l (collectType r acc)
+    collectType _ acc = acc
 
 -- turn an unqualified type (t) into a type scheme over no variables
 toScheme :: Type -> Scheme

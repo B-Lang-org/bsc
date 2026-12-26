@@ -1,0 +1,56 @@
+package HRLetSeqPat where
+
+struct Tech =
+    wrap :: (Bits a sa) => a -> Bit sa
+
+struct OtherWrap =
+    wrap :: Bool
+
+type AliasTech = Tech
+
+struct Holder a =
+    fn :: (Eq a) => b -> a
+
+-- Unused sequential binding must not demand Eq a.
+ignoreSeq :: Holder a -> Bool
+ignoreSeq s =
+    letseq Holder { fn = _f } = s
+    in  True
+
+-- Test alias struct name, outer+inner as-pattern variable shadowing,
+-- and overloaded field disambiguation via explicit struct name.
+shadowTest :: Tech -> (Bit 1, Bit 8, Bit 1)
+shadowTest t0 =
+    letseq x@(AliasTech { wrap = x@g }) = t0
+           Tech { wrap = u } = _
+    in  (x True, g (8'hAB :: UInt 8), u False)
+
+struct OuterReg =
+    slot :: Reg Tech
+
+mkTechReg :: Tech -> Reg Tech
+mkTechReg v =
+    interface Reg
+      _read = v
+      _write _ = return ()
+
+readOuter :: OuterReg -> Bit 8
+readOuter r =
+    letseq OuterReg { slot = Tech { wrap = wr } } = r
+    in  wr (8'hEF :: Bit 8)
+
+mkTech :: ActionValue Tech
+mkTech = return (Tech { wrap = pack })
+
+sysHRLetSeqPat :: Module Empty
+sysHRLetSeqPat = module
+  rules
+    when True ==> do
+      Tech { wrap = w } <- mkTech
+      let (s1, s8, _) = shadowTest (Tech { wrap = pack })
+      let r8 = readOuter (OuterReg { slot = mkTechReg (Tech { wrap = pack }) })
+      let h0 :: Holder (Bool -> Bool)
+          h0 = Holder { fn = \ _ -> error "unused" }
+      let ig = ignoreSeq h0
+      $display "w1=%0h w8=%0h s1=%0h s8=%0h r8=%0h ig=%0d" (w False) (w (8'hCD :: Bit 8)) s1 s8 r8 ig
+      $finish 0

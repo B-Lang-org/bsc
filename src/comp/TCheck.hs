@@ -165,7 +165,7 @@ tiExpr type_env expected_type (CApply (CLam ei b) [e]) = do
 
 tiExpr type_env expected_type expr@(Cletseq defs body) = do
     -- desugar pattern matching in let defs
-    defs_without_patterns <- mapM expCLMatch defs >>= return . concat
+    defs_without_patterns <- mapM (expCLMatch True) defs >>= return . concat
     (provisos_from_defs, type_env_from_defs, rewritten_defs)
         <- tiSeq tiLetseqDef type_env defs_without_patterns
     (provisos_from_body, rewritten_body)
@@ -178,9 +178,8 @@ tiExpr as td expr@(Cletrec ds e) = do
     (qs, e')       <- tiExpr (as' ++ as) td e
     return (ps ++ qs, Cletrec ds' e')
 
-tiExpr as td (CSelect e i) = tiSelect (ImplRead Nothing) as td e i id
-tiExpr as td (CSelectTT ti e i) = tiSelect NoRead as td e i (const t)
-  where t = TCon (TyCon ti (Just KStar) TIabstract)
+tiExpr as td (CSelect e i) = tiSelect (ImplRead Nothing) as td e i Nothing
+tiExpr as td (CSelectTT ti e i) = tiSelect NoRead as td e i (Just ti)
 
 tiExpr as td exp@(CCon c es) = do
     (c' :>: sc, ti) <- findCons td c
@@ -393,7 +392,7 @@ tiExpr as td (CApply (CVar f) [exp]) | f `qualEq` idAsIfc =
     case (exp) of
         var@(CVar i) -> tiVar NoRead as td var
         sub@(CSub pos e1 e2) -> tiSub NoRead as td pos e1 e2
-        sel@(CSelect e i) -> tiSelect NoRead as td e i id
+        sel@(CSelect e i) -> tiSelect NoRead as td e i Nothing
         _ -> tiExpr as td exp
 
 tiExpr as td exp@(CApply f@(CVar gn) es@[(CVar i)]) | gn `qualEq` idPrimGetName = do
@@ -1958,7 +1957,7 @@ tiStmts' chke mon mt as td (CSletrec ds : ss) = do
         (qs, ss')      <- tiStmts' chke mon mt (as' ++ as) td ss
         return (ps ++ qs, Cletrec ds' ss')
 tiStmts' chke mon mt type_env expected_type (CSletseq defs : rest_stmts) = do
-        defs_without_patterns <- mapM expCLMatch defs >>= return . concat
+        defs_without_patterns <- mapM (expCLMatch True) defs >>= return . concat
         (provisos_from_defs, type_env_from_defs, rewritten_defs)
             <- tiSeq tiLetseqDef type_env defs_without_patterns
         (provisos_from_stmts, rewritten_stmts)
@@ -2052,8 +2051,8 @@ tiRule' as cr@(CRuleNest rps mi quals0 rs) = do
 -----------------------------------------------------------------------------
 
 -- XXX use less tyvars
-tiSelect :: ImplReadTag -> [Assump] -> Type -> CExpr -> Id -> (Type -> Type) -> TI ([VPred], CExpr)
-tiSelect readTag as td e i f = do
+tiSelect :: ImplReadTag -> [Assump] -> Type -> CExpr -> Id -> Maybe Id -> TI ([VPred], CExpr)
+tiSelect readTag as td e i mStructTi = do
     -- For tracing:
     -- let exp = CSelect e i
 
@@ -2071,15 +2070,33 @@ tiSelect readTag as td e i f = do
                    CVar _ ->
                      tiVar recReadTag as te e
                    CSub pos e1 e2 -> tiSub recReadTag as te pos e1 e2
-                   CSelect e_in i_in -> tiSelect recReadTag as te e_in i_in id
+                   CSelect e_in i_in -> tiSelect recReadTag as te e_in i_in Nothing
                    _ ->
                      tiExpr as te e
 
     --do s <- getSubst; trace ("sel1 " ++ ppReadable ((exp, apSub s td), (e, apSub s te), (i, apSub s tf))) $ return ()
     -- Normalize the struct type to expand associated type functions
     -- so that field access works through type function results.
-    s_sel <- getSubst
-    struct_ty <- expandFullType (apSub s_sel (f te))
+    (st_ps, struct_ty) <-
+        case mStructTi of
+          Nothing -> do
+            s_sel <- getSubst
+            st <- expandFullType (apSub s_sel te)
+            return ([], st)
+          Just sti -> do
+            symt <- getSymTab
+            case findType symt sti of
+              Just (TypeInfo _ _ _ (TItype _ _) _) -> do
+                tc <- findTyCon sti
+                st0 <- instantiateStructType sti tc
+                eqs <- unify e te st0
+                s_sel <- getSubst
+                st <- expandFullType (apSub s_sel st0)
+                return (eqs, st)
+              _ -> do
+                let rawSt = TCon (TyCon sti (Just KStar) TIabstract)
+                st <- expandFullType rawSt
+                return ([], st)
     (i' :>: sc, ti, n)  <- findFields struct_ty i
     (qs :=> t, ts)  <- freshInstT "F" i sc tf
     -- do s <- getSubst; trace ("sel2 " ++ ppReadable (exp, apSub s t, apSub s tf)) $ return ()
@@ -2088,7 +2105,7 @@ tiSelect readTag as td e i f = do
            eq_ps <- unify e te te0
            qs'             <- concatMapM (mkVPred (getPosition e)) qs
            let (tts, fts)  = splitAt n ts
-           let base_expr = return (td0, eq_ps++ps++qs', iAPs (CApply (cTApply (CSelectT ti i') tts) [e']) fts qs')
+           let base_expr = return (td0, st_ps++eq_ps++ps++qs', iAPs (CApply (cTApply (CSelectT ti i') tts) [e']) fts qs')
            tryReadDesugar base_expr readTag as td (CSelect e i)
       _ -> internalError ("tiSelect non-function field type: " ++ ppReadable (te, i, t))
 
@@ -2108,12 +2125,12 @@ tiField1 as rt (f, e) = do
     -- traceM("tiField1 enter")
     (f' :>: sc, _, n) <- findFields rt f
     (qs :=> ft0, xts) <- freshInstT "G" f sc rt
-    -- Fields might be defined using type constructors (like SizeOf),
-    -- so replace them with vars and return the preds that determine the vars
-    -- XXX disable expanding of type synonyms until failures with TLM
-    -- XXX (type synonyms which drop parameters) is resolved
-    -- XXX (tcon_ps, ft) <- expTFun (expandSyn ft0)
-    (tcon_ps, ft) <- expTFun ft0
+    let fvs = ownTyVars (drop n xts)
+    -- Only expand type functions at construction when the field has neither
+    -- own quantified variables nor its own provisos; otherwise normT inside
+    -- tiExpl' resolves any field-local associated types (such as SizeOf)
+    -- under the field's givens without leaking obligations to the caller.
+    (tcon_ps, ft) <- if null fvs && null qs then expTFun ft0 else return ([], ft0)
     -- Unify the field type and the context expected return type,
     -- possibly returning preds which express type equality
     (t,eq_ps) <- unifyFnTo f e ft rt
@@ -2121,13 +2138,10 @@ tiField1 as rt (f, e) = do
     --posCheck "F" f
     i'               <- newVar (getIdPosition f) "tiField1"
     -- trace ("tiField1 " ++ ppReadable (f, i')) $ return ()
-    let fvs = let getTyVar (TVar v) = v
-                  getTyVar _ = internalError "TCheck.tiField1: fvs"
-              in  map getTyVar (drop n xts)
-        ft' = case ft of
-                TAp _ t -> t
+    let ft' = case ft of
+                TAp _ t_inner -> t_inner
                 _ -> internalError "TCheck.tiField1: ft'"
-        fsc = quantify fvs (apSub s (qs :=> ft'))
+        fsc = quantifyInOrder fvs (apSub s (qs :=> ft'))
         -- if "e" is just a wrapper for a tiExpl anyway, call tiExpl on
         -- the wrapped def (see comments for tiExpr on Cinterface)
         (alts, me) =
@@ -3237,6 +3251,56 @@ tiLetseqDef type_env def@(CLValueSign (CDefT _ _ _ _) _) =
   internalError ("tiLetSeqDef: CDefT " ++ ppReadable def)
 tiLetseqDef type_env def@(CLValue var_name clauses quals) =
     tiImpls False type_env [(var_name, (clauses, quals))]
+tiLetseqDef type_env (CLMatch pat (CSelectTT ti v f)) = do
+    tc <- findTyCon ti
+    let (tyc, qc) =
+          case tc of
+            tyc0@(TyCon qc0 (Just _) (TIstruct {})) -> (tyc0, qc0)
+            _ -> internalError ("TCheck.tiLetseqDef: non-struct " ++ ppReadable (ti, tc))
+    structTy <- instantiateStructType ti tyc
+    let ts_hdr = snd (splitTAp structTy)
+        recReadTag = if isEmptyId f then ImplRead Nothing else ImplRead (Just f)
+    (v_ps, v') <- case v of
+                    CVar _ -> tiVar recReadTag type_env structTy v
+                    _      -> tiExpr type_env structTy v
+    case pat of
+      CPAny {} -> do
+        s0 <- getSubst
+        let structTy0 = apSub s0 structTy
+        unless (isEmptyId f) $ do
+          _ <- findFields structTy0 f
+          return ()
+        v_id <- newVar (getPosition v) "letStructCheck"
+        let d_chk = CLValueSign (CDefT v_id [] (CQType [] structTy0)
+                                       [CClause [] [] v']) []
+        return (v_ps, [], [d_chk])
+      CPVar x -> do
+        s0 <- getSubst
+        let structTy0 = apSub s0 structTy
+        (f' :>: sc, _, n) <- findFields structTy0 f
+        let Forall ks (qs :=> fnTy) = sc
+            ownKs = drop n ks
+            ownVars = zipWith (\j ok -> TyVar (enumId "lsp" (getPosition x) j) noTyVarNo ok)
+                              [(0 :: Int)..] ownKs
+            ts_inst = take n (apSub s0 ts_hdr) ++ map TVar ownVars
+            qs_inst :=> fnTy_inst = inst ts_inst (qs :=> fnTy)
+        (t_res, eq_ps) <- unifyFnTo f x fnTy_inst structTy0
+        s1 <- getSubst
+        let structTy1 = apSub s1 structTy0
+            ts_hdr1   = take n (apSub s1 ts_hdr)
+            fsc@(Forall fscKs fscQt) = quantifyInOrder ownVars (apSub s1 (qs_inst :=> t_res))
+            fscVars = zipWith (\j fk -> TyVar (enumId "lspf" (getPosition x) j) noTyVarNo fk)
+                              [(0 :: Int)..] fscKs
+            qs_fsc :=> res_fsc = inst (map TVar fscVars) fscQt
+        v_id <- newVar (getPosition v) "letPolyRecv"
+        let d_recv = CLValueSign (CDefT v_id [] (CQType [] structTy1)
+                                        [CClause [] [] v']) []
+            selBase = CApply (cTApply (CSelectT qc f') ts_hdr1) [CVar v_id]
+            selExpr = cTApply selBase (map TVar fscVars)
+            d_x = CLValueSign (CDefT x fscVars (CQType [] (qualToType (qs_fsc :=> res_fsc)))
+                                     [CClause [] [] selExpr]) []
+        return (v_ps ++ eq_ps, [x :>: fsc], [d_recv, d_x])
+      _ -> internalError ("TCheck.tiLetseqDef: unexpected pat " ++ pfpReadable pat)
 tiLetseqDef type_env arm@(CLMatch pattern expression) =
     internalError
         ("TCheck.tiLetseqDef: CLMatch should have been desugared:\n" ++
@@ -3251,7 +3315,7 @@ tiLetseqDef type_env arm@(CLMatch pattern expression) =
 --   defs':     definitions, possibly rewritten
 tiDefls :: [Assump] -> [CDefl] -> TI ([VPred], [Assump], [CDefl])
 tiDefls type_env defs = do
-    dss        <- mapM expCLMatch defs -- convert pattern-matches to regular defs
+    dss        <- mapM (expCLMatch False) defs -- convert pattern-matches to regular defs
     let ds = concat dss
     let -- impl: untyped (implicitly typed) definitions
         impl = doSCC ds
@@ -3268,7 +3332,11 @@ tiDefls type_env defs = do
          in  case user_is of
                (_ : _) -> mkErr user_is
                _       -> mkErr all_is
-     [] -> tiBindGroup type_env (expl, impl)
+     [] -> do
+         (ps_bg, as_bg, ds_bg) <- tiBindGroup type_env (expl, impl)
+         let matchChks = [ d | d@(CLMatch (CPAny {}) (CSelectTT {})) <- ds ]
+         (ps_chk, _, ds_chk) <- tiSeq tiLetseqDef (as_bg ++ type_env) matchChks
+         return (ps_bg ++ ps_chk, as_bg, ds_bg ++ ds_chk)
      _ -> internalError "TCheck.tiDefls"
 
 -- find untyped definitions which refer to themselves
@@ -3387,41 +3455,99 @@ chkUnsyncMeths field_set ms =
 cLet :: [(Id, CType, CExpr)] -> CExpr -> CExpr
 cLet ites e = Cletseq [ CLValueSign (CDefT i [] (CQType [] t) [CClause [] [] e]) [] | (i, t, e) <- ites ] e
 
--- convert a CLMatch binding to non-pattern-matching let-bindings
-expCLMatch :: CDefl -> TI [CDefl]
-expCLMatch (CLMatch p e) =
-    case expComma p of
+-- convert a CLMatch binding to non-pattern-matching let-bindings.
+-- When keepPolyFields is True (sequential letseq and monadic bind contexts),
+-- variable/as-patterns on polymorphic or proviso-bearing struct fields are
+-- kept as CLMatch (CPVar x) (CSelectTT ...) so tiLetseqDef preserves their
+-- field schemes.
+expCLMatch :: Bool -> CDefl -> TI [CDefl]
+expCLMatch keepPolyFields (CLMatch p0 e0) =
+    case expComma p0 of
     CPAny {} -> return []
-    CPVar v -> return [bind v e]
-    CPAs v p -> expand [bind v e] (CVar v) (expComma p)
+    CPVar v -> return [bind v e0]
+    CPAs v p -> do
+        tmp <- newVar (getPosition p0) "expCLMatch"
+        expand [bind tmp e0, bind v (CVar tmp)] (CVar tmp) (expComma p)
     p' -> do
         --posCheck "H" p'
-        v <- newVar (getPosition p) "expCLMatch"
-        expand [bind v e] (CVar v) p'
+        v <- newVar (getPosition p0) "expCLMatch"
+        expand [bind v e0] (CVar v) p'
   where bind i e = CLValue i [CClause [] [] e] []
         expand ds v (CPstruct mb ti fs)
           | mb /= (Just False) = do
                 -- The check of 'mb' just confirms that the struct syntax was used.
                 -- We also need to check that the name exists and is a struct type.
-                checkTyConId ti
-                -- Now it's safe to construct selection exprs using that name
-                dss <- mapM (\ (f, p) -> expCLMatch (CLMatch p (CSelectTT ti v f))) fs
-                return (concat (ds:dss))
+                (qc, qfs, origQId) <- checkTyConId ti
+                let updids = map fst fs
+                case findDup (map unQualId updids) of
+                  i : _ -> err (getPosition i, EDupField (pfpString i))
+                  [] -> case deleteFirstsBy qualEq updids qfs of
+                          i : _ -> err (getPosition i, ENotField (pfpString qc) (pfpString i))
+                          [] -> do
+                            let origTi = setIdPosition (getPosition ti) origQId
+                                recvTag = case fs of
+                                            ((f0, _) : _) -> f0
+                                            []            -> emptyId
+                            dss <- mapM (expandField qc origTi v) fs
+                            let flatDss = concat dss
+                                hasDirectRecv = any (isDirectSelect origTi v) flatDss
+                                recvChk = if hasDirectRecv
+                                          then []
+                                          else [CLMatch (CPAny (getPosition ti))
+                                                        (CSelectTT origTi v recvTag)]
+                            return (concat [ds, recvChk, flatDss])
         expand _ _ p = err (getPosition p, EBadMatch (pfpString p))
+        isDirectSelect origTi v (CLMatch _ (CSelectTT selTi selRecv _)) =
+            selTi == origTi && selRecv == v
+        isDirectSelect origTi v (CLValue _ [CClause [] [] (CSelectTT selTi selRecv _)] []) =
+            selTi == origTi && selRecv == v
+        isDirectSelect _ _ _ = False
+        expandField qc origTi v (f, pf) = do
+          isPoly <- if keepPolyFields then isPolyOrQualField qc f else return False
+          let pf' = expComma pf
+          if isPoly
+            then expandPolyField origTi v f pf'
+            else case pf' of
+                   CPAny _ -> return []
+                   _ -> expCLMatch keepPolyFields (CLMatch pf (CSelectTT origTi v f))
+        expandPolyField _ _ _ (CPAny _) = return []
+        expandPolyField origTi v f (CPVar x) =
+          return [CLMatch (CPVar x) (CSelectTT origTi v f)]
+        expandPolyField origTi v f (CPAs x pf) = do
+          rest <- expandPolyField origTi v f (expComma pf)
+          return (CLMatch (CPVar x) (CSelectTT origTi v f) : rest)
+        expandPolyField _ _ f pf =
+          err (getPosition pf, EPolyFieldPattern (pfpString f))
+        isPolyOrQualField qc f = do
+          r <- getSymTab
+          case findField r f of
+            Nothing -> return False
+            Just fis ->
+              return $ case [ (ks, ps, n)
+                            | FieldInfo { fi_id = ti'
+                                        , fi_arity = n
+                                        , fi_assump = (_ :>: Forall ks (ps :=> _)) } <- fis
+                            , qualEq qc ti' ] of
+                         [(ks, ps, n)] -> length ks > n || not (null ps)
+                         _ -> False
         -- Note, this is duplicating some of what 'disambiguateStruct' does
         checkTyConId i = do
+          r <- getSymTab
+          let origQId = case findType r i of
+                          Just (TypeInfo (Just qi) _ _ _ _) -> qi
+                          _ -> i
           -- First check that the name is defined
           tc <- findTyCon i
           -- Then confirm that it is a struct
           case tc of
-            (TyCon _ (Just {}) (TIstruct {})) -> return ()
+            (TyCon qc (Just {}) (TIstruct _ qfs)) -> return (qc, qfs, origQId)
             _ -> err (getPosition i, ENotStructId (pfpString i))
         expComma (CPCon comma [p1, p2]) | comma == idComma =
                 CPstruct (Just True) (setIdPosition (getIdPosition comma) idPrimPair)
                     [(setIdPosition (getPosition p1) idPrimFst, p1),
                      (setIdPosition (getPosition p2) idPrimSnd, p2)]
         expComma p = p
-expCLMatch d = return [d]
+expCLMatch _ d = return [d]
 
 {-
 posCheck s x =

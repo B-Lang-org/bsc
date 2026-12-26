@@ -1,0 +1,8 @@
+package HRPatLit where
+
+struct BoxLit =
+    val :: (Literal a, Eq a) => a
+
+bad :: BoxLit -> Bool
+bad (BoxLit { val = 0 }) = True
+bad _ = False

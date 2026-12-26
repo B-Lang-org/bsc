@@ -61,3 +61,43 @@ compile_fail_error HREscapeGuard.bs T0161
 erase HRUpdate.bo
 compile_pass HRUpdate.bs {-check-subst-bound}
 compile_fail_error HREscape2.bs T0161 1 {-check-subst-bound}
+
+
+# Pattern matching on polymorphic and proviso-bearing struct/constructor fields
+# preserves the field scheme in case, sequential letseq, and bind patterns.
+test_c_veri HRPatStruct
+test_c_veri_bsv HRPatStructBSV
+test_c_veri HRPatProviso
+test_c_veri_bsv HRPatProvisoBSV
+test_c_veri HRPatZeroOwnQual
+test_c_veri HRZeroOwnSizeOf
+test_c_veri HRZeroOwnUnusedAssoc
+test_c_veri HRAsWidthAssoc
+test_c_veri HRPatAssocType
+test_c_veri HRPatViewReceiver
+test_c_veri HRPatCon
+test_c_veri_bsv HRPatConBSV
+test_c_veri HRPatAs
+test_c_veri HRLetSeqPat
+test_c_veri_bsv HRLetSeqPatBSV
+test_c_veri HRGhcCases
+
+# Recursive let keeps monomorphic instantiation when used at one type, and
+# rejects polymorphic use across distinct types; sequential wildcard and alias
+# patterns enforce field membership and concrete alias arguments; bare
+# single positional constructor argument with non-header tyvar stays T0008.
+compile_pass HRLetRec.bs
+compile_fail_error HRLetRecNeg.bs T0080
+compile_fail_error HRLetSeqWildBad.bs T0020
+compile_fail_error HRLetSeqBadFieldNeg.bs T0016
+compile_fail_error HRAliasReceiverCaseNeg.bs T0020
+compile_fail_error HRAliasReceiverLetSeqNeg.bs T0020
+compile_fail_error HRAliasNestedPolyLetSeqNeg.bs T0020
+compile_fail_error HRAliasLetRecNeg.bs T0020
+compile_fail_error HRAliasWildLetRecNeg.bs T0020
+compile_fail_error HRSingleArg.bs T0008
+
+# Non-variable sub-patterns on polymorphic/qualified fields report T0172.
+compile_fail_error HRPatNested.bs T0172
+compile_fail_error HRPatLit.bs T0172
+compile_fail_error HRPatHigherKindNeg.bs T0172

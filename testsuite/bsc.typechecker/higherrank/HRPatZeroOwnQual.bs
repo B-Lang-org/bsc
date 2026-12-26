@@ -1,0 +1,37 @@
+package HRPatZeroOwnQual where
+
+-- Fields with provisos mentioning outer struct parameters:
+--   outer has zero field-local type variables, only (Eq a);
+--   mixed has both (Eq a) and field-local (Bits b n).
+struct S a =
+    outer :: (Eq a) => a -> Bool
+    mixed :: (Eq a, Bits b n) => a -> b -> Bit n
+
+-- Matching outer without using it must not demand Eq a.
+ignoreOuter :: S a -> Bool
+ignoreOuter (S { outer = f }) = True
+
+-- Using outer demands Eq a at the call site.
+runOuter :: (Eq a) => S a -> a -> Bool
+runOuter (S { outer = f }) x = f x
+
+-- Using mixed at two distinct b types in one arm.
+runMixed :: (Eq a) => S a -> a -> (Bit 1, Bit 8)
+runMixed (S { mixed = m }) x = (m x True, m x (8'h42 :: Bit 8))
+
+mkS :: a -> S a
+mkS ref = S {
+    outer = \ y -> y == ref;
+    mixed = \ y z -> if y == ref then pack z else 0
+}
+
+sysHRPatZeroOwnQual :: Module Empty
+sysHRPatZeroOwnQual = module
+  rules
+    when True ==> do
+      let s = mkS (8'h11 :: Bit 8)
+      let i = ignoreOuter s
+      let o = runOuter s 8'h11
+      let (m1, m8) = runMixed s 8'h11
+      $display "i=%0d o=%0d m1=%0h m8=%0h" i o m1 m8
+      $finish 0

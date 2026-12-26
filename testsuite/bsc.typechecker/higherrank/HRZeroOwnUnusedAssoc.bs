@@ -1,0 +1,32 @@
+package HRZeroOwnUnusedAssoc where
+
+class HasElem a e | a -> e where
+    type Elem a = e
+    getElem :: a -> e
+
+instance HasElem Bool (Bit 8) where
+    getElem b = if b then 8'h11 else 8'h22
+
+struct Box a =
+    tag :: Bit 4
+    out :: (HasElem a e) => b -> Elem a
+
+-- Matching a struct at Clock (which has no HasElem instance) without forcing
+-- the proviso-bearing associated-type field must not demand HasElem Clock.
+{-# verilog sysHRZeroOwnUnusedAssoc #-}
+sysHRZeroOwnUnusedAssoc :: Module Empty
+sysHRZeroOwnUnusedAssoc =
+    module
+        clk <- exposeCurrentClock
+        done :: Reg Bool <- mkReg False
+        rules
+            "check": when not done ==> action
+                let bClk :: Box Clock = Box { tag = 4'h9; out = \ _ -> getElem (clk :: Clock) }
+                letseq Box { tag = t1; out = _unused } = bClk
+                let t2 = case bClk of
+                           Box { tag = tv; out = _unused2 } -> tv
+                let bBool :: Box Bool = Box { tag = 4'h3; out = \ _ -> getElem True }
+                letseq Box { out = fn } = bBool
+                $display "%0d %0d %0h" t1 t2 (fn ())
+                done := True
+                $finish 0
