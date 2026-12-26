@@ -1,0 +1,10 @@
+checking package dependencies
+compiling SharedOutputPortPath.bsv
+code generation for sysSharedOutputPortPath starts
+Error: "SharedOutputPortPath.bsv", line 22, column 8: (G0032)
+  A cycle was detected in the design prior to scheduling. It is likely that an
+  action in this module uses circular logic. The cycle is through the
+  following:
+    [Argument 1 port 1 of method `c' of submodule `s',
+     Return value 1 of method `b' of submodule `s',
+     Return value 1 of method `a' of submodule `s']
