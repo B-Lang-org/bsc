@@ -53,7 +53,10 @@ import FStringCompat
 import PreStrings(fsUnderscore)
 import PreIds
 import Flags
-import SymTab(SymTab)
+import SymTab(SymTab, FieldInfo(..), findFieldInfo)
+import Scheme(Scheme(..))
+import Assump(Assump(..))
+import Pred(Qual(..), inst)
 import Error(internalError, EMsg, ErrMsg(..), ErrorHandle,
              recordHandleOpen, recordHandleClose)
 import Position
@@ -72,7 +75,8 @@ import ISyntaxSubst(eSubst, etSubst, eSubstBatch, tSubst, tSubstBatch)
 import IConv(iConvT, iConvSymNumT, iConvExpr)
 import ISyntaxUtil
 import ASize(ASize(..), pattern SizeConst, concreteSize,
-             aSizeAdd, aSizeSub, aSizeMul, aSizeLog2, aSizeExp2, eqASize,
+             aSizeAdd, aSizeSub, aSizeMul, aSizeLog2, aSizeExp2,
+             aSizeMax, aSizeMin, eqASize,
              normNumIType, solveLinearVar)
 import SizeSolver(SizeConstraint(..), SizeCheckResult(..),
                   checkSizeProvisos, checkSizeComparison)
@@ -745,6 +749,26 @@ orderedFTVars ty = reverse (fst (go S.empty [] S.empty ty))
 numericProvisoIds :: [Id]
 numericProvisoIds = [idAdd, idMul, idDiv, idLog, idMax, idMin, idNumEq]
 
+collectModTyBitWidths :: Flags -> SymTab -> IType -> [IType]
+collectModTyBitWidths flags symt = nub . go S.empty
+  where
+    go vis ty = case splitITAp ty of
+      (ITCon c _ _, [sz])
+        | (c == idBit || c == idInout_) && isNumericIType sz && not (S.null (fTVars sz)) -> [sz]
+      (ITCon cid _ (TIstruct (SInterface _) fs), cargs)
+        | S.notMember cid vis ->
+            let vis' = S.insert cid vis
+                cargsCT = map iToCT cargs
+                fieldTys = [ iConvT flags symt ft
+                           | fid <- fs
+                           , Just (FieldInfo { fi_assump = _ :>: Forall _ qt }) <- [findFieldInfo symt cid fid]
+                           , _ :=> ft <- [inst cargsCT qt] ]
+            in  concatMap (go vis') fieldTys
+      _ -> case ty of
+             ITAp f a       -> go vis f ++ go vis a
+             ITForAll _ _ b -> go vis b
+             _              -> []
+
 -- Strip leading IKNum type lambdas and numeric proviso dictionary lambdas on a
 -- synthesized module, solve auxiliary and fundep-determined KNum variables into
 -- ITypes over the minimal independent size parameters, and verify proviso
@@ -775,8 +799,8 @@ prepareParameterizedModule origParamOrder modId modType modExpr0 = do
             ty_var_ids = map fst ty_vars
             ty_var_set = S.fromList ty_var_ids
             iface_vars0 = filter (`S.member` ty_var_set) (orderedFTVars mod_ty)
-            spByName = M.fromList [ (getIdBaseString v, v) | v <- iface_vars0 ]
-            orderedFromSrc = nub (mapMaybe ((`M.lookup` spByName) . getIdBaseString) origParamOrder)
+            tyVarByName = M.fromList [ (getIdBaseString v, v) | v <- ty_var_ids ]
+            orderedFromSrc = nub (mapMaybe ((`M.lookup` tyVarByName) . getIdBaseString) origParamOrder)
             iface_vars = orderedFromSrc ++ filter (`S.notMember` S.fromList orderedFromSrc) iface_vars0
             iface_var_set = S.fromList iface_vars
             aux_vars = filter (`S.notMember` iface_var_set) ty_var_ids
@@ -784,14 +808,17 @@ prepareParameterizedModule origParamOrder modId modType modExpr0 = do
         -- 1. Solve auxiliary proviso-only KNum variables in terms of interface/arg vars.
         (aux_sols, provisos_after_aux) <- solveNumericProvisos modId iface_var_set aux_vars raw_provisos
         -- 2. Separate independent KNum parameters from fundep-determined interface/arg vars.
+        flags <- getFlags
+        symt  <- getSymTab
         let (indep_vars, dep_sols, residual_provisos) =
                 eliminateDepParams iface_vars provisos_after_aux
             all_sols = aux_sols ++ dep_sols
             applyTySols ty = foldl' (\acc (v, s) -> normNumIType (tSubst v s acc)) ty all_sols
             resolved_rhs = [ applyTySols s | (_, s) <- all_sols ]
+            mod_bit_ws   = collectModTyBitWidths flags symt mod_ty
             size_cs = [ SCProviso cid args | (cid, args) <- residual_provisos ]
                    ++ [ SCGe rhs (ITNum 0) | rhs <- resolved_rhs ]
-        flags <- getFlags
+                   ++ [ SCGe (applyTySols sz) (ITNum 1) | sz <- mod_bit_ws ]
         satRes <- liftIO $ checkSizeProvisos flags size_cs
         case satRes of
           SCUnsat ->
@@ -2821,6 +2848,12 @@ walkNF e =
                     let p = pe1 `pConj` p_if
                     upd (pConj p0 p) (ieOr e1' e2') (wsJoin ws1 ws2)
 
+                IAps f@(ICon _ (ICPrim _ p)) ts es
+                  | p `elem` [PrimIntegerEQ, PrimIntegerLE, PrimIntegerLT,
+                              PrimIntegerToBit, PrimIntegerToUIntBits, PrimIntegerToIntBits] -> do
+                    (p', es', ws) <- walkList walkSymInt es
+                    upd (pConj p0 p') (IAps f ts es') ws
+
                 IAps f@(ICon _ (ICPrim _ p)) ts es | realPrimOp p -> do
                     (p, es', ws) <- walkList walkNF es
                     upd (pConj p0 p) (IAps f ts es') ws -- (map (mapIExprPosition cross) (zip es es'))) ws
@@ -4049,19 +4082,25 @@ conAp' _ prim@(ICPrim _ PrimCharChr) fe@(ICon prim_id _) [E e] =
 -- Dynamically unfold and evaluate integer/real primitives of one argument
 conAp' _ prim@(ICPrim _ op) fe@(ICon prim_id _) [E e]
     | (integerPrim op || realPrim op)
-    = evalStaticOp e resType handleLit
+    = (if symIntOp1 op then evalIntOp else evalStaticOp) e resType handleLit
   where pos = getIExprPosition fe -- assuming the operator has a good position
+        symIntOp1 PrimIntegerNeg  = True
+        symIntOp1 PrimIntegerLog2 = True
+        symIntOp1 _               = False
         handleLit e' | (isIConInt e' || isIConReal e') = do
           case (doPrimOp pos op [] [e']) of
             Just (Right e) -> return $ pExpr $ e
             Just (Left errmsg) -> errG (pos, errmsg)
             Nothing -> internalError ("IExpand.conAp' - can't calculate: " ++
                                       ppReadable (op, e'))
-        handleLit (ICon _ (ICSize { iSizeVal = t })) =
-          case op of
-            PrimIntegerLog2 -> mkICSizeResult pos (aSizeLog2 (ASize t))
-            _               -> nfError "integer/realPrim 1" $ mkAp fe [E (ICon prim_id (ICSize itInteger t))]
-        handleLit e' = nfError "integer/realPrim 1" $ mkAp fe [E e']
+        handleLit e' = do
+          ok <- isSymIntExprM e'
+          if ok
+            then case op of
+                   PrimIntegerNeg  -> evalSymIntNeg pos fe e'
+                   PrimIntegerLog2 -> evalSymIntLog2 pos fe e'
+                   _               -> nfError "integer/realPrim 1" $ mkAp fe [E e']
+            else nfError "integer/realPrim 1" $ mkAp fe [E e']
         -- if we touch a module parameter we can't evaluate further
         -- handleLit e' | isIConParam e' = nfError $ mkAp fe [E e']
         -- handleLit e' = return $ pExpr $ mkAp fe [E e']
@@ -4070,10 +4109,14 @@ conAp' _ prim@(ICPrim _ op) fe@(ICon prim_id _) [E e]
 -- Dynamically unfold and evaluate integer/real primitives of two arguments
 conAp' _ prim@(ICPrim _ op) fe@(ICon prim_id _) [E e1, E e2]
     | (integerPrim op || realPrim op)
-    = evalStaticOp e1 resType handleLit
+    = evalArg e1 resType handleLit
   where pos = getIExprPosition fe -- assuming the operator has a good position
+        evalArg = if symIntOp2 op then evalIntOp else evalStaticOp
+        symIntOp2 o = o `elem` [PrimIntegerAdd, PrimIntegerSub, PrimIntegerMul,
+                                PrimIntegerQuot, PrimIntegerRem, PrimIntegerDiv, PrimIntegerMod,
+                                PrimIntegerExp, PrimIntegerEQ, PrimIntegerLE, PrimIntegerLT]
         handleLit e1' =
-            do evalStaticOp e2 resType (handleLit2 e1')
+            do evalArg e2 resType (handleLit2 e1')
         handleLit2 e1' e2' | (isIConInt e1' || isIConReal e1') &&
                              (isIConInt e2' || isIConReal e2') = do
           case (doPrimOp pos op [] [e1', e2']) of
@@ -4081,12 +4124,12 @@ conAp' _ prim@(ICPrim _ op) fe@(ICon prim_id _) [E e1, E e2]
             Just (Left errmsg) -> errG (pos, errmsg)
             Nothing -> internalError ("IExpand.conAp' - can't calculate: " ++
                                       ppReadable (op, e1', e2'))
-        handleLit2 e1' e2'
-            | (isIConSize e1' || isIConSize e2')
-            , Just s1 <- exprAsSymSize e1'
-            , Just s2 <- exprAsSymSize e2' =
-              evalSymIntBinOp pos op fe e1' e2' s1 s2
-        handleLit2 e1' e2' = nfError "integer/realPrim 2" $ mkAp fe [E e1', E e2']
+        handleLit2 e1' e2' = do
+          ok1 <- isSymIntExprM e1'
+          ok2 <- if ok1 then isSymIntExprM e2' else return False
+          if ok2
+            then evalSymIntBinOp pos op fe e1' e2'
+            else nfError "integer/realPrim 2" $ mkAp fe [E e1', E e2']
         -- if we touch a module parameter, we can't evaluate further
         -- handleLit2 e1' e2' | isIConParam e1 || isIConParam e2 = nfError $ mkAp fe [E e1', E e2']
         -- handleLit2 e1' e2' = return $ pExpr $ mkAp fe [E e1', E e2']
@@ -4732,29 +4775,43 @@ doIf f@(ICon _ (ICPrim _ PrimIf)) [T t, E cnd, E thn, E els] = do
       -- The condition did not evaluate, but there is still a chance to proceed.
       -- If the then and else branch are "equal" the condition can be ignored.
       -- Should not be done via ITransform because of implicit condition handling
-          if thn == els then
-            eval1 thn
-           else do -- evaluate to WHNF and try again
-             (ethn, P pthn thn') <- evalUH thn
-             if thn' == els then
-              return (P pthn thn')
-               else do
-                (eels, P pels els') <- evalUH els
-                -- additional equality tests have moved to improveIf
-                when doTraceIf $ traceM("improveIf try: " ++ ppReadable(t,thn',els'))
-                -- attempt to merge structure (constructor, array or tuple)
-                -- return a flag about whether or not we were successful
-                (e', b)  <- improveIf f t ecnd thn' els'
-                when doTraceIf $ traceM("improveIf result: " ++ ppReadable (b, e'))
-                case (b, pthn == pels) of
-                  -- back out the change if a useful merge did not occur (for better "heaping")
-                  (False, _) -> bldAp' "PrimIf" f [T t, E ecnd, E ethn, E eels]
-                  -- if we merged and the implicit conditions match we can have a simple PExpr
-                  (True, True) -> return (P pthn e')
-                  -- if we merged, but the implicit conditions don't match we need to use pIf
-                  (True, False) -> do
-                      p_if <- pIf ecnd pthn pels
-                      return (P p_if e')
+          let evalNonConstIf =
+                if thn == els then
+                  eval1 thn
+                 else do -- evaluate to WHNF and try again
+                   (ethn, P pthn thn') <- evalUH thn
+                   if thn' == els then
+                    return (P pthn thn')
+                     else do
+                      (eels, P pels els') <- evalUH els
+                      mFolded <- foldSymIntIfM t cnd' thn' els'
+                      case mFolded of
+                        Just (fpos, foldedSz) -> do
+                          P pf fe' <- mkICSizeResult fpos foldedSz
+                          p_if <- pIf ecnd pthn pels
+                          return (P (pConj p (pConj pf p_if)) fe')
+                        Nothing -> do
+                          -- additional equality tests have moved to improveIf
+                          when doTraceIf $ traceM("improveIf try: " ++ ppReadable(t,thn',els'))
+                          -- attempt to merge structure (constructor, array or tuple)
+                          -- return a flag about whether or not we were successful
+                          (e', b)  <- improveIf f t ecnd thn' els'
+                          when doTraceIf $ traceM("improveIf result: " ++ ppReadable (b, e'))
+                          case (b, pthn == pels) of
+                            -- back out the change if a useful merge did not occur (for better "heaping")
+                            (False, _) -> bldAp' "PrimIf" f [T t, E ecnd, E ethn, E eels]
+                            -- if we merged and the implicit conditions match we can have a simple PExpr
+                            (True, True) -> return (P pthn e')
+                            -- if we merged, but the implicit conditions don't match we need to use pIf
+                            (True, False) -> do
+                                p_if <- pIf ecnd pthn pels
+                                return (P p_if e')
+          in  do mCmp <- findSymIntCmpM 256 cnd'
+                 case mCmp of
+                   Just (cpos, stuckCmp)
+                     | isStaticOnlyElabType t -> nfError "if" stuckCmp
+                     | otherwise              -> withSymCmpIf cpos stuckCmp evalNonConstIf
+                   Nothing -> evalNonConstIf
 
 doIf f as = internalError("IExpand.doIf : " ++ ppReadable f ++ ppReadable as)
 
@@ -5801,7 +5858,7 @@ reportNonSynthTypeInModuleArg modId modExpr =
                      mkEMsg v
 
 
--- Symbolic integer / size helpers (ICSize)
+-- Symbolic integer / size helpers (ICSize and symbolic itInteger IExprs)
 
 mkSizeId :: Position -> Id
 mkSizeId pos = mkId pos (mkFString "_size")
@@ -5813,19 +5870,118 @@ exprAsSymSize (ICon _ (ICInt { iVal = IntLit { ilValue = n } }))
 exprAsSymSize (ICon _ (ICSize { iSizeVal = t })) = Just (ASize t)
 exprAsSymSize _ = Nothing
 
-mkICSizeResult :: Position -> ASize -> G PExpr
-mkICSizeResult pos sz =
+asizeToIExpr :: Position -> ASize -> HExpr
+asizeToIExpr pos sz =
     case concreteSize sz of
-      Just n  -> return $ pExpr $ iMkLitAt pos itInteger n
-      Nothing -> return $ pExpr $ ICon (mkSizeId pos) (ICSize itInteger (aSizeToIType sz))
+      Just n  -> iMkLitAt pos itInteger n
+      Nothing -> ICon (mkSizeId pos) (ICSize itInteger (aSizeToIType sz))
 
--- Structural positivity/non-negativity assuming synthesized module size
--- parameters are >= 1 (required by Verilog [w - 1 : 0] ranges).
+mkICSizeResult :: Position -> ASize -> G PExpr
+mkICSizeResult pos sz = return $ pExpr $ asizeToIExpr pos sz
+
+-- Like evalStaticOp, but in size-parameterized modules keep PrimIf over
+-- itInteger intact instead of duplicating an arithmetic op into both arms
+-- (avoids 2^k blowup on loops accumulating conditional Integer increments).
+-- Never evaluates e twice.
+evalIntOp :: HExpr -> IType -> (HExpr -> G PExpr) -> G PExpr
+evalIntOp e resTy handler = do
+    ps <- getSizeParams
+    if null ps
+      then evalStaticOp e resTy handler
+      else do
+        (_, P p e') <- evalUH e
+        case e' of
+          ICon _ (ICUndet {})                             -> evalStaticOp e resTy handler
+          IAps (ICon _ (ICPrim _ PrimArrayDynSelect)) _ _ -> evalStaticOp e resTy handler
+          IAps (ICon _ (ICPrim _ PrimSetSelPosition)) _ _ -> evalStaticOp e resTy handler
+          IAps (ICon _ (ICPrim _ PrimIf)) [t] _
+            | t /= itInteger                              -> evalStaticOp e resTy handler
+          _ -> addPredG p $ handler e'
+
+-- Check whether an expression is a valid symbolic Integer expression (DAG-safe
+-- via visited heap pointers, never flattening or duplicating subtrees).
+isSymIntExprM :: HExpr -> G Bool
+isSymIntExprM e0 = fst <$> go S.empty e0
+  where
+    go vis (IRefT _ ptr _ _) | S.member ptr vis = return (True, vis)
+    go vis e = do
+      let (vis0, needEval) = case e of
+            IRefT _ ptr _ _ -> (S.insert ptr vis, True)
+            _               -> (vis, False)
+      (p, e') <- if needEval then do (_, P p' x) <- evalUH e; return (p', x)
+                             else return (pTrue, e)
+      if p /= pTrue
+        then return (False, vis0)
+        else case e' of
+          ICon _ (ICInt { iConType = t })  | t == itInteger -> return (True, vis0)
+          ICon _ (ICSize { iConType = t }) | t == itInteger -> return (True, vis0)
+          ICon _ (ICModParam t)            | t == itInteger -> return (True, vis0)
+          IAps (ICon _ (ICPrim _ op)) _ [e1]
+            | op `elem` [PrimIntegerNeg, PrimIntegerLog2] -> go vis0 e1
+          IAps (ICon _ (ICPrim _ op)) _ [e1, e2]
+            | op `elem` [PrimIntegerAdd, PrimIntegerSub, PrimIntegerMul,
+                         PrimIntegerQuot, PrimIntegerRem, PrimIntegerDiv, PrimIntegerMod,
+                         PrimIntegerExp] -> goBoth vis0 e1 e2
+          IAps (ICon _ (ICPrim _ PrimIf)) [t] [_, thn, els]
+            | t == itInteger -> goBoth vis0 thn els
+          _ -> return (False, vis0)
+    goBoth vis a b = do
+      (okA, vis1) <- go vis a
+      if okA then go vis1 b else return (False, vis1)
+
+-- Unheap only pure affine Integer subexpressions (stopping immediately on
+-- PrimIf or non-affine ops) so linear cancellation sees through heap cells
+-- without ever traversing conditional DAGs.
+unheapAffineInt :: HExpr -> G (Maybe HExpr)
+unheapAffineInt e0 = do
+    (p, e) <- case e0 of
+                IRefT {} -> do (_, P p' e') <- evalUH e0; return (p', e')
+                _        -> return (pTrue, e0)
+    if p /= pTrue
+      then return Nothing
+      else case e of
+        ICon _ (ICInt { iConType = t })  | t == itInteger -> return (Just e)
+        ICon _ (ICSize { iConType = t }) | t == itInteger -> return (Just e)
+        IAps f@(ICon _ (ICPrim _ PrimIntegerNeg)) ts [e1] ->
+            fmap (\u1 -> IAps f ts [u1]) <$> unheapAffineInt e1
+        IAps f@(ICon _ (ICPrim _ op)) ts [e1, e2]
+          | op `elem` [PrimIntegerAdd, PrimIntegerSub, PrimIntegerMul] -> do
+            m1 <- unheapAffineInt e1
+            m2 <- unheapAffineInt e2
+            return ((\u1 u2 -> IAps f ts [u1, u2]) <$> m1 <*> m2)
+        _ -> return Nothing
+
+-- Walk a symbolic Integer expression inline (never creating an itInteger IDef),
+-- unheaping references and walking any hardware Bool conditions inside PrimIf.
+walkSymInt :: HExpr -> G (PExpr, HWireSet)
+walkSymInt e0 = do
+    (_, P p0 e) <- evalUH e0
+    case e of
+      ICon _ (ICInt { iConType = t })  | t == itInteger -> return (P p0 e, wsEmpty)
+      ICon _ (ICSize { iConType = t }) | t == itInteger -> return (P p0 e, wsEmpty)
+      ICon _ (ICModParam t)            | t == itInteger -> return (P p0 e, wsEmpty)
+      IAps f@(ICon _ (ICPrim _ op)) ts es
+        | op `elem` [PrimIntegerAdd, PrimIntegerSub, PrimIntegerNeg, PrimIntegerMul,
+                     PrimIntegerQuot, PrimIntegerRem, PrimIntegerDiv, PrimIntegerMod,
+                     PrimIntegerExp, PrimIntegerLog2] -> do
+          (p', es', ws) <- walkList walkSymInt es
+          return (P (pConj p0 p') (IAps f ts es'), ws)
+      IAps f@(ICon _ (ICPrim _ PrimIf)) ts@[t] [c, thn, els]
+        | t == itInteger -> do
+          (P pc c', wsC)       <- walkNF c
+          (P pt thn', wsT)     <- walkSymInt thn
+          (P pe els', wsE)     <- walkSymInt els
+          p_if                 <- pIf c' pt pe
+          return (P (pConjs [p0, pc, p_if]) (IAps f ts [c', thn', els']),
+                  wsJoinMany [wsC, wsT, wsE])
+      _ -> nfError "walkSymInt" e
+
+-- Structural positivity/non-negativity of non-negative KNum ITypes.
+-- Unconstrained KNum variables are >= 0 (never assumed >= 1 without provisos).
 isPosASize :: ASize -> Bool
 isPosASize = go . aSizeToIType
   where
     go (ITNum n) = n >= 1
-    go (ITVar _) = True
     go (ITAp (ITAp (ITCon op _ _) a) b)
       | op == idTAdd || op == idTMax = (go a && isNonNegIT b) || (isNonNegIT a && go b)
       | op == idTMul || op == idTDiv || op == idTMin = go a && go b
@@ -5842,47 +5998,370 @@ isNonNegIT (ITAp (ITCon op _ _) a)
   | op `elem` [idTLog, idTExp] = isNonNegIT a
 isNonNegIT _ = False
 
-evalSymIntBinOp :: Position -> PrimOp -> HExpr -> HExpr -> HExpr
-                -> ASize -> ASize -> G PExpr
-evalSymIntBinOp pos op fe e1' e2' s1 s2 =
-    case op of
-      PrimIntegerAdd -> mkICSizeResult pos (aSizeAdd s1 s2)
-      PrimIntegerSub -> mkICSizeResult pos (aSizeSub s1 s2)
-      PrimIntegerMul -> mkICSizeResult pos (aSizeMul s1 s2)
-      PrimIntegerEQ
-          | eqASize s1 s2 -> return $ pExpr $ iMkBoolAt pos True
-          | SizeConst c <- s2, c <= 0, isPosASize s1 -> return $ pExpr $ iMkBoolAt pos False
-          | SizeConst c <- s1, c <= 0, isPosASize s2 -> return $ pExpr $ iMkBoolAt pos False
-          | SizeConst c <- s2, c < 0, isNonNegIT (aSizeToIType s1) -> return $ pExpr $ iMkBoolAt pos False
-          | SizeConst c <- s1, c < 0, isNonNegIT (aSizeToIType s2) -> return $ pExpr $ iMkBoolAt pos False
-          | otherwise -> evalCmpViaSolver
-      PrimIntegerLE
-          | eqASize s1 s2 -> return $ pExpr $ iMkBoolAt pos True
-          | SizeConst c <- s2, c <= 0, isPosASize s1 -> return $ pExpr $ iMkBoolAt pos False
-          | SizeConst c <- s1, c <= 0, isNonNegIT (aSizeToIType s2) -> return $ pExpr $ iMkBoolAt pos True
-          | SizeConst c <- s1, c <= 1, isPosASize s2 -> return $ pExpr $ iMkBoolAt pos True
-          | otherwise -> evalCmpViaSolver
-      PrimIntegerLT
-          | eqASize s1 s2 -> return $ pExpr $ iMkBoolAt pos False
-          | SizeConst c <- s2, c <= 1, isPosASize s1 -> return $ pExpr $ iMkBoolAt pos False
-          | SizeConst c <- s1, c <= 0, isPosASize s2 -> return $ pExpr $ iMkBoolAt pos True
-          | otherwise -> evalCmpViaSolver
-      PrimIntegerExp
-          | concreteSize s2 == Just 0 -> return $ pExpr $ iMkLitAt pos itInteger 1
-          | concreteSize s2 == Just 1 -> mkICSizeResult pos s1
-          | concreteSize s1 == Just 2 -> mkICSizeResult pos (aSizeExp2 s2)
-      _ -> nfError "integer/realPrim 2" $ mkAp fe [E e1', E e2']
+-- Extract an exact affine form (Map IType_atom coeff, constant) over non-negative
+-- KNum IType atoms from a symbolic Integer expression.
+extractAffineInt :: HExpr -> Maybe (M.Map IType Integer, Integer)
+extractAffineInt = go
   where
-    evalCmpViaSolver = do
+    mergeM f m1 m2 = M.filter (/= 0) (M.unionWith f m1 m2)
+    scaleM k m = if k == 0 then M.empty else M.map (* k) m
+    go (ICon _ (ICInt { iConType = t, iVal = IntLit { ilValue = n } }))
+      | t == itInteger = Just (M.empty, n)
+    go (ICon _ (ICSize { iConType = t, iSizeVal = sz }))
+      | t == itInteger = goIT sz
+    go (IAps (ICon _ (ICPrim _ PrimIntegerNeg)) _ [a]) = do
+      (m, c) <- go a
+      return (scaleM (-1) m, -c)
+    go (IAps (ICon _ (ICPrim _ PrimIntegerAdd)) _ [a, b]) = do
+      (m1, c1) <- go a; (m2, c2) <- go b
+      return (mergeM (+) m1 m2, c1 + c2)
+    go (IAps (ICon _ (ICPrim _ PrimIntegerSub)) _ [a, b]) = do
+      (m1, c1) <- go a; (m2, c2) <- go b
+      return (mergeM (+) m1 (scaleM (-1) m2), c1 - c2)
+    go (IAps (ICon _ (ICPrim _ PrimIntegerMul)) _ [a, b]) = do
+      (m1, c1) <- go a; (m2, c2) <- go b
+      if M.null m1 then Just (scaleM c1 m2, c1 * c2)
+      else if M.null m2 then Just (scaleM c2 m1, c1 * c2)
+      else Nothing
+    go _ = Nothing
+
+    goIT (ITNum n) = Just (M.empty, n)
+    goIT (ITAp (ITAp (ITCon op _ _) a) b)
+      | op == idTAdd = do
+          (m1, c1) <- goIT a; (m2, c2) <- goIT b
+          return (mergeM (+) m1 m2, c1 + c2)
+      | op == idTMul = do
+          (m1, c1) <- goIT a; (m2, c2) <- goIT b
+          if M.null m1 then Just (scaleM c1 m2, c1 * c2)
+          else if M.null m2 then Just (scaleM c2 m1, c1 * c2)
+          else Nothing
+    goIT t = Just (M.singleton t 1, 0)
+
+-- Reconstruct a non-negative ASize from non-negative (atom, coeff) terms and non-neg constant.
+termsToASize :: [(IType, Integer)] -> Integer -> ASize
+termsToASize ts c =
+    let addTerm acc (atom, k) =
+            let term = if k == 1 then ASize atom else aSizeMul (SizeConst k) (ASize atom)
+            in  aSizeAdd acc term
+    in  foldl' addTerm (SizeConst c) ts
+
+-- Cancel common linear terms between e1 and e2, moving positive terms to LHS
+-- and negative terms to RHS so both sides are non-negative ASize expressions.
+cancelLinearInt :: HExpr -> HExpr -> Maybe (ASize, ASize)
+cancelLinearInt e1 e2 = do
+    (m1, c1) <- extractAffineInt e1
+    (m2, c2) <- extractAffineInt e2
+    let diffM = M.filter (/= 0) (M.unionWith (+) m1 (M.map negate m2))
+        diffC = c1 - c2
+        posTs = [ (a,  k) | (a, k) <- M.toList diffM, k > 0 ]
+        negTs = [ (a, -k) | (a, k) <- M.toList diffM, k < 0 ]
+        (lhsC, rhsC) = if diffC >= 0 then (diffC, 0) else (0, -diffC)
+    return (termsToASize posTs lhsC, termsToASize negTs rhsC)
+
+cancelLinearIntM :: HExpr -> HExpr -> G (Maybe (ASize, ASize))
+cancelLinearIntM e1 e2 = do
+    m1 <- unheapAffineInt e1
+    m2 <- unheapAffineInt e2
+    return (case (m1, m2) of { (Just u1, Just u2) -> cancelLinearInt u1 u2; _ -> Nothing })
+
+-- Decide whether `lhs `op` rhs` (over non-negative ASize) is statically known.
+decideSymSizeCmp :: PrimOp -> ASize -> ASize -> G (Maybe Bool)
+decideSymSizeCmp op s1 s2 =
+    case (concreteSize s1, concreteSize s2) of
+      (Just n1, Just n2) -> return $ Just $ case op of
+          PrimIntegerEQ -> n1 == n2
+          PrimIntegerLE -> n1 <= n2
+          PrimIntegerLT -> n1 <  n2
+          _             -> False
+      _ -> case op of
+        PrimIntegerEQ
+          | eqASize s1 s2 -> return (Just True)
+          | SizeConst 0 <- s2, isPosASize s1 -> return (Just False)
+          | SizeConst 0 <- s1, isPosASize s2 -> return (Just False)
+          | otherwise -> viaSolver
+        PrimIntegerLE
+          | eqASize s1 s2 -> return (Just True)
+          | SizeConst 0 <- s2, isPosASize s1 -> return (Just False)
+          | SizeConst 0 <- s1, isNonNegIT (aSizeToIType s2) -> return (Just True)
+          | SizeConst 1 <- s1, isPosASize s2 -> return (Just True)
+          | otherwise -> viaSolver
+        PrimIntegerLT
+          | eqASize s1 s2 -> return (Just False)
+          | SizeConst c <- s2, c <= 1, isPosASize s1 -> return (Just False)
+          | SizeConst 0 <- s2, isNonNegIT (aSizeToIType s1) -> return (Just False)
+          | SizeConst 0 <- s1, isPosASize s2 -> return (Just True)
+          | otherwise -> viaSolver
+        _ -> return Nothing
+  where
+    viaSolver = do
         cs <- getSizeConstraints
         if null cs
-          then nfError "integer/realPrim 2" $ mkAp fe [E e1', E e2']
+          then return Nothing
           else do
             flags <- getFlags
-            mres <- liftIO $ checkSizeComparison flags cs op (aSizeToIType s1) (aSizeToIType s2)
-            case mres of
-              Just b  -> return $ pExpr $ iMkBoolAt pos b
-              Nothing -> nfError "integer/realPrim 2" $ mkAp fe [E e1', E e2']
+            liftIO $ checkSizeComparison flags cs op (aSizeToIType s1) (aSizeToIType s2)
+
+-- Check whether s1 >= s2 is provable so s1 - s2 can stay as a non-negative ICSize.
+canSubAsSize :: ASize -> ASize -> G Bool
+canSubAsSize s1 s2
+    | eqASize s1 s2         = return True
+    | s2 == SizeConst 0     = return True
+    | Just (l, r) <- cancelLinearInt (asizeToIExpr noPosition s1) (asizeToIExpr noPosition s2)
+    , r == SizeConst 0      = return True
+    | otherwise             = (== Just True) <$> decideSymSizeCmp PrimIntegerLE s2 s1
+
+-- Check whether s1 == k * s2 for an exact non-negative integer k.
+exactSizeMultiple :: ASize -> ASize -> Maybe Integer
+exactSizeMultiple s1 s2
+    | eqASize s1 s2 = Just 1
+    | otherwise = do
+        (m1, c1) <- extractAffineInt (asizeToIExpr noPosition s1)
+        (m2, c2) <- extractAffineInt (asizeToIExpr noPosition s2)
+        if M.null m2 then Nothing
+        else case M.toList m2 of
+          ((a0, k2) : rest) -> do
+            k1 <- M.lookup a0 m1
+            let (q, r) = k1 `quotRem` k2
+            if r == 0 && q >= 0 && c1 == q * c2 &&
+               M.size m1 == M.size m2 &&
+               all (\(a, kb) -> M.lookup a m1 == Just (q * kb)) rest
+              then Just q
+              else Nothing
+          [] -> Nothing
+
+evalSymIntNeg :: Position -> HExpr -> HExpr -> G PExpr
+evalSymIntNeg pos fe e' = case e' of
+    IAps (ICon _ (ICPrim _ PrimIntegerNeg)) _ [inner] -> return $ pExpr inner
+    IAps (ICon _ (ICPrim _ PrimIntegerSub)) _ [a, b]  -> do
+      ma <- unheapAffineInt a
+      mb <- unheapAffineInt b
+      case (mb >>= exprAsSymSize, ma >>= exprAsSymSize) of
+        (Just sb, Just sa) -> do
+          ok <- canSubAsSize sb sa
+          if ok then mkICSizeResult pos (aSizeSub sb sa)
+                else return $ pExpr $ IAps (ICon (mkId pos (getIdFString idPrimIntegerSub)) (ICPrim itIntBinOp PrimIntegerSub)) [] [b, a]
+        _ -> return $ pExpr $ mkAp fe [E e']
+    _ -> return $ pExpr $ mkAp fe [E e']
+  where
+    idPrimIntegerSub = mkId pos (mkFString "primIntegerSub")
+    itIntBinOp = itInteger `itFun` itInteger `itFun` itInteger
+
+evalSymIntLog2 :: Position -> HExpr -> HExpr -> G PExpr
+evalSymIntLog2 pos fe e' = do
+    -- Reject provably non-positive argument (e' <= 0) at compile time.
+    let zeroE = iMkLitAt pos itInteger 0
+    mc <- cancelLinearIntM e' zeroE
+    mNonPos <- case mc of
+                 Just (l, r) -> decideSymSizeCmp PrimIntegerLE l r
+                 Nothing     -> return Nothing
+    case mNonPos of
+      Just True -> errG (pos, EInvalidLog)
+      _ -> case exprAsSymSize e' of
+             Just s  -> mkICSizeResult pos (aSizeLog2 s)
+             Nothing -> return $ pExpr $ mkAp fe [E e']
+
+evalSymIntBinOp :: Position -> PrimOp -> HExpr -> HExpr -> HExpr -> G PExpr
+evalSymIntBinOp pos op fe e1' e2' =
+    case op of
+      PrimIntegerAdd
+        | isZeroIExpr e1' -> return $ pExpr e2'
+        | isZeroIExpr e2' -> return $ pExpr e1'
+        | Just s1 <- exprAsSymSize e1', Just s2 <- exprAsSymSize e2' ->
+            mkICSizeResult pos (aSizeAdd s1 s2)
+        | otherwise -> do
+            mc <- cancelLinearIntM e1' (IAps (ICon (mkId pos (mkFString "primIntegerNeg")) (ICPrim (itInteger `itFun` itInteger) PrimIntegerNeg)) [] [e2'])
+            case mc of
+              Just (l, SizeConst 0) -> mkICSizeResult pos l
+              _                     -> return $ pExpr $ mkAp fe [E e1', E e2']
+      PrimIntegerSub
+        | isZeroIExpr e2' -> return $ pExpr e1'
+        | e1' == e2'      -> return $ pExpr $ iMkLitAt pos itInteger 0
+        | Just s1 <- exprAsSymSize e1', Just s2 <- exprAsSymSize e2' -> do
+            ok <- canSubAsSize s1 s2
+            if ok then mkICSizeResult pos (aSizeSub s1 s2)
+                  else return $ pExpr $ mkAp fe [E e1', E e2']
+        | otherwise -> do
+            mc <- cancelLinearIntM e1' e2'
+            case mc of
+              Just (SizeConst 0, SizeConst 0) -> return $ pExpr $ iMkLitAt pos itInteger 0
+              _                               -> return $ pExpr $ mkAp fe [E e1', E e2']
+      PrimIntegerMul
+        | isZeroIExpr e1' || isZeroIExpr e2' -> return $ pExpr $ iMkLitAt pos itInteger 0
+        | isOneIExpr e1'  -> return $ pExpr e2'
+        | isOneIExpr e2'  -> return $ pExpr e1'
+        | Just s1 <- exprAsSymSize e1', Just s2 <- exprAsSymSize e2' ->
+            mkICSizeResult pos (aSizeMul s1 s2)
+        | otherwise -> return $ pExpr $ mkAp fe [E e1', E e2']
+      PrimIntegerQuot -> evalSymDiv True
+      PrimIntegerDiv  -> evalSymDiv True
+      PrimIntegerRem  -> evalSymDiv False
+      PrimIntegerMod  -> evalSymDiv False
+      PrimIntegerEQ   -> evalSymCmp
+      PrimIntegerLE   -> evalSymCmp
+      PrimIntegerLT   -> evalSymCmp
+      PrimIntegerExp
+        | Just n2 <- concreteInt e2', n2 < 0 -> errG (pos, EIntegerNegativeExponent)
+        | Just 0  <- concreteInt e2' -> return $ pExpr $ iMkLitAt pos itInteger 1
+        | Just 1  <- concreteInt e2' -> return $ pExpr e1'
+        | Just k  <- concreteInt e2', k >= 2, k <= 16 -> powSymInt k e1'
+        | Just 1  <- concreteInt e1', isJust (exprAsSymSize e2') ->
+            return $ pExpr $ iMkLitAt pos itInteger 1
+        | Just 2  <- concreteInt e1' ->
+            case exprAsSymSize e2' of
+              Just s2 -> mkICSizeResult pos (aSizeExp2 s2)
+              Nothing -> return $ pExpr $ mkAp fe [E e1', E e2']
+        | otherwise -> nfError "integer/realPrim 2" $ mkAp fe [E e1', E e2']
+      _ -> nfError "integer/realPrim 2" $ mkAp fe [E e1', E e2']
+  where
+    concreteInt (ICon _ (ICInt { iVal = IntLit { ilValue = n } })) = Just n
+    concreteInt _ = Nothing
+    isZeroIExpr e = concreteInt e == Just 0
+    isOneIExpr  e = concreteInt e == Just 1
+    zeroE = iMkLitAt pos itInteger 0
+
+    powSymInt 1 x = return $ pExpr x
+    powSymInt k x = do
+      let mulFe = ICon (mkId pos (mkFString "primIntegerMul"))
+                       (ICPrim (itInteger `itFun` itInteger `itFun` itInteger) PrimIntegerMul)
+      P _ sq <- powSymInt (k `div` 2) x
+      P _ p2 <- evalSymIntBinOp pos PrimIntegerMul mulFe sq sq
+      if odd k then evalSymIntBinOp pos PrimIntegerMul mulFe p2 x
+               else return $ pExpr p2
+
+    evalSymDiv isQuot = do
+      -- Reject concrete 0 or solver-provably-0 divisors at compile time.
+      mDivZero <- case concreteInt e2' of
+                    Just 0  -> return (Just True)
+                    Just _  -> return (Just False)
+                    Nothing -> do
+                      mc <- cancelLinearIntM e2' zeroE
+                      case mc of
+                        Just (l, r) -> decideSymSizeCmp PrimIntegerEQ l r
+                        Nothing     -> return Nothing
+      case mDivZero of
+        Just True -> errG (pos, EDivideByZero)
+        _ -> case concreteInt e2' of
+               Just 1    -> return $ pExpr $ if isQuot then e1' else zeroE
+               Just (-1) | not isQuot -> return $ pExpr zeroE
+               _ | isZeroIExpr e1', mDivZero == Just False -> return $ pExpr zeroE
+                 | Just s1 <- exprAsSymSize e1', Just s2 <- exprAsSymSize e2'
+                 , mDivZero == Just False
+                 , Just k <- exactSizeMultiple s1 s2 ->
+                     return $ pExpr $ iMkLitAt pos itInteger (if isQuot then k else 0)
+                 | otherwise -> return $ pExpr $ mkAp fe [E e1', E e2']
+
+    evalSymCmp = do
+      mc <- cancelLinearIntM e1' e2'
+      case mc of
+        Just (lhs, rhs) -> do
+          mRes <- decideSymSizeCmp op lhs rhs
+          case mRes of
+            Just b  -> return $ pExpr $ iMkBoolAt pos b
+            Nothing -> return $ pExpr $ mkAp fe [E (asizeToIExpr pos lhs), E (asizeToIExpr pos rhs)]
+        Nothing
+          | e1' == e2' -> return $ pExpr $ iMkBoolAt pos (op /= PrimIntegerLT)
+          | otherwise  -> return $ pExpr $ mkAp fe [E e1', E e2']
+
+-- Fold min(a,b), max(a,b), and abs(a-b) over non-negative ASize operands
+-- directly into ICSize (TMin / TMax / TSub (TMax a b) (TMin a b)) so
+-- alternating min/max loops stay linear and abs differences stay non-negative.
+foldSymIntIfM :: IType -> HExpr -> HExpr -> HExpr -> G (Maybe (Position, ASize))
+foldSymIntIfM t cnd thn els
+    | t /= itInteger = return Nothing
+    | isPrimIfE thn || isPrimIfE els = return Nothing
+    | otherwise = do
+        mc <- matchCmpM S.empty cnd
+        case mc of
+          Nothing -> return Nothing
+          Just (pos, neg, a, b) -> do
+            mThn <- unheapAffineInt thn
+            mEls <- unheapAffineInt els
+            let (lo, hi) = if neg then (b, a) else (a, b)
+            return $ do
+              ut <- mThn; ue <- mEls
+              case (exprAsSymSize ut, exprAsSymSize ue) of
+                (Just st, Just se)
+                  | eqASize st lo && eqASize se hi -> Just (pos, aSizeMin lo hi)
+                  | eqASize st hi && eqASize se lo -> Just (pos, aSizeMax lo hi)
+                _ | isDiff hi lo ut && isDiff lo hi ue ->
+                      Just (pos, aSizeSub (aSizeMax lo hi) (aSizeMin lo hi))
+                  | otherwise -> Nothing
+  where
+    isPrimIfE (IAps (ICon _ (ICPrim _ PrimIf)) _ _) = True
+    isPrimIfE _                                     = False
+    matchCmpM vis e0 = do
+      (e, vis') <- peekHExprVis vis e0
+      case e of
+        IAps (ICon _ (ICPrim _ PrimBNot)) _ [inn] ->
+            fmap (\(p, n, a, b) -> (p, not n, a, b)) <$> matchCmpM vis' inn
+        IAps (ICon ci (ICPrim _ op)) _ [e1, e2]
+          | op == PrimIntegerLE || op == PrimIntegerLT -> do
+            mu1 <- unheapAffineInt e1
+            mu2 <- unheapAffineInt e2
+            return ((\u1 u2 -> (getIdPosition ci, False, u1, u2))
+                    <$> (mu1 >>= exprAsSymSize) <*> (mu2 >>= exprAsSymSize))
+        _ -> return Nothing
+    isDiff x y e = case cancelLinearInt e (asizeToIExpr noPosition x) of
+                     Just (l, r) -> l == SizeConst 0 && eqASize r y
+                     Nothing     -> False
+
+isStaticOnlyElabType :: IType -> Bool
+isStaticOnlyElabType t = case leftmost t of
+    ITCon cid _ _ -> cid `elem`
+        [ idModule, idRules, idClock, idReset, idInout, idInout_
+        , idList, idPosition, idType, idName, idAttributes ]
+    _ -> False
+
+peekHExprVis :: S.Set HeapPointer -> HExpr -> G (HExpr, S.Set HeapPointer)
+peekHExprVis vis e@(IRefT _ ptr _ r)
+    | S.member ptr vis = return (e, vis)
+    | otherwise = getHeap r >>= \hc -> case hc of
+        HWHNF { hc_pexpr = P _ e' } -> peekHExprVis (S.insert ptr vis) e'
+        HNF   { hc_pexpr = P _ e' } -> peekHExprVis (S.insert ptr vis) e'
+        _                           -> return (e, S.insert ptr vis)
+peekHExprVis vis (ICon _ (ICValue { iValDef = e })) = peekHExprVis vis e
+peekHExprVis vis e = return (e, vis)
+
+findSymIntCmpM :: Int -> HExpr -> G (Maybe (Position, HExpr))
+findSymIntCmpM maxSteps e0 = do
+    ps <- getSizeParams
+    if null ps
+      then return Nothing
+      else (\(r, _, _) -> r) <$> go maxSteps S.empty e0
+  where
+    go !b vis _ | b <= 0 = return (Nothing, vis, 0)
+    go !b vis expr = do
+        (e, vis') <- peekHExprVis vis expr
+        case e of
+          IAps f@(ICon ci (ICPrim _ op)) _ [e1, e2]
+            | op `elem` [PrimIntegerEQ, PrimIntegerLE, PrimIntegerLT] ->
+                return (Just (getIdPosition ci, IAps f [] [e1, e2]), vis', b - 1)
+          IAps (ICon _ (ICPrim _ op)) _ es
+            | op `elem` [PrimBNot, PrimBAnd, PrimBOr, PrimIf, PrimOrd, PrimChr] ->
+                goList (b - 1) vis' es
+          _ -> return (Nothing, vis', b - 1)
+    goList !b vis [] = return (Nothing, vis, b)
+    goList !b vis (x:xs)
+        | b <= 0 = return (Nothing, vis, 0)
+        | otherwise = do
+            (r, v', b') <- go b vis x
+            if isJust r then return (r, v', b') else goList b' v' xs
+
+withSymCmpIf :: Position -> HExpr -> G PExpr -> G PExpr
+withSymCmpIf cpos stuckCmp act = do
+    m <- getSymCmpIfs
+    vm <- getSymCmpVisits
+    let visits = M.findWithDefault 0 cpos vm + 1
+    case M.lookup cpos m of
+      Just (cnt, firstCmp) | cnt >= 256 || visits >= 4096 -> nfError "if" firstCmp
+      cur -> do
+          let (cnt', cmp', delOnExit) = maybe (1, stuckCmp, True) (\(c, fc) -> (c + 1, fc, False)) cur
+          setSymCmpVisits (M.insert cpos visits vm)
+          setSymCmpIfs (M.insert cpos (cnt', cmp') m)
+          res <- act
+          m' <- getSymCmpIfs
+          setSymCmpIfs (if delOnExit then M.delete cpos m' else M.adjust (\(c, fc) -> (c - 1, fc)) cpos m')
+          return res
 
 handleIntToBits :: String -> String -> HExpr -> IType -> HExpr -> G PExpr
 handleIntToBits kindName fname fe ty e = evalStaticOp e resBitTy handleInt
@@ -5910,7 +6389,13 @@ handleIntToBits kindName fname fe ty e = evalStaticOp e resBitTy handleInt
         in  case ty of
               ITNum 0 -> return $ pExpr $ iMkLitAt cpos (itBitN 0) 0
               _       -> return $ pExpr $ ICon (mkSizeId cpos) (ICSize resBitTy sz)
-    handleInt e' = nfError fname $ mkAp fe [T ty, E e']
+    handleInt e' = do
+        ok <- isSymIntExprM e'
+        if ok
+          then case ty of
+                 ITNum 0 -> return $ pExpr $ iMkLitAt pos (itBitN 0) 0
+                 _       -> return $ pExpr $ mkAp fe [T ty, E e']
+          else nfError fname $ mkAp fe [T ty, E e']
 
 handleUnsignedBitsToInt :: String -> HExpr -> HExpr -> G PExpr
 handleUnsignedBitsToInt fname fe e = evalStaticOp e itInteger handleInt

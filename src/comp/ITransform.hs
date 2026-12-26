@@ -252,8 +252,8 @@ runCSE e@(IAps _ _ _) = do
   -- because "runCSE" is called from iTrExpr, which already recurses on the
   -- arguments, so runCSE will already have been called on the arguments.
   let t = iGetType e
-  -- Only CSE applications that are not actions or tuple method values
-  if not (isActionType t || isPairType t) then
+  -- Only CSE applications that are not actions, tuple method values, or symbolic Integer exprs
+  if not (isActionType t || isPairType t || t == itInteger) then
       newExprT t e
    else
       return e

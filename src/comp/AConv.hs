@@ -6,7 +6,7 @@ import Control.Monad(when, liftM, forM, zipWithM)
 import Data.Bits(shiftL)
 import Classic(isClassic)
 import Control.Monad.Except(throwError)
-import Control.Monad.State(StateT, runStateT, gets, get, put)
+import Control.Monad.State(StateT, runStateT, gets, get, put, modify)
 import Control.Monad.Reader(ReaderT, runReaderT, withReaderT, ask)
 import PPrint(ppReadable, ppString)
 import PFPrint(pfpString)
@@ -25,7 +25,7 @@ import ISyntax
 import ISyntaxUtil
 import IExpandUtils(isNumericIType)
 import ITransform(iTransExpr, iTransBoolExpr)
-import IntLit(IntLit(..), ilDec, ilSizedDec)
+import IntLit(IntLit(..), ilDec, ilSizedDec, ilSizedHex, ilBin)
 import ASyntax
 import ASyntaxUtil
 import GenWrapUtils(isGenId, dropGenSuffixId)
@@ -71,6 +71,8 @@ data AState = AState {
         errHandle :: ErrorHandle,
         varNo :: !Int, -- for new variable names
         cseMap :: CSEMap, -- for CSE
+        lpCseMap :: CSEMap, -- for DefP_LocalParam CSE (param / $clog2 helpers)
+        lpDefList :: [ADef], -- accumulated DefP_LocalParam defs (reverse order)
         stVarMap :: IdMap, -- I-expr names to A-expr names
         ieDefMap :: IEDefMap, -- accumulated definitions
         flags :: Flags, -- to hold the flags on the Monad
@@ -87,6 +89,8 @@ aInitState errh svm flags =
              errHandle = errh,
              varNo = 1,
              cseMap = M.empty,
+             lpCseMap = M.empty,
+             lpDefList = [],
              stVarMap = svm,
              ieDefMap = M.empty,
              flags = flags,
@@ -116,6 +120,18 @@ addMap :: AExpr -> AId -> AType -> M ()
 addMap e i t = do
         s <- get
         put (s { cseMap = M.insert e (i, t, e) (cseMap s) })
+
+findLocalParam :: AExpr -> AType -> Position -> M (AId, AType, AExpr)
+findLocalParam e t pos = do
+        s0 <- get
+        case M.lookup e (lpCseMap s0) of
+          Just ite -> return ite
+          Nothing -> do
+            i <- newAIdFromAExpr pos e
+            let d = ADef i t e [DefP_LocalParam]
+            modify $ \s -> s { lpCseMap = M.insert e (i, t, e) (lpCseMap s)
+                             , lpDefList = d : lpDefList s }
+            return (i, t, e)
 
 transId :: Id -> M Id
 transId i = do s <- get
@@ -246,6 +262,7 @@ aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcal
 
         defMap <- getDA
         cseMap <- getMap
+        lpDefs <- reverse <$> gets lpDefList
         -- traceM $ "defMap = " ++ ppReadable defMap
         -- traceM $ "cseMap = " ++ ppReadable cseMap
 
@@ -303,7 +320,7 @@ aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcal
                         [ ADef i (ae_type e) (aSubst subst_map e) props
                           | (i, (e, props)) <- M.toList defMap,
                             defPropsHasNoCSE props ]
-                in  defs_from_cse ++ non_cse_defs
+                in  defs_from_cse ++ non_cse_defs ++ lpDefs
 
         reset_list <- mapM (\ir -> do ar <- aReset ir
                                       return (getResetId ir, ar))
@@ -497,10 +514,28 @@ aExprNoCSE :: IExpr a -> M AExpr
 aExprNoCSE e = withReaderT (const True) (aExpr e)
 
 iExprToBoundSize :: IExpr a -> Maybe ASize
-iExprToBoundSize (ICon _ (ICInt { iVal = IntLit { ilValue = n } })) = Just (SizeConst n)
+iExprToBoundSize (ICon _ (ICInt { iVal = IntLit { ilValue = n } }))
+    | n >= 0 = Just (SizeConst n)
+    | otherwise = Nothing
 iExprToBoundSize (ICon _ (ICSize { iConType = ITAp _ (ITNum 32), iSizeVal = sz })) = Just (ASize sz)
 iExprToBoundSize (ICon _ (ICValue { iValDef = e })) = iExprToBoundSize e
+iExprToBoundSize (IAps (ICon _ (ICPrim _ op)) [ITNum 32] [e])
+    | op `elem` [PrimIntegerToBit, PrimIntegerToUIntBits, PrimIntegerToIntBits] = symIntToBoundSize e
 iExprToBoundSize _ = Nothing
+
+symIntToBoundSize :: IExpr a -> Maybe ASize
+symIntToBoundSize (ICon _ (ICInt { iVal = IntLit { ilValue = n } }))
+    | n >= 0 = Just (SizeConst n)
+    | otherwise = Nothing
+symIntToBoundSize (ICon _ (ICSize { iSizeVal = sz })) = Just (ASize sz)
+symIntToBoundSize (ICon _ (ICValue { iValDef = e })) = symIntToBoundSize e
+symIntToBoundSize (IAps (ICon _ (ICPrim _ PrimIntegerAdd)) _ [a, b]) =
+    aSizeAdd <$> symIntToBoundSize a <*> symIntToBoundSize b
+symIntToBoundSize (IAps (ICon _ (ICPrim _ PrimIntegerSub)) _ [a, b]) =
+    aSizeSub <$> symIntToBoundSize a <*> symIntToBoundSize b
+symIntToBoundSize (IAps (ICon _ (ICPrim _ PrimIntegerMul)) _ [a, b]) =
+    aSizeMul <$> symIntToBoundSize a <*> symIntToBoundSize b
+symIntToBoundSize _ = Nothing
 
 aExpr :: IExpr a -> M AExpr
 aExpr exp@(IAps (ICon isel (ICPrim _ PrimSelect)) [ITNum i1, ITNum i2, ITNum i3] [e]) = do
@@ -547,6 +582,30 @@ aExpr (IAps (ICon i (ICPrim _ PrimRange)) _ [_,_,e]) =
 -- XXX hack to get strings into the compiler (masquerade as integers or bits)
 aExpr (IAps (ICon i1 (ICPrim _ PrimIntegerToBit)) _ [IAps (ICon i2 (ICPrim _ PrimStringToInteger)) _ [s]]) =
         aExpr s
+-- Lower symbolic Integer -> Bit/UInt/Int conversions directly via 64-bit signed/unsigned AExprs.
+aExpr (IAps (ICon i (ICPrim _ op)) [t] [e])
+    | op `elem` [PrimIntegerToBit, PrimIntegerToUIntBits, PrimIntegerToIntBits]
+    , isNumericIType t = do
+        let pos = getIdPosition i
+        (nn, e64) <- aSymInt64 i pos e
+        resizeAExpr i pos (not nn) 64 (ASize t) e64
+-- Lower undecided symbolic Integer comparisons (==, <=, <) to hardware 64-bit comparisons.
+aExpr (IAps (ICon i (ICPrim _ op)) _ [e1, e2])
+    | op `elem` [PrimIntegerEQ, PrimIntegerLE, PrimIntegerLT] = do
+        let pos = getIdPosition i
+        (nn1, ea0) <- aSymInt64 i pos e1
+        (nn2, eb0) <- aSymInt64 i pos e2
+        ea <- mkSimpleAExpr pos ea0
+        eb <- mkSimpleAExpr pos eb0
+        let needSigned = not (nn1 && nn2)
+            aop = case (op, needSigned) of
+                    (PrimIntegerEQ, _)     -> PrimEQ
+                    (PrimIntegerLT, True)  -> PrimSLT
+                    (PrimIntegerLT, False) -> PrimULT
+                    (PrimIntegerLE, True)  -> PrimSLE
+                    (PrimIntegerLE, False) -> PrimULE
+                    _                      -> internalError ("AConv.aExpr: unexpected Integer cmp: " ++ show op)
+        return (APrim i aTBool aop [ea, eb])
 -- special cases for sign and zero extensions, since they depend on the type information
 aExpr e@(IAps (ICon i (ICPrim _ PrimSignExt)) [_,_,t] es)
     | isNumericIType t = do
@@ -1149,10 +1208,150 @@ mkSimpleAExpr pos expr = case expr of
     ASParam {} -> return expr
     _ -> do
       noCSE <- ask
-      if noCSE
-        then return expr
-        else do (aid, ty, _) <- find expr (aType expr) pos
-                return (ASDef ty aid)
+      (aid, ty, _) <- (if noCSE then findLocalParam else find) expr (aType expr) pos
+      return (ASDef ty aid)
+
+-- Resize a concrete-width `srcW`-bit AExpr to target width `dstSz` (signed or unsigned).
+resizeAExpr :: Id -> Position -> Bool -> Integer -> ASize -> AExpr -> M AExpr
+resizeAExpr cid _ _ _ (SizeConst 0) _ = return (ASInt cid (ATBitC 0) (ilDec 0))
+resizeAExpr cid pos isSigned srcW dstSz e
+  | SizeConst k <- dstSz, k == srcW = return e
+  | otherwise = do
+      e' <- mkSimpleAExpr pos e
+      let extOp = if isSigned then PrimSignExt else PrimZeroExt
+          hiIdx = case dstSz of
+                    SizeConst k -> aNat (k - 1)
+                    _           -> sizeToAExpr (aSizeSub dstSz (SizeConst 1))
+      case dstSz of
+        SizeConst k | k < srcW  -> return (APrim cid (ATBit dstSz) PrimExtract [e', hiIdx, aNat 0])
+                    | otherwise -> return (APrim cid (ATBit dstSz) extOp [e'])
+        _ -> do
+            wide <- mkSimpleAExpr pos (APrim cid (ATBit (aSizeAdd dstSz (SizeConst srcW))) extOp [e'])
+            return (APrim cid (ATBit dstSz) PrimExtract [wide, hiIdx, aNat 0])
+
+-- Lower a symbolic Integer expression (`itInteger`) straight to a 64-bit
+-- two's-complement AExpr (`ATBitC 64`) over ASParams.
+-- Returns `(isProvablyNonNeg, expr64)`.
+aSymInt64 :: Id -> Position -> IExpr a -> M (Bool, AExpr)
+aSymInt64 cid pos = go
+  where
+    opTy   = ATBitC 64
+    zero64 = ASInt cid opTy (ilSizedDec 64 0)
+    one64  = ASInt cid opTy (ilSizedDec 64 1)
+    mkSimple = mkSimpleAExpr pos
+    mkS ty op args = mkSimple (APrim cid ty op args)
+    mkB    op args = mkS aTBool op args
+
+    mkConst64 i n
+      | n >= 0 && n < (1 `shiftL` 63) = ASInt i opTy (ilSizedDec 64 n)
+      | otherwise                     = ASInt i opTy (ilSizedHex 64 (n `mod` (1 `shiftL` 64)))
+
+    go (ICon _ (ICValue { iValDef = e })) = go e
+    go (ICon i (ICInt { iVal = IntLit { ilValue = n } })) =
+        return (n >= 0, mkConst64 i n)
+    go (ICon i (ICSize { iSizeVal = sz })) =
+        (,) True <$> aSizeToAExprM i pos (SizeConst 64) (ASize sz)
+    go (ICon i (ICModParam _)) =
+        return (False, ASParam opTy i)
+    go (IAps (ICon i (ICPrim _ PrimIntegerNeg)) _ [e1]) = do
+        (_, ea) <- go e1
+        ea' <- mkSimple ea
+        return (False, APrim i opTy PrimNeg [ea'])
+    go (IAps (ICon i (ICPrim _ PrimIntegerLog2)) _ [e1]) = do
+        (_, ea) <- withReaderT (const True) (go e1 >>= \(nn, x) -> (,) nn <$> mkSimple x)
+        let clog32 = mkClog2AExpr (ATBitC 32) i ea
+        clog32' <- mkSimple clog32
+        return (True, APrim i opTy PrimZeroExt [clog32'])
+    go (IAps (ICon i (ICPrim _ PrimIntegerAdd)) _ [e1, e2]) = do
+        (nn1, ea) <- go e1; (nn2, eb) <- go e2
+        ea' <- mkSimple ea; eb' <- mkSimple eb
+        return (nn1 && nn2, APrim i opTy PrimAdd [ea', eb'])
+    go (IAps (ICon i (ICPrim _ PrimIntegerSub)) _ [e1, e2]) = do
+        (_, ea) <- go e1; (_, eb) <- go e2
+        ea' <- mkSimple ea; eb' <- mkSimple eb
+        return (False, APrim i opTy PrimSub [ea', eb'])
+    go (IAps (ICon i (ICPrim _ PrimIntegerMul)) _ [e1, e2]) = do
+        (nn1, ea) <- go e1; (nn2, eb) <- go e2
+        ea' <- mkSimple ea; eb' <- mkSimple eb
+        return (nn1 && nn2, APrim i opTy PrimMul [ea', eb'])
+    go (IAps (ICon i (ICPrim _ PrimIntegerExp)) _ [e1, e2])
+      | ICon _ (ICInt { iVal = IntLit { ilValue = 2 } }) <- e1 = do
+        (_, eb) <- go e2
+        eb' <- mkSimple eb
+        return (True, APrim i opTy PrimSL [one64, eb'])
+    go (IAps (ICon i (ICPrim _ op)) _ [e1, e2])
+      | op `elem` [PrimIntegerQuot, PrimIntegerRem, PrimIntegerDiv, PrimIntegerMod] =
+        goDiv i op e1 e2
+    go (IAps (ICon i (ICPrim _ PrimIf)) _ [c, thn, els]) = do
+        ec <- aSExpr c >>= mkSimple
+        (nn1, et) <- go thn; (nn2, ee) <- go els
+        et' <- mkSimple et; ee' <- mkSimple ee
+        return (nn1 && nn2, APrim i opTy PrimIf [ec, et', ee'])
+    go e = internalError ("AConv.aSymInt64: unexpected symbolic Integer expr: " ++ ppReadable e)
+
+    goDiv i op e1 e2 = do
+        let signAndAbs (ICon _ (ICValue { iValDef = e })) = signAndAbs e
+            signAndAbs (ICon ci (ICInt { iVal = IntLit { ilValue = n } })) =
+                return (Just (n < 0),
+                        ASInt ci aTBool (ilBin (if n < 0 then 1 else 0)),
+                        mkConst64 ci (abs n))
+            signAndAbs x = do
+                (nn, ex0) <- go x
+                ex <- mkSimple ex0
+                if nn
+                  then return (Just False, ASInt i aTBool (ilBin 0), ex)
+                  else do
+                    s    <- mkB PrimExtract [ex, aNat 63, aNat 63]
+                    negX <- mkS opTy PrimNeg [ex]
+                    mag  <- mkS opTy PrimIf [s, negX, ex]
+                    return (Nothing, s, mag)
+            mkSel (Just True)  _  tE _  = return tE
+            mkSel (Just False) _  _  fE = return fE
+            mkSel Nothing      cE tE fE = return (APrim i opTy PrimIf [cE, tE, fE])
+            xorSign True  e = (,) Nothing <$> mkB PrimBNot [e]
+            xorSign False e = return (Nothing, e)
+        (mSa, sa, absA) <- signAndAbs e1
+        (mSb, sb, absB) <- signAndAbs e2
+        if mSa == Just False && mSb == Just False
+          then let aop = case op of { PrimIntegerQuot -> PrimQuot; PrimIntegerDiv -> PrimQuot; _ -> PrimRem }
+               in  return (True, APrim i opTy aop [absA, absB])
+          else do
+            (mNegQ, negQ) <- case (mSa, mSb) of
+              (Just ba, Just bb) -> return (Just (ba /= bb), ASInt i aTBool (ilBin (if ba /= bb then 1 else 0)))
+              (Just ba, Nothing) -> xorSign ba sb
+              (Nothing, Just bb) -> xorSign bb sa
+              (Nothing, Nothing) -> mkB PrimEQ [sa, sb] >>= \eqS -> (,) Nothing <$> mkB PrimBNot [eqS]
+            let signedOp aop mS s = do
+                    v  <- mkS opTy aop [absA, absB]
+                    nv <- mkS opTy PrimNeg [v]
+                    mkSel mS s nv v
+            case op of
+              PrimIntegerQuot -> (,) False <$> signedOp PrimQuot mNegQ negQ
+              PrimIntegerRem  -> (,) False <$> signedOp PrimRem  mSa   sa
+              PrimIntegerDiv  -> do
+                  q   <- mkS opTy PrimQuot [absA, absB]
+                  r   <- mkS opTy PrimRem  [absA, absB]
+                  rNz <- mkB PrimEQ [r, zero64] >>= \z -> mkB PrimBNot [z]
+                  qAdj <- case mNegQ of
+                    Just False -> return q
+                    _ -> do
+                      adj <- maybe (mkB PrimBAnd [negQ, rNz]) (const (return rNz)) mNegQ
+                      q1  <- mkS opTy PrimAdd [q, one64]
+                      mkS opTy PrimIf [adj, q1, q]
+                  nv <- mkS opTy PrimNeg [qAdj]
+                  (,) False <$> mkSel mNegQ negQ nv q
+              PrimIntegerMod  -> do
+                  r     <- mkS opTy PrimRem [absA, absB]
+                  rZero <- mkB PrimEQ [r, zero64]
+                  rSubB <- mkS opTy PrimSub [r, absB]
+                  bSubR <- mkS opTy PrimSub [absB, r]
+                  oppV  <- mkSel mSb sb rSubB bSubR >>= mkSimple
+                  nr    <- mkS opTy PrimNeg [r]
+                  sameV <- mkSel mSa sa nr r >>= mkSimple
+                  nzV   <- mkSel mNegQ negQ oppV sameV >>= mkSimple
+                  let resNonNeg = mSb == Just False
+                  return (resNonNeg, APrim i opTy PrimIf [rZero, zero64, nzV])
+              _ -> internalError ("AConv.aSymInt64.goDiv: unexpected op: " ++ show op)
 
 -- Lower a symbolic size expression (`ICSize`) into an `AExpr` of target width `dst0`.
 aSizeToAExprM :: Id -> Position -> ASize -> ASize -> M AExpr
@@ -1162,22 +1361,7 @@ aSizeToAExprM cid pos dst0 sz0 = go dst0 sz0
     mkS ty op args = mkSimple (APrim cid ty op args)
     mkB    op args = mkS aTBool op args
     opWidthOf dstSz = case dstSz of { SizeConst k | k > 64 -> k; _ -> 64 }
-
-    resizeExpr _ _ (SizeConst 0) _ = return (ASInt cid (ATBitC 0) (ilDec 0))
-    resizeExpr isSigned srcW dstSz e
-      | SizeConst k <- dstSz, k == srcW = return e
-      | otherwise = do
-          e' <- mkSimple e
-          let extOp = if isSigned then PrimSignExt else PrimZeroExt
-              hiIdx = case dstSz of
-                        SizeConst k -> aNat (k - 1)
-                        _           -> sizeToAExpr (aSizeSub dstSz (SizeConst 1))
-          case dstSz of
-            SizeConst k | k < srcW  -> return (APrim cid (ATBit dstSz) PrimExtract [e', hiIdx, aNat 0])
-                        | otherwise -> return (APrim cid (ATBit dstSz) extOp [e'])
-            _ -> do
-                wide <- mkS (ATBit (aSizeAdd dstSz (SizeConst srcW))) extOp [e']
-                return (APrim cid (ATBit dstSz) PrimExtract [wide, hiIdx, aNat 0])
+    resizeExpr = resizeAExpr cid pos
 
     constAtWidth (SizeConst 0) _ = return (ASInt cid (ATBitC 0) (ilDec 0))
     constAtWidth (SizeConst w) n =
@@ -1214,7 +1398,7 @@ aSizeToAExprM cid pos dst0 sz0 = go dst0 sz0
       ITAp (ITCon op _ _) a
         | op == idTLog -> do
             let opW = opWidthOf dstSz
-            ea <- go (SizeConst opW) (ASize a) >>= mkSimple
+            ea <- withReaderT (const True) (go (SizeConst opW) (ASize a) >>= mkSimple)
             resizeExpr False 32 dstSz (mkClog2AExpr (ATBitC 32) cid ea)
         | op == idTExp ->
             (\one ea -> APrim cid (ATBit dstSz) PrimSL [one, ea])

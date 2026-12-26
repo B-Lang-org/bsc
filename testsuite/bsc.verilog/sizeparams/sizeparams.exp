@@ -114,6 +114,20 @@ if { $vtest == 1 } {
     find_n_strings mkProvisoBH.v "parameter " 1
 }
 
+# 12. Symbolic Integer arithmetic (div/mod/quot/rem, min/max/abs, signum,
+#     compare, small exponents, INT64_MIN) and runtime hardware comparisons
+#     in Verilog-2001 and Bluesim under both Yices and STP (0 G0010 warnings)
+test_c_veri_bsv_modules_options SymNumericOpsBSV {mkSymDivMod mkSymMinMaxCmp mkModZeroCheck mkSymNumEdge mkIntMinDiv mkDeepAltMinMax mkLogAndSatDiff} "-sat-yices"
+test_c_veri_bsv_modules_options SymNumericOpsBSV {mkSymDivMod mkSymMinMaxCmp mkModZeroCheck mkSymNumEdge mkIntMinDiv mkDeepAltMinMax mkLogAndSatDiff} "-sat-stp"
+if { $vtest == 1 } {
+    find_n_strings SymNumericOpsBSV.bsv.bsc-vcomp-out "G0010" 0
+    find_regexp mkLogAndSatDiff.v {localparam}
+    find_regexp mkLogAndSatDiff.v {\$clog2\(}
+}
+
+# 13. Classic BH symbolic Integer arithmetic and comparisons
+test_c_veri_multi SymNumericOpsBH sysSymNumericOpsBH {mkSymNumBH}
+
 # ----------
 # Negative tests (clean user-facing errors, no internal errors)
 
@@ -176,3 +190,17 @@ compile_verilog_fail_error BadSymVecIfcBSV.bsv T0043
 
 # Dynamic array select/update with symbolic-width index is not supported yet
 compile_verilog_fail_error BadDynArrayBSV.bsv G0129
+
+# Provably-zero symbolic divisor is rejected at compile time (G0059)
+compile_verilog_fail_error BadCompileDivZeroBSV.bsv G0059
+
+# Bluesim link-time division by zero and non-positive log2 are rejected cleanly (G0130)
+compile_object_pass BadSymDivZeroBSV.bsv
+link_objects_fail_error {sysBadDivZero.ba mkDivShift.ba} sysBadDivZero G0130
+link_objects_fail_error {sysBadQuotMod12.ba mkQuotMod12.ba} sysBadQuotMod12 G0130
+link_objects_fail_error {sysBadLogMod.ba mkLogMod.ba} sysBadLogMod G0130
+
+# Static-only elaboration if/loops conditioned on symbolic Integer comparisons fail cleanly (G0013)
+compile_verilog_fail_error BadSymStaticIfBSV.bsv G0013 1 mkBadSymModIf
+compile_verilog_fail_error BadSymStaticIfBSV.bsv G0013 1 mkBadSymRulesIf
+compile_verilog_fail_error BadSymStaticIfBSV.bsv G0013 1 mkBadSymLoop

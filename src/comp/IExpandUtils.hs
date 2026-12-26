@@ -58,6 +58,8 @@ module IExpandUtils(
         getPragmas, setPragmas,
         getSizeParams, setSizeParams,
         getSizeConstraints, setSizeConstraints,
+        getSymCmpIfs, setSymCmpIfs,
+        getSymCmpVisits, setSymCmpVisits,
         cleanupFinalRules,
         heapCellToHExpr,
         canLiftCond,
@@ -618,7 +620,11 @@ data GState = GState {
         g_size_params :: [Id],
 
         -- numeric proviso constraints for the module being elaborated
-        g_size_constraints :: [SizeConstraint]
+        g_size_constraints :: [SizeConstraint],
+
+        -- recursion-depth and total-visit guards for symbolic Integer cmp ifs
+        g_sym_cmp_ifs :: M.Map Position (Int, HExpr),
+        g_sym_cmp_visits :: M.Map Position Int
         }
 
 initGState :: ErrorHandle -> Flags ->
@@ -680,7 +686,9 @@ initGState errh flags symt alldefs atf_cache defId is_noinlined_func pps =
                       aggressive_cond = aggImpConds flags,
                       atfCache = atf_cache,
                       g_size_params = [],
-                      g_size_constraints = []
+                      g_size_constraints = [],
+                      g_sym_cmp_ifs = M.empty,
+                      g_sym_cmp_visits = M.empty
  }
     in  gs
 
@@ -695,6 +703,18 @@ getSizeConstraints = gets g_size_constraints
 
 setSizeConstraints :: [SizeConstraint] -> G ()
 setSizeConstraints cs = modify (\s -> s { g_size_constraints = cs })
+
+getSymCmpIfs :: G (M.Map Position (Int, HExpr))
+getSymCmpIfs = gets g_sym_cmp_ifs
+
+setSymCmpIfs :: M.Map Position (Int, HExpr) -> G ()
+setSymCmpIfs m = modify (\s -> s { g_sym_cmp_ifs = m })
+
+getSymCmpVisits :: G (M.Map Position Int)
+getSymCmpVisits = gets g_sym_cmp_visits
+
+setSymCmpVisits :: M.Map Position Int -> G ()
+setSymCmpVisits m = modify (\s -> s { g_sym_cmp_visits = m })
 
 data GOutput a = GOutput { go_clock_domains :: [(ClockDomain, [HClock])],
                            go_resets   :: [HReset],

@@ -2482,6 +2482,7 @@ data SpecDefect
     | SDNonCanonicalLit Position Integer Integer           -- pos, value, width
     | SDBadExtractBounds Position Integer Integer Integer  -- pos, hi, lo, src_width
     | SDNonPosLog Position
+    | SDDivByZero Position
     | SDSurvivingClog2 Position
 
 maxSymSizeBound :: Integer
@@ -2696,7 +2697,10 @@ classifyDefect instPos childName _ def = case def of
             ("Bit-slice [" ++ show hi ++ ":" ++ show lo ++ "] is out of range for width " ++ show sw ++ ".")
     SDNonPosLog _ ->
         err "TLog operand must be >= 1"
-            "Evaluated $clog2 argument is 0."
+            "Evaluated $clog2 argument is non-positive (<= 0)."
+    SDDivByZero _ ->
+        err "division or modulo by zero"
+            "Evaluated divisor is 0."
   where err summary det = Right (instPos, ESizeParamMismatch childName summary det)
 
 apkgRootExprs :: APackage -> [AExpr]
@@ -2747,11 +2751,20 @@ validateSpecialized tmplApkg sizeParamSet apkg =
         | (tmplAvi, specAvi) <- zip (apkg_state_instances tmplApkg) (apkg_state_instances apkg)
         , (tmplTy, specTy) <- zip (findATypes (:[]) tmplAvi) (findATypes (:[]) specAvi)
         , hasSymBit tmplTy && isZeroBit specTy ]
+    defMap = M.fromList [ (i, rhs) | ADef i _ rhs _ <- apkg_local_defs apkg ]
+    resolveLit vis (ASDef _ i) | S.notMember i vis, Just rhs <- M.lookup i defMap =
+        resolveLit (S.insert i vis) rhs
+    resolveLit _ x = x
     walkExpr e = checkExpr e ++ concatMap walkExpr (aExprSubExprs e)
     checkExpr e = checkType (aType e) ++ case e of
       ASParam _ oid -> [ SDSymbolicVar (SizeVar oid) | S.member oid sizeParamSet ]
       ASInt oid (ATBit (SizeConst w)) lit ->
           [ SDNonCanonicalLit (getPosition oid) (ilValue lit) w | not (isCanonicalBitLit w (ilValue lit)) ]
+      APrim oid _ op [_, d] | op `elem` [PrimQuot, PrimRem] ->
+          case resolveLit S.empty d of
+            ASInt _ (ATBit (SizeConst w)) l | maskToWidth w (ilValue l) == 0 ->
+                [SDDivByZero (getPosition oid)]
+            _ -> []
       APrim oid (ATBit (SizeConst out_w)) PrimExtract [src, hi, lo]
         | ATBit (SizeConst src_w) <- aType src ->
             let checkOne l = let v = ilValue l in [ SDBadExtractBounds (getPosition oid) v v src_w | v < 0 || v >= src_w ]
@@ -2764,8 +2777,10 @@ validateSpecialized tmplApkg sizeParamSet apkg =
                   (_, ASInt _ _ llo) -> checkOne llo
                   _                  -> []
       AFunCall _ oid fn False args | fn == clog2FunName ->
-          case args of
-            [ASInt _ (ATBit (SizeConst w1)) l1] | maskToWidth w1 (ilValue l1) == 0 -> [SDNonPosLog (getPosition oid)]
+          case map (resolveLit S.empty) args of
+            [ASInt _ (ATBit (SizeConst w1)) l1]
+              | let u = maskToWidth w1 (ilValue l1)
+              , u == 0 || (w1 == 64 && testBit u 63) -> [SDNonPosLog (getPosition oid)]
             _ -> [SDSurvivingClog2 (getPosition oid)]
       _ -> []
     nonSizeInstExprs = [ expr | avi <- apkg_state_instances apkg
@@ -2948,7 +2963,8 @@ specializeAPackageWith spec_name fixedUnspec ps vals apkg = (apkg', specExpr, sp
             let (ty', args') = (specType ty, map go args)
             in  case (ty', fname == clog2FunName, map resolveConst args') of
                   (ATBit (SizeConst w), True, [ASInt _ (ATBit (SizeConst w1)) l1])
-                    | let u = maskToWidth w1 (ilValue l1), u > 0 -> mkSizedLit oid w (log2 u)
+                    | let u = maskToWidth w1 (ilValue l1)
+                    , u > 0 && not (w1 == 64 && testBit u 63) -> mkSizedLit oid w (log2 u)
                   _ -> AFunCall ty' oid fname isC args'
         go (ASParam ty oid) =
             let ty' = specType ty
