@@ -570,7 +570,7 @@ bool parse_bin(tUWide* value, const char* str, unsigned int data_bits)
     }
     else if (c == '1')
     {
-      x |= (1 << idx);
+      x |= (1u << idx);
       ++bits;
       ++idx;
     }
@@ -583,13 +583,17 @@ bool parse_bin(tUWide* value, const char* str, unsigned int data_bits)
     if (idx == WORD_SIZE)
     {
       (*value)[word++] = x;
+      x = 0;
       idx = 0;
     }
   }
 
-  // write partial word at end
   if (idx != 0)
-    (*value)[word] = x;
+    (*value)[word++] = x;
+
+  // A short token is zero-extended to the memory width.
+  while (word < value->numWords())
+    (*value)[word++] = 0;
 
   return true;
 }
@@ -645,9 +649,12 @@ bool parse_hex(tUWide* value, const char* str, unsigned int data_bits)
     }
   }
 
-  // write partial word at end
   if (idx != 0)
-    (*value)[word] = x;
+    (*value)[word++] = x;
+
+  // A short token is zero-extended to the memory width.
+  while (word < value->numWords())
+    (*value)[word++] = 0;
 
   return true;
 }

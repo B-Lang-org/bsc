@@ -1,0 +1,43 @@
+package BRAMWriteCollision where
+
+import BRAMCore
+
+{-# properties sysBRAMWriteCollision = { synthesize } #-}
+sysBRAMWriteCollision :: Module Empty
+sysBRAMWriteCollision =
+  module
+    narrow :: BRAM_DUAL_PORT_BE (Bit 2) (Bit 16) 2 <- mkBRAMCore2BE 4 False
+    wide :: BRAM_DUAL_PORT_BE (Bit 2) (Bit 520) 65 <- mkBRAMCore2BE 4 False
+    step :: Reg (UInt 4) <- mkReg 0
+
+    let highByte = 1 << 64
+    rules
+      "advance": when True ==> step := step + 1
+
+      -- Different data on disjoint bytes is harmless.
+      "disjoint": when step == 0 ==>
+        action
+          narrow.a.put 1 0 0
+          narrow.b.put 2 0 0xffff
+          wide.a.put 1 0 0
+          wide.b.put highByte 0 (1 << 512)
+
+      -- Differences outside the overlap do not count.
+      "identical": when step == 1 ==>
+        action
+          narrow.a.put 2 1 0
+          narrow.b.put 2 1 1
+          wide.a.put highByte 1 0
+          wide.b.put highByte 1 1
+
+      -- Only the enabled high byte differs. The winning data is unspecified.
+      "narrowConflict": when step == 2 ==>
+        action
+          narrow.a.put 2 2 0
+          narrow.b.put 2 2 (1 << 8)
+      "wideConflict": when step == 3 ==>
+        action
+          wide.a.put highByte 2 0
+          wide.b.put highByte 2 (1 << 512)
+
+      "finish": when step == 4 ==> $finish 0
