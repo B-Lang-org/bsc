@@ -79,6 +79,22 @@ static void abort_handler(int /* unused */)
     bk_abort_now(*it);
 }
 
+// what handled the signals before the first sim installed abort_handler
+static struct sigaction saved_sigint;
+static struct sigaction saved_sigpipe;
+
+/* Put back the handler that was in place before ours, unless the program
+ * has installed another one since.  Once the last sim has ended, this code
+ * may be unloaded (a model that was loaded with dlopen), and a handler left
+ * behind would be a jump into unmapped memory.
+ */
+static void restore_handler(int sig, const struct sigaction* saved)
+{
+  struct sigaction current;
+  if (sigaction(sig, NULL, &current) == 0 && current.sa_handler == abort_handler)
+    sigaction(sig, saved, NULL);
+}
+
 static void add_abort_watcher(tSimStateHdl simHdl)
 {
   abort_watchers.push_back(simHdl);
@@ -118,10 +134,13 @@ static void* sim_thread(void* ptr)
   sa.sa_flags = 0;
   sa.sa_handler = abort_handler;
   sigemptyset(&sa.sa_mask);
+  /* the first sim keeps the handlers it replaces, for the last one to
+   * put back */
+  bool first = abort_watchers.empty();
   /* SIGINT (user types Ctrl-C) */
-  sigaction(SIGINT, &sa, NULL);
+  sigaction(SIGINT, &sa, first ? &saved_sigint : NULL);
   /* SIGPIPE (usually stdout piped to a program that exits, eg /usr/bin/head) */
-  sigaction(SIGPIPE, &sa, NULL);
+  sigaction(SIGPIPE, &sa, first ? &saved_sigpipe : NULL);
 
   /* add this sim to the signal watch list */
   add_abort_watcher(simHdl);
@@ -142,6 +161,11 @@ static void* sim_thread(void* ptr)
 
   /* remove this sim from the signal watch list */
   remove_abort_watcher(simHdl);
+  if (abort_watchers.empty())
+  {
+    restore_handler(SIGINT, &saved_sigint);
+    restore_handler(SIGPIPE, &saved_sigpipe);
+  }
 
   pthread_exit(NULL);
 }
