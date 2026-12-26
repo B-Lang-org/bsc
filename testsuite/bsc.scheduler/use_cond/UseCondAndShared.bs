@@ -1,0 +1,37 @@
+package UseCondAndShared where
+
+import RegFile
+
+-- With p false and q true only the right operand reads rf.  The writer
+-- reads out, so it cannot run after the reader in the same cycle either.
+{-# synthesize sysUseCondAndShared #-}
+sysUseCondAndShared :: Module Empty
+sysUseCondAndShared =
+  module
+    rf :: RegFile (Bit 2) Bool <- mkRegFileFull
+    addr :: Reg (Bit 2) <- mkReg 0
+    p :: Reg Bool <- mkReg False
+    q :: Reg Bool <- mkReg True
+    cycle :: Reg (UInt 4) <- mkReg 0
+    out :: Reg Bool <- mkReg False
+    wFired :: Reg Bool <- mkReg False
+    rFired :: Reg Bool <- mkReg False
+
+    rules
+      "count": when True ==> cycle := cycle + 1
+      "init": when cycle == 0 ==> rf.upd addr False
+
+      "writer": when cycle == 1 && not p && q ==> do
+        rf.upd addr (not out)
+        wFired := True
+
+      "reader": when cycle == 1 ==> do
+        out := (if p then rf.sub addr else True) &&
+               (if q then rf.sub addr else True)
+        rFired := True
+
+      "check": when cycle == 2 ==> do
+        if wFired && rFired
+          then $display "UNSOUND: reader and writer fired together, out = %b" out
+          else $display "writer fired: %b, reader fired: %b" wFired rFired
+        $finish 0

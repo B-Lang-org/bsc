@@ -71,7 +71,7 @@ import qualified Data.Set as S
 import Position
 import Id
 import FStringCompat
-import Data.List(union, partition, foldl')
+import Data.List(union, partition, foldl', isPrefixOf)
 import Util
 import PPrint
 import PVPrint
@@ -234,6 +234,8 @@ toListFFActionUses fus =
 
 -- ----------
 
+-- These maps never hold an empty map or list: users of the maps build a
+-- condition from each method's uses, which needs at least one use.
 type ExprUses = (MethodExprUses, FFuncExprUses)
 type ActionUses = (MethodActionUses, FFuncActionUses)
 
@@ -276,26 +278,6 @@ lookupMethodActionUse (MethodId objId methId) objmap =
 
 -- ----------
 
--- Merge expression uses by combining the use condition of identical exprs
--- (Ravi's comment: "merge only expressions -- merging actions is dangerous")
-
-mergeExprUses :: [ExprUses] -> ExprUses
-mergeExprUses uss =
-  let
-      mergeUsesFn :: M.Map AExpr UseCond -> M.Map AExpr UseCond ->
-                     M.Map AExpr UseCond
-      mergeUsesFn us1 us2 = M.unionWith orUseCond us1 us2
-
-      mergeMethodUses :: [MethodExprUses] -> MethodExprUses
-      mergeMethodUses ms = M.unionsWith (M.unionWith mergeUsesFn) ms
-
-      mergeFFuncUses :: [FFuncExprUses] -> FFuncExprUses
-      mergeFFuncUses fs = M.unionsWith mergeUsesFn fs
-
-      (muss, fuss) = unzip uss
-  in
-      (mergeMethodUses muss, mergeFFuncUses fuss)
-
 mergeActionUses :: [ActionUses] -> ActionUses
 mergeActionUses uss =
   let
@@ -311,12 +293,19 @@ mergeActionUses uss =
   in
       (mergeMethodUses muss, mergeFFuncUses fuss)
 
+-- Merge expression uses by combining the use condition of identical exprs
+-- (Ravi's comment: "merge only expressions -- merging actions is dangerous")
+
 mergeExprUsesM :: [ExprUses] -> UCM (ExprUses)
-mergeExprUsesM uss = do
+mergeExprUsesM = mergeExprUsesWithM orUseCondM
+
+mergeExprUsesWithM :: (UseCond -> UseCond -> UCM UseCond) ->
+                      [ExprUses] -> UCM (ExprUses)
+mergeExprUsesWithM orFn uss = do
   let
       mergeUsesFnM :: M.Map AExpr UseCond -> M.Map AExpr UseCond ->
                       UCM (M.Map AExpr UseCond)
-      mergeUsesFnM us1 us2 = map_unionWithM orUseCondM us1 us2
+      mergeUsesFnM us1 us2 = map_unionWithM orFn us1 us2
 
       mergeMethodUsesM :: [MethodExprUses] -> UCM (MethodExprUses)
       mergeMethodUsesM ms = map_unionsWithM (map_unionWithM mergeUsesFnM) ms
@@ -354,15 +343,32 @@ addUseCond dm c (mus, fus) =
     in
         (addCondMethUses mus, addCondFFUses fus)
 
--- extract common uses with the same condition
--- only used in eDomain
+-- return the uses of the first set that are also in the second set,
+-- with their conditions from the first set
+-- only used in bothUsesM
 intersectUses :: ExprUses -> ExprUses -> ExprUses
 intersectUses (mus1, fus1) (mus2, fus2) = (mus', fus')
-  where mus' = M.intersectionWith (M.intersectionWith M.intersection) mus1 mus2
-        fus' = M.intersectionWith (M.intersection) fus1 fus2
+  where mus' = intersectionWithMaybe mapmapinter mus1 mus2
+        fus' = intersectionWithMaybe mapinter fus1 fus2
+
+        mapmapinter s1 s2 = toMaybe (not (M.null s')) s'
+          where s' = intersectionWithMaybe mapinter s1 s2
+        mapinter s1 s2 = toMaybe (not (M.null s')) s'
+          where s' = s1 `M.intersection` s2
+
+        intersectionWithMaybe f m1 m2 =
+            M.mapMaybe id (M.intersectionWith f m1 m2)
+
+-- return the uses in both sets, with a condition that holds
+-- whenever the use's condition in either set holds
+-- only used in eDomain
+bothUsesM :: ExprUses -> ExprUses -> UCM (ExprUses)
+bothUsesM us1 us2 =
+    mergeExprUsesWithM orBothUseCondM
+        [us1 `intersectUses` us2, us2 `intersectUses` us1]
 
 -- return only uses unique to the first set
--- even if only the condition is different
+-- (a use in both sets is in "bothUsesM", whatever its conditions)
 -- only used in eDomain
 minusUses :: ExprUses -> ExprUses -> ExprUses
 minusUses (mus1, fus1) (mus2, fus2) = (mus', fus')
@@ -672,6 +678,16 @@ orUseCondM uc1 uc2 = do
     let uc' = uc { true_exprs = S.insert or_expr' (true_exprs uc) }
     return uc'
 
+-- OR the conditions of a use in both arms of an if (or operands of && or ||),
+-- but if the conjuncts they do not share refer to a def from "newDef", keep
+-- only the shared ones, so that deep trees of ifs do not make a def per use
+orBothUseCondM :: UseCond -> UseCond -> UCM UseCond
+orBothUseCondM uc1 uc2
+  | any isUsesDef (aVars or_expr) = return uc
+  | otherwise = orUseCondM uc1 uc2
+  where (uc, or_expr) = preOrUseCond uc1 uc2
+        isUsesDef i = aUsesPref `isPrefixOf` getIdString i
+
 -- Ravi's original comments:
 --   we don't worry about expanding definitions here (even though the
 --   resulting conditions become predicates in conflict-free assumptions)
@@ -812,29 +828,24 @@ eDomain (APrim _ _ PrimIf [cnd, thn, els]) = do
   thn_uses  <- eDomain thn
   els_uses  <- eDomain els
   dm <- getDefMap
-  let common_uses = thn_uses `intersectUses` els_uses
-      thn_only    = addUseCond dm cnd (thn_uses `minusUses` els_uses)
+  common_uses <- bothUsesM thn_uses els_uses
+  let thn_only    = addUseCond dm cnd (thn_uses `minusUses` els_uses)
       els_only    = addUseCond dm (aNot cnd) (els_uses `minusUses` thn_uses)
   mergeExprUsesM [cond_uses, common_uses, thn_only, els_only]
+-- Only the right operand short-circuits.  Guarding both sides by each
+-- other would lose both reads when both operands decide the result.
 eDomain (APrim _ _ PrimBAnd [x, y]) = do
   x_uses <- eDomain x
   y_uses <- eDomain y
   dm <- getDefMap
-  let common = x_uses `intersectUses` y_uses
-      x_only = addUseCond dm y (x_uses `minusUses` y_uses)
-      y_only = addUseCond dm x (y_uses `minusUses` x_uses)
-  -- XXX Why is this not the monadic version "mergeExprUsesM"?
-  -- XXX This could be a deliberate decision by Ravi to not CSE ANDed terms.
-  -- XXX See, for instance, revision 14202.
-  return (mergeExprUses [common, x_only, y_only])
+  let y_cond = addUseCond dm x y_uses
+  mergeExprUsesWithM orBothUseCondM [x_uses, y_cond]
 eDomain (APrim _ _ PrimBOr [x, y]) = do
-   x_uses <- eDomain x
-   y_uses <- eDomain y
-   dm <- getDefMap
-   let common = x_uses `intersectUses` y_uses
-       x_only = addUseCond dm (aNot y) (x_uses `minusUses` y_uses)
-       y_only = addUseCond dm (aNot x) (y_uses `minusUses` x_uses)
-   mergeExprUsesM [common, x_only, y_only]
+  x_uses <- eDomain x
+  y_uses <- eDomain y
+  dm <- getDefMap
+  let y_cond = addUseCond dm (aNot x) y_uses
+  mergeExprUsesWithM orBothUseCondM [x_uses, y_cond]
 eDomain (APrim _ _ PrimArrayDynSelect [arr_e, idx_e]) = do
    idx_uses <- eDomain idx_e
    arr_uses <- eDomainArray idx_e arr_e
