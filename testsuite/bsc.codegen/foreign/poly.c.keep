@@ -21,3 +21,8 @@ void poly_add(unsigned int* sum, unsigned int* a, unsigned int* b,
   if ((size % WORD_SIZE) != 0)
     sum[nWords-1] &= (1 << (size % WORD_SIZE)) - 1;
 }
+
+unsigned int poly_size(unsigned int* x, unsigned int size)
+{
+  return size;
+}
