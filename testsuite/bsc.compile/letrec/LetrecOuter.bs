@@ -1,0 +1,31 @@
+package LetrecOuter(sysLetrecOuter) where
+
+-- The local dictionary argument does not quantify a new type variable.
+timesFour :: (Arith a) => a -> a
+timesFour x =
+    let f :: (Arith a) => Bool -> a -> a
+        f b y = if b then g (y + y) else y + y
+        g :: a -> a
+        g y = f False y
+    in f True x
+
+-- Use the enclosing width and dictionary in module-valued clauses.
+mkChoice :: (Bits a n) => a -> a -> Module (Reg (Bit n))
+mkChoice x y =
+    let f :: Bool -> Module (Reg (Bit n))
+        f True = g False
+        f False = mkReg (pack x)
+        g :: Bool -> Module (Reg (Bit n))
+        g True = f False
+        g False = mkReg (pack y)
+    in f True
+
+sysLetrecOuter :: Module Empty
+sysLetrecOuter =
+  module
+    r :: Reg (Bit 8) <- mkChoice (1 :: Bit 8) 10
+    rules
+      when True ==>
+        action
+          $display "%0d" (timesFour r._read)
+          $finish 0

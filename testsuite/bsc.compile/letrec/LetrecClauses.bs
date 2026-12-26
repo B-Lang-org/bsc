@@ -1,0 +1,23 @@
+package LetrecClauses(sysLetrecClauses) where
+
+-- The first clause binds x. The last clause uses the enclosing x.
+choose :: Bool -> Bool -> Bool -> Bool
+choose x a b =
+    let f :: Bool -> Bool -> Bool
+        f True x when x = g False False
+        f True _ = f False True
+        f False _ = x
+        g :: Bool -> Bool -> Bool
+        g True y = f True y
+        g False y = y
+    in g a b
+
+sysLetrecClauses :: Module Empty
+sysLetrecClauses =
+  module
+    rules
+      when True ==>
+        action
+          $display (choose True True True) (choose True True False)
+                   (choose False True False) (choose False False True)
+          $finish 0

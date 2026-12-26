@@ -42,7 +42,7 @@ import ISyntaxUtil
 import Undefined
 import Prim
 import Pragma(CSchedulePragma, Pragma(..))
-import IConvLet(docycles, reorderDs, unpoly)
+import IConvLet(docycles, reorderDs, unpoly, clauseBindings)
 
 -- import Debug.Trace
 
@@ -254,19 +254,27 @@ iConvPs' flags r env cond bs n _ = internalError ("iConvPs'")
 
 iConvCs :: ErrorHandle -> Flags -> SymTab -> Env a ->
            IPVars a -> IType -> [CClause] -> IExpr a
-iConvCs errh flags r env pvs t cs@(CClause ps _ _ : _) =
+iConvCs errh flags r env pvs t cs@(CClause ps _ _ : rest) =
     foldr (uncurry ILam) (iConvCs' errh flags r env pos pvs' (map (IVar . fst) vts) ts rt cs) vts
-  where getArgs (_:ps) (ITAp (ITAp arr a) r) | arr == itArrow = a : getArgs ps r
+  where getArgs (_:ps) (ITAp (ITAp arr a) r) | arr == itArrow =
+            let (ts, rt) = getArgs ps r in (a:ts, rt)
         getArgs (_:_) t = internalError ("getArgs: " ++ ppReadable t)
-        getArgs [] rt = [rt]
-        tsrt = getArgs ps t
-        ts = init tsrt
-        rt = last tsrt
-        pickVar (CPVar v) _ = v
-        pickVar _ (IVar v) = v
-        pickVar p v = internalError ("iConvCs.pickVar: " ++ show (p, v))
-        vts = zipWith3 (\ p iv t -> (pickVar p iv, t)) ps pvs ts
-        pvs' = drop (length ps) pvs
+        getArgs [] rt = ([], rt)
+        (ts, rt) = getArgs ps t
+
+        -- One set of lambdas scopes over all clauses. A name shadowed in
+        -- the first pattern can still refer to an outer binding in another.
+        bound = clauseBindings cs
+        pickVars :: [CPat] -> IPVars a -> ([Id], IPVars a)
+        pickVars [] vs = ([], vs)
+        pickVars (CPVar v:ps) (_:vs) | null rest || M.notMember v env =
+            let (args, more) = pickVars ps vs in (v:args, more)
+        pickVars pats@(_:ps) (IVar v:vs)
+            | M.member v env || S.member v bound = pickVars pats vs
+            | otherwise = let (args, more) = pickVars ps vs in (v:args, more)
+        pickVars _ _ = internalError "iConvCs.pickVars"
+        (args, pvs') = pickVars ps pvs
+        vts = zip args ts
         pos = getPosition ps
 iConvCs errh flags r env pvs t [] = internalError "IConv.iConvCs: []"
 
@@ -421,7 +429,7 @@ iConvLet errh flags r env pvs ds = answer
                 non_cycle = reorderDs ds $
                             all_nodes List.\\ (concat cycle_nodes)
             in iConvLet errh flags r env pvs
-                   (non_cycle ++ (docycles errh ds cycle_nodes))
+                   (non_cycle ++ (docycles errh (`M.member` env) ds cycle_nodes))
 
 iAddWhen :: ErrorHandle -> Flags -> SymTab -> Env a
          -> IPVars a -> [CQual] -> (Env a -> IPVars a -> (Id, IType, IExpr a))

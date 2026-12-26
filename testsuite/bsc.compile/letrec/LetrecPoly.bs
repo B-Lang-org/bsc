@@ -1,0 +1,8 @@
+package LetrecPoly where
+
+result :: Bool
+result = let f :: a -> Bool
+             f _ = g False
+             g :: Bool -> Bool
+             g x = if x then f () else True
+         in g True
