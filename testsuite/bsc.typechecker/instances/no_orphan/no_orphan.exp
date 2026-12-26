@@ -1,0 +1,158 @@
+# Tests for orphan instances.  An orphan instance of a class is an error
+# (T0127) unless the class is declared "orphan" and the instance is too
+# ("instance orphan"), in which case it is allowed.  The class's "orphan"
+# annotation may come before or after "coherent"/"incoherent".
+#
+# A source compiled more than once has the output of each later run moved
+# to <source>.<run>.bsc-out (such as <source>.demote.bsc-out for its
+# -demote-errors run), so that it does not replace the output (or the
+# differences) of the first run.
+
+# ----------
+# Classic
+
+# Classes not declared orphan; an instance in the class's own package is
+# not an orphan
+compile_pass_no_warning NoOrphanClasses.bs
+
+# An orphan instance of each class is an error ...
+compile_fail_error NoOrphanInsts.bs T0127 3
+compare_file NoOrphanInsts.bs.bsc-out
+# ... which can be demoted to a warning
+compile_pass_warning NoOrphanInsts.bs T0127 3 {-demote-errors T0127}
+move NoOrphanInsts.bs.bsc-out NoOrphanInsts.bs.demote.bsc-out
+compare_file NoOrphanInsts.bs.demote.bsc-out
+
+# "orphan" alone and in either order with a coherence annotation: an
+# orphan instance of each class, itself declared orphan, is allowed
+compile_pass_no_warning OrphanClasses.bs
+compile_pass_no_warning OrphanInsts.bs
+
+# An orphan instance of a class declared orphan that is not itself
+# declared orphan is an error ...
+compile_fail_error OrphanInstsUnconfirmed.bs T0127
+compare_file OrphanInstsUnconfirmed.bs.bsc-out
+# ... which can be demoted to a warning
+compile_pass_warning OrphanInstsUnconfirmed.bs T0127 1 {-demote-errors T0127}
+move OrphanInstsUnconfirmed.bs.bsc-out OrphanInstsUnconfirmed.bs.demote.bsc-out
+
+# Declaring an orphan instance orphan does not allow it when its class is
+# not declared orphan
+compile_fail_error NoOrphanConfirmed.bs T0127
+compare_file NoOrphanConfirmed.bs.bsc-out
+
+# Declaring an instance orphan when it is not an orphan is a warning
+# (T0164), whether or not its class is declared orphan
+compile_pass_warning OrphanNotNeeded.bs T0164 2
+compare_file OrphanNotNeeded.bs.bsc-out
+
+# An instance in the package that defines its type is not an orphan
+compile_pass_no_warning NoOrphanTypeInst.bs
+
+# ... even when the package does not export the type
+compile_pass_no_warning NoOrphanHiddenTypeInst.bs
+compare_file NoOrphanHiddenTypeInst.bs.bsc-out
+
+# A class exported abstractly (without its methods) still rejects orphans
+compile_pass_no_warning NoOrphanAbstract.bs
+compile_fail_error NoOrphanAbstractInst.bs T0127
+compare_file NoOrphanAbstractInst.bs.bsc-out
+
+# An orphan instance is an error even if the package does not export it
+# (here because its head names types that the package does not export)
+compile_fail_error NoOrphanHidden.bs T0127 2
+compare_file NoOrphanHidden.bs.bsc-out
+
+# With several dependencies, the package must define one of the source
+# types of each dependency
+compile_fail_error NoOrphanMultiDep.bs T0127
+compare_file NoOrphanMultiDep.bs.bsc-out
+
+# The orphan error is reported along with export errors
+compile_fail_error NoOrphanExportError.bs T0010
+compare_file NoOrphanExportError.bs.bsc-out
+
+# The error comes before code generation, so no Verilog file is written
+if { $vtest == 1 } {
+    erase mkNoOrphanSynth.v
+    compile_verilog_fail_error NoOrphanSynth.bs T0127
+    if { [file exists [join [concat $subdir mkNoOrphanSynth.v] "/"]] } {
+        fail "mkNoOrphanSynth.v should not exist"
+    } else {
+        pass "mkNoOrphanSynth.v does not exist"
+    }
+}
+
+# With -continue-after-errors, the error does not stop the compile:
+# NoOrphanContinue.bo is written, with the instance poisoned, and the
+# package that imports it is compiled (and reports its own error)
+erase NoOrphanContinue.bo
+compile_fail_error NoOrphanContinueUse.bs T0020 1 {-continue-after-errors}
+compare_file NoOrphanContinueUse.bs.bsc-out
+
+# Without -continue-after-errors, importing the poisoned package is an
+# error
+compile_fail_error NoOrphanContinueOk.bs G0088
+
+# But a demoted error is a warning, and does not poison the package, so
+# importing it without -continue-after-errors is not an error
+erase OrphanContinue.bo
+compile_pass_warning OrphanContinue.bs T0127 1 {-continue-after-errors -demote-errors T0127}
+compile_pass_no_warning OrphanContinueOk.bs
+
+# With -continue-after-errors, code generation comes first, so its errors
+# are reported along with the export and orphan errors
+compile_fail_error NoOrphanContinueElab.bs T0010 1 {-verilog -continue-after-errors}
+compare_file NoOrphanContinueElab.bs.bsc-out
+
+# The coherence annotation keeps its meaning in either order
+compile_fail_error OrphanCoherent.bs T0030 2 {-incoherent-instance-matches}
+compile_pass OrphanIncoherent.bs
+
+# Each annotation may be given at most once
+compile_fail_error OrphanTwice.bs P0005
+compare_file OrphanTwice.bs.bsc-out
+
+# ----------
+# BSV
+
+compile_pass_no_warning NoOrphanClassesBSV.bsv
+
+compile_fail_error NoOrphanInstsBSV.bsv T0127 1
+compare_file NoOrphanInstsBSV.bsv.bsc-out
+compile_pass_warning NoOrphanInstsBSV.bsv T0127 1 {-demote-errors T0127}
+move NoOrphanInstsBSV.bsv.bsc-out NoOrphanInstsBSV.bsv.demote.bsc-out
+compare_file NoOrphanInstsBSV.bsv.demote.bsc-out
+
+compile_pass_no_warning OrphanClassesBSV.bsv
+compile_pass_no_warning OrphanInstsBSV.bsv
+
+compile_fail_error OrphanInstsUnconfirmedBSV.bsv T0127
+compare_file OrphanInstsUnconfirmedBSV.bsv.bsc-out
+
+compile_fail_error NoOrphanConfirmedBSV.bsv T0127
+compare_file NoOrphanConfirmedBSV.bsv.bsc-out
+
+compile_pass_warning OrphanNotNeededBSV.bsv T0164 2
+compare_file OrphanNotNeededBSV.bsv.bsc-out
+
+
+compile_fail_error OrphanTwiceBSV.bsv P0005
+compare_file OrphanTwiceBSV.bsv.bsc-out
+
+# ----------
+# Neither Bits nor SplitPorts is declared orphan: an orphan instance of
+# either is an error, which can be demoted
+
+compile_pass_no_warning NoBitsType.bs
+compile_fail_error BitsOrphan.bs T0127
+compare_file BitsOrphan.bs.bsc-out
+compile_pass_warning BitsOrphan.bs T0127 1 {-demote-errors T0127}
+move BitsOrphan.bs.bsc-out BitsOrphan.bs.demote.bsc-out
+compare_file BitsOrphan.bs.demote.bsc-out
+
+compile_fail_error SplitPortsOrphan.bs T0127
+compare_file SplitPortsOrphan.bs.bsc-out
+compile_pass_warning SplitPortsOrphan.bs T0127 1 {-demote-errors T0127}
+move SplitPortsOrphan.bs.bsc-out SplitPortsOrphan.bs.demote.bsc-out
+compare_file SplitPortsOrphan.bs.demote.bsc-out

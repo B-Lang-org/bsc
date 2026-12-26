@@ -4472,7 +4472,8 @@ Add a proviso to the surrounding construct.
 
 A new class is declared using the following syntax:
 
-\gram{typeclassDef}{ \term{typeclass} \nterm{typeclassIde}
+\gram{typeclassDef}{ \term{typeclass} \opt{\term{no\_orphan}}
+                                      \nterm{typeclassIde}
                                       \nterm{typeFormals}
                                       \opt{ \nterm{provisos}}} \\
 \grammore                  { \opt {\nterm{typedepends}} \term{;} } \\
@@ -4512,6 +4513,39 @@ two or more \nterm{type} parameters; the \nterm{typedepends} comes after the
 typeclass's provisos (if any) and before the semicolon. The
 {\nterm{overloadedDef}s} declare the overloaded variables or function
 names,  and their types.
+
+\index{orphan@\te{orphan} (typeclass annotation)}
+\index{orphan instance}
+An instance is an \emph{orphan} when its typeclass and all of its
+source types are defined in packages other than the one containing the
+instance.  The source types are the types in the parameters that the
+class's dependencies do not determine.  If the class has several
+dependencies, each has its own source types (the parameters that it
+does not determine), and the instance is an orphan if the typeclass
+and the source types of any one dependency are all defined elsewhere.
+An orphan is used only where its package is imported, so two packages
+that use the same type can silently resolve the class to different
+instances.  An orphan instance is therefore an error (T0127):
+instances must be defined in the package that defines the typeclass or
+one of the instance's source types (for each dependency, if there are
+several).  To give a type a different
+instance, wrap it in a new type defined alongside the instance.  The
+optional \texttt{orphan} annotation, written between the
+\texttt{typeclass} keyword and the typeclass name, allows orphan
+instances of the class.  A
+typeclass can have both an \texttt{orphan} and a coherence annotation,
+in either order.  An orphan instance of such a typeclass must itself
+be declared \texttt{orphan}, by writing the word after the
+\texttt{instance} keyword (Section \ref{sec-instance-def}); it is
+then accepted, with no error or warning.  The second annotation is
+required because orphan instances are discouraged even when the
+typeclass allows them: each one has to be confirmed where it is
+written, so that it is deliberate and a reader of the instance can see
+that it is an orphan.  Like the coherence words, \texttt{orphan} is
+recognized only in these positions.  The error can be demoted to a
+warning with \texttt{-demote-errors T0127}.  This is meant for
+temporarily getting the compiler's output while debugging, not for
+keeping orphan instances in a design.
 
 Example (from the Standard Prelude package):
 \index{Standard Prelude}
@@ -4584,7 +4618,7 @@ parentheses.
 
 Example of a typeclass definition specifying type dependencies:
 \begin{verbatim}
-typeclass Connectable #(type a, type b)
+typeclass orphan Connectable #(type a, type b)
     dependencies (a determines b, b determines a);
        module mkConnection#(a x1, b x2) (Empty);
 endtypeclass
@@ -4646,7 +4680,7 @@ A type can be declared to be an instance of a class in two ways, with
 a general mechanism or with a convenient shorthand.  The general
 mechanism of \texttt{instance} declarations is the following:
 
-\gram{typeclassInstanceDef}{ \term{instance} \nterm{typeclassIde}
+\gram{typeclassInstanceDef}{ \term{instance} \opt{\term{orphan}} \nterm{typeclassIde}
                                  \term{\#} \term{(}
                                              \nterm{type} \many{ \term{,} \nterm{type} }
                                            \term{)}
@@ -4682,6 +4716,25 @@ instance Eq#(Color);
   function Bool \== (Color x, Color y); //must use \== with a trailing 
     return True;                        //space to define custom instances    
   endfunction                           //of the Eq typeclass
+endinstance
+\end{verbatim}
+
+\index{orphan@\te{orphan} (instance annotation)}
+The optional \texttt{orphan} annotation confirms that the instance is
+an orphan (Section \ref{sec-typeclass-def}).  It is required on an
+orphan instance of a typeclass declared \texttt{orphan}; without it,
+the instance is an error (T0127).  It does not allow an orphan
+instance of a typeclass that is not declared \texttt{orphan}.  Orphan
+instances are discouraged even for the typeclasses that allow them,
+which is why the typeclass's own annotation is not enough.  On an
+instance that is not an orphan, the annotation is misleading, and the
+compiler warns (T0164) that it should be removed.
+
+Example, where \texttt{Color} is defined in another package and
+\texttt{DefaultValue} is declared \texttt{orphan}:
+\begin{verbatim}
+instance orphan DefaultValue#(Color);
+  defaultValue = Red;
 endinstance
 \end{verbatim}
 
@@ -4914,7 +4967,7 @@ value of type \texttt{a}.
 The \texttt{Eq} type class contains the overloaded operators \texttt{==}
 (logical equality) and \texttt{!=} (logical inequality):
 \begin{verbatim}
- typeclass Eq#(type a);
+ typeclass orphan Eq#(type a);
      function Bool \== (a x1, a x2);
      function Bool \/= (a x1, a x2);
  endtypeclass: Eq

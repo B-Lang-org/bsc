@@ -2,7 +2,7 @@ package ImportedInfixInDefaultImported () where
 
 import ImportedInfixInDefault
 
-instance Foo (Int 8) where {}
+instance orphan Foo (Int 8) where {}
 
 x0 :: Int 8
 x0 = 5

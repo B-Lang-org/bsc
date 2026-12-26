@@ -17,7 +17,7 @@ typedef Bit#(48)  MacAddress;
 ///
 ////////////////////////////////////////////////////////////////////////////////
 
-instance Randomizeable#(MacAddress);
+instance orphan Randomizeable#(MacAddress);
       module mkRandomizer (Randomize#(MacAddress));
 
 	 Randomize#(MacAddress) addr_gen <- mkGenericRandomizer_Synth;

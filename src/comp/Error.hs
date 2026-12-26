@@ -18,7 +18,7 @@ module Error(
              ErrMsg(..),
              EMsg, WMsg,
              EMsgs(..),  -- a list of EMsg, to avoid overlapping instances
-             bsWarningsAndErrors,
+             bsWarningsAndErrors, bsWarningsAndErrorsNoExit,
              bsError, bsErrorNoExit,
              bsErrorDemotable,
              bsWarning,
@@ -227,6 +227,29 @@ bsWarningsAndErrorsWithContext :: ErrorHandle -> MsgContext ->
 bsWarningsAndErrorsWithContext ref ctx [] [] [] = do
     internalError ("bsWarningsAndErrors called with null list")
 bsWarningsAndErrorsWithContext ref ctx ws ds es = do
+  final_errs <- issueWarnings ref ctx ws ds es
+  -- issue errors
+  when (not (null final_errs)) $ do
+      doPreExitActions ref
+      -- use exceptions, so that bluetcl can handle the error
+      -- the show*List function will sort the messages
+      -- XXX should we indicate which are promoted warnings?
+      CE.throw $ CE.ErrorCall (showErrorListWithContext ctx final_errs)
+
+-- Like bsWarningsAndErrors, but reports any errors without exiting
+-- (for -continue-after-errors), and returns them
+bsWarningsAndErrorsNoExit :: ErrorHandle -> [EMsg] -> [EMsg] -> [EMsg] -> IO [EMsg]
+bsWarningsAndErrorsNoExit ref ws ds es = do
+  final_errs <- issueWarnings ref emptyContext ws ds es
+  when (not (null final_errs)) $
+      hPutStr stderr (showErrorListWithContext emptyContext final_errs)
+  return final_errs
+
+-- Issue the warnings, after suppressing, promoting and demoting, and
+-- return the errors
+issueWarnings :: ErrorHandle -> MsgContext -> [EMsg] -> [EMsg] -> [EMsg]
+              -> IO [EMsg]
+issueWarnings ref ctx ws ds es = do
   state0 <- readErrorState ref
   -- warn if the user requested to demote non-demotable errors
   let isDemoted t = memberMsgSet t (demotionSet state0)
@@ -248,13 +271,7 @@ bsWarningsAndErrorsWithContext ref ctx ws ds es = do
       -- the show*List function will sort the messages
       -- XXX should we indicate which are demoted errors?
       hPutStr stderr (showWarningListWithContext ctx final_warns)
-  -- issue errors
-  when (not (null final_errs)) $ do
-      doPreExitActions ref
-      -- use exceptions, so that bluetcl can handle the error
-      -- the show*List function will sort the messages
-      -- XXX should we indicate which are promoted warnings?
-      CE.throw $ CE.ErrorCall (showErrorListWithContext ctx final_errs)
+  return final_errs
 
 handleDemotableErrors :: ErrorState -> MsgContext -> [EMsg] ->
                          (ErrorState, [WMsg], [EMsg])
@@ -796,7 +813,8 @@ data ErrMsg =
         | EClassFundepsExtra String [String]
         | EClassFundepsEmpty String
         | WIncoherentMatch String String
-        | WOrphanInst String
+        | EOrphanInst String String Bool Bool -- instance, class, class is orphan, several deps
+        | WInstUnusedOrphanQualifier String -- instance declared orphan that is not an orphan
         | WTransitiveIncoherentMatch String String String
         | EModInstWrongArgs [Position]
         | EAmbiguous [(String, Position, [(String, [Position])])]
@@ -2804,12 +2822,33 @@ getErrorText (WIncoherentMatch pred inst) =
     (Type 126, empty,
      s2par ("Proviso " ++ pred ++ " satisfied by incoherently matching the instance " ++ inst))
 
-getErrorText (WOrphanInst inst) =
+getErrorText (EOrphanInst inst cls cls_orphan several_deps) =
     (Type 127, empty,
-     s2par ("Exporting orphan typeclass instance " ++ inst ++ ". " ++
-            "The instance's typeclass as well as all of the instance's source type parameters " ++
-            " are defined in other packages. This can lead to confusing and inconsistent " ++
-            " instance resolution if the orphan instance is not imported everywhere it could be used."))
+     s2par ("Orphan typeclass instance " ++ inst ++ ". " ++
+            "The instance's typeclass and all of the instance's source types " ++
+            "are defined in other packages (if the typeclass has several " ++
+            "dependencies, the source types of one of them). This can lead to " ++
+            "confusing and inconsistent instance resolution if the orphan " ++
+            "instance is not imported everywhere it could be used.") $$
+     (if cls_orphan
+      then s2par ("The typeclass " ++ cls ++ " is declared orphan, so " ++
+                  "orphan instances of it are allowed, but each must " ++
+                  "also be declared orphan, with \"orphan\" after " ++
+                  "\"instance\".")
+      else s2par ("The typeclass " ++ cls ++ " is not declared orphan, " ++
+                  "so its instances must be defined in the package that defines " ++
+                  (if several_deps
+                   then "the typeclass or, for each of the typeclass's " ++
+                        "dependencies, one of that dependency's source types."
+                   else "the typeclass or one of the instance's source types."))) $$
+     s2par ("This error can be demoted to a warning with " ++
+            "-demote-errors T0127."))
+
+getErrorText (WInstUnusedOrphanQualifier inst) =
+    (Type 164, empty,
+     s2par ("Typeclass instance " ++ inst ++ " is declared orphan, but it " ++
+            "is not an orphan instance. Please remove \"orphan\" from the " ++
+            "instance declaration."))
 
 getErrorText (EBadInstanceOverlap inst1 inst2 position2) =
     (Type 128, empty,

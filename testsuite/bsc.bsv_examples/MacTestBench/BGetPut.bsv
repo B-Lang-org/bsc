@@ -143,7 +143,7 @@ endinstance
 ///
 ////////////////////////////////////////////////////////////////////////////////
 
-instance SyncConnectable#(Put#(a), Get#(a))
+instance orphan SyncConnectable#(Put#(a), Get#(a))
    provisos (Bits#(a, sa));
    module mkSyncConnection#(Put#(a) put_side, Get#(a) get_side)
       (Clock put_clk, Reset put_reset, Clock get_clk, Reset get_reset, Empty ignore)
@@ -165,7 +165,7 @@ instance SyncConnectable#(Put#(a), Get#(a))
    endmodule
 endinstance
 
-instance SyncConnectable#(Get#(a), Put#(a))
+instance orphan SyncConnectable#(Get#(a), Put#(a))
    provisos (Bits#(a, sa));
    module mkSyncConnection#(Get#(a) get_side, Put#(a) put_side)
       (Clock get_clk, Reset get_reset, Clock put_clk, Reset put_reset, Empty ignore)

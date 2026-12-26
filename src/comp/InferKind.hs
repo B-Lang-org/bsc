@@ -111,7 +111,7 @@ inferKDefn as (Cclass _ ps ik vs _ ats fs) = do
     let v_ks = map snd v_as
     mapM_ (inferKATF as vs v_ks) ats
     unifyDefStar i con_k v_as mk
-inferKDefn as (Cinstance qt@(CQType ps t) _) = do
+inferKDefn as (Cinstance _ qt@(CQType ps t) _) = do
     as' <- mapM makeAssump (getFQTyVarsL qt)
     let as'' = map_insertMany as' as
     mapM_ (inferCPred as'') ps

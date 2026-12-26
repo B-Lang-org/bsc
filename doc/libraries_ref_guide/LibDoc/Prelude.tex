@@ -88,6 +88,11 @@ Note: the numeric keyword is not required
 
 The functions {\tt pack} and {\tt unpack} are provided to convert
 elements to {\tt Bit\#()} and to convert {\tt Bit\#()} elements to another datatype.
+
+\te{Bits} is not declared \te{orphan}, so an orphan instance of it (one
+in a package that defines neither \te{Bits} nor the instance's type) is
+an error (T0127).
+
 \begin{center}
 \begin{tabular}{|p{1 in}|p{4in}|}
 \hline
@@ -146,7 +151,7 @@ the  \te{deriving} statement.
 \index[typeclass]{Eq}
 
 \begin{libverbatim}
-   typeclass Eq #(type data_t);
+   typeclass orphan Eq #(type data_t);
        function Bool \== (data_t x, data_t y);
        function Bool \/= (data_t x, data_t y);
    endtypeclass
@@ -281,7 +286,7 @@ real literals.
 \index[typeclass]{RealLiteral}
 
 \begin{libverbatim}
-   typeclass RealLiteral #(type data_t);
+   typeclass orphan RealLiteral #(type data_t);
        function data_t fromReal(Real x);
    endtypeclass
 \end{libverbatim}
@@ -1515,7 +1520,7 @@ tasks.  Instances of the \te{FShow} class can often be automatically
 derived using the \te{deriving} statement.
 
 \begin{verbatim}
-typeclass FShow#(type t);
+typeclass orphan FShow#(type t);
    function Fmt fshow(t value);
 endtypeclass
 \end{verbatim}

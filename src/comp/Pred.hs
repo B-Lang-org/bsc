@@ -147,6 +147,7 @@ data Class
             allowIncoherent :: Maybe Bool, -- Just False = always coherent
                                            -- Just True  = always incoherent
                                            -- Nothing = flag-controlled
+            allowOrphan :: Bool, -- an orphan instance declared orphan is allowed, not an error (T0127)
             isComm :: Bool, -- if the class is commutative (used for Add and Mul)
             pkg_src :: Maybe Id, -- package from which this class came
             assocTypes :: [(TyCon, [Int], Int)]
@@ -192,6 +193,7 @@ instance NFData Class where
             rnf (inputPositions c)  `seq`
             -- funDeps2, genInsts, getInsts intentionally not forced
             rnf (allowIncoherent c) `seq`
+            rnf (allowOrphan c)     `seq`
             rnf (isComm c)          `seq`
             rnf (pkg_src c)         `seq`
             rnf (assocTypes c)

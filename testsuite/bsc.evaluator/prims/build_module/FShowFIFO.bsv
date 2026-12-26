@@ -11,7 +11,7 @@ module mkFifoFmt#(FIFO#(t) ff)(Fmt)
   return (isValid(rw.wget) ? fshow(validValue(rw.wget)) : $format("EMPTY"));
 endmodule
 
-instance FShow#(FIFO#(t))
+instance orphan FShow#(FIFO#(t))
   provisos (Bits#(t,st),FShow#(t));
   function fshow(ff);
      let c = clockOf(ff.deq);

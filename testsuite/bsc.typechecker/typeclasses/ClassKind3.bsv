@@ -1,6 +1,6 @@
 import ClassKind3Sub::*;
 
-instance TC#(Bit);
+instance orphan TC#(Bit);
    function fn(x) = x + 1;
 endinstance
 

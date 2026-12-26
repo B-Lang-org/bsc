@@ -9,10 +9,10 @@ import List
 --@ Functions can be compared for equality if the domain
 --@ can be enumerated and the range can be compared for equality.
 --@ \begin{libverbatim}
---@ instance Eq #(a -> b)
+--@ instance orphan Eq #(a -> b)
 --@   provisos (Bits#(a, sa), Bounded#(a), Eq#(b));
 --@ \end{libverbatim}
-instance (Bits a sa, Bounded a, Eq b) => Eq (a -> b)
+instance orphan (Bits a sa, Bounded a, Eq b) => Eq (a -> b)
   where
     (==) f g  =  foldr (\ x r -> f x == g x && r) True enumAll
     (/=) f g  =  not (f == g)

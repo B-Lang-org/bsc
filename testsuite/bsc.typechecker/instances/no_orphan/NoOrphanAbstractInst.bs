@@ -1,0 +1,7 @@
+package NoOrphanAbstractInst where
+
+import NoOrphanAbstract
+
+-- An orphan instance of a class not declared orphan, which was imported
+-- abstractly
+instance NoOrphanAbstract Bool where {}

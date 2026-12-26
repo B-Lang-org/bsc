@@ -31,9 +31,9 @@ getImpFixes :: CImportedSignature -> FixTable
 getImpFixes (CImpSign _ _ (CSignature _ _ fixs _)) = map getFixes fixs
 
 pDefn :: FixTable -> CDefn -> ErrorMonad CDefn
-pDefn ft (Cinstance t ds) = do
+pDefn ft (Cinstance orphan t ds) = do
     ds' <- mapM (pDefl ft) ds
-    return (Cinstance t ds')
+    return (Cinstance orphan t ds')
 pDefn ft (CValueSign d) = do
     d' <- pDef ft d
     return (CValueSign d')

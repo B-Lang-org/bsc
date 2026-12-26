@@ -11,7 +11,7 @@ import Vector::*;
 // This is "sink" function which pulls the data from the get interface
 // and displays the data.
 //
-// instance TieOff #(Get #(t) )
+// instance orphan TieOff #(Get #(t) )
 //    provisos( Bits#(t,st) );
 //    module mkTieOff ( Get#(t) ifc, Empty inf);
 //       rule getSink (True);
@@ -23,7 +23,9 @@ import Vector::*;
 
 
 
-typeclass TieOff #(type t);
+// Declared orphan: users define instances for interfaces from other
+// packages, as in the Get example above
+typeclass orphan TieOff #(type t);
   module mkTieOff#(t ifc) (Empty);
 endtypeclass
 

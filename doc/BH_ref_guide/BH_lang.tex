@@ -1192,10 +1192,15 @@ The general concepts behind classes, instances, overloading etc.
 were introduced in section {\ref{sec-overloading}}.  A new class is
 declared using the following:
 
-\gram{topDefn}{\term{class} \opt{\nterm{context} \term{=>}} \nterm{classId} \many{\nterm{tyVarId}} \opt{\term{|} \nterm{funDep}}
+\gram{topDefn}{\term{class} \opt{\nterm{classAnnos}} \opt{\nterm{context} \term{=>}} \nterm{classId} \many{\nterm{tyVarId}} \opt{\term{|} \nterm{funDep}}
         \term{where} \term{\{}} \\
 \grammore{ \many{\nterm{varId} \term{::} \nterm{ctxType} \term{;}} } \\
 \grammore{ \term{\}} }
+
+\gram{classAnnos}{ \nterm{coherenceAnno} \opt{\term{orphan}} } \\
+\gramalt          { \term{orphan} \opt{\nterm{coherenceAnno}} }
+
+\gram{coherenceAnno}{ \term{coherent} {\alt} \term{incoherent} }
 
 {\nterm{classId}} is the newly declared class.  It can be polymorphic,
 if {\nterm{tyVarId}}'s exist; these are called the {\emph{parameters}}
@@ -1267,6 +1272,44 @@ insights into the use of functional dependencies.
 Functional dependencies are not currently checked by the compiler.
 \end{NOTE}
 
+\index{orphan@\te{orphan} (keyword)}
+\index{orphan instance}
+An instance is an {\emph{orphan}} when its class and all of its source
+types are defined in packages other than the one containing the
+instance.  The source types are the types in the parameters that the
+class's dependencies do not determine.  If the class has several
+dependencies, each has its own source types (the parameters that it
+does not determine), and the instance is an orphan if the class and
+the source types of any one dependency are all defined elsewhere.  An
+orphan is used only where its package is imported, so two packages
+that use the same type can silently resolve the class to different
+instances.  An orphan instance is therefore an error (T0127):
+instances must be defined in the package that defines the class or one
+of the instance's source types (for each dependency, if there are
+several).  To give a type a different instance, wrap it in a new type
+defined alongside the instance.  The optional {\te{orphan}}
+annotation, written between the {\te{class}} keyword and the context
+or class name, allows orphan instances of the class.  A class can
+have both an {\te{orphan}} and a coherence annotation, in either
+order.  An orphan instance of such a class must itself be declared
+{\te{orphan}}, by writing the word after the {\te{instance}} keyword
+(section {\ref{sec-instances}}); it is then accepted, with no error
+or warning.  The second annotation is required because orphan
+instances are discouraged even when the class allows them: each one
+has to be confirmed where it is written, so that it is deliberate and
+a reader of the instance can see that it is an orphan.
+The error can be demoted to a warning with
+{\te{-demote-errors T0127}}.  This is meant for temporarily getting
+the compiler's output while debugging, not for keeping orphan
+instances in a design.
+
+Example (from the Prelude):
+\begin{verbatim}
+ class orphan Eq a where
+     (==) :: a -> a -> Bool
+     (/=) :: a -> a -> Bool
+\end{verbatim}
+
 % ----------------------------------------------------------------
 
 \subsection{{\te{instance}} declarations}
@@ -1279,7 +1322,7 @@ shortcut that can sometimes be used is the {\te{deriving}} mechanism.
 
 The general {\te{instance}} declaration grammar is the following:
 
-\gram{topDefn}{\term{instance} \nterm{context} \term{=>} \nterm{classId} \many{\nterm{type}}
+\gram{topDefn}{\term{instance} \opt{\term{orphan}} \nterm{context} \term{=>} \nterm{classId} \many{\nterm{type}}
         \term{where}} \\
 \grammore{\term{\{} \many{\nterm{localDefn} \term{;}} \term{\}} }
 
@@ -1287,6 +1330,24 @@ This can be read as saying that the type {\nterm{type}} is an instance
 of class {\nterm{classId}}, provided the constraints of
 {\nterm{context}} hold, and where the {\nterm{localDefn}}'s specify
 the implementation of the methods of the class.
+
+\index{orphan@\te{orphan} (keyword)}
+The optional {\te{orphan}} annotation confirms that the instance is
+an orphan (section {\ref{sec-classes}}).  It is required on an orphan
+instance of a class declared {\te{orphan}}; without it, the instance
+is an error (T0127).  It does not allow an orphan instance of a class
+that is not declared {\te{orphan}}.  Orphan instances are discouraged
+even for the classes that allow them, which is why the class's own
+annotation is not enough.  On an instance that is not an orphan, the
+annotation is misleading, and the compiler warns (T0164) that it
+should be removed.
+
+Example, where {\te{Color}} is defined in another package and
+{\te{DefaultValue}} is declared {\te{orphan}}:
+\begin{verbatim}
+ instance orphan DefaultValue Color where
+     defaultValue = Red
+\end{verbatim}
 
 Sometimes, when a new type is defined using a {\te{data}} declaration,
 it can simultaneously be made a member of certain useful, predefined

@@ -1128,6 +1128,16 @@ TYPE CLASSES AND INSTANCES
 >        when (not (allowTypeclass flags))
 >                 (failWithErr (pos, EForbiddenTypeclass (pvpString (stmtContext flags))))
 >        assertEmptyAttributes EAttribsTypeclass atts
+>        -- optional "orphan" annotation: a soft keyword like
+>        -- "dependencies" (unambiguous because typeclass names are
+>        -- uppercase).  Unless the typeclass is declared "orphan", an
+>        -- orphan instance of it is an error.
+>        -- optional "orphan" annotation: a soft keyword like
+>        -- "dependencies" (unambiguous because typeclass names are
+>        -- uppercase).  Unless the typeclass is declared "orphan", an
+>        -- orphan instance of it is an error.
+>        orphan <- option False (pTheString "orphan" >> return True)
+>        let annots = CClassAnnots Nothing orphan
 >        (name, params) <- pTypedefConParams <?> "typeclass name"
 >        context <- option [] pProvisos
 >        deps <- option [] pDependencies
@@ -1138,7 +1148,7 @@ TYPE CLASSES AND INSTANCES
 >            functions  = [f | Right f <- items]
 >        pEndClause SV_KW_endtypeclass (Just $ iKName name)
 >        -- XXX dependencies
->        return [ISTypeclass pos name context deps params assocTypes functions]
+>        return [ISTypeclass pos annots name context deps params assocTypes functions]
 
 > pTypeclassModule :: SV_Parser CField
 > pTypeclassModule =
@@ -1252,6 +1262,10 @@ TYPE CLASSES AND INSTANCES
 >        when (not (allowInstanceDecl flags))
 >                 (failWithErr (pos, EForbiddenInstanceDecl (pvpString (stmtContext flags))))
 >        assertEmptyAttributes EAttribsInstance atts
+>        -- optional "orphan", which confirms an orphan instance of a
+>        -- typeclass declared "orphan" (a soft keyword, like the
+>        -- typeclass's)
+>        orphan <- option False (pTheString "orphan" >> return True)
 >        (name, classType) <- pClassNameType
 >        context <- option [] pProvisos
 >        pSemi
@@ -1260,7 +1274,7 @@ TYPE CLASSES AND INSTANCES
 >                                        <|> pInstanceVar))
 >        pEndClause SV_KW_endinstance (Just name)
 >        let classQType = CQType context classType
->        return [ISTypeclassInstance pos classQType functions]
+>        return [ISTypeclassInstance pos orphan classQType functions]
 
 > isClassicDef :: Attribute -> Bool
 > isClassicDef (Attribute name (AVString pos classicText)) =

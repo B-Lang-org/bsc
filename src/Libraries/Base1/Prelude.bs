@@ -400,6 +400,11 @@ class (Monad m) => MonadFix m where
 --@     function a unpack(Bit#(n) x);
 --@ endtypeclass
 --@ \end{libverbatim}
+--@ Because \te{Bits} is not declared \te{orphan}, an instance must be
+--@ defined in the package that defines its type (an orphan instance is
+--@ error T0127).  Different packages could otherwise see different
+--@ instances for one type, and so generate different port layouts for
+--@ it.
 class coherent Bits a n | a -> n where
     type SizeOf a = n
     pack   :: a -> Bit n
@@ -410,12 +415,13 @@ class coherent Bits a n | a -> n where
 --@ \index{==@{\te{==}} (\te{Eq} class method)}
 --@ \index{!=@{\te{!=}} (\te{Eq} class method)}
 --@ \begin{libverbatim}
---@ typeclass Eq #(type a);
+--@ typeclass orphan Eq #(type a);
 --@     function Bool (==)(a x, a y);
 --@     function Bool (!=)(a x, a y);
 --@ endtypeclass
 --@ \end{libverbatim}
-class Eq  a where
+-- Declared orphan for the EqFunction library's instance for functions
+class orphan Eq a where
     (==) :: a -> a -> Bool
     x == y = not (x /= y)
     (/=) :: a -> a -> Bool
@@ -438,7 +444,8 @@ class Literal a where
     fromInteger    :: Integer -> a
     inLiteralRange :: a -> Integer -> Bool
 
-class RealLiteral a where
+-- Declared orphan: users define instances for types from other packages
+class orphan RealLiteral a where
     fromReal       :: Real -> a
 
 class SizedLiteral a n | a -> n where
@@ -4410,7 +4417,10 @@ instance PrimParam Real Real where
 
 ------------------
 
-class FShow t where
+-- XXX Declared orphan for now, because existing code defines instances
+-- for interfaces from other libraries (such as FShow#(FIFO#(t))) outside
+-- those libraries.  We should try to make it not orphan later.
+class orphan FShow t where
   fshow :: t -> Fmt
 
 instance FShow Fmt where
@@ -4513,7 +4523,9 @@ instance (FShow a) => FShow (List a)
 -- ModIfc <- mkMod (modParams) ; -- construct the module
 
 
-class coherent DefaultValue a where
+-- Declared orphan: users define default values for types from other
+-- packages
+class coherent orphan DefaultValue a where
    defaultValue :: a
 
 -- Any type in the Literal class can have a default value -- simply 0

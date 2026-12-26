@@ -1,0 +1,8 @@
+package BitsOrphan where
+
+import NoBitsType
+
+-- An orphan instance of Bits, which is not declared orphan
+instance Bits NoBitsType 8 where
+  pack (NoBitsType x) = pack x
+  unpack b = NoBitsType (unpack b)

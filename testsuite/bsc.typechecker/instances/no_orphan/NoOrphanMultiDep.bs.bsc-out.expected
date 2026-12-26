@@ -1,0 +1,13 @@
+checking package dependencies
+compiling NoOrphanMultiDep.bs
+Error: "NoOrphanMultiDep.bs", line 9, column 9: (T0127)
+  Orphan typeclass instance NoOrphanClasses.NoOrphanMutual NoOrphanMultiDep.T
+  Prelude.Bool. The instance's typeclass and all of the instance's source
+  types are defined in other packages (if the typeclass has several
+  dependencies, the source types of one of them). This can lead to confusing
+  and inconsistent instance resolution if the orphan instance is not imported
+  everywhere it could be used.
+  The typeclass NoOrphanClasses.NoOrphanMutual is not declared orphan, so its
+  instances must be defined in the package that defines the typeclass or, for
+  each of the typeclass's dependencies, one of that dependency's source types.
+  This error can be demoted to a warning with -demote-errors T0127.

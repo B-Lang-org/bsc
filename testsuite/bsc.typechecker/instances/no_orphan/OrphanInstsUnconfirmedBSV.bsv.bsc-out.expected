@@ -1,0 +1,13 @@
+checking package dependencies
+compiling OrphanInstsUnconfirmedBSV.bsv
+Error: "OrphanInstsUnconfirmedBSV.bsv", line 8, column 10: (T0127)
+  Orphan typeclass instance OrphanClassesBSV::OrphanBSV#(UInt#(n)). The
+  instance's typeclass and all of the instance's source types are defined in
+  other packages (if the typeclass has several dependencies, the source types
+  of one of them). This can lead to confusing and inconsistent instance
+  resolution if the orphan instance is not imported everywhere it could be
+  used.
+  The typeclass OrphanClassesBSV::OrphanBSV is declared orphan, so orphan
+  instances of it are allowed, but each must also be declared orphan, with
+  "orphan" after "instance".
+  This error can be demoted to a warning with -demote-errors T0127.

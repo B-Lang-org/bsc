@@ -69,7 +69,7 @@ it parses, rewind to before the terminator and return the list so far
  >                ISForeignModule _ _ _ _ ->
  >                ISInterface _ _ _ _ _ ->
  >                ISTypeclass _ _ _ _ _ _ _ ->
- >                ISTypeclassInstance _ _ _ ->
+ >                ISTypeclassInstance _ _ _ _ ->
  >                ISImport _ _ ->
  >                ISExport _ _ ->
  >                ISBVI _ _ ->

@@ -1,0 +1,11 @@
+checking package dependencies
+compiling OrphanNotNeeded.bs
+Warning: "OrphanNotNeeded.bs", line 11, column 16: (T0164)
+  Typeclass instance OrphanClasses.Orphan OrphanNotNeeded.Local is declared
+  orphan, but it is not an orphan instance. Please remove "orphan" from the
+  instance declaration.
+Warning: "OrphanNotNeeded.bs", line 14, column 16: (T0164)
+  Typeclass instance NoOrphanClasses.NoOrphan OrphanNotNeeded.Local is
+  declared orphan, but it is not an orphan instance. Please remove "orphan"
+  from the instance declaration.
+All packages are up to date.

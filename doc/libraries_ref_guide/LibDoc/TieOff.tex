@@ -23,7 +23,7 @@ enable methods of some interface \te{t}, some of which must be
 {\bf Typeclasses}
 
 \begin{verbatim}
-typeclass TieOff #(type t);
+typeclass orphan TieOff #(type t);
   module mkTieOff#(t ifc) (Empty);
 endtypeclass
 \end{verbatim}
@@ -35,7 +35,7 @@ This is a  sink module which pulls data from the \te{Get}
 interface and displays the data.
 
 \begin{verbatim}
-instance TieOff #(Get #(t) )
+instance orphan TieOff #(Get #(t) )
   provisos (Bits#(t,st),
             FShow#(t) );
   module mkTieOff ( Get#(t) ifc, Empty inf);
