@@ -17,6 +17,7 @@
 /* forward declarations of some static helper functions */
 static void setup_state_dump_events(tSimStateHdl simHdl, bool initial);
 static void setup_vcd_events(tSimStateHdl simHdl);
+static void remove_dummy_schedule_events(tSimStateHdl simHdl);
 static void setup_clock_edges(tSimStateHdl simHdl, tClock clk);
 
 /* mutex operations */
@@ -404,7 +405,11 @@ static tTime vcd_event(tSimStateHdl simHdl, tEvent& ev)
     default: break;
   }
 
-  vcd_check_file_size(simHdl);
+  // a size limit stop turns dumping off: release the clock edges
+  // that enabling it asked for
+  bool was_enabled = (simHdl->vcd).vcd_enabled;
+  if (!vcd_check_file_size(simHdl) && was_enabled)
+    remove_dummy_schedule_events(simHdl);
 
   return 0llu;
 }

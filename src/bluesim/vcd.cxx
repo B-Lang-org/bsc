@@ -33,10 +33,13 @@ static const unsigned int minor_rev = 1;
  * changes for that time are written to the VCD file.
  */ 
 
+static void end_dump_file(tSimStateHdl simHdl);
+
 tStatus bk_set_VCD_file(tSimStateHdl simHdl, const char* name)
 {
   tVCDState* s = &(simHdl->vcd);
 
+  end_dump_file(simHdl);
   if (s->vcd_file != NULL)
     fclose(s->vcd_file);
   s->vcd_file_name.resize(0);
@@ -106,12 +109,42 @@ void bk_flush_VCD_output(tSimStateHdl simHdl)
 /* VCD routines used by the simulation kernel */
 
 // forward declarations
-static void flush_changes(tSimStateHdl simHdl);
+static void flush_changes(tSimStateHdl simHdl, bool all = false);
 static void print_X(tSimStateHdl simHdl, unsigned int bits, unsigned int num);
 static void print_change(tSimStateHdl simHdl,
 			 unsigned int bits, unsigned int num, tUInt64 val);
 static void print_change(tSimStateHdl simHdl,
 			 unsigned int bits, unsigned int num, const tUWide& val);
+
+// End the dump file in use while the simulation goes on.  The ids of
+// the buffered changes are those of this file's header, so all of
+// them are written here, including the changes of the current time,
+// which flush_changes() holds back by default.  (Combinational values
+// that take effect at the current time are computed at the next clock
+// edge; they belong to the next file.)  The per-file state is then
+// cleared, so that the next file gets its own first time stamp and
+// clock map.
+static void end_dump_file(tSimStateHdl simHdl)
+{
+  tVCDState* s = &(simHdl->vcd);
+
+  // without a header the file has no ids to write changes for
+  if ((s->vcd_file != NULL) && (s->state != VCD_OFF))
+  {
+    s->changes_now = false;
+    flush_changes(simHdl, true);
+    if (s->need_end_task)
+    {
+      FileTarget dest(s->vcd_file);
+      dest.write_string("$end\n");
+    }
+    s->last_time_written = ~bk_now(simHdl);
+  }
+  s->changes.clear();
+  s->tasks.clear();
+  s->clk_map.clear();
+  s->need_end_task = false;
+}
 
 void vcd_reset(tSimStateHdl simHdl)
 {
@@ -239,7 +272,10 @@ bool vcd_check_file_size(tSimStateHdl simHdl)
     if (sz > s->vcd_filesize_limit)
     {
       vcd_write_comment(simHdl, "VCD file size limit exceeded\n");
+      // the simulation goes on, and the clocks keep their reserved ids
+      tUInt32 kept = s->kept_seq_num;
       vcd_reset(simHdl);
+      s->kept_seq_num = kept;
       return false;
     }
   }
@@ -402,14 +438,14 @@ void vcd_advance(tSimStateHdl simHdl, bool immediate)
   (simHdl->vcd).changes_now = immediate;
 }
 
-static void flush_changes(tSimStateHdl simHdl)
+static void flush_changes(tSimStateHdl simHdl, bool all)
 {
   for (std::map<tTime,tChangeList>::iterator cl = (simHdl->vcd).changes.begin();
        cl != (simHdl->vcd).changes.end();
        )
   {
     tTime t = cl->first;
-    if (t >= (simHdl->vcd).min_pending)
+    if (!all && (t >= (simHdl->vcd).min_pending))
       return;
 
     vcd_output_at_time(simHdl, t);
