@@ -104,10 +104,10 @@ import ITransform(iTransform)
 import IInline(iInline)
 import IInlineFmt(iInlineFmt)
 import Params(iParams)
-import ASyntax(APackage(..), ASPackage(..),
+import ASyntax(APackage(..), ASPackage(..), AIFace(..), ADef(..),
                ppeAPackage,
                getAPackageFieldInfos)
-import ASyntaxUtil(getForeignCallNames)
+import ASyntaxUtil(getForeignCallNames, AVars(..))
 import ACheck(aMCheck, aSMCheck, aSignalCheck, aSMethCheck)
 import AConv(aConv)
 import IDropRules(iDropRules)
@@ -973,7 +973,14 @@ genModule
     -- ids of value methods with constant True output
     -- (any rdy signals in this list don't need to be wired up
     -- in the wrapper; it can assume a value of 1)
-    let true_ifc_ids  = [ i | IEFace i _ (Just (e, t)) _ _ _ <- ifc, isTrue e || isAlwaysRdy pps i ]
+    -- ifc predates urgency, which adds !WILL_FIRE_r to a preempted method's RDY
+    let preempted_rdys = S.fromList
+            [ i | AIDef { aif_name = i, aif_value = d }
+                      <- apkg_interface amod_final,
+                  isRdyId i, any isIdWillFire (aVars (adef_expr d)) ]
+    let true_ifc_ids  = [ i | IEFace i _ (Just (e, t)) _ _ _ <- ifc,
+                              (isTrue e && not (S.member i preempted_rdys)) ||
+                              isAlwaysRdy pps i ]
     def <- (deffun wi)
                  fwrapper
                  wireinfo

@@ -1,0 +1,8 @@
+cycle 0: n = 0, ticks = 0
+cycle 1: n = 1, ticks = 1
+cycle 2: n = 11, ticks = 1
+cycle 3: n = 12, ticks = 2
+cycle 4: n = 22, ticks = 2
+cycle 5: n = 23, ticks = 3
+cycle 6: n = 33, ticks = 3
+cycle 7: n = 34, ticks = 4
