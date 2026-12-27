@@ -13,6 +13,9 @@ module TIMonad(
         EPred(..), Infer2, CheckT, TaskCheckT,
         getBoundTVs, getTopBoundTVs, addBoundTVs, popBoundTVs,
         getExplPreds, getTopExplPreds, addExplPreds, popExplPreds, mkEPred,
+        SolvedPool,
+        getSolvedPool, addSolvedPool, pushSolvedPool, popSolvedPool,
+        getPoolDepositsOK, withoutSolvedPool,
         getNumProven, getNumRefuted, addNumDecided,
         errorAtId, findCons, findTyCon, findFields, findCls,
         bitCls,
@@ -41,6 +44,7 @@ import Error(internalError, EMsg, WMsg, EMsgs(..), ErrMsg(..))
 import Flags(Flags, maxTIStackDepth)
 import Subst
 import Pred
+import SolvedBinds(SolvedBinds, emptySBs, (<++))
 import Scheme
 import Assump
 import SymTab
@@ -104,7 +108,21 @@ data TStateRecover = TStateRecover {
   -- this definition, so repeated queries are answered from here
   -- rather than re-posed
   tsNumProven :: !(S.Set Pred),
-  tsNumRefuted :: !(S.Set Pred)
+  tsNumRefuted :: !(S.Set Pred),
+  -- pool of reusable solved dictionaries and their not-yet-emitted
+  -- bindings; scoped by push/popSolvedPool frames around each binding
+  -- group (see TCMisc.propagateFunDeps).  Closed entries from
+  -- enclosing frames remain visible in nested frames that bring no
+  -- givens of their own, because the enclosing group's dictionary
+  -- letseq scopes over nested groups.  Neither the pooled
+  -- predicates nor the pooled bindings hold a free unification
+  -- variable, so no substitution is ever applied to them.
+  tsSolvedPool :: !SolvedPool,
+  tsPoolSbs :: !SolvedBinds,
+  -- whether pool deposits are currently allowed; disabled while
+  -- checking qualifiers or error-reporting reductions (see
+  -- withoutSolvedPool)
+  tsPoolDepositsOK :: Bool
 }
 
 type TSSatElement = EPred
@@ -178,7 +196,10 @@ initRecoverState = TStateRecover {
     tsExplPreds = [],
     tsSatStack = mkSizedStack [mkSizedStack []],
     tsNumProven = S.empty,
-    tsNumRefuted = S.empty
+    tsNumRefuted = S.empty,
+    tsSolvedPool = M.empty,
+    tsPoolSbs = emptySBs,
+    tsPoolDepositsOK = True
   }
 
 data TIResult a = TIResult {
@@ -373,6 +394,73 @@ addNumDecided :: [Pred] -> [Pred] -> TI ()
 addNumDecided proven refuted = modify (\ s ->
     s { tsNumProven = S.union (S.fromList proven) (tsNumProven s),
         tsNumRefuted = S.union (S.fromList refuted) (tsNumRefuted s) })
+
+-- The solved-dictionary pool: reusable dictionaries for closed
+-- predicates solved during the current binding group, together with
+-- their not-yet-emitted bindings.  A pool entry's dictionary may be
+-- referenced by any code within the binding group, because the group's
+-- dictionary letseq (into which the pooled bindings are merged at
+-- emission) scopes around the whole group body, including nested
+-- groups.
+--
+-- The pool maps a closed predicate to its dictionary.  A lookup is
+-- by equality of the whole predicate, and a pooled predicate or
+-- binding is never substituted: the depositor (propagateFunDeps)
+-- makes sure that neither holds a free unification variable.
+type SolvedPool = M.Map Pred CExpr
+
+getSolvedPool :: TI SolvedPool
+getSolvedPool = gets tsSolvedPool
+
+-- The bindings are evaluated before they are stored, so that the
+-- pool does not keep the solver pass that produced them alive.
+addSolvedPool :: [(Pred, CExpr)] -> SolvedBinds -> TI ()
+addSolvedPool entries sbs = sbs `seq` modify add
+  where add s = s { tsSolvedPool = M.fromList entries `M.union` tsSolvedPool s,
+                    tsPoolSbs = sbs <++ tsPoolSbs s }
+
+-- Enter a binding-group frame: bindings deposited from here on belong
+-- to this frame (they will be emitted in this group's letseq).  With
+-- "inherit", closed pool entries from enclosing frames stay visible,
+-- since their bindings are emitted by an enclosing group's letseq
+-- that scopes around this group.  A group that brings givens of its
+-- own must not inherit them: a pooled dictionary carries the
+-- dictionaries of its subgoals, which were solved without those
+-- givens, and with them in scope a subgoal may be discharged by a
+-- given instead.
+pushSolvedPool :: Bool -> TI (SolvedPool, SolvedBinds)
+pushSolvedPool inherit = do
+    pool <- gets tsSolvedPool
+    sbs <- gets tsPoolSbs
+    modify (\ s -> s { tsSolvedPool = if inherit then pool else M.empty,
+                       tsPoolSbs = emptySBs })
+    return (pool, sbs)
+
+-- Leave a binding-group frame: return this frame's deposited bindings
+-- for emission into the group's letseq, drop this frame's pool
+-- entries, and restore the enclosing frame's state.
+popSolvedPool :: (SolvedPool, SolvedBinds) -> TI SolvedBinds
+popSolvedPool (pool0, sbs0) = do
+    frame_sbs <- gets tsPoolSbs
+    modify (\ s -> s { tsSolvedPool = pool0, tsPoolSbs = sbs0 })
+    return frame_sbs
+
+getPoolDepositsOK :: TI Bool
+getPoolDepositsOK = gets tsPoolDepositsOK
+
+-- Run an action with the solved-dictionary pool hidden -- no consults,
+-- no deposits.  Used when checking qualifiers (whose code is emitted
+-- outside the current group's dictionary letseq) and during
+-- error-reporting reductions (so diagnostics display the full residual
+-- predicates independently of earlier solve history).
+withoutSolvedPool :: TI a -> TI a
+withoutSolvedPool action = do
+    old_pool <- gets tsSolvedPool
+    old_ok <- gets tsPoolDepositsOK
+    modify (\ s -> s { tsSolvedPool = M.empty, tsPoolDepositsOK = False })
+    r <- action
+    modify (\ s -> s { tsSolvedPool = old_pool, tsPoolDepositsOK = old_ok })
+    return r
 
 mkEPred :: Pred -> TI EPred
 mkEPred p = do i <- newDict

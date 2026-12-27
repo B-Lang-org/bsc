@@ -1,0 +1,66 @@
+package NestedGivenPool where
+
+import Vector
+
+-- A dictionary that was solved in an enclosing definition must not be
+-- reused in a nested definition that has givens of its own: with those
+-- givens in scope, a subgoal of that dictionary can have other evidence.
+
+type Byte = Bit 8
+
+class incoherent Base a where
+  baseName :: a -> String
+
+instance Base (Vector n a) where
+  baseName _ = "generic vector instance"
+
+instance Base (Vector n Byte) where
+  baseName _ = "byte vector instance"
+
+-- Base is a superclass of Wrap.  The one instance of Wrap is generic,
+-- so the Base dictionary inside a Wrap dictionary is the generic one.
+class incoherent (Base t) => Wrap r t where
+  wrapName :: r -> t -> String
+
+instance Wrap Bool (Vector n a) where
+  wrapName _ _ = "wrap"
+
+-- D is solved through Base by an instance context.
+class incoherent D t where
+  dName :: t -> String
+
+instance (Base t) => D t where
+  dName x = baseName x
+
+both :: String -> String -> String
+both a b = a +++ " / " +++ b
+
+-- The first use solves D (Vector 4 Byte) in the outer definition, with
+-- the byte instance of Base.  The nested definition has a given whose
+-- superclass is Base (Vector 4 Byte), so there D (Vector 4 Byte) is
+-- built from the given.
+outer :: String
+outer =
+  let v :: Vector 4 Byte
+      v = replicate 0
+  in  both (dName v)
+           (let inner :: (Wrap r (Vector 4 Byte)) => r -> String
+                inner _ = dName v
+            in  inner True)
+
+-- The nested definition alone.
+alone :: String
+alone =
+  let v :: Vector 4 Byte
+      v = replicate 0
+  in  (let inner :: (Wrap r (Vector 4 Byte)) => r -> String
+           inner _ = dName v
+       in  inner True)
+
+sysNestedGivenPool :: Module Empty
+sysNestedGivenPool = module
+  rules
+    "show": when True ==> do
+      $display "outer: " outer
+      $display "alone: " alone
+      $finish 0

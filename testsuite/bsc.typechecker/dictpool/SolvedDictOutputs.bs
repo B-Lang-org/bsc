@@ -1,0 +1,37 @@
+package SolvedDictOutputs where
+
+-- Two predicates of one class with equal inputs and different
+-- fundep-determined positions.  The instance of Rel leaves that
+-- position open, so both predicates hold, each with its own
+-- dictionary: the dictionary solved for the first one must not fix the
+-- open position of the second one.
+
+data Tag a = MkTag a
+data X i o = MkX i o
+data K = MkK
+
+class incoherent Rel i o | i -> o where
+  rel :: i -> o -> Integer
+
+instance Rel (Tag a) b where
+  rel _ _ = 1
+
+class W x where
+  w :: x -> Integer
+
+instance (Rel i o) => W (X i o) where
+  w (MkX i o) = rel i o
+
+class Fix k v | k -> v where
+  fix :: k -> v -> Integer
+
+instance Fix K (Bit 8) where
+  fix _ _ = 2
+
+-- W a is solved first, with Rel (Tag Bool) Bool.  W b then needs
+-- Rel (Tag Bool) v, and Fix K v gives v = Bit 8.
+h :: (Fix k v, W b, W a) => (a, v -> b, k) -> Integer
+h _ = 3
+
+top :: Integer
+top = h (MkX (MkTag True) True, MkX (MkTag True), MkK)
