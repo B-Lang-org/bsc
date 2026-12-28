@@ -27,9 +27,7 @@ user_branch_checkout () {
             default_checkout
         else
             echo "Checking out user's branch"
-            git clone --recursive https://github.com/$1/${REPO} ../${REPO}
-            cd ../${REPO}
-            git checkout "$2"
+            git clone --recursive --branch "$2" "https://github.com/$1/${REPO}" "../${REPO}"
         fi
     fi
 }
