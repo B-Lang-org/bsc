@@ -58,7 +58,7 @@ user_branch_checkout () {
 if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
     if [ -z "${HEAD_OWNER}" ] ; then
         echo "HEAD_OWNER not defined in environment"
-        echo "use ${{ github.event.pull_request.head.repo.owner.login }}"
+        echo "Set it in the workflow step to github.event.pull_request.head.repo.owner.login"
         exit 1
     fi
     user_branch_checkout "${HEAD_OWNER}" "${GITHUB_HEAD_REF}"
