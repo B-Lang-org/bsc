@@ -1811,6 +1811,12 @@ The normal overloading-resolution mechanism (see section
 type the literal should be converted into.  As usual, if necessary you
 can insert a type signature to help the compiler resolve this.
 
+The literals \te{'0} and \te{'1} are not overloaded in this way.  Their
+type is {\te{Bit n}}, and the compiler takes the width from the
+context: the first is the value in which all bits are 0, the second the
+value in which all bits are 1.  For a value of another type in the
+{\te{Bits}} class, write {\te{unpack '1}}.
+
 % ----------------
 
 \subsubsection{String literals}
