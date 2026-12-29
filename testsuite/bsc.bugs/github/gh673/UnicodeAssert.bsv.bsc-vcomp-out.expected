@@ -1,0 +1,6 @@
+checking package dependencies
+compiling UnicodeAssert.bsv
+code generation for sysUnicodeAssert starts
+Error: "UnicodeAssert.bsv", line 7, column 34: (S0015)
+  Cannot generate code for a string that contains the character with code
+  point 8212 because it is out of range (0 - 255).

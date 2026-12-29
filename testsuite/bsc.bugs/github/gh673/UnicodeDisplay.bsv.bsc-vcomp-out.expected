@@ -1,0 +1,6 @@
+checking package dependencies
+compiling UnicodeDisplay.bsv
+code generation for sysUnicodeDisplay starts
+Error: "UnicodeDisplay.bsv", line 4, column 16: (S0015)
+  Cannot generate code for a string that contains the character with code
+  point 259 because it is out of range (0 - 255).

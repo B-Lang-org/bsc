@@ -1,0 +1,45 @@
+
+# GitHub Issue #673
+#
+# The generated code has one byte for each character of a string.
+# A string with a character whose code is above 255 used to stop BSC
+# with an internal error when the code was written: for Verilog when
+# the module was compiled, for Bluesim not until the link step.
+# BSC now reports the string when the module is compiled.
+
+# Compile for both back ends and check the message, which is the same
+proc test_string_error { filename {options ""} } {
+    global vtest
+    global ctest
+
+    set expected "$filename.bsc-vcomp-out.expected"
+
+    compile_verilog_fail $filename {} $options
+    if { $vtest == 1 } {
+        compare_file [make_bsc_vcomp_output_name $filename] $expected
+    }
+    compile_object_fail $filename {} $options
+    if { $ctest == 1 } {
+        compare_file [make_bsc_ccomp_output_name $filename] $expected
+    }
+}
+
+# The example of the issue
+test_string_error UnicodeDisplay.bsv
+
+# The example of GitHub Issue #889: dynamicAssert builds the string,
+# and the position is that of the message in the source
+test_string_error UnicodeAssert.bsv {-check-assert}
+
+# 255 is the largest code that fits ...
+compile_verilog_pass CharCode255.bsv
+if { $vtest == 1 } {
+    find_regexp sysCharCode255.v {\$display\(\"<\\377>\"\)}
+}
+compile_object_pass CharCode255.bsv
+
+# ... and 256 does not fit
+test_string_error CharCode256.bsv
+
+# The same for a string of a Classic source file
+test_string_error HexEscape.bs
