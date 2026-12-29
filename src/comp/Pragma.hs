@@ -19,6 +19,7 @@ module Pragma(
               extractSchedPragmaIds,
 
               isAlwaysRdy,
+              mkIsAlwaysRdy,
               isAlwaysEn,
               isEnWhenRdy,
 
@@ -55,6 +56,7 @@ import Prelude hiding ((<>))
 #endif
 
 import qualified Data.Map as M
+import qualified Data.Set as S
 import Data.Maybe(listToMaybe)
 import Data.List(sort)
 import qualified Data.Generics as Generic
@@ -634,19 +636,45 @@ isAlwaysEn (pp:pps) i = isAlwaysEn pps i
 
 -- Given RDY_nm, return if nm is in the list for always_ready
 -- NOTE: always_enabled implies always_ready
+-- Applied to the pragmas alone, this builds each listed pragma's RDY ids
+-- once, as a lazy list shared by every call of the result, so callers
+-- testing many ids should bind (isAlwaysRdy pps).  A call that passes both
+-- arguments builds the lists again, unless the optimizer floats the
+-- application out of the caller's loop.  Each id is still made
+-- by the first call that reaches it, so names are interned in the same order.
 isAlwaysRdy :: [PProp] -> Id -> Bool
-isAlwaysRdy [] i = False
-isAlwaysRdy ((PPalwaysReady []):pps) i = isRdyId i -- always_ready for whole module (backwards compatible)
-isAlwaysRdy ((PPalwaysEnabled []):pps) i = isRdyId i -- always_enabled for module (backwards compatible)
-isAlwaysRdy ((PPalwaysReady is):pps) i = -- traces( "isar: " ++ ppReadable i ++ ":" ++ ppReadable  (map (mkRdyId . flattenUSId) is)) $
- if i `elem` (map (mkRdyId . flattenUSId) is)
-   then True
-   else isAlwaysRdy pps i
-isAlwaysRdy ((PPalwaysEnabled is):pps) i =
- if i `elem` (map (mkRdyId . flattenUSId) is)
-   then True
-   else isAlwaysRdy pps i
-isAlwaysRdy (pp:pps) i = isAlwaysRdy pps i
+isAlwaysRdy pps = \i -> check i rdyLists
+  where
+    -- Nothing: all ready methods (an empty list, for backwards compatibility)
+    rdyLists = [ if null is then Nothing
+                 else Just (map (mkRdyId . flattenUSId) is)
+               | pp <- pps, Just is <- [alwaysRdyNames pp] ]
+    alwaysRdyNames (PPalwaysReady is)   = Just is
+    alwaysRdyNames (PPalwaysEnabled is) = Just is
+    alwaysRdyNames _                    = Nothing
+    check _ [] = False
+    check i (Nothing : _) = isRdyId i
+    check i (Just rdys : rest) = i `elem` rdys || check i rest
+
+-- As (\i -> isRdyId i && isAlwaysRdy pps i), with a set in place of the
+-- lists, for Bluetcl, which queries every port of a synthesized module.
+-- The set is built by the first query that needs it, and that interns
+-- the RDY name of every listed method at once.  isAlwaysRdy makes each
+-- name when a query first reaches it; a compiler pass, whose output can
+-- depend on the order in which names are interned, must keep using it.
+mkIsAlwaysRdy :: [PProp] -> (Id -> Bool)
+mkIsAlwaysRdy pps
+  | any isAllRdy pps = isRdyId
+  | otherwise = \i -> isRdyId i && S.member i ar_ids
+  where
+    isAllRdy (PPalwaysReady [])   = True
+    isAllRdy (PPalwaysEnabled []) = True
+    isAllRdy _                    = False
+    ar_ids = S.fromList [ mkRdyId (flattenUSId i)
+                        | pp <- pps, i <- rdyIds pp ]
+    rdyIds (PPalwaysReady is)   = is
+    rdyIds (PPalwaysEnabled is) = is
+    rdyIds _                    = []
 
 
 -- NOTE: always_enabled implies enabled_when_ready
