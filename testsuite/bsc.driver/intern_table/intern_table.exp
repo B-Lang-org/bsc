@@ -1,0 +1,87 @@
+# -trace-intern-table: a bsc that exits with status 0 writes its
+# SpeedyString table, as one JSON document with one entry per line, to
+# the file named by BSC_INTERN_DUMP or else to <package>.intern.json
+# beside the .bo.  Two compiles of one source by one bsc must leave
+# identical tables, and the table starts at id 0.  A bsc that fails
+# writes no table and leaves an earlier one alone.
+
+# an inherited value would redirect the compiles below
+unset -nocomplain ::env(BSC_INTERN_DUMP)
+
+proc intern_table_absent { filename } {
+    global subdir
+
+    if {[file exists [file join $subdir $filename]]} {
+        fail "`$filename' should not exist"
+    } else {
+        pass "`$filename' does not exist"
+    }
+}
+
+# ids 0 to n-1 in order, n as in the header, and no spelling twice
+proc intern_table_dense { filename } {
+    global subdir
+
+    set stream [open [file join $subdir $filename] r]
+    set lines [split [read -nonewline $stream] "\n"]
+    close $stream
+    set n -1
+    regexp {"internNextId":([0-9]+),} [lindex $lines 0] all n
+    set next 0
+    foreach line [lrange $lines 1 end-1] {
+        if {![regexp {^\[([0-9]+),(".*")\],?$} $line all id spelling]} break
+        if {$id != $next || [info exists seen($spelling)]} break
+        set seen($spelling) 1
+        incr next
+    }
+    if {$next == $n} {
+        pass "`$filename' holds ids 0 to [expr {$n - 1}] in order, each spelling once"
+    } else {
+        fail "`$filename' is not a dense table: stopped at entry $next of $n"
+    }
+}
+
+# without the flag there is no table
+erase InternTable.bo
+erase InternTable.intern.json
+compile_backend_pass InternTable.bs
+intern_table_absent InternTable.intern.json
+
+erase InternTable.bo
+compile_backend_pass InternTable.bs {-trace-intern-table}
+find_regexp InternTable.intern.json {^\{"internNextId":[1-9][0-9]*,"internEntries":\[\n\[0,"}
+find_regexp InternTable.intern.json {^\]\}$}
+intern_table_dense InternTable.intern.json
+# a name the typechecker generates is in the table under its spelling
+find_regexp InternTable.intern.json {^\[[0-9]+,"_tcdict[1-9][0-9]*"\],?$}
+move InternTable.intern.json InternTable.default.intern.json
+
+# a high and then a low surrogate would be read back as one character:
+# the table is refused, and an older table does not stay beside the new .bo
+copy InternTable.default.intern.json InternTableSurPair.intern.json
+compile_fail InternTableSurPair.bs {-trace-intern-table}
+find_regexp InternTableSurPair.bs.bsc-out {^-trace-intern-table: entry [0-9]+ holds U\+D800 then U\+DC00, which JSON would read as U\+10000$}
+intern_table_absent InternTableSurPair.intern.json
+
+# every other character outside printable ASCII is written as an escape
+compile_pass InternTableEscapes.bs {-trace-intern-table}
+find_regexp InternTableEscapes.intern.json {^\[[0-9]+,"m\\u007f\\u0001\\t\\"\\\\\\u00e9\\ud83d\\ude00\\u000e"\],?$}
+find_regexp InternTableEscapes.intern.json {^\[[0-9]+,"q\\ud800z"\],?$}
+
+erase InternTable.bo
+erase InternTable.env.intern.json
+set ::env(BSC_INTERN_DUMP) "InternTable.env.intern.json"
+compile_backend_pass InternTable.bs {-trace-intern-table}
+compare_file InternTable.env.intern.json InternTable.default.intern.json
+
+# a bsc that fails leaves the table of the compile before it alone (the
+# last line of this block checks that)
+compile_fail InternTableBad.bs {-trace-intern-table}
+
+# a table that cannot be written is one message line and status 1
+erase InternTable.bo
+set ::env(BSC_INTERN_DUMP) "no-such-dir/InternTable.intern.json"
+compile_fail InternTable.bs {-trace-intern-table}
+find_regexp InternTable.bs.bsc-out {^-trace-intern-table: no-such-dir/InternTable.intern.json: .*does not exist}
+unset ::env(BSC_INTERN_DUMP)
+compare_file InternTable.env.intern.json InternTable.default.intern.json
