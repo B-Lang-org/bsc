@@ -22,7 +22,7 @@ import PPrint(PPrint(..), ppReadable)
 
 import Flags
 import ASyntax
-import ASyntaxUtil(AExprs(..), aAnd)
+import ASyntaxUtil(AExprs(..))
 import Pragma
 
 import VModInfo(VModInfo)
@@ -31,11 +31,13 @@ import AExpr2Util(getMethodOutputPorts)
 
 import qualified AExpr2STP as STP
          (SState, initSState, addADefToSState,
-          checkDisjointRulePair, checkDisjointExpr)
+          checkDisjointRulePair, checkDisjointExpr,
+          checkDisjointExprWithCtx)
 import qualified AExpr2Yices as Yices
          (YState, initYState, addADefToYState,
           convertRulePair, decideRulePairs, rulePairVerdict, YTerm,
-          checkDisjointExpr, traceWitness, traceExprCounts)
+          checkDisjointExpr, checkDisjointExprWithCtx,
+          traceWitness, traceExprCounts)
 
 -- -------------------------
 
@@ -100,14 +102,30 @@ checkDisjointExpr (DTS_STP m stp_state) e1 e2 = do
 checkDisjointExprWithCtx ::
     DisjointTestState -> AExpr -> AExpr -> AExpr -> AExpr ->
     IO (Maybe Bool, DisjointTestState)
-checkDisjointExprWithCtx dts ctx1 ctx2 e1 e2 = do
-    (res, dts') <- checkDisjointExpr dts e1 e2
-    case res of
-      Just True -> return (res, dts')
-      _ -> do -- try again but with the context included
-              let e1' = aAnd ctx1 e1
-                  e2' = aAnd ctx2 e2
-              checkDisjointExpr dts' e1' e2'
+checkDisjointExprWithCtx dts ctx1 ctx2 e1 e2
+    -- With at most one term on each side, ask the pair check: it shares the
+    -- memo of the rule-level tests.
+    | isTrue e1 && isTrue e2 = checkDisjointExpr dts ctx1 ctx2
+    | otherwise = do
+        (res, dts') <- checkDisjointExpr dts e1 e2
+        case res of
+          Just True -> return (res, dts')
+          _ | isTrue ctx1 && isTrue ctx2 -> return (res, dts')
+            | isTrue ctx1 && isTrue e2 -> checkDisjointExpr dts' e1 ctx2
+            | isTrue e1 && isTrue ctx2 -> checkDisjointExpr dts' ctx1 e2
+            | otherwise -> checkDisjointExprCtx dts' ctx1 ctx2 e1 e2
+
+checkDisjointExprCtx :: DisjointTestState -> AExpr -> AExpr ->
+                        AExpr -> AExpr ->
+                        IO (Maybe Bool, DisjointTestState)
+checkDisjointExprCtx (DTS_Yices m yices_state) ctx1 ctx2 e1 e2 = do
+    (res, yices_state') <-
+        Yices.checkDisjointExprWithCtx yices_state ctx1 ctx2 e1 e2
+    return (res, DTS_Yices m yices_state')
+checkDisjointExprCtx (DTS_STP m stp_state) ctx1 ctx2 e1 e2 = do
+    (res, stp_state') <-
+        STP.checkDisjointExprWithCtx stp_state ctx1 ctx2 e1 e2
+    return (res, DTS_STP m stp_state')
 
 traceExprCounts :: String -> DisjointTestState -> DisjointTestState -> IO ()
 traceExprCounts site s0 s1 =
