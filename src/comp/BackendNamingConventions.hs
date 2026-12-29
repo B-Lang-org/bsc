@@ -2,6 +2,7 @@ module BackendNamingConventions
     (
      createVerilogNameMap,
      createVerilogNameMapForAVInst,
+     alwaysHighPortNames,
      xLateIdUsingFStringMap,
      xLateFStringUsingFStringMap,
 
@@ -30,6 +31,7 @@ import Data.Maybe(mapMaybe)
 
 import FStringCompat
 import qualified Data.Map as M
+import qualified Data.Set as S
 import Id
 import PreStrings(fsDollar, fsUnderscore, fsEnable)
 import PreIds(idVReg)
@@ -620,6 +622,19 @@ createMapForOneMeth meth_id mult ins outs me = if check then
                       multCopies verilog_enable_name ++
                       multCopies verilog_output_names
 
+-- The names which "createVerilogNameMap" gives to the enables of the
+-- always-high ("inhigh") ports of the instances.  Those ports do not exist
+-- in the Verilog module, so AVerilog drops the definitions with these names.
+alwaysHighPortNames :: ASPackage -> S.Set FString
+alwaysHighPortNames aspkg =
+    S.fromList
+        [ concatFString [getIdFString (avi_vname avi), fsDollar, port]
+        | avi <- aspkg_state_instances aspkg,
+          Method { vf_name = meth_id, vf_mult = mult,
+                   vf_enable = me@(Just (_, props)) } <- vFields (avi_vmi avi),
+          VPinhigh `elem` props,
+          port <- snd (createMapForOneMeth meth_id mult [] [] me) ]
+
 -- XXX what is going on here?! can someone add a comment?
 getFStringForVerilogPair :: (VName, [VeriPortProp]) -> FString
 getFStringForVerilogPair (vname, proplist) =
@@ -629,8 +644,8 @@ getFStringForVerilogPair (vname, proplist) =
         replace ' ' = '_'
         replace '?' = 'X'
         replace c = c
-        -- XXX inhigh ports don't exist, so we mark them with this string,
-        -- XXX which AVerilog looks for
+        -- XXX inhigh ports don't exist, so we mark them with this string;
+        -- XXX AVerilog finds them with "alwaysHighPortNames"
         suffix = if (VPinhigh `elem` proplist) then "_AlwaysEnabled" else ""
     in mkFString (getvns vname)
 

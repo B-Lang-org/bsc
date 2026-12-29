@@ -21,7 +21,6 @@ import qualified Data.Generics as Generic
 
 import ListMap(lookupWithDefault)
 import Util
-import FileNameUtil(hasSuf)
 import PFPrint
 import Error(internalError, ErrorHandle)
 import Flags(Flags, removeReg, removeCross, removeInoutConnect, removeUnusedMods,
@@ -34,7 +33,8 @@ import Verilog
 import VPrims(vPriEnc,vMux,vPriMux,verilogInstancePrefix)
 import AVerilogUtil
 import InlineReg
-import BackendNamingConventions(isRegInst, isClockCrossingRegInst, isInoutConnect)
+import BackendNamingConventions(isRegInst, isClockCrossingRegInst, isInoutConnect,
+                                alwaysHighPortNames)
 import ForeignFunctions(ForeignFuncMap, mkDPIDeclarations, getForeignFunctions)
 import qualified GraphWrapper as G
 
@@ -1003,11 +1003,13 @@ genInstances errh flags ff_blocks vDef aspack =
     -- ports which are always high shouldn't exist in the Verilog module
     -- (because they've been removed by always_enabled)
 
-        -- XXX they have been created with the string "_AlwaysEnabled"
-        -- XXX appended to them, so look for that string
-        alwaysEnabledString string = (hasSuf "_AlwaysEnabled" string)
+        -- Their definitions have the names that the renaming gave to the
+        -- always-high enables.  A method, port or rule named by the user
+        -- can end in the same "_AlwaysEnabled" string, so compare with
+        -- those names and not with their suffix.
+        always_high_names = alwaysHighPortNames aspack
         notAlwaysEnabledADef (ADef aid _ _ _) =
-            (not (alwaysEnabledString (getIdString aid)))
+            not (getIdBase aid `S.member` always_high_names)
 
         -- definitions which are not always_enabled
         filtered_ds = filter notAlwaysEnabledADef (aspkg_values aspack)

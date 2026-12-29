@@ -1,0 +1,30 @@
+package AlwaysEnabledMulti where
+
+-- A method with two copies and an always-high enable: neither copy's
+-- enable port exists, and no wire is left for it.
+
+interface VMulti =
+    put :: Bit 8 -> PrimAction
+    get :: Bit 8
+
+vMkMulti :: Module VMulti
+vMkMulti =
+    module verilog "Multi" "CLK" {
+        put[2] = "D" "EN"{inhigh};
+        get    = "Q";
+    } [ get <> get, get < put, put <> put ]
+
+interface Ifc =
+    get :: Bit 8
+
+{-# verilog mkAlwaysEnabledMulti #-}
+mkAlwaysEnabledMulti :: Module Ifc
+mkAlwaysEnabledMulti =
+    module
+        m :: VMulti <- vMkMulti
+        c :: Reg (Bit 8) <- mkReg 0
+        rules
+            "a": when True ==> action { fromPrimAction (m.put c); c := c + 1 }
+            "b": when True ==> fromPrimAction (m.put (c + 2))
+        interface
+            get = m.get
