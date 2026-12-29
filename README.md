@@ -45,7 +45,8 @@ with any synthesis toolchain and comes with an included simulator ("bluesim"),
 standard library, and TCL scripting support ("bluetcl").
 
 The repository is still evolving. We welcome your feedback, issue reports,
-and pull requests.
+and pull requests. Please read our [contribution guidelines](./CONTRIBUTING.md)
+before submitting a change.
 
 A separate repository, [bsc-contrib],
 exists for sharing libraries and utilities that don't (or don't yet) belong in
