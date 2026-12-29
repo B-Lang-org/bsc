@@ -25,6 +25,9 @@ module APaths(
 -- If there is, the stage reports an error.  (There shouldn't be any
 -- new cycles, if scheduling has done its job.  Urgency and execution
 -- order cycles should be handled in the scheduling stage.)
+-- The stage then connects the method calls that were given the same
+-- port of a multi-port method, and reports an error if that creates a
+-- cycle (see MultiSelfPaths).
 -- This stage also computes the path information from module inputs
 -- to module outputs, which will be added to the vModInfo for this module.
 --
@@ -35,6 +38,9 @@ module APaths(
 --
 --   * All arguments to methods of submodules
 --   * All return values of methods of submodules
+--   * The argument and return value of each call of a multi-port value
+--     method of a submodule that has a path from its arguments to its
+--     return values (see MultiSelfPaths)
 --   * All enable signals of methods of submodules
 --   * (There are no separate ready signals -- they are return values)
 --   * All instantiation arguments to modules (those that become ports,
@@ -108,6 +114,8 @@ import PFPrint
 import Flags(Flags)
 import ASyntax
 import ASyntaxUtil(argInputPorts)
+import AUses(MethodUsesMap, MethodId(..), UniqueUse(..), ucTrue)
+import RSchedule(RAT)
 import Error(internalError, EMsg, ErrMsg(..), ErrorHandle)
 import VModInfo(vPath, vFields, vArgs,
                 VPathInfo(..), VName(..), VFieldInfo(..),
@@ -127,7 +135,7 @@ import qualified Data.Set as S
 
 import GraphWrapper
 
-import Util(itos, snd3, concatUnzip, concatUnzip3)
+import Util(itos, snd3, concatUnzip, concatUnzip3, stableOrdNub)
 import Debug.Trace(traceM)
 import IOUtil(progArgs)
 
@@ -143,17 +151,56 @@ trace_apaths = "-trace-apaths" `elem` progArgs
 --
 
 
--- Maps the Id of each local def and module input to its PathNode(s).  The
--- value is a list because a def that binds a tuple is a bundle of independent
--- per-element signals, each with its own node (see PNDefTupleElem); ordinary
--- names map to a singleton.
-type PathEnv = M.Map AId [PathNode]
+-- The paths from a submodule method's own arguments to its own return
+-- values, for the multi-port value methods (vf_mult > 1, such as
+-- RegFile.sub[5]) that have such paths: maps (instance, method) to pairs
+-- of ((source-arg #, port-within-arg #), result #).
+--
+-- Each call of such a method has its own port, unless calls share one,
+-- so collapsing all the calls onto a single PNStateMethodArg ->
+-- PNStateMethodRes edge would report a false cycle when one call feeds
+-- another (rf.sub(rf.sub(a))).  Instead each call gets its own argument
+-- and return value nodes (PNStateMethodCallArg, PNStateMethodCallRes),
+-- connected by these paths.  Calls that are never made in the same cycle
+-- can share a port (see RSchedule); aPathsPostSched connects those.
+type MultiSelfPaths = M.Map (AId, AId) (S.Set ((Integer, Integer), Integer))
+
+-- A call of a submodule method, as the key of its path nodes.  Equality
+-- follows the ordering, so that a call is the same key here as in the
+-- resource allocation table (the Eq instance of AExpr ignores parts that
+-- its Ord instance compares).
+newtype MethCall = MethCall AExpr
+  deriving (Ord, Show)
+
+instance Eq MethCall where
+    c1 == c2 = compare c1 c2 == EQ
+
+instance NFData MethCall where
+    rnf (MethCall e) = rnf e
+
+-- The instance and the method of a call
+methCallIds :: MethCall -> (AId, AId)
+methCallIds (MethCall (AMethCall _ inst_id meth_id _)) =
+    (inst_id, unQualId meth_id)
+methCallIds (MethCall e) =
+    internalError ("APaths.methCallIds: " ++ ppReadable e)
+
+-- pe_nodes maps the Id of each local def and module input to its
+-- PathNode(s).  The value is a list because a def that binds a tuple is a
+-- bundle of independent per-element signals, each with its own node (see
+-- PNDefTupleElem); ordinary names map to a singleton.
+data PathEnv = PathEnv { pe_nodes     :: M.Map AId [PathNode],
+                         pe_multiSelf :: MultiSelfPaths }
 
 -- The information that is passed between the pre and post scheduler stages
 data PathGraphInfo = PathGraphInfo
                          { pgi_graph :: Graph PathNode,
                            pgi_inputs :: [PathNode],
-                           pgi_outputs :: [PathNode] }
+                           pgi_outputs :: [PathNode],
+                           -- the calls that have their own nodes, in the
+                           -- order in which the edges mention them
+                           pgi_calls :: [MethCall],
+                           pgi_multiSelf :: MultiSelfPaths }
 
 instance PPrint PathGraphInfo where
     pPrint d p pgi =
@@ -167,7 +214,8 @@ instance PPrint PathGraphInfo where
         text "}"
 
 instance NFData PathGraphInfo where
-    rnf x = rnf3 (pgi_graph x) (pgi_inputs x) (pgi_outputs x)
+    rnf x = rnf5 (pgi_graph x) (pgi_inputs x) (pgi_outputs x)
+                 (pgi_calls x) (pgi_multiSelf x)
 
 type PathUrgencyPairs = [(ARuleId, ARuleId, [PathNode])]
 
@@ -184,6 +232,11 @@ data PathNode =
     PNStateMethodArg AId AId Integer Integer  |
     -- return values of methods of submodules (Ids: instance, method, result #)
     PNStateMethodRes AId AId Integer |
+    -- argument and return value of one call of a method that is in
+    -- MultiSelfPaths (call, source-arg #, port-within-arg #) and
+    -- (call, result #)
+    PNStateMethodCallArg MethCall Integer Integer  |
+    PNStateMethodCallRes MethCall Integer  |
     -- enable signal of action methods of submodules (Ids: instance, method)
     PNStateMethodEnable AId AId  |
     -- imported state has no ready signal
@@ -248,6 +301,10 @@ printPathNode use_pvprint d p node =
                 fsep [s2par "Return value", pp port_id,
                       s2par "of method", quotes (pp meth_id),
                       s2par "of submodule", quotes (pp inst_id)]
+            (PNStateMethodCallArg {}) ->
+                printPathNode use_pvprint d p (methNode node)
+            (PNStateMethodCallRes {}) ->
+                printPathNode use_pvprint d p (methNode node)
             (PNStateMethodEnable inst_id meth_id) ->
                 fsep [s2par "Enable signal",
                       s2par "of method", quotes (pp meth_id),
@@ -308,6 +365,8 @@ instance NFData PathNode where
     rnf (PNDefTupleElem aid n) = rnf2 aid n
     rnf (PNStateMethodArg a1 a2 n1 n2) = rnf4 a1 a2 n1 n2
     rnf (PNStateMethodRes a1 a2 n) = rnf3 a1 a2 n
+    rnf (PNStateMethodCallArg c n1 n2) = rnf3 c n1 n2
+    rnf (PNStateMethodCallRes c n) = rnf2 c n
     rnf (PNStateMethodEnable a1 a2) = rnf2 a1 a2
     rnf (PNStateArgument aid vn n) = rnf3 aid vn n
     rnf (PNStateMethodArgMux a1 a2) = rnf2 a1 a2
@@ -322,6 +381,17 @@ instance NFData PathNode where
     rnf (PNRstN aid) = rnf aid
     rnf (PNTopClkGate aid) = rnf aid
     rnf (PNStateClkGate a1 a2) = rnf2 a1 a2
+
+-- The method-level node that stands for the node of a call in messages:
+-- the user knows the argument and the return value of the method.
+methNode :: PathNode -> PathNode
+methNode (PNStateMethodCallArg call arg_num port_num) =
+    let (inst_id, meth_id) = methCallIds call
+    in  PNStateMethodArg inst_id meth_id arg_num port_num
+methNode (PNStateMethodCallRes call res_num) =
+    let (inst_id, meth_id) = methCallIds call
+    in  PNStateMethodRes inst_id meth_id res_num
+methNode pn = pn
 
 -- When reporting errors, all of the above are in the user's source
 -- except the defs, so don't report them.  This function filters them out.
@@ -538,6 +608,57 @@ aPathsPreSched errh flags apkg = do
                    ]
           ]
 
+      -- the multi-port methods of the submodules
+      multi_port_methods =
+          S.fromList [ (avi_vname avi, meth_id) |
+                           avi <- vs,
+                           Method { vf_name = meth_id, vf_mult = mult }
+                               <- vFields (avi_vmi avi),
+                           mult > 1 ]
+
+      -- The paths that are tracked per call (see MultiSelfPaths).
+      -- A method with an enable is left out: AState gives it one port,
+      -- and a use of its return value (AMethValue) does not name the call.
+      -- The ports of the methods are looked up by name, so that each
+      -- path annotation of an instance is visited once.
+      multiSelfPaths :: MultiSelfPaths
+      multiSelfPaths =
+          M.fromListWith S.union
+              [ ((inst_id, meth_id), S.singleton (arg_port, res_num)) |
+                    (inst_id, pathpairs, _, methods) <- state_instances,
+                    let per_call_methods =
+                            [ m | m@(meth_id, _, Nothing, _, _) <- methods,
+                                  S.member (inst_id, meth_id)
+                                           multi_port_methods ],
+                    not (null per_call_methods),
+                    let arg_ports =
+                            M.fromListWith (flip (++))
+                                [ (vname, [(meth_id, (arg_num, port_num))]) |
+                                      (meth_id, numbered_args, _, _, _)
+                                          <- per_call_methods,
+                                      (vname, arg_num, port_num)
+                                          <- numbered_args ],
+                    let res_ports =
+                            M.fromListWith (flip (++))
+                                [ (vname, [(meth_id, res_num)]) |
+                                      (meth_id, _, _, numbered_res, _)
+                                          <- per_call_methods,
+                                      (vname, res_num) <- numbered_res ],
+                    (vname1, vname2) <- pathpairs,
+                    (meth_id, arg_port)
+                        <- M.findWithDefault [] vname1 arg_ports,
+                    (res_meth_id, res_num)
+                        <- M.findWithDefault [] vname2 res_ports,
+                    meth_id == res_meth_id ]
+
+      -- the method-level edge of a path that is tracked per call
+      isMultiSelfEdge (PNStateMethodArg inst1 m1 argN portM)
+                      (PNStateMethodRes inst2 m2 resN) =
+          inst1 == inst2 && m1 == m2 &&
+          S.member ((argN, portM), resN)
+                   (M.findWithDefault S.empty (inst1, m1) multiSelfPaths)
+      isMultiSelfEdge _ _ = False
+
       state_input_nodes =
           [ PNStateMethodArg inst_id meth_id arg_num port_num |
                 (inst_id, _, _, methods) <- state_instances,
@@ -696,11 +817,12 @@ aPathsPreSched errh flags apkg = do
 
   -- add ifc_env elements one-by-one,
   -- bailing with an error if we ever need to combine
-  let env = foldr (uncurry (M.insertWith overlap_error)) def_map
-                  [ (i, [n]) | (i, n) <- ifc_env ]
+  let node_env = foldr (uncurry (M.insertWith overlap_error)) def_map
+                       [ (i, [n]) | (i, n) <- ifc_env ]
+      env = PathEnv { pe_nodes = node_env, pe_multiSelf = multiSelfPaths }
 
   when trace_apaths $
-    traceM ("env = " ++ ppReadable (M.toList env))
+    traceM ("env = " ++ ppReadable (M.toList node_env))
 
   -- --------------------
   -- Module parameter defaults
@@ -879,7 +1001,8 @@ aPathsPreSched errh flags apkg = do
                 (vname1, vname2) <- pathpairs,
                 (clk1,pn1) <- findInputPathNodes inst_id vname1 methods argpairs,
                 (clk2,pn2) <- findOutputPathNodes inst_id vname2 methods,
-                (clk1 == clk2) || (isNothing clk1) || (isNothing clk2)
+                (clk1 == clk2) || (isNothing clk1) || (isNothing clk2),
+                not (isMultiSelfEdge pn1 pn2)
           ]
 
   -- Connect module instantiation arguments to the expressions provided
@@ -943,7 +1066,19 @@ aPathsPreSched errh flags apkg = do
   let pathedges = def_edges ++ method_edges ++ rule_edges ++ state_edges ++
                   sched_edges
 
-  let pathnodeset = S.fromList pathnodes
+  -- The nodes of the calls that are tracked per call (see MultiSelfPaths)
+  -- are found with the edges.  They are added in the order in which the
+  -- edges mention them, so that the graph does not depend on the ordering
+  -- of expressions.
+  let callOfNode (PNStateMethodCallArg call _ _) = Just call
+      callOfNode (PNStateMethodCallRes call _) = Just call
+      callOfNode _ = Nothing
+      call_nodes = stableOrdNub
+                       [ n | (n1,n2) <- pathedges,
+                             n <- [n1,n2], Just _ <- [callOfNode n] ]
+      allnodes = pathnodes ++ call_nodes
+
+  let pathnodeset = S.fromList allnodes
 
   -- assert that all nodes in the edges are actually nodes
   let unknown_nodes =
@@ -951,12 +1086,12 @@ aPathsPreSched errh flags apkg = do
                 n <- filter (\x -> not (S.member x pathnodeset)) [n1,n2] ]
   when (not (null unknown_nodes)) $
       internalError ("APath.aPaths': nodes not in graph: " ++
-                      ppReadable unknown_nodes ++ "\npathnodes = " ++ ppReadable pathnodes)
+                      ppReadable unknown_nodes ++ "\npathnodes = " ++ ppReadable allnodes)
 
   -- ====================
   -- Construct the graph
 
-  pathgraph <- makeGraph pathnodes pathedges
+  pathgraph <- makeGraph allnodes pathedges
 
   -- ====================
   -- Check for cycles
@@ -1021,7 +1156,12 @@ aPathsPreSched errh flags apkg = do
 
   let pathGraphInfo = PathGraphInfo { pgi_graph = pathgraph,
                                       pgi_inputs = mod_inputs,
-                                      pgi_outputs = mod_outputs }
+                                      pgi_outputs = mod_outputs,
+                                      pgi_calls =
+                                          stableOrdNub
+                                              [ call | Just call <-
+                                                    map callOfNode call_nodes ],
+                                      pgi_multiSelf = multiSelfPaths }
   return (pathGraphInfo, urgency_pairs)
 
 
@@ -1035,15 +1175,23 @@ aPathsPreSched errh flags apkg = do
 --    for the verilog module).  Any cycle in the graph should have been
 --    caught pre-scheduling and scheduling should not have introduced
 --    any, so internal error if any cycles found.
+--    The exception is a cycle through a port that is shared by calls of
+--    a multi-port method (see MultiSelfPaths): which calls share a port
+--    is only known from the resource allocation table, so that cycle is
+--    reported to the user here.
 --
 -- Inputs:
 --   apkg = the package (only the ifc VNames are needed)
 --   scheds = list of schedulers on conflict-free groups of rules
 --   ruleOrd = list of rule IDs in reverse order of execution
+--   rat = the resource allocation table (the port of each method call)
+--   method_uses = the rules and methods that use each method call
 --
-aPathsPostSched :: Flags -> [PProp] -> APackage ->
-                   PathGraphInfo -> ASchedule -> IO (VPathInfo)
-aPathsPostSched flags pps apkg pathGraphInfo (ASchedule scheds _) = do
+aPathsPostSched :: ErrorHandle -> Flags -> [PProp] -> APackage ->
+                   PathGraphInfo -> ASchedule -> RAT -> MethodUsesMap ->
+                   IO (VPathInfo)
+aPathsPostSched errh flags pps apkg pathGraphInfo (ASchedule scheds _)
+                rat method_uses = do
 
   -- ====================
   -- Extract path graph info
@@ -1101,16 +1249,96 @@ aPathsPostSched flags pps apkg pathGraphInfo (ASchedule scheds _) = do
 
   -- add the new connections for the scheduler, now that they are known
   -- XXX with nodes may be unnecessary here
-  pathgraph <- addEdgesWithNodes pathgraph0 sched_edges
+  pathgraph1 <- addEdgesWithNodes pathgraph0 sched_edges
 
   -- ====================
   -- Check for cycles again?
 
-  cycles <- findCycles pathgraph
+  cycles <- findCycles pathgraph1
 
   when (not (null cycles)) $
       internalError ("APath: cycles found post scheduling: " ++
                      ppReadable cycles)
+
+  -- ====================
+  -- Shared ports of the methods with per-call paths (see MultiSelfPaths)
+
+  -- The argument of a shared port is a mux of the arguments of its calls,
+  -- selected by the firing of their users, and every call of the port
+  -- reads the return value of the port.  The argument nodes of the first
+  -- call stand for the port: the arguments of the other calls and the
+  -- selectors lead to them, and they lead to the return values of the
+  -- other calls.
+  let multi_self = pgi_multiSelf pathGraphInfo
+
+      -- the port that the resource allocation gave to a call
+      -- (the table has the uses without their conditions)
+      callPort call@(MethCall e) =
+          let (inst_id, meth_id) = methCallIds call
+          in  do ports <- M.lookup (MethodId inst_id meth_id) rat
+                 port <- M.lookup (UUExpr e ucTrue) ports
+                 return ((inst_id, meth_id, port), call)
+      port_calls = [ port_call | Just port_call <-
+                                     map callPort (pgi_calls pathGraphInfo) ]
+      port_map = M.fromListWith (flip (++)) [ (k, [c]) | (k, c) <- port_calls ]
+
+      -- the selector of a use is the WILL_FIRE of its rule or method,
+      -- or the RDY of its value method (see mkEmux in AState)
+      value_method_ids =
+          S.fromList [ m | (AIDef { aif_name = m }) <- apkg_interface apkg ]
+      selNode r = if (S.member r value_method_ids)
+                  then PNTopMethodReady r
+                  else PNWillFire r
+
+      mkSharedPortEdges (inst_id, meth_id, _) (call0:calls) =
+          let selfs = S.toList (M.findWithDefault S.empty
+                                    (inst_id, meth_id) multi_self)
+              arg_ports = stableOrdNub (map fst selfs)
+              portArg (arg_num, port_num) =
+                  PNStateMethodCallArg call0 arg_num port_num
+              call_set = S.fromList (call0:calls)
+              users = stableOrdNub
+                          [ r | (UUExpr e _, (_, rs, _))
+                                    <- M.findWithDefault []
+                                           (MethodId inst_id meth_id)
+                                           method_uses,
+                                S.member (MethCall e) call_set,
+                                r <- rs ]
+          in  -- the arguments of the other calls lead to the port
+              [ (PNStateMethodCallArg call arg_num port_num,
+                 portArg (arg_num, port_num)) |
+                    call <- calls, (arg_num, port_num) <- arg_ports ] ++
+              -- the port leads to the return values of the other calls
+              [ (portArg arg_port, PNStateMethodCallRes call res_num) |
+                    call <- calls, (arg_port, res_num) <- selfs ] ++
+              -- the selectors lead to the port
+              [ (selNode r, portArg arg_port) |
+                    r <- users, arg_port <- arg_ports ]
+      mkSharedPortEdges _ [] = []
+
+      shared_port_edges =
+          concat [ mkSharedPortEdges k calls |
+                       k <- stableOrdNub (map fst port_calls),
+                       calls@(_:_:_) <- [M.findWithDefault [] k port_map] ]
+
+  when trace_apaths $ do
+    traceM ("shared_port_edges = " ++ ppReadable shared_port_edges)
+
+  pathgraph <-
+      if (null shared_port_edges)
+      then return pathgraph1
+      else do
+          -- (the nodes of a call are not yet in the graph if its argument
+          -- has no inputs or its return value is not used)
+          g <- addNodes pathgraph1
+                   (stableOrdNub
+                        (concat [ [n1,n2] | (n1,n2) <- shared_port_edges ]))
+          mapM_ (addEdge g) shared_port_edges
+          shared_port_cycles <- findCycles g
+          when (not (null shared_port_cycles)) $
+              convErrorMonadToIO errh $
+                  errSharedPortCycles (apkg_name apkg) shared_port_cycles
+          return g
 
   -- ====================
   -- Find paths from inputs to outputs
@@ -1272,44 +1500,18 @@ findEdges :: PathEnv -> AExpr ->
 findEdges env (APrim i t op es) =
     -- make edge between inputs and output
     concatUnzip3 (map (findEdges env) es)
-findEdges env (AMethCall t i qmi args) =
-    -- make edges between exprs and meth input
-    -- return the output connection
-    let mi = unQualId qmi
-        argPortPairs =
-            [ (PNStateMethodArg i mi argN portM, e)
-            | (argN, srcArg) <- zip [1..] args
-            , (portM, e)     <- zip [1..] (argInputPorts srcArg) ]
-        f (pn, e) = let (is, edges, muxes) = findEdges env e
-                        es' = edges ++ connectEdge pn is
-                    in  (es', muxes)
-        (edges, ms) = concatUnzip (map f argPortPairs)
-        meth_arg_mux = PNStateMethodArgMux i mi
-        muxes = if null argPortPairs then ms else meth_arg_mux:ms
-    in  ([PNStateMethodRes i mi 1], edges, muxes)
+findEdges env e@(AMethCall {}) =
+    findMethCallEdges env e 1
 findEdges env (AMethValue t i qmi) =
     ([PNStateMethodRes i (unQualId qmi) 1], [], [])
-findEdges env (ATupleSel _ (AMethCall t i qmi args) oi) =
-    -- make edges between exprs and meth input
-    -- return the output connection
-    let mi = unQualId qmi
-        argPortPairs =
-            [ (PNStateMethodArg i mi argN portM, e)
-            | (argN, srcArg) <- zip [1..] args
-            , (portM, e)     <- zip [1..] (argInputPorts srcArg) ]
-        f (pn, e) = let (is, edges, muxes) = findEdges env e
-                        es' = edges ++ connectEdge pn is
-                    in  (es', muxes)
-        (edges, ms) = concatUnzip (map f argPortPairs)
-        meth_arg_mux = PNStateMethodArgMux i mi
-        muxes = if null argPortPairs then ms else meth_arg_mux:ms
-    in  ([PNStateMethodRes i mi oi], edges, muxes)
+findEdges env (ATupleSel _ e@(AMethCall {}) oi) =
+    findMethCallEdges env e oi
 findEdges env (ATupleSel _ (AMethValue t i qmi) oi) =
     ([PNStateMethodRes i (unQualId qmi) oi], [], [])
 -- selecting an element of a tuple-binding def reads just that element's node,
 -- not the whole def -- this is what keeps the per-element signals distinct
 findEdges env (ATupleSel _ (ASDef _ d) oi)
-    | Just pns <- M.lookup d env, oi >= 1, oi <= genericLength pns =
+    | Just pns <- M.lookup d (pe_nodes env), oi >= 1, oi <= genericLength pns =
     ([pns `genericIndex` (oi - 1)], [], [])
 -- selecting an element of a literal tuple reads just that element
 findEdges env (ATupleSel _ (ATuple _ es) oi)
@@ -1330,17 +1532,17 @@ findEdges env (AFunCall { ae_args = es }) =
 findEdges env (ATaskValue { }) = ([],[],[])
 -- module port reference
 findEdges env (ASPort t i) =
-    case (M.lookup i env) of
+    case (M.lookup i (pe_nodes env)) of
         Nothing -> internalError ("findEdges: unknown ASPort: " ++ ppReadable i)
         Just pns -> (pns,[],[])
 -- module parameter reference
 findEdges env (ASParam t i) =
-    case (M.lookup i env) of
+    case (M.lookup i (pe_nodes env)) of
         Nothing -> internalError ("findEdges: unknown ASParam: " ++ ppReadable i)
         Just pns -> (pns,[],[])
 -- ref to local def (a tuple-binding def contributes all its element nodes)
 findEdges env (ASDef t i) =
-    case (M.lookup i env) of
+    case (M.lookup i (pe_nodes env)) of
         Nothing -> internalError ("findEdges: unknown ASDef: " ++ ppReadable i)
         Just pns -> (pns,[],[])
 findEdges env (ASInt _ _ _) = ([],[],[])
@@ -1357,12 +1559,65 @@ findEdges env (ASInout _ _) = ([],[],[])
 -- output osc, gate, and reset
 findEdges env (AMGate _ i c) = ([PNStateClkGate i c], [], [])
 
+-- The contributors, edges and muxes of return value "oi" of a method call.
+-- A call of a method that is in MultiSelfPaths gets its own argument and
+-- return value nodes, connected by the paths of the method.  (The calls
+-- that share a port are connected to each other in aPathsPostSched.)
+findMethCallEdges :: PathEnv -> AExpr -> Integer ->
+                     ([PathNode], [(PathNode, PathNode)], [PathNode])
+findMethCallEdges env e@(AMethCall _ i qmi args) oi =
+    let mi = unQualId qmi
+        call = MethCall e
+        selfs = M.findWithDefault S.empty (i, mi) (pe_multiSelf env)
+        selfArgPorts = S.map fst selfs
+        meth_res = PNStateMethodRes i mi oi
+        call_res = PNStateMethodCallRes call oi
+        argPortPairs =
+            [ ((argN, portM), arg_e)
+            | (argN, srcArg) <- zip [1..] args
+            , (portM, arg_e) <- zip [1..] (argInputPorts srcArg) ]
+        f (key@(argN, portM), arg_e) =
+            let (is, edges, muxes) = findEdges env arg_e
+                call_arg = PNStateMethodCallArg call argN portM
+                call_edges =
+                    if S.member key selfArgPorts
+                    then connectEdge call_arg is ++
+                         [ (call_arg, call_res) | S.member (key, oi) selfs ]
+                    else []
+                es' = edges ++
+                      connectEdge (PNStateMethodArg i mi argN portM) is ++
+                      call_edges
+            in  (es', muxes)
+        (edges, ms) = concatUnzip (map f argPortPairs)
+        meth_arg_mux = PNStateMethodArgMux i mi
+        muxes = if null argPortPairs then ms else meth_arg_mux:ms
+    in  if S.null selfs
+        then ([meth_res], edges, muxes)
+        else -- the other paths to the return value of the method
+             -- also lead to the return value of the call
+             ([call_res], (meth_res, call_res) : edges, muxes)
+findMethCallEdges env e oi =
+    internalError ("APaths.findMethCallEdges: " ++ ppReadable e)
+
 -- ====================================
 
 -- Converts a list of cycles (sets of SCC) into a list of errors.
 -- PNDefs in the cycle are dropped, because the names are not in the source.
 errPathCycles :: AId -> Graph PathNode -> [[PathNode]] -> ErrorMonad ()
 errPathCycles mid g cycles = EMError (concatMap (errPathCycle mid g) cycles)
+
+-- Converts the cycles through shared ports of multi-port methods into
+-- errors.
+errSharedPortCycles :: AId -> [[PathNode]] -> ErrorMonad ()
+errSharedPortCycles mid cycles =
+    EMError [ (getPosition mid, ESharedPortCycle (printCycle c)) |
+                  c <- cycles ]
+
+-- Display the nodes of a cycle in user-friendly form: PNDefs are omitted,
+-- and the calls of a method are shown once, as the method.
+printCycle :: [PathNode] -> Doc
+printCycle cycle =
+    pPrint PDReadable 0 (stableOrdNub (map methNode (filterPNDefs cycle)))
 
 -- Report the following cycles:
 --  * Paths from a method's arguments or enable to its ready
@@ -1380,7 +1635,7 @@ errPathCycle moduleId graph cycle =
 
         -- function to make the default error message
         default_err =
-            (getPosition moduleId, EPreSchedCycle (printPath cycle))
+            (getPosition moduleId, EPreSchedCycle (printCycle cycle))
 
         -- function to make WF-to-CF error message
         mkWfToCfErr (ruleId, Just path) =

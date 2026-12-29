@@ -3248,13 +3248,13 @@ is also taken to depend on every argument port of the module
 names.  This can only add paths, so it is safe, but a design can be
 scheduled more strictly than its declared paths require.
 
-A path through a method that has a port multiplicity
-(section {\ref{sec-multiple}}) is taken to run between all of the
-method's ports: the inputs of every use of the method reach the outputs
-of every use.  A design in which the result of one use feeds another use
-of the same method is therefore reported as a combinational cycle.
-To give each port its own paths, declare one method for each port
-instead of a multiplicity.
+A path through a value method that has a port multiplicity
+(section {\ref{sec-multiple}}) is followed for each use of the method:
+the inputs of a use reach the outputs of that use, so the result of one
+use can feed another use of the same method.  Uses that are never made
+in the same clock cycle can be given the same port; the paths between
+such uses are followed too, and the compiler reports an error if they
+close a combinational cycle.
 
 % ----------------
 

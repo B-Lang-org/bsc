@@ -3,8 +3,8 @@ compiling ClassicPathMultiPort.bs
 code generation for mkClassicPathMultiPort starts
 === pathsPostSched (ClassicPathMultiPort mkClassicPathMultiPort):
 Combinational paths from inputs to outputs:
-  (first_1, second_1) -> first
-  (first_1, second_1) -> second
+  first_1 -> first
+  second_1 -> second
 
 -----
 

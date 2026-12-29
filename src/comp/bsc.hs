@@ -888,7 +888,10 @@ genModule
     -- (we assume that pathGraphInfo is consistent with amod_checked, because
     -- at most only a few rules have been removed since amod_clean)
     start flags DFpathsPostSched
-    vPathInfo <- aPathsPostSched flags pps amod_check pathGraphInfo schedule_final
+    vPathInfo <- aPathsPostSched errh flags pps amod_check pathGraphInfo
+                     schedule_final
+                     (asi_resource_alloc_table schedule_info_updated)
+                     (asi_method_uses_map schedule_info_updated)
     t <- dump errh flags t DFpathsPostSched dumpnames vPathInfo
 
     -- lift all no-inline func calls and assign instance names to them

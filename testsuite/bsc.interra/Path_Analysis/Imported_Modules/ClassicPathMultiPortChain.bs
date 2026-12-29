@@ -1,7 +1,6 @@
 -- The result of one port of a two-port method feeds the other port.
--- The path analysis has a single node for the method, whatever its
--- number of ports, so the declared path closes a cycle through it.
--- Reports an error with -verilog flag
+-- The declared path is followed for each use of the method, so this is
+-- a chain through the two ports and not a cycle.
 
 package ClassicPathMultiPortChain where
 
