@@ -950,10 +950,11 @@ evalPrimToInt PrimSRL [s,_] [I x, I sh]  =
          else no_answer
 evalPrimToInt PrimSRA [s,_] [I x, I sh]  =
     if (sh >= s)
-    then -- this behavior, i.e., 0 if you shift too much,
-         -- is intended to emulate what verilog simulators
-         -- do.  iverilog and ncverilog have this behavior
-         ans 0
+    then -- every bit of the result is a copy of the sign bit, as in
+         -- the generated Verilog and in Bluesim
+         if (s > 0)
+         then evalPrimToInt PrimSignExt [s-1, 1, s] [I (x `div` (2^(s-1)))]
+         else ans 0
     else if (sh >= 0)
          then evalPrimToInt PrimSignExt [sh, s-sh, s] [I (x `div` (2^sh))]
          else no_answer
