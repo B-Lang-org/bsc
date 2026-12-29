@@ -1,0 +1,10 @@
+package RebuildOrder where
+
+import RebuildSeed
+import RebuildPair
+
+mkOrder :: Module Empty
+mkOrder = module
+  _pair <- mkPair
+  rules
+    "done": when seedOK ==> $finish 0

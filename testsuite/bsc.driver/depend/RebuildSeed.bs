@@ -1,0 +1,8 @@
+package RebuildSeed (seedOK) where
+
+-- Intern the other branch's package names in reverse import order.
+data RebuildAmber = Amber
+data RebuildZinc = Zinc
+
+seedOK :: Bool
+seedOK = True
