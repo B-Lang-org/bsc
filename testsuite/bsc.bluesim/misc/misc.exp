@@ -39,6 +39,9 @@ test_c_veri_bsv SignedWideLiteral
 # Regress a primitive op implementation bug
 test_c_veri_bsv ArithShift
 
+# A case whose selector is wider than 64 bits cannot be a C++ switch
+test_c_veri_bsv WideCaseSelector
+
 # Make sure that we catch the use of a module argument or parameter at
 # the top-level.
 if {$ctest == 1} {
