@@ -16,3 +16,20 @@ compile_verilog_pass BNotShared.bsv
 # The limits are at least twice what the loop needs.
 compile_verilog_pass_warning ActionValueLoop.bsv G0023 1 {} \
     "+RTS -H16m -M48m -K1m -RTS"
+
+# Loops that add no actions, with an Integer accumulator that only primSeq
+# forces, or a Bit accumulator compared on every iteration.  A value folded
+# on each iteration must not keep its operands alive, or reading the final
+# value needs stack in proportion to the iteration count.
+# The limits are at least twice what the loops need.
+# PrimSeqLoop takes 163k unfolding steps; the interval keeps warning G0024
+# out of its log.
+compile_verilog_pass PrimSeqLoop.bsv "" \
+    "-steps-warn-interval 1000000 +RTS -H16m -M48m -K1m -RTS"
+compile_verilog_pass BitAccumLoop.bsv "" "+RTS -H16m -M48m -K1m -RTS"
+# Both loops are folded during elaboration: check the final values.
+if { $vtest == 1 } {
+    find_n_strings sysPrimSeqLoop.v \
+        {$signed(32'd65536), $signed(32'd65536)} 1
+    find_n_strings sysBitAccumLoop.v {$display("%0d", 32'd32768)} 1
+}
