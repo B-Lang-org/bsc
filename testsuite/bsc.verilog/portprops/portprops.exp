@@ -158,3 +158,24 @@ find_regexp_fail mkExample.v {\.B_1\(someModule\$A_2\)}
 
 }
 
+
+# ----------
+# Names that end in the string that marks an always-high enable port
+# ("_AlwaysEnabled") are signals like any other: a method, a result port,
+# an argument port of a submodule and (with -keep-fires) a rule
+
+test_c_veri_bsv_modules_options AlwaysEnabledNames \
+    {mkAlwaysEnabledNames_Sub} {-keep-fires}
+
+if {$vtest == 1} {
+find_regexp mkAlwaysEnabledNames_Sub.v {assign value_AlwaysEnabled = }
+find_regexp mkAlwaysEnabledNames_Sub.v {assign twice_AlwaysEnabled = }
+find_regexp sysAlwaysEnabledNames.v {\.put_d_AlwaysEnabled\(s\$put_d_AlwaysEnabled\)}
+find_regexp sysAlwaysEnabledNames.v {assign WILL_FIRE_RL_count_AlwaysEnabled = }
+# the enable of the always_enabled method has no port and no wire
+find_regexp_fail sysAlwaysEnabledNames.v {EN_tick}
+
+# nor has either copy of an always-high enable of a method with two copies
+compile_verilog_pass AlwaysEnabledMulti.bs
+find_regexp_fail mkAlwaysEnabledMulti.v {EN_AlwaysEnabled}
+}
