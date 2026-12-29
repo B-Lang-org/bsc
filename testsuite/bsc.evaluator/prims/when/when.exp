@@ -3,6 +3,13 @@
 
 test_c_veri_bsv When
 
+# An implicit condition on an empty action still guards the rule
+test_c_veri_bsv WhenNoAction
+
+# The same at other positions of a rule, and a loop of statements with and
+# without actions that pass a value along
+test_c_veri_bsv WhenNoActionBind
+
 # -----
 # Tests for invalid conditions (Bug 1722)
 

@@ -6,5 +6,9 @@ find_n_strings BasicMessage.bsv.bsc-vcomp-out "Testing sysBasicMessage..." 1
 compile_verilog_pass LoopMessage.bsv
 find_n_strings LoopMessage.bsv.bsc-vcomp-out "Testing sysLoopMessage..." 8
 
+# ActionValue bind evaluates the action of a statement before its value
+compile_verilog_pass BindMessageOrder.bs
+compare_file BindMessageOrder.bs.bsc-vcomp-out
+
 }
 
