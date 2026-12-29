@@ -1,0 +1,35 @@
+package TyAppVar where
+
+-- Flagship VTA use case: cmpNat @a @b with zero NatCmp annotation
+fitBits :: Bit a -> Bit b
+fitBits x =
+    case cmpNat @a @b of
+        NatLt -> zeroExtend x
+        NatEq -> x
+        NatGt -> truncate x
+
+-- Polymorphic Reg binding, testing ImplRead and asIfc (NoRead) on CTyApp (CVar ...)
+fiveReg :: (Literal a) => Reg a
+fiveReg =
+    interface Reg
+        _read = 5
+        _write _ = action { }
+
+{-# verilog sysTyAppVar #-}
+sysTyAppVar :: Module Empty
+sysTyAppVar = module
+    r <- mkReg @(UInt 8) 5
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            let localPack :: (Bits t n) => t -> Bit n
+                localPack x = pack x
+                b1 = pack @(UInt 8) 42
+                b2 = localPack @(UInt 8) 19
+                lt :: Bit 8 = fitBits @4 @8 4
+                same :: UInt 8 = case eqStr @"ok" @"ok" of { StrSame -> 1; StrDiff -> 0 }
+                rv1 :: UInt 8 = fiveReg @(UInt 8)
+                rv2 :: UInt 8 = (asIfc (fiveReg @(UInt 8)))._read + r - rv1
+            $display "b1=%0d b2=%0d lt=%0d same=%0d rv=%0d" b1 b2 lt same rv2
+            done := True
+            $finish 0

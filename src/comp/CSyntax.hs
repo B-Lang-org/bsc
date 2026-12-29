@@ -46,6 +46,7 @@ module CSyntax(
         COriginalSummand(..), COSummands, getCOSName,
         cApply,
         cmtApply,
+        mkCTyApp,
         cTApplys,
         cTCon,
         cTVar,
@@ -288,6 +289,7 @@ data CExpr
         | CLit CLiteral
         | CBinOp CExpr Id CExpr
         | CHasType CExpr CQType
+        | CTyApp CExpr [CType]
         | Cif Position CExpr CExpr CExpr
         -- x[a]
         | CSub Position CExpr CExpr
@@ -358,6 +360,7 @@ instance NFData CExpr where
     rnf (CLit lit) = rnf lit
     rnf (CBinOp e1 i e2) = rnf3 e1 i e2
     rnf (CHasType e t) = rnf2 e t
+    rnf (CTyApp e ts) = rnf2 e ts
     rnf (Cif pos c t e) = rnf4 pos c t e
     rnf (CSub pos e s) = rnf3 pos e s
     rnf (CSub2 e h l) = rnf3 e h l
@@ -426,6 +429,8 @@ instance Eq CExpr where
         = (x1 == x2) && (i1 == i2) && (y1 == y2)
     (==) (CHasType e1 t1) (CHasType e2 t2)
         = (e1 == e2) && (t1 == t2)
+    (==) (CTyApp e1 ts1) (CTyApp e2 ts2)
+        = (e1 == e2) && (ts1 == ts2)
     (==) (Cif _ c1 t1 e1) (Cif _ c2 t2 e2)
         = (c1 == c2) && (t1 == t2) && (e1 == e2)
     (==) (CSub _ x1 y1) (CSub _ x2 y2)
@@ -864,9 +869,15 @@ cmtApply :: Int -> CExpr -> [CExpr] -> CExpr
 cmtApply n e@(CVar i) es | isTaskName (getIdBaseString i) = CTaskApply e es
 cmtApply n e es = cApply (100 + n) e es
 
+mkCTyApp :: CExpr -> [CType] -> CExpr
+mkCTyApp e [] = e
+mkCTyApp (CTyApp e ts1) ts2 = CTyApp e (ts1 ++ ts2)
+mkCTyApp e ts = CTyApp e ts
+
 cApply :: Int -> CExpr -> [CExpr] -> CExpr
 cApply n e [] = e
 cApply n (CCon i es) es' = CCon i (es ++ es')
+cApply n (CTyApp (CCon i es) ts) es' = CTyApp (CCon i (es ++ es')) ts
 cApply n (CConT t i es) es' = CConT t i (es ++ es')
 cApply n (CApply e es) es' = CApply e (es ++ es')
 cApply n (CTaskApply e es) es' = CTaskApply e (es ++ es')
@@ -1014,6 +1025,7 @@ instance HasPosition CExpr where
     getPosition (CLit l) = getPosition l
     getPosition (CBinOp e _ _) = getPosition e
     getPosition (CHasType e _) = getPosition e
+    getPosition (CTyApp e _) = getPosition e
     getPosition (Cif pos _ _ _) = pos
     getPosition (CSub pos _ _) = pos
     getPosition (CSub2 e _ _) = getPosition e
@@ -1305,6 +1317,15 @@ instance PPrint CExpr where
     pPrint d p (CLit l) = pPrint d p l
     pPrint d p (CBinOp e1 i e2) = ppOp d p i e1 e2
     pPrint d p (CHasType e t) = pparen (p>0) $ pPrint d maxPrec e <> text "::" <> pPrint d maxPrec t
+    pPrint d p (CTyApp (CCon i es@(_:_)) ts) = pPrint d p (CApply (CTyApp (CCon i []) ts) es)
+    pPrint d p (CTyApp (CStruct _ tyc ies) ts) =
+        pparen (p > 0) $
+        pPrint d (maxPrec+1) tyc <+> sep [t"@" <> pPrint d maxPrec ty | ty <- ts] <+>
+        t "{" <+> sepList (foldr (\ie acc -> f ie : acc) [t"}"] ies) (t";")
+      where f (fi, fe) = ppVarId d fi <+> t "=" <+> pp d fe
+    pPrint d p (CTyApp e ts) =
+        pparen (p >= maxPrec) $
+        pPrint d (maxPrec+2) e <+> sep [t"@" <> pPrint d maxPrec ty | ty <- ts]
     pPrint d p (Cif pos c tr e) = pparen (p>0) (sep [t"if" <+> pp d c <+> t "then", nest 4 (pp d tr), t"else", nest 4 (pp d e)])
     pPrint d p (CSub pos e s) = pPrint d maxPrec e <> t"[" <> pp d s <> t"]"
     pPrint d p (CSub2 e h l) = pPrint d maxPrec e <> t"[" <> pp d h <> t":" <> pp d l <> t"]"

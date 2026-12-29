@@ -5,6 +5,7 @@ import Data.List
 import Data.Maybe(fromMaybe)
 import Data.Either(partitionEithers)
 import Control.Monad(when, unless, foldM)
+import qualified Data.IntMap as IM
 import qualified Data.Map as M
 import qualified Data.Set as S
 import qualified GraphWrapper as GW
@@ -12,7 +13,7 @@ import Data.Ix(range)
 
 import ListMap(lookupWithDefaultBy)
 import SCC(scc)
-import Util(findDup, concatMapM,
+import Util(findDup, concatMapM, stableOrdNub,
             headOrErr, initOrErr, lastOrErr, fromJustOrErr)
 import Util(fst3)
 import IntLit
@@ -43,7 +44,7 @@ import CtxRed
 import CSyntax
 import CSyntaxUtil
 import CFreeVars(getFVDl, getFVE, fvSetToFreeVars)
-import CType(noTyVarNo, getTyVarId, getArrows, isTConArrow, leftTyCon,
+import CType(noTyVarNo, getTyVarId, getArrows, isTConArrow, leftTyCon, freshOwnTyVarIds,
              isTypeBit, isTypeString, isTypeUnit, isTypePrimAction, isTVar, isUpdateable,
              isTypeActionValue, isTypeActionValue_, getActionValueArg,
              splitTAp, tyConArgs, cTVarKind, getArgKinds, isGeneratedTVar, tVarKind)
@@ -155,7 +156,13 @@ tiExpr as td exp@(CLamT ei (CQType _ ty) e) = do
 -- forallScheme + tiExpl' (note: ConcPoly must be applied directly, not via $).
 -- When the argument type is abstract (ConcPoly a), fall back to ordinary
 -- application checking so ConcPoly remains opaque outside derived Generic code.
-tiExpr as td exp@(CApply con@(CCon0 mti c) [e]) | c `qualEq` idConcPoly = do
+tiExpr as td exp@(CApply con [e])
+  | Just (mti, c) <-
+      case con of
+        CCon0 mti0 c0             -> Just (mti0, c0)
+        CTyApp (CCon0 mti0 c0) _  -> Just (mti0, c0)
+        _                         -> Nothing
+  , c `qualEq` idConcPoly = do
     let tdc = maybe td (\ti -> TCon (TyCon ti Nothing TIabstract)) mti
     mResolved <- (Just <$> findCons tdc c) `handle` \_ -> return Nothing
     case mResolved of
@@ -204,172 +211,16 @@ tiExpr as td expr@(Cletrec ds e) = do
     (qs, e')       <- tiExpr (as' ++ as) td e
     return (ps ++ qs, Cletrec ds' e')
 
-tiExpr as td (CSelect e i) = tiSelect (ImplRead Nothing) as td e i Nothing
-tiExpr as td (CSelectTT ti e i) = tiSelect NoRead as td e i (Just ti)
+tiExpr as td (CSelect e i) = tiSelectWithTyApp (ImplRead Nothing) as td (CSelect e i) e i Nothing []
+tiExpr as td (CSelectTT ti e i) = tiSelectWithTyApp NoRead as td (CSelectTT ti e i) e i (Just ti) []
 
-tiExpr as td exp@(CCon c es) = do
-    (c' :>: sc, ti) <- findCons td c
-    (ps :=> t, ts) <- freshInstT "C" c sc td
-    s <- getSubst
-    let finalTD = apSub s td
-        numTDExpected = genericLength $ fst $ getArrows $ finalTD
-        mRefiningEv =
-          case fst $ getArrows t of
-            [argTy] | Just (TyCon _ _ (TIstruct (SDataCon _ False mrev) _)) <- leftTyCon argTy -> mrev
-            _ -> Nothing
-        payloadStructId =
-          case fst $ getArrows t of
-            [argTy] | Just (TyCon pid _ (TIstruct (SDataCon {}) _)) <- leftTyCon argTy -> pid
-            _ -> mkTCId ti c
-        -- The field names of the payload struct, as the symbol table has
-        -- them (qualified): a constructor can be in scope by a qualified
-        -- import, which brings no unqualified field name with it.
-        payloadFields =
-          case fst $ getArrows t of
-            [argTy] | Just (TyCon _ _ (TIstruct (SDataCon _ _ mrev) fs)) <- leftTyCon argTy ->
-                        drop (fromMaybe 0 mrev) fs
-            _ -> tupleIds
-        numConExpected =
-          case fst $ getArrows t of
-            [argTy] | isTypeUnit argTy -> 0
-                    | Just (TyCon _ _ (TIstruct (SDataCon _ False mrev) fs)) <- leftTyCon argTy ->
-                        genericLength fs - fromIntegral (fromMaybe 0 mrev)
-            _ -> 1
-        numGiven = genericLength es
-        numRemaining = numConExpected - numGiven
-    -- traceM ("CCon: " ++ ppReadable c ++ " " ++ show t ++ " " ++ show numExpected ++ " " ++ show numGiven)
-    if numGiven > numConExpected
-      -- XXX Errors about consturctor argument mismatches should contain the type of
-      -- the constructor, but this is overly hard to actually compute.
-      then err (getPosition exp, EConMismatchNumArgs (show c') numConExpected numGiven)
-      else if not (isTVar finalTD) && numGiven < numConExpected && numRemaining /= numTDExpected
-      then err (getPosition exp, EPartialConMismatchNumArgs (show c') (pfpReadable finalTD) numConExpected numGiven numTDExpected)
-      else do extraArgs <- sequence $
-                   map ((newVar $ getPosition c) . ("a" ++) . show) $
-                   range (0, numRemaining - 1)
-              let allArgs = es ++ map CVar extraArgs
-                  res =
-                    case mRefiningEv of
-                      Just _ ->
-                        let ies = zipWith (\ i e -> (setIdPosition (getPosition e) i, e)) payloadFields allArgs
-                        in  CApply (CCon0 Nothing c) [CStruct (Just True) payloadStructId ies]
-                      Nothing ->
-                        case allArgs of
-                          []  -> let unit = setIdPosition (getPosition c) idPrimUnit
-                                 in CApply (CCon0 Nothing c) [CStruct (Just True) unit []]
-                          [e] -> CApply (CCon0 Nothing c) [e]
-                          _   ->
-                            let ies = zipWith (\ i e -> (setIdPosition (getPosition e) i, e)) payloadFields allArgs
-                            in  CApply (CCon0 Nothing c) [CStruct (Just True) payloadStructId ies]
-              tiExpr as td $ foldr CLam res $ map Right extraArgs
+tiExpr as td exp@(CCon c es) = tiConWithTyApp as td exp c es []
 
 tiExpr as td (CCon1 ti c e) = tiExpr as td (CApply (CCon0 (Just ti) c) [e])
 
-tiExpr as td exp@(CCon0 mti c) = do
-    --trace ("CCon0: " ++ ppReadable c) $ return ()
-    -- XXX not so nice, but must get result type to findCons
-    tdc <- case mti of
-           Nothing -> do
-                        (_, tdc) <- unifyFnFromTo c exp td
-                        return tdc
-           Just ti -> return (TCon (TyCon ti Nothing TIabstract))
-    --
-    (c' :>: sc, ti) <- findCons tdc c
-    (ps :=> t, ts) <- freshInstT "C" c sc td
-    eq_ps <- unify exp t td
-    ps'            <- concatMapM (mkVPred (getPosition exp)) ps
-    return (eq_ps ++ ps', iAPs (CConT ti c' []) ts ps')
+tiExpr as td exp@(CCon0 mti c) = tiCon0WithTyApp as td exp mti c []
 
-tiExpr as td exp@(CStruct mb c ies) = do
-    --trace ("CStruct " ++ ppReadable exp) $ return ()
-    disamb <- disambiguateStruct mb td c (map fst ies)
-    case disamb of
-      Left tc -> handleStruct tc
-      Right ti  -> handleCons ti
- where
-   handleCons ti = tiExpr as td (CApply (CCon0 Nothing c) [CStruct (Just True) ti ies])
-   handleStruct tyc@(TyCon c' (Just k) (TIstruct ss qfs)) = do
-            let evCount = case ss of
-                            SDataCon _ _ (Just n) -> n
-                            _ -> 0
-                (evQfs, userQfs) = splitAt evCount qfs
-            -- find any defaults
-            defaults <- concatMapM (findFieldDefault td c c') userQfs
-            let mkTS t KStar = return t
-                mkTS t (Kfun ka k) = do v <- newTVar "tiExpr CStruct" ka c; mkTS (TAp t v) k
-                mkTS _ _ = internalError "TCheck.tiExpr mkTS"
-                -- Given a field name from the type, find its definition
-                -- in the CStruct (if a def isn't found, return don't-care).
-                -- (Compare unqualified because "f" is unqualified and "i"
-                -- might be qualified -- GenWrap creates qualified names.)
-                mkIE f =
-                  let -- lookup from a map, in case the number of fields is large
-                      -- (this preserves the qualified name, since that's what the
-                      -- previous code did; is it necessary?)
-                      ies_map = M.fromList [ (unQualId i, (i,e)) | (i,e) <- ies ]
-                      dflts_map = M.fromList defaults  -- defaults are unqualified
-                      pos = getPosition c
-                      und = anyExprAt pos
-                  in
-                    case (M.lookup f ies_map) of
-                      Just (i,e) -> (i,e)
-                      Nothing ->
-                        case (M.lookup f dflts_map) of
-                          Just e -> (f,e)
-                          Nothing -> (setIdPosition pos f, und)
-                tiEvidenceField st evQf = do
-                  let evPos = getPosition exp
-                  (evId' :>: evSc, _, _) <- findFields st (setInternal evQf)
-                  (evQs :=> evFnTy, _) <- freshInst "E" evQf evSc
-                  evQs' <- concatMapM (mkVPred evPos) evQs
-                  (exp_ps, evFnTy') <- expTFun evFnTy
-                  (dictTy0, ev_eq_ps) <- unifyFnTo evQf evQf evFnTy' st
-                  s_ev <- getSubst
-                  let dictTy = apSub s_ev dictTy0
-                  evPred <- dictTypeToPred dictTy
-                  vp@(VPred dictVar _) <- mkVPredFromPred [evPos] evPred
-                  return (evQs' ++ exp_ps ++ ev_eq_ps ++ [vp], (evId', CVar dictVar))
-            -- Check for errors, such as duplicate fields or invalid fields
-            -- (see similar code in tiExpr of CStructUpd and tiPat of CPstruct)
-            --
-            -- We will want to perform "is \\ userQfs" to find fields
-            -- mentioned by the user which are not in the type.
-            -- Since "is" can be qualified (by GenWrap, at least),
-            -- we need to define what equality means and use "deleteFirstsBy"
-            -- instead of "\\".
-            let eq_func type_id user_id =
-                    let (uqual, ubase) = getIdFStrings user_id
-                        (tqual, tbase) = getIdFStrings type_id
-                    in  (ubase == tbase) &&
-                        (uqual == fsEmpty || uqual == tqual)
-                del_func = deleteFirstsBy eq_func
-            let is = map fst ies
-                dfs = map unQualId is
-                fs = map unQualId userQfs
-            case findDup dfs of
-             i : _ -> err (getPosition i, EDupField (pfpString i))
-             [] -> case (is `del_func` userQfs) of
-                   i : _ -> -- report the qualified type name (c')
-                            err (getPosition i, ENotField (pfpString c') (pfpString i))
-                   [] -> do
-                    -- identify the missing fields
-                    -- (except those with default values)
-                    let missing_fs = fs \\ (dfs ++ map fst defaults)
-                    -- warn about any missing defs which are not defaulted
-                    let mkWarn i = twarn (getPosition c,
-                                          WMissingField (pfpString i))
-                    mapM_ mkWarn (filter (not . isRdyId) missing_fs)
-                    st <- mkTS (TCon tyc) k
-                    eq_ps <- unify exp st td
-                    -- Typecheck user fields first so existential type variables unify
-                    -- before synthesizing constructor evidence fields.
-                    psies_user <- mapM (tiField1 as st) (map mkIE fs)
-                    psies_ev <- mapM (tiEvidenceField st) evQfs
-                    let (pss_ev, ies_ev) = unzip psies_ev
-                        (pss_user, ies_user) = unzip psies_user
-                    return (concat (eq_ps : pss_ev ++ pss_user),
-                            CStructT st (ies_ev ++ ies_user))
-   handleStruct _ = internalError ("tiExpr: struct disambig didn't return expected TyCon")
+tiExpr as td exp@(CStruct mb c ies) = tiStructWithTyApp as td exp mb c ies []
 
 tiExpr as td exp@(CStructUpd e []) = tiExpr as td e
 tiExpr as td exp@(CStructUpd e ies@((i,_):_)) = do
@@ -457,9 +308,26 @@ tiExpr as td exp@(CVar i) =
 tiExpr as td (CApply (CVar f) [exp]) | f `qualEq` idAsIfc =
     case (exp) of
         var@(CVar i) -> tiVar NoRead as td var
+        CTyApp (CVar i) cTys -> tiVarWithTyApp NoRead as td exp i cTys
         sub@(CSub pos e1 e2) -> tiSub NoRead as td pos e1 e2
-        sel@(CSelect e i) -> tiSelect NoRead as td e i Nothing
+        sel@(CSelect e i) -> tiSelectWithTyApp NoRead as td sel e i Nothing []
+        CTyApp (CSelect e i) cTys -> tiSelectWithTyApp NoRead as td exp e i Nothing cTys
         _ -> tiExpr as td exp
+
+-- A type argument on asIfc itself, as in "asIfc @T e", gives the type of the
+-- operand.  The operand is still taken without an implicit read.
+tiExpr as td exp0@(CApply (CTyApp (CVar f) cTys) [exp]) | f `qualEq` idAsIfc = do
+    when (length cTys > 1) $
+        err (getPosition exp0, ETooManyTyArgs (pfpString f) 1 (length cTys))
+    (tyAppPs, userTys) <- convTyAppArgs [KStar] cTys
+    eq_ps <- concatMapM (\ t -> unify exp0 t td) userTys
+    (ps, exp') <- tiExpr as td (CApply (CVar f) [exp])
+    return (tyAppPs ++ eq_ps ++ ps, exp')
+
+-- primGetName takes the name of its argument and not its value, so a type
+-- argument has nothing to apply to
+tiExpr as td exp@(CApply (CTyApp (CVar gn) _) [CVar _]) | gn `qualEq` idPrimGetName =
+    err (getPosition exp, EBadTyAppHead (pfpString gn))
 
 tiExpr as td exp@(CApply f@(CVar gn) es@[(CVar i)]) | gn `qualEq` idPrimGetName = do
   unifyNoEq "primGetName" exp tName td
@@ -467,14 +335,14 @@ tiExpr as td exp@(CApply f@(CVar gn) es@[(CVar i)]) | gn `qualEq` idPrimGetName 
   return ([], (CApply (CVar idPrimGetName) es))
 
 tiExpr as td exp@(CApply f@(CVar vo) [e@(CHasType _ t)]) | vo == idValueOf = do
-    let vs = nub (tv t)
+    let vs = [ v | v <- stableOrdNub (tv t), not (isGeneratedTVar v) ]
     bvs <- getBoundTVs
     case vs \\ bvs of
         [] -> tiApply as td exp f e
         v : _ -> err (getPosition exp, EValueOf (pfpString v))
 
 tiExpr as td exp@(CApply f@(CVar vo) [e@(CHasType _ t)]) | vo == idStringOf = do
-    let vs = nub (tv t)
+    let vs = [ v | v <- stableOrdNub (tv t), not (isGeneratedTVar v) ]
     bvs <- getBoundTVs
     case vs \\ bvs of
         [] -> tiApply as td exp f e
@@ -587,6 +455,17 @@ tiExpr as td exp@(CHasType e ct) = do
 --    trace ("CHasType " ++ ppReadable (x, e, ct)) $ return ()
     (ps, e') <- tiExpr as td (Cletseq [CLValueSign (CDef x ct [CClause [] [] e]) []] (CVar x))
     return (ps, optTrivLet e')
+
+tiExpr as td exp@(CTyApp headExpr cTys) =
+    case headExpr of
+      CVar i -> tiVarWithTyApp (ImplRead Nothing) as td exp i cTys
+      CSelect se si -> tiSelectWithTyApp (ImplRead Nothing) as td exp se si Nothing cTys
+      CSelectTT ti se si -> tiSelectWithTyApp NoRead as td exp se si (Just ti) cTys
+      CCon c es -> tiConWithTyApp as td exp c es cTys
+      CCon0 mti c -> tiCon0WithTyApp as td exp mti c cTys
+      CStruct mb c ies -> tiStructWithTyApp as td exp mb c ies cTys
+      CTyApp innerExpr innerTys -> tiExpr as td (CTyApp innerExpr (innerTys ++ cTys))
+      _ -> err (getPosition exp, EBadTyAppHead (pfpString headExpr))
 
 tiExpr as td (Cif pos e e1 e2) = tiExpr as td (cVApply (id_if pos) [e, e1, e2])
 
@@ -1822,58 +1701,264 @@ tiApply as td exp f e = do
 -- This avoids infinitely applying the read method and it allows users to
 -- write to the reg and to apply other methods on Reg-like interfaces.
 tiVar :: ImplReadTag -> [Assump] -> Type -> CExpr -> TI ([VPred], CExpr)
-tiVar readTag as td exp@(CVar i) = do
+tiVar readTag as td exp@(CVar i) = tiVarWithTyApp readTag as td exp i []
+tiVar _ _ _ _ = internalError "TCheck.tiVar"
+
+tiVarWithTyApp :: ImplReadTag -> [Assump] -> Type -> CExpr -> Id -> [CType] -> TI ([VPred], CExpr)
+tiVarWithTyApp readTag as td exp i cTys = do
     (i' :>: sc) <- findAssump i as
-
-{-
-    traceM ("tiVar " ++ pvpReadable i ++ " assumption (vart) " ++
-            pvpReadable (apSub s vart) ++ " expects (td) " ++
-            pvpReadable (apSub s td))
-    traceM ("tiVar isReadType i = " ++
-            pvpReadable (isReadType r (apSub s vart)))
-    traceM ("tiVar isReadType td = " ++
-            pvpReadable (isReadType r (apSub s td)))
--}
-
-    -- prepare the base expression: typecheck the variable
-    let base_expr = do
+    let Forall ks qt = sc
+        visMax = scVisibleCount sc
+    when (length cTys > visMax) $
+        err (getPosition exp, ETooManyTyArgs (pfpString i) visMax (length cTys))
+    baseRes <-
+        if null cTys
+        then do
             (ps :=> t, ts) <- freshInstT "E" i sc td
             ps' <- concatMapM (mkVPred (getPosition exp)) ps
             when doRTrace2 $ traceM ("CVar " ++ ppReadable (i,sc,iAPs (CVar i) ts ps'))
             return (t,
                     ps',
                     iAPs (CVar (setIdPosition (getIdPosition i) i')) ts ps')
+        else do
+            (tyAppPs, userTys) <- convTyAppArgs (take (length cTys) ks) cTys
+            restTys <- mapM (\rk -> newTVar "tiVar tyapp" rk i) (drop (length userTys) ks)
+            let ts = userTys ++ restTys
+                ps :=> t = inst ts qt
+            ps' <- concatMapM (mkVPred (getPosition exp)) ps
+            return (t, tyAppPs ++ ps', iAPs (CVar (setIdPosition (getIdPosition i) i')) ts ps')
+    let readTag' = if isRenamingId i then NoRead else readTag
+    tryReadDesugar (return baseRes) readTag' as td exp
 
-    let readTag' = if (isRenamingId i) then NoRead else readTag
-    tryReadDesugar base_expr readTag' as td exp
+instConWithTyApp :: String -> CExpr -> Id -> Scheme -> Maybe [Int] -> Type -> [CType]
+                 -> TI ([VPred], Qual Type, [Type])
+instConWithTyApp tag exp c sc@(Forall ks qt) mVtaPerm td cTys
+  | null cTys = do
+        -- the usual case, which needs none of the bookkeeping below
+        (q, ts0) <- freshInstT "C" c sc td
+        return ([], q, ts0)
+  | otherwise = do
+        let visPerm = fromMaybe [0 .. scVisibleCount sc - 1] mVtaPerm
+            visMax  = length visPerm
+        when (length cTys > visMax) $
+            err (getPosition exp, ETooManyTyArgs (pfpString c) visMax (length cTys))
+        let chosenIdxs = take (length cTys) visPerm
+            kindMap    = IM.fromList (zip [0..] ks)
+            chosenKs   = [ IM.findWithDefault
+                               (internalError ("TCheck.instConWithTyApp: idx out of range: " ++
+                                               show (idx, length ks)))
+                               idx kindMap
+                         | idx <- chosenIdxs ]
+        (tPs, userTys) <- convTyAppArgs chosenKs cTys
+        let chosenMap = IM.fromList (zip chosenIdxs userTys)
+        ts0 <- sequence
+                 [ case IM.lookup j chosenMap of
+                     Just ut -> return ut
+                     Nothing -> newTVar tag rk c
+                 | (j, rk) <- zip [0..] ks ]
+        return (tPs, inst ts0 qt, ts0)
 
-{-
-    -- Do automagic deref if the variable is a register type and the
-    -- context is not a register type, and the variable is not a
-    -- renamed identifier (introduced by the BSV parser)
-    case (mfield, isReadType r (apSub s vart), isReadType r (apSub s td)) of
-      (Just msel, Just ti, Nothing) | not (isRenamingId i) ->
-        -- Do automagic deref (except for renamed identifiers)
-        let -- the _read should have the same qualifier as the ifc type
-            unqual_id_read = id_read (getPosition i)
-            qual_id_read = setIdQual unqual_id_read (getIdQual ti)
-            -- the result of typechecking i._read
-            res = tiExpr as td (CSelectTT ti exp qual_id_read)
-        in
-            -- don't add _read if a method is being called on the reg ifc
-            case (msel, getIfcFields ti r) of
-                (Just method, Just fs) ->
-                    -- do an unqualified comparison, because the qualifier
-                    -- has probably been added by the surrounding typecheck
-                    let unqual_fs = map unQualId fs
-                    in  if (unQualId method `elem` unqual_fs)
-                        then def_res  -- don't insert _read
-                        else res      -- insert _read
-                _ -> res  -- no surrounding method call, so insert _read
-      _ -> def_res
--}
+tiCon0WithTyApp :: [Assump] -> Type -> CExpr -> Maybe Id -> Id -> [CType] -> TI ([VPred], CExpr)
+tiCon0WithTyApp _ td exp mti c cTys = do
+    -- XXX not so nice, but must get result type to findCons
+    tdc <- case mti of
+             Nothing -> do
+               (_, tdc) <- unifyFnFromTo c exp td
+               return tdc
+             Just ti -> return (TCon (TyCon ti Nothing TIabstract))
+    (c' :>: sc, ti, mVtaPerm) <- findConsInfo tdc c
+    (tyAppPs, ps :=> t, ts) <- instConWithTyApp "CCon0 tyapp" exp c sc mVtaPerm td cTys
+    eq_ps <- unify exp t td
+    ps' <- concatMapM (mkVPred (getPosition exp)) ps
+    return (tyAppPs ++ eq_ps ++ ps', iAPs (CConT ti c' []) ts ps')
 
-tiVar _ _ _ _ = internalError "TCheck.tiVar"
+tiConWithTyApp :: [Assump] -> Type -> CExpr -> Id -> [CExpr] -> [CType] -> TI ([VPred], CExpr)
+tiConWithTyApp as td exp c es cTys = do
+    (c' :>: sc, ti, mVtaPerm) <- findConsInfo td c
+    let visMax = maybe (scVisibleCount sc) length mVtaPerm
+    when (length cTys > visMax) $
+        err (getPosition exp, ETooManyTyArgs (pfpString c) visMax (length cTys))
+    let Forall _ (_ :=> rawConTy) = sc
+        rawArgTys = fst (getArrows rawConTy)
+    s <- getSubst
+    let finalTD = apSub s td
+        numTDExpected = genericLength $ fst $ getArrows $ finalTD
+        mRefiningEv =
+          case rawArgTys of
+            [argTy] | Just (TyCon _ _ (TIstruct (SDataCon _ False mrev) _)) <- leftTyCon argTy -> mrev
+            _ -> Nothing
+        payloadStructId =
+          case rawArgTys of
+            [argTy] | Just (TyCon pid _ (TIstruct (SDataCon {}) _)) <- leftTyCon argTy -> pid
+            _ -> mkTCId ti c
+        -- The field names of the payload struct, as the symbol table has
+        -- them (qualified): a constructor can be in scope by a qualified
+        -- import, which brings no unqualified field name with it.
+        payloadFields =
+          case rawArgTys of
+            [argTy] | Just (TyCon _ _ (TIstruct (SDataCon _ _ mrev) fs)) <- leftTyCon argTy ->
+                        drop (fromMaybe 0 mrev) fs
+            _ -> tupleIds
+        numConExpected =
+          case rawArgTys of
+            [argTy] | isTypeUnit argTy -> 0
+                    | Just (TyCon _ _ (TIstruct (SDataCon _ False mrev) fs)) <- leftTyCon argTy ->
+                        genericLength fs - fromIntegral (fromMaybe 0 mrev)
+            _ -> 1
+        numGiven = genericLength es
+        numRemaining = numConExpected - numGiven
+    if numGiven > numConExpected
+      -- XXX Errors about consturctor argument mismatches should contain the type of
+      -- the constructor, but this is overly hard to actually compute.
+      then err (getPosition exp, EConMismatchNumArgs (show c') numConExpected numGiven)
+      else if not (isTVar finalTD) && numGiven < numConExpected && numRemaining /= numTDExpected
+      then err (getPosition exp, EPartialConMismatchNumArgs (show c') (pfpReadable finalTD) numConExpected numGiven numTDExpected)
+      else do
+        extraArgs <- sequence $
+             map ((newVar $ getPosition c) . ("a" ++) . show) $
+             range (0, numRemaining - 1)
+        let allArgs = es ++ map CVar extraArgs
+            conHead = mkCTyApp (CCon0 Nothing c) cTys
+            argExpr =
+              case mRefiningEv of
+                Just _ ->
+                  let ies = zipWith (\ i e -> (setIdPosition (getPosition e) i, e)) payloadFields allArgs
+                  in  CStruct (Just True) payloadStructId ies
+                Nothing ->
+                  case allArgs of
+                    []  -> let unit = setIdPosition (getPosition c) idPrimUnit
+                           in CStruct (Just True) unit []
+                    [e] -> e
+                    _   ->
+                      let ies = zipWith (\ i e -> (setIdPosition (getPosition e) i, e)) payloadFields allArgs
+                      in  CStruct (Just True) payloadStructId ies
+        tiExpr as td $ foldr CLam (CApply conHead [argExpr]) (map Right extraArgs)
+
+tiStructWithTyApp :: [Assump] -> Type -> CExpr -> Maybe Bool -> Id -> [(Id, CExpr)] -> [CType] -> TI ([VPred], CExpr)
+tiStructWithTyApp as td exp mb c ies cTys = do
+    --trace ("CStruct " ++ ppReadable exp) $ return ()
+    disamb <- disambiguateStruct mb td c (map fst ies)
+    case disamb of
+      Left tc -> handleStruct tc
+      Right ti  -> handleCons ti
+ where
+   handleCons ti =
+       tiExpr as td (CApply (mkCTyApp (CCon0 Nothing c) cTys) [CStruct (Just True) ti ies])
+   handleStruct tyc@(TyCon c' (Just k) (TIstruct ss qfs)) = do
+            let evCount = case ss of
+                            SDataCon _ _ (Just n) -> n
+                            _ -> 0
+                (evQfs, userQfs) = splitAt evCount qfs
+            -- Check for errors, such as duplicate fields or invalid fields
+            -- (see similar code in tiExpr of CStructUpd and tiPat of CPstruct)
+            --
+            -- We will want to perform "is \\ userQfs" to find fields
+            -- mentioned by the user which are not in the type.
+            -- Since "is" can be qualified (by GenWrap, at least),
+            -- we need to define what equality means and use "deleteFirstsBy"
+            -- instead of "\\".
+            let eq_func type_id user_id =
+                    let (uqual, ubase) = getIdFStrings user_id
+                        (tqual, tbase) = getIdFStrings type_id
+                    in  (ubase == tbase) &&
+                        (uqual == fsEmpty || uqual == tqual)
+                del_func = deleteFirstsBy eq_func
+                is = map fst ies
+                dfs = map unQualId is
+                fs = map unQualId userQfs
+            case findDup dfs of
+             i : _ -> err (getPosition i, EDupField (pfpString i))
+             [] -> case (is `del_func` userQfs) of
+                   i : _ -> -- report the qualified type name (c')
+                            err (getPosition i, ENotField (pfpString c') (pfpString i))
+                   [] -> do
+                    sy <- getSymTab
+                    (tyAppPs, aliasPs, st) <-
+                        case findType sy c of
+                          Just (TypeInfo (Just synQId) kc _ ts@(TItype _ _) pkg) | not (null cTys) -> do
+                              let synArgKs = getArgKinds kc
+                                  visMax = length synArgKs
+                              when (length cTys > visMax) $
+                                  err (getPosition exp, ETooManyTyArgs (pfpString c) visMax (length cTys))
+                              (tPs, userTys) <- convTyAppArgs (take (length cTys) synArgKs) cTys
+                              restTys <- mapM (\ka -> newTVar "tiExpr CStruct alias" ka c) (drop (length userTys) synArgKs)
+                              let st0 = expandSyn (foldl TAp (TCon (TyCon synQId (Just kc) ts)) (userTys ++ restTys))
+                              (aPs, st1) <- expTFun st0
+                              case leftTyCon st1 of
+                                Just tyc' | tyc' == tyc -> do
+                                    recordPackageUse pkg
+                                    return (tPs, aPs, st1)
+                                _ ->
+                                    internalError ("TCheck.tiStructWithTyApp: expanded alias " ++
+                                                   ppReadable (c, st1) ++ " does not match " ++ ppReadable tyc)
+                          _ -> do
+                              let argKs = getArgKinds k
+                                  visMax = length argKs
+                              when (length cTys > visMax) $
+                                  err (getPosition exp, ETooManyTyArgs (pfpString c) visMax (length cTys))
+                              (tPs, userTys) <- convTyAppArgs (take (length cTys) argKs) cTys
+                              restTys <- mapM (\ka -> newTVar "tiExpr CStruct" ka c) (drop (length userTys) argKs)
+                              return (tPs, [], foldl TAp (TCon tyc) (userTys ++ restTys))
+                    eq_ps <- unify exp st td
+                    s_dflt <- getSubst
+                    -- find any defaults
+                    defaults <- concatMapM (findFieldDefault (apSub s_dflt st) c c') userQfs
+                    -- A default clause can name the arguments of the struct type.
+                    -- One that is still unknown is kept free in the environment
+                    -- while the default is checked, so that a local definition of
+                    -- the default is never generalized over it.
+                    as_dflt <- if null defaults
+                               then return as
+                               else do dflt_env_i <- newVar (getPosition c) "tiStructDflt"
+                                       return ((dflt_env_i :>: toScheme st) : as)
+                    let -- lookup from a map, in case the number of fields is large
+                        -- (this preserves the qualified name, since that's what the
+                        -- previous code did; is it necessary?)
+                        ies_map = M.fromList [ (unQualId i, (i,e)) | (i,e) <- ies ]
+                        dflts_map = M.fromList defaults  -- defaults are unqualified
+                        -- Given a field name from the type, find its definition
+                        -- in the CStruct (if a def isn't found, return don't-care).
+                        -- (Compare unqualified because "f" is unqualified and "i"
+                        -- might be qualified -- GenWrap creates qualified names.)
+                        mkIE f =
+                          let pos = getPosition c
+                              und = anyExprAt pos
+                          in
+                            case (M.lookup f ies_map) of
+                              Just (i,e) -> (as, (i,e))
+                              Nothing ->
+                                case (M.lookup f dflts_map) of
+                                  Just e -> (as_dflt, (f,e))
+                                  Nothing -> (as, (setIdPosition pos f, und))
+                        tiEvidenceField st0 evQf = do
+                          let evPos = getPosition exp
+                          (evId' :>: evSc, _, _) <- findFields st0 (setInternal evQf)
+                          (evQs :=> evFnTy, _) <- freshInst "E" evQf evSc
+                          evQs' <- concatMapM (mkVPred evPos) evQs
+                          (exp_ps, evFnTy') <- expTFun evFnTy
+                          (dictTy0, ev_eq_ps) <- unifyFnTo evQf evQf evFnTy' st0
+                          s_ev <- getSubst
+                          let dictTy = apSub s_ev dictTy0
+                          evPred <- dictTypeToPred dictTy
+                          vp@(VPred dictVar _) <- mkVPredFromPred [evPos] evPred
+                          return (evQs' ++ exp_ps ++ ev_eq_ps ++ [vp], (evId', CVar dictVar))
+                    -- identify the missing fields
+                    -- (except those with default values)
+                    let present_fs = S.fromList (dfs ++ map fst defaults)
+                        missing_fs = [ f | f <- fs, not (S.member f present_fs) ]
+                    -- warn about any missing defs which are not defaulted
+                    let mkWarn i = twarn (getPosition c,
+                                          WMissingField (pfpString i))
+                    mapM_ mkWarn (filter (not . isRdyId) missing_fs)
+                    -- Typecheck user fields first so existential type variables unify
+                    -- before synthesizing constructor evidence fields.
+                    psies_user <- mapM (\ f -> let (as_f, ie) = mkIE f in tiField1 as_f st ie) fs
+                    psies_ev <- mapM (tiEvidenceField st) evQfs
+                    let (pss_ev, ies_ev) = unzip psies_ev
+                        (pss_user, ies_user) = unzip psies_user
+                    return (concat (tyAppPs : aliasPs : eq_ps : pss_ev ++ pss_user),
+                            CStructT st (ies_ev ++ ies_user))
+   handleStruct _ = internalError ("tiExpr: struct disambig didn't return expected TyCon")
 
 -- tiVar_NoImplRead = tiVar NoRead
 
@@ -2006,7 +2091,10 @@ tiStmts' chke mon mt as td (CSBindT (CPVar i) maybeName pprops (CQType [] ty) e 
         bs <- getBoundTVs
         -- Of the type variables in the explicit declaration, separate the
         -- free type variables (fvs) from those bound by the context (bvs)
-        let (bvs, fvs) = partition (\x -> elem x bs) (tv ty)
+        -- (an unknown of the typechecker is not a free variable: it stands
+        -- for a struct argument in a default clause, see findFieldDefault)
+        let (bvs, nonBvs) = partition (\x -> elem x bs) (tv ty)
+            fvs = filter (not . isGeneratedTVar) nonBvs
         -- Check that the variables bound in this declaration (bvs)
         -- have the same kind as where they were bound
         let kindCheckBV v =
@@ -2145,8 +2233,8 @@ tiRule' as cr@(CRuleNest rps mi quals0 rs) = do
 -----------------------------------------------------------------------------
 
 -- XXX use less tyvars
-tiSelect :: ImplReadTag -> [Assump] -> Type -> CExpr -> Id -> Maybe Id -> TI ([VPred], CExpr)
-tiSelect readTag as td e i mStructTi = do
+tiSelectWithTyApp :: ImplReadTag -> [Assump] -> Type -> CExpr -> CExpr -> Id -> Maybe Id -> [CType] -> TI ([VPred], CExpr)
+tiSelectWithTyApp readTag as td origExpr e i mStructTi cTys = do
     -- For tracing:
     -- let exp = CSelect e i
 
@@ -2163,8 +2251,13 @@ tiSelect readTag as td e i mStructTi = do
                    -- call "_write" or any other method on the reg ifc.
                    CVar _ ->
                      tiVar recReadTag as te e
+                   CTyApp (CVar v) innerTys ->
+                     tiVarWithTyApp recReadTag as te e v innerTys
                    CSub pos e1 e2 -> tiSub recReadTag as te pos e1 e2
-                   CSelect e_in i_in -> tiSelect recReadTag as te e_in i_in Nothing
+                   CSelect e_in i_in ->
+                     tiSelectWithTyApp recReadTag as te e e_in i_in Nothing []
+                   CTyApp (CSelect e_in i_in) innerTys ->
+                     tiSelectWithTyApp recReadTag as te e e_in i_in Nothing innerTys
                    _ ->
                      tiExpr as te e
 
@@ -2192,15 +2285,30 @@ tiSelect readTag as td e i mStructTi = do
                 st <- expandFullType rawSt
                 return ([], st)
     (i' :>: sc, ti, n)  <- findFields struct_ty i
-    (qs :=> t, ts)  <- freshInstT "F" i sc tf
+    let Forall ks qt = sc
+        ownVisMax = max 0 (scVisibleCount sc - n)
+    when (length cTys > ownVisMax) $
+        err (getPosition origExpr, ETooManyTyArgs (pfpString i) ownVisMax (length cTys))
+    (tyAppPs, qs :=> t, ts) <-
+        if null cTys
+        then do
+            (q, ts0) <- freshInstT "F" i sc tf
+            return ([], q, ts0)
+        else do
+            tts <- mapM (\hk -> newTVar "tiSelect hdr" hk i) (take n ks)
+            (tPs, userTys) <- convTyAppArgs (take (length cTys) (drop n ks)) cTys
+            restOwnTys <- mapM (\ok -> newTVar "tiSelect own" ok i) (drop (n + length userTys) ks)
+            let ts0 = tts ++ userTys ++ restOwnTys
+            return (tPs, inst ts0 qt, ts0)
     -- do s <- getSubst; trace ("sel2 " ++ ppReadable (exp, apSub s t, apSub s tf)) $ return ()
     case t of
       TAp (TAp (TCon arr) te0) td0 | isTConArrow arr -> do
            eq_ps <- unify e te te0
            qs'             <- concatMapM (mkVPred (getPosition e)) qs
            let (tts, fts)  = splitAt n ts
-           let base_expr = return (td0, st_ps++eq_ps++ps++qs', iAPs (CApply (cTApply (CSelectT ti i') tts) [e']) fts qs')
-           tryReadDesugar base_expr readTag as td (CSelect e i)
+               baseRes = (td0, tyAppPs ++ st_ps ++ eq_ps ++ ps ++ qs',
+                          iAPs (CApply (cTApply (CSelectT ti i') tts) [e']) fts qs')
+           tryReadDesugar (return baseRes) readTag as td origExpr
       _ -> internalError ("tiSelect non-function field type: " ++ ppReadable (te, i, t))
 
 -----------------------------------------------------------------------------
@@ -2868,7 +2976,8 @@ tiExpl_1 as (i, cqt, alts, me) = do
 
     -- Of the type variables in the explicit declaration, separate the
     -- free type variables (vs) from those bound by the context (bvs)
-    let (bvs, vs) = partition (\x -> elem x bs) (tv qt)
+    let (bvs, nonBvs) = partition (\x -> elem x bs) (tv qt)
+        (genMVs, vs)  = partition isGeneratedTVar nonBvs
 
     -- Check that the variables bound in this declaration (bvs)
     -- have the same kind as where they were bound
@@ -2888,7 +2997,7 @@ tiExpl_1 as (i, cqt, alts, me) = do
     -- XXX do we need to apply the subst?
     --s <- getSubst
     --let fvs = tv (apSub s as) `union` bs
-    let fvs = tv as `union` bs
+    let fvs = tv as `union` bs `union` genMVs
     checkForAmbiguousPreds i fvs qt
 
 {-
@@ -3097,6 +3206,10 @@ tiExplCore as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
 
     let eqs = apSub s0 eqs0
         solving_eqs = apEqSub es_here (apSub s0 solving_eqs0)
+        explGenMVs = [ TVar v
+                     | v <- tv (apSub s0 oqt)
+                     , isGeneratedTVar v
+                     , v `notElem` vs_bound_here ]
 
     ---- Begin: Section which Lennart marked with XXXX
 
@@ -3115,7 +3228,7 @@ tiExplCore as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     let
         -- Compute the fixed variables
         -- These are the variables in the assumptions and the bound vars
-        fvs0       =  tv (apSub s as) `union` bvs
+        fvs0       =  tv (apSub s as) `union` bvs `union` tv (apSub s explGenMVs)
         -- Extend the fixed variables to include any variables which
         -- are fixed due to functional dependencies
         fvs        =  closeFD ps' fvs0 \\ vs_bound_here
@@ -3158,7 +3271,7 @@ tiExplCore as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     let
         -- Compute the fixed variables
         -- These are the variables in the assumptions and the bound vars
-        fvs0       =  tv (apSub s as) `union` bvs
+        fvs0       =  tv (apSub s as) `union` bvs `union` tv (apSub s explGenMVs)
         -- Extend the fixed variables to include any variables which
         -- are fixed due to functional dependencies
         fvs        =  closeFD ps' fvs0 \\ vs_bound_here
@@ -4300,48 +4413,62 @@ findFieldDefault td c c' qf = do
   case (findFieldInfo sy c' qf) of
     Just (FieldInfo { fi_id = fid,
                       fi_assump = (_ :>: fscheme),
-                      fi_default = cs }) ->
+                      fi_default = cs,
+                      fi_tyvars = fTvIds }) ->
       if (null cs)
       then return []
       else do
         -- make the name for the Defl
         new_i <- newVar (getPosition c) "findFieldDefault"
-        -- make the type for the Defl (if possible)
+        -- make the type for the Defl
         -- (this is like what "convInst" does)
-        td' <- expandFullType td
-        let mqt = case (leftCon td') of
-                    Nothing -> Nothing
-                    Just tc ->
-                      let structTVs = tyConArgs td'
-                          (Forall ks qt) = fscheme
-                          -- relying on the struct arguments being
-                          -- the first vars
-                          nHdr = length structTVs
-                          visOwn = max 0 (scVisibleCount fscheme - nHdr)
-                          ks' = drop nHdr ks
-                          avoidSet = S.fromList [ getTyVarId v | t <- structTVs, v <- tv t ]
-                          ownVarIds = take visOwn
-                                        [ cand
-                                        | j <- [(0 :: Int)..]
-                                        , let cand = mk_homeless_id ("_mvar#" ++ show j)
-                                        , not (S.member cand avoidSet) ]
-                                      ++ tmpVarIds
-                          extraTVs = zipWith cTVarKind ownVarIds ks'
-                          ts = structTVs ++ extraTVs
-                      in
-                          -- drop the struct arguments
-                          case (qualTypeToCQType (inst ts qt)) of
-                            (CQType ps (TAp (TAp (TCon arr) a) r)) |
-                                isTConArrow arr -> Just (CQType ps r)
-                            x -> internalError ("findFieldDefault: inst: " ++
-                                                ppReadable x)
+        bvs <- getBoundTVs
+        let useSiteIds = map getTyVarId bvs
+        s0 <- getSubst
+        td' <- expandFullType (apSub s0 td)
+        let (structTVs, methodCQT, cs') =
+              case (leftCon td') of
+                -- the caller builds the struct type itself
+                Nothing -> internalError ("findFieldDefault: not a struct type: " ++
+                                          ppReadable (c, td'))
+                Just _ ->
+                  let structTVs0 = tyConArgs td'
+                      (Forall ks qt) = fscheme
+                      -- relying on the struct arguments being
+                      -- the first vars
+                      nHdr = length structTVs0
+                      visOwn = max 0 (scVisibleCount fscheme - nHdr)
+                      ks' = drop nHdr ks
+                      -- names that the variables of the field's own must
+                      -- not take: those of the place of use
+                      avoidSet0 = S.fromList (useSiteIds ++
+                                              [ getTyVarId v | t <- structTVs0, v <- tv t ])
+                      visOwnIds = freshOwnTyVarIds avoidSet0 (take visOwn (drop nHdr fTvIds))
+                      avoidSet1 = S.union avoidSet0 (S.fromList (fTvIds ++ visOwnIds))
+                      ownVarIds = visOwnIds ++
+                                  [ i | i <- tmpVarIds, not (S.member i avoidSet1) ]
+                      extraTVs = zipWith cTVarKind ownVarIds ks'
+                      ts = structTVs0 ++ extraTVs
+                      -- drop the struct arguments
+                      cqt = case (qualTypeToCQType (inst ts qt)) of
+                              (CQType ps (TAp (TAp (TCon arr) _) r)) |
+                                  isTConArrow arr -> CQType ps r
+                              x -> internalError ("findFieldDefault: inst: " ++
+                                                  ppReadable x)
+                  in  (structTVs0, cqt, substDefaultTypesAtUse useSiteIds fTvIds ts cs)
+            -- An argument of the struct type that is not yet known stays an
+            -- unknown, in the signature and in the clauses: the default can
+            -- fix it, and a context of the default on it is handed on to
+            -- the enclosing definition.  It is bound while the kinds are
+            -- cleaned up, as a type variable of the enclosing scope is.
+            liveMVs = nub [ v | t <- structTVs, v <- tv t, isGeneratedTVar v ]
         -- make the Defl
-        let defl = case (mqt) of
-                     Nothing -> CLValue new_i cs []
-                     Just qt -> CLValueSign (CDef new_i qt cs) []
+        let defl = CLValueSign (CDef new_i methodCQT cs') []
         -- XXX this is probably the wrong place to clean up the kinds,
         -- but it is convenient for now
+        unless (null liveMVs) $ addBoundTVs liveMVs
         e <- ctxRed (Cletseq [defl] (CVar new_i))
+        unless (null liveMVs) popBoundTVs
         return [(unQualId qf, e)]
     Nothing -> internalError ("findFieldDefault: findFieldInfo: " ++
                               ppReadable (c,c',qf))

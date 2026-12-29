@@ -23,7 +23,7 @@ module CType(
   displayForall,
   allTyVarIds, allTyVarIdsCQ, hasTForall, hasTGenCQ,
   replaceTyVars, replaceTyVarsCQ, isGeneratedTVar,
-  isSynthTyVarId, isSynthTyVar, firstDefMonadPos,
+  isSynthTyVarId, isSynthTyVar, firstDefMonadPos, freshOwnTyVarIds,
   getArrows,  getRes,
   seqCType,
   -- if the above are not sufficient, use these:
@@ -62,7 +62,7 @@ import Prelude hiding ((<>))
 #endif
 
 import Data.Char(isDigit, chr)
-import Data.List(union, isPrefixOf)
+import Data.List(union, isPrefixOf, mapAccumL)
 import Data.Maybe
 import qualified Data.Map as M
 import qualified Data.Set as S
@@ -882,6 +882,22 @@ setTypePosition pos (TForall vs (CQType ps body)) =
     TForall vs (CQType [CPred c (map (setTypePosition pos) ts) | CPred c ts <- ps]
                        (setTypePosition pos body))
 setTypePosition pos (TDefMonad _) = (TDefMonad pos)
+
+-- Names for the type variables of a field's own in the signature that its
+-- default clause is checked against: the declared name where it is free (it
+-- is the name that messages show), otherwise a name derived from it that
+-- cannot be written.
+freshOwnTyVarIds :: S.Set Id -> [Id] -> [Id]
+freshOwnTyVarIds avoid0 = snd . mapAccumL pick avoid0
+  where
+    pick used d =
+        let derived n = mkId (getIdPosition d)
+                             (mkFString (getIdBaseString d ++ "#" ++
+                                         (if n == 0 then "" else itos n)))
+            cands = d : map derived [(0 :: Int) ..]
+        in  case filter (\ c -> not (S.member c used)) cands of
+              (c : _) -> (S.insert c used, c)
+              [] -> internalError "CType.freshOwnTyVarIds"
 
 -- True for compiler-synthesized type-variable identifiers on declared
 -- signatures: CtxRed _v* variables, Classic anonymous _ proviso wildcards

@@ -1,0 +1,70 @@
+package TyAppGadtCon where
+
+-- Visible type applications on `where`-form GADT constructors bind the
+-- constructor signature's own user type variables in left-to-right order,
+-- never exposing synthetic Cdata header variables.
+
+data Expr a where
+    Const     :: Bit 8 -> Expr (Bit 8)
+    -- `a` intentionally shares the header variable's name while `TypeEq`
+    -- constrains the header parameter to `Maybe a`.
+    WrapMaybe :: (Eq a) => Maybe a -> Expr (Maybe a)
+
+data PairIx a b where
+    Both :: x -> PairIx (Maybe x) x
+    Swap :: x -> y -> PairIx y x
+
+data Pack where
+    PackIt :: (Bits b n, Bits a m) => a -> b -> Pack
+
+data (Vec :: # -> * -> *) n a where
+    VNil  :: Vec 0 a
+    VCons :: a -> Vec n a -> Vec (TAdd 1 n) a
+
+readSwap :: PairIx Bool (Bit 8) -> Bit 8
+readSwap (Swap v b) = if b then v + 1 else v
+
+readBoth :: PairIx (Maybe (Bit 8)) (Bit 8) -> Bit 8
+readBoth (Both v) = v + 2
+
+readWrap :: Expr (Maybe Bool) -> Bool
+readWrap (WrapMaybe m) = m == Valid True
+
+readPack :: Pack -> Integer
+readPack (PackIt _ _) = 9
+
+vecLen1 :: Vec 1 Bool -> Bool
+vecLen1 (VCons b VNil) = b
+
+-- Associated-type-only return type and compound expression receiver selection.
+class HasOut a b | a -> b where
+    type OutOf a = b
+    mkOut :: a -> b
+
+instance HasOut Bool (UInt 8) where
+    mkOut b = if b then 8'd17 else 8'd0
+
+callOut :: (HasOut a b) => a -> OutOf a
+callOut x = mkOut x
+
+struct PolyHolder =
+    polyId :: t -> t
+
+mkHolder :: () -> PolyHolder
+mkHolder _ = PolyHolder { polyId = \ x -> x }
+
+{-# verilog sysTyAppGadtCon #-}
+sysTyAppGadtCon :: Module Empty
+sysTyAppGadtCon = module
+    rules
+        "run": when True ==> do
+            let s1 = readSwap (Swap @(Bit 8) @Bool 8'd41 True)
+                s2 = readBoth (Both @(Bit 8) 8'd10)
+                ok1 = readWrap (WrapMaybe @Bool (Valid True))
+                pk = readPack (PackIt @(Bit 8) @Bool @1 @8 8'hAA True)
+                ok2 = vecLen1 (VCons @Bool @0 True (VNil @Bool))
+                o1 = callOut @Bool @_ True
+                h1 = (mkHolder ()).polyId @(UInt 8) 8'd33
+            $display "s1=%0d s2=%0d ok1=%0d pk=%0d ok2=%0d o1=%0d h1=%0d"
+                     s1 s2 ok1 pk ok2 o1 h1
+            $finish 0

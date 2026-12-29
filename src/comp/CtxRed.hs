@@ -10,6 +10,7 @@ import PreIds(tmpTyVarIds)
 import Error(internalError, EMsg, ErrorHandle, bsWarning, bsError)
 import Flags(Flags)
 import CSyntax
+import CSubst(substDefaultTypes, dtOrderedCQTIds)
 import Type
 import CType(getArgKinds, getTyVarId, isGeneratedTVar, isSynthTyVar, tVar, tVarKind,
              hasTForall, mkTForall, allTyVarIds, replaceTyVarsCQ)
@@ -21,7 +22,7 @@ import TCMisc
 import SymTab
 import MakeSymTab(convCQTypeWithAssumps, mkSymTab)
 import VModInfo(VArgInfo(..))
-import Util(concatMapM, itos)
+import Util(concatMapM, itos, stableOrdNub)
 import FStringCompat(mkFString)
 import Position(noPosition)
 
@@ -106,8 +107,14 @@ class CtxRed a where
 
 instance CtxRed CField where
     ctxRed field = do
-      (_, cqt') <- ctxRedCQType (cf_type field)
-      def' <- mapM ctxRed (cf_default field)
+      prev_bound_tvs <- getBoundTVs
+      (s, cqt') <- ctxRedCQType (cf_type field)
+      let scopeIds = stableOrdNub (map getTyVarId prev_bound_tvs ++ dtOrderedCQTIds (cf_type field))
+          dflt0    = cf_default field
+          dflt1    = if null dflt0 || isNullSubst s
+                     then dflt0
+                     else substDefaultTypes [] scopeIds (map (apSub s . cTVar) scopeIds) dflt0
+      def' <- mapM ctxRed dflt1
       popBoundTVs  -- necessary after call to ctxRedCQType
                    -- bound vars should be in scope for the defaults
       return (field { cf_type = cqt',
@@ -203,8 +210,13 @@ instance CtxRed CDefl where
 
 instance CtxRed CDef where
     ctxRed (CDef i cqt cs) = do
+        prev_bound_tvs <- getBoundTVs
         (s, cqt') <- ctxRedCQType cqt
-        cs' <- ctxRed (apSub s cs)
+        let scopeIds = stableOrdNub (map getTyVarId prev_bound_tvs ++ dtOrderedCQTIds cqt)
+            csSubst  = if null cs || isNullSubst s
+                       then cs
+                       else substDefaultTypes [] scopeIds (map (apSub s . cTVar) scopeIds) cs
+        cs' <- ctxRed csSubst
         popBoundTVs  -- necessary after call to ctxRedCQType
                      -- but only after we've recursed into the defs
         return (CDef i cqt' cs')
@@ -278,9 +290,29 @@ instance CtxRed CExpr where
         -- CHasType does not bind type variable names, so we don't need to
         -- reduce "e" between "ctxRedCQType" and popping the bound tvs
         e' <- ctxRed e
-        (_, cqt') <- ctxRedCQType cqt
+        prev_bound_tvs <- getBoundTVs
+        (s, cqt') <- ctxRedCQType cqt
         popBoundTVs  -- necessary after call to ctxRedCQType
-        return (CHasType e' cqt')
+        -- The typechecker checks "e" as a definition with this signature, so
+        -- "e" can name a variable of the signature (in a type argument or
+        -- with valueOf).  What the reduction did to such a variable has to
+        -- happen in "e" too, as for CDef.
+        let scopeIds = stableOrdNub (map getTyVarId prev_bound_tvs ++ dtOrderedCQTIds cqt)
+            e'' = if isNullSubst s
+                  then e'
+                  else case substDefaultTypes [] scopeIds (map (apSub s . cTVar) scopeIds)
+                                              [CClause [] [] e'] of
+                         [CClause [] [] e2] -> e2
+                         _ -> internalError "CtxRed.ctxRed(CHasType)"
+        return (CHasType e'' cqt')
+    ctxRed (CTyApp e ts) = do
+        e' <- ctxRed e
+        -- The arguments are converted where the head is checked.  For the
+        -- default of a struct field that is where the struct is built, which
+        -- can be in another package, so record here which type each name
+        -- stands for (as the conversion of a type ascription does).
+        sy <- getSymTab
+        return (CTyApp e' (map (qualTyConNames sy) ts))
     ctxRed (Cif pos e1 e2 e3) = do
         e1' <- ctxRed e1
         e2' <- ctxRed e2
@@ -479,6 +511,19 @@ ctxRedForalls hdrSet tf@(TForall vs cqt@(CQType (_:_) _)) = do
 -- without provisos there is nothing to reduce
 ctxRedForalls _ t = return t
 
+-- The type constructors of a written type under the names that the symbol
+-- table has for them, at the positions where they are written.  Kinds are
+-- not checked, and a name that the table does not have is left for the
+-- typechecker to report.
+qualTyConNames :: SymTab -> CType -> CType
+qualTyConNames sy t@(TCon (TyCon i mk ti)) =
+    case findType sy i of
+      Just (TypeInfo (Just i') _ _ _ _) ->
+          TCon (TyCon (setIdPosition (getIdPosition i) i') mk ti)
+      _ -> t
+qualTyConNames sy (TAp f a) = TAp (qualTyConNames sy f) (qualTyConNames sy a)
+qualTyConNames _ t = t
+
 ctxRedCQType :: CQType -> TI (Subst, CQType)
 ctxRedCQType = ctxRedCQType' False
 
@@ -527,8 +572,12 @@ ctxRedCQType' isInstHead cqt = do
     let t' = apSub s t
 
     -- don't bind any generated type variables introduced by the type-checker
-    -- (to avoid possible variable capture in typecheck)
-    let (bad_vars, good_vars) = partition isGeneratedTVar (tv (ps, t'))
+    -- (to avoid possible variable capture in typecheck), while preserving any
+    -- live outer metavariables explicitly held in prev_bound_tvs
+    let prev_bound_set = S.fromList prev_bound_tvs
+    let (bad_vars, good_vars) =
+            partition (\v -> isGeneratedTVar v && not (S.member v prev_bound_set))
+                      (tv (ps, t'))
     let used_vars = good_vars ++ prev_bound_tvs
     let safe_tyvar_ids = [ v | v <- tmpTyVarIds, tVar v `notElem` used_vars ]
 

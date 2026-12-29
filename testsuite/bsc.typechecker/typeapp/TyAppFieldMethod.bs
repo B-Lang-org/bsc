@@ -1,0 +1,40 @@
+package TyAppFieldMethod where
+
+struct Sub a =
+    flag :: a
+
+struct Worker h =
+    conv :: (Bits x 8) => h -> x -> Bit 8
+    mkSub :: b -> Sub b
+
+interface PolyIfc h =
+    step :: (Bits x 8) => x -> Bit 8
+
+class TagOf a where
+    tagBits :: (Bits b 8) => a -> b -> Bit 8
+
+instance TagOf Bool where
+    tagBits p x = if p then pack x else invert (pack x)
+
+mkPolyIfc :: Bool -> PolyIfc Bool
+mkPolyIfc inv =
+    interface PolyIfc
+        step x = if inv then invert (pack x) else pack x
+
+{-# verilog sysTyAppFieldMethod #-}
+sysTyAppFieldMethod :: Module Empty
+sysTyAppFieldMethod = module
+    done :: Reg Bool <- mkReg False
+    let w :: Worker Bool
+        w = Worker { conv = \h x -> if h then pack x else 0;
+                     mkSub = \b -> Sub { flag = b } }
+        ifc = mkPolyIfc False
+    rules
+        "run": when not done ==> action
+            let v1 = (w.conv @(UInt 8)) True 21
+                v2 = (ifc.step @(UInt 8)) 37
+                v3 = tagBits @Bool @(UInt 8) True 55
+                v4 = ((w.mkSub @Bool) True).flag
+            $display "v1=%0d v2=%0d v3=%0d v4=%0d" v1 v2 v3 (pack v4)
+            done := True
+            $finish 0

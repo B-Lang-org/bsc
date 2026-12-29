@@ -541,6 +541,10 @@ These functions replace all parameters with their passed-in values.
 >  do
 >    e' <- replaceParamExpr pos expr p
 >    return (CHasType e' typ)
+> replaceParamExpr pos (CTyApp expr tys) p =
+>  do
+>    e' <- replaceParamExpr pos expr p
+>    return (CTyApp e' tys)
 > replaceParamExpr pos (CSub pos_e e1 e2) p =
 >  do
 >    e1' <- replaceParamExpr pos e1 p
