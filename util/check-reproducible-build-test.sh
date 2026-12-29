@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests util/check-reproducible-build.sh on small made-up checkouts. The compiler, cabal and make are stand-ins
-# written here, so the test needs git and a shell only, uses no network and ends in about two minutes.
+# written here, so the test needs git and a shell only, uses no network and ends in about three minutes.
 # usage: util/check-reproducible-build-test.sh [SCRIPT]     (default: the script beside this file)
 set -u
 SCRIPT="${1:-$(cd "$(dirname "$0")" && pwd -P)/check-reproducible-build.sh}"
@@ -63,12 +63,24 @@ for e in $(awk '/^executable[ \t]/ {print $2}' bsc.cabal); do
   [ "$e" = "${FAKE_NO_PROGRAM:-}" ] || { { echo "program $e"; cksum < "$b/obj/libbsc.a"; } > "$b/bin/$e"; chmod 755 "$b/bin/$e"; }
 done
 [ -z "${FAKE_NO_ARCHIVE:-}" ] || rm "$b/obj/libbsc.a"
-mkdir -p "$prefix/bin/core" "$prefix/lib/Libraries" "$prefix/lib/Bluesim" "$prefix/lib/VPI" "$prefix/lib/SAT" \
-  "$prefix/bluehs/bin" "$prefix/bluehs/store/pkg"
+lib="$prefix/lib"
+mkdir -p "$prefix/bin/core" "$prefix/bluehs/bin" "$prefix/bluehs/store/pkg" "$lib/Libraries" "$lib/Bluesim" "$lib/VPI" "$lib/SAT" \
+  "$lib/Verilog" "$lib/Verilog.Quartus" "$lib/Verilog.Vivado" "$lib/Verilator" "$lib/exec" "$lib/tcllib/bluespec"
 cp "$b/bin/bsc" "$prefix/bin/core/bsc"; printf '#!/bin/sh\necho made-up bsc\n' > "$prefix/bin/bsc"; chmod 755 "$prefix/bin/bsc"
 ln -sf core/bsc "$prefix/bin/bsc-link"
-echo bo > "$prefix/lib/Libraries/Prelude.bo"; echo a > "$prefix/lib/Bluesim/libbskernel.a"
-echo so > "$prefix/lib/VPI/libbdpi.so"; echo so > "$prefix/lib/SAT/libyices.so"
+# As the real install: the other programs of bsc.cabal, both Bluesim archives, a header beside the VPI library,
+# each solver under its soname with its link name beside it, and a file in each of the other directories.
+for e in $(awk '/^executable[ \t]/ {print $2}' bsc.cabal); do [ "$e" = bsc ] || [ ! -f "$b/bin/$e" ] || cp "$b/bin/$e" "$prefix/bin/$e"; done
+echo bo > "$lib/Libraries/Prelude.bo"; echo a > "$lib/Bluesim/libbskernel.a"; echo a > "$lib/Bluesim/libbsprim.a"
+echo so > "$lib/VPI/libbdpi.so"; echo h > "$lib/VPI/bdpi.h"
+for e in libstp.so.1 libyices.so.2.6; do echo so > "$lib/SAT/$e"; ln -sf "$e" "$lib/SAT/${e%.so.*}.so"; done
+for e in Verilog/RegUN.v Verilog.Quartus/BRAM1.v Verilog.Vivado/BRAM1.v Verilator/sim_main.cpp exec/bsc_build_vsim_iverilog tcllib/bluespec/tclIndex; do
+  echo made-up > "$lib/$e"
+done
+# FAKE_NO_INSTALLED="LEG:PATH ...": the install of the checkout named LEG is without PATH.
+for e in ${FAKE_NO_INSTALLED:-}; do [ "${e%%:*}" != "$(basename "$PWD")" ] || rm -rf "${prefix:?}/${e#*:}"; done
+# FAKE_STAMP_INSTALLED: an installed archive that is not the same from one build to the next.
+[ -z "${FAKE_STAMP_INSTALLED:-}" ] || echo "$RANDOM$RANDOM" >> "$lib/Bluesim/libbsprim.a"
 [ -n "${FAKE_NO_LAUNCHER:-}" ] || { printf '#!/bin/sh\n' > "$prefix/bluehs/bin/bluehs"; chmod 755 "$prefix/bluehs/bin/bluehs"; }
 # FAKE_FOREIGN_STORE: a store that holds an interface of another package and none of the library.
 [ -z "${FAKE_FOREIGN_STORE:-}" ] || { mkdir -p "$prefix/bluehs/store/dep"; cp "$b/obj/IOUtil.hi" "$prefix/bluehs/store/dep/Dep.hi"; exit 0; }
@@ -247,6 +259,14 @@ expect 0 "verdict: equal lists" "$SCRIPT" verdict "$T/v1.sha256" "$T/v1.sha256"
 expect 1 "verdict: a different file and an absent list" "$SCRIPT" verdict "$T/v1.sha256" "$T/v2.sha256" "$T/none.sha256"
 holds "verdict: ... a file name with a blank is printed whole" '^      inst/bluehs/my file.txt$' "$T/out"
 holds "verdict: ... the absent list is MISSING" '^MISSING: none' "$T/out"
+# A difference in the installed tree is counted apart from one in the distribution of bluehs. A build path with a
+# directory of that name is neither.
+printf 'a0  dist-newstyle/build/x/bluehs/A.o\nb0  inst/bluehs/my file.txt\nc0  inst/bin/bsc\nd0  inst/lib/VPI/libbdpi.so\n' > "$T/vi1.sha256"
+printf 'a1  dist-newstyle/build/x/bluehs/A.o\nb1  inst/bluehs/my file.txt\nc1  inst/bin/bsc\nd1  inst/lib/VPI/libbdpi.so\n' > "$T/vi2.sha256"
+expect 1 "verdict: differences in the build, the installed tree and the distribution" "$SCRIPT" verdict "$T/vi1.sha256" "$T/vi2.sha256"
+holds "verdict: ... two installed files" '^   installed: 2$' "$T/out"
+holds "verdict: ... one file of the distribution" '^   distribution: 1$' "$T/out"
+holds "verdict: ... and one object" '^   object: 1$' "$T/out"
 expect 0 "verdict: relative lists from another directory" sh -c "cd '$T' && '$SCRIPT' verdict v1.sha256 v1.sha256"
 expect 1 "verdict: a leg named in RUN_FAILED fails equal lists" env RUN_FAILED=c-j9 "$SCRIPT" verdict "$T/v1.sha256" "$T/v1.sha256"
 cp "$T/v1.sha256" "$T/v3.sha256"; echo "ghc: 9.14.1" > "$T/v1.toolchain"; echo "ghc: 9.12.2" > "$T/v3.toolchain"
@@ -307,6 +327,8 @@ expect 0 "run: two legs" crb env OUT="$T/run1" FAKE_CGROUP_MAX=7516192768 $S run
 holds "run: ... PASS" '^result: PASS$' "$T/out"
 holds "run: a cgroup memory limit below the machine's memory bounds the legs that run at once" ', up to 1 at once; ' "$T/out"
 holds "run: ... the serial leg's mixed revert is compared" '^IDENTICAL: c-j1 vs c-j1-mixed-revert' "$T/out"
+holds "run: ... a leg's list holds the installed tree" '^[0-9a-f]+  inst/lib/Bluesim/libbskernel\.a$' "$T/run1/c-j1.sha256"
+holds "run: ... and so does the last list of its round" '^[0-9a-f]+  inst/lib/Bluesim/libbskernel\.a$' "$T/run1/c-j1-mixed-revert.sha256"
 lacks "run: every make call of a leg has the leg's job count" '^make (-[jC] ?[^ ]+ )*install-' "$FAKE_LOG"
 lacks "run: a leg's build does not walk install-src a second time" '^make (-j[0-9]+ )?GHCJOBS=[0-9]+ install-bluehs ' "$FAKE_LOG"
 holds "run: the round keeps the runtime's work directory" '^make -C src/comp GHCJOBS=1 install-bluehs \| REUSE_WORK=1 ' "$FAKE_LOG"
@@ -335,6 +357,23 @@ holds "run: ... and names the kind of file" 'holds no file that matches .*\(so\|
 expect fail "run: a build without an archive fails the run" crb env OUT="$T/run17" FAKE_NO_ARCHIVE=1 $S run
 holds "run: ... and names the kind of file" 'holds no file that matches .*\\\.a\$' "$T/out"
 expect fail "run: a store without the library's own interfaces fails the run" crb env OUT="$T/run14" FAKE_FOREIGN_STORE=1 $S run
+# Each leg after the first is without one file that a leg must install. What stays beside the file does not stand
+# in for it: a header of the VPI library, the other archive, the other solver, the link to a solver that is gone.
+need="bin/bsc bin/bluetcl lib/Libraries/Prelude.bo lib/Bluesim/libbskernel.a lib/Bluesim/libbsprim.a lib/VPI/libbdpi.so"
+need="$need lib/SAT/libstp.so.1 lib/SAT/libyices.so.2.6 lib/Verilog/RegUN.v lib/Verilog.Quartus/BRAM1.v lib/Verilog.Vivado/BRAM1.v"
+need="$need lib/Verilator/sim_main.cpp lib/exec/bsc_build_vsim_iverilog lib/tcllib/bluespec/tclIndex"
+legs=c-j1; drop=""; i=0
+for f in $need; do i=$((i + 1)); legs="$legs m$i-j2"; drop="$drop m$i-j2:$f"; done
+expect 1 "run: legs that are each without one installed file fail the run" crb env OUT="$T/run18" LEGS="$legs" REPRO_JOBS=$((i + 1)) FAKE_NO_INSTALLED="$drop" $S run
+i=0
+for f in $need; do
+  i=$((i + 1)); holds "run: ... the leg without $f is not complete" "m$i-j2\\.sha256 holds no file that matches \\^inst/" "$T/run18/m$i-j2.log"
+done
+expect 1 "run: an installed file that differs from build to build fails the run" crb env OUT="$T/run19" FAKE_STAMP_INSTALLED=1 $S run
+holds "run: ... between two legs" '^DIFFER: c-j1 vs a-j2: 1 file\(s\)$' "$T/out"
+holds "run: ... and between a leg and its rebuild in place" '^DIFFER: c-j1 vs c-j1-rebuild: 1 file\(s\)$' "$T/out"
+holds "run: ... as an installed file" '^      inst/lib/Bluesim/libbsprim\.a$' "$T/out"
+lacks "run: ... and not as a file of the distribution" '^   distribution: ' "$T/out"
 expect fail "run: REPRO_JOBS=0 is refused" limited 20 sh -c "cd '$R' && OUT='$T/run6' REPRO_JOBS=0 exec $S run"
 expect fail "run: a leg name without a job count is refused" crb env OUT="$T/run7" LEGS="c-j1 plain" $S run
 expect fail "run: a results directory with a blank is refused" crb env OUT="$T/run 8" $S run

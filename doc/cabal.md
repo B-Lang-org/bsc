@@ -23,6 +23,15 @@ To achieve this, the build:
 - Tracks the selected version so incremental builds reflect Git metadata or
   an explicitly frozen version (section 4).
 
+In the installed tree, the compiler stores the name of a file under its working
+directory relative to that directory (and, in a `.ba` file, a path under the
+installation relative to the installation), the Bluesim and VPI libraries map
+the checkout out of their debug information (`-ffile-prefix-map`), and the STP
+build compiles its MiniSat release objects without debug information. The
+Yices library's version stamp carries the source's commit date, or `unknown`
+where the source has no usable Git metadata, not the build day
+(`make_source_version`).
+
 ## 2. Package layout
 
 [`bsc.cabal`](../bsc.cabal) uses `build-type: Hooks`: one library containing
@@ -208,7 +217,7 @@ utility) so that `make` builds and installs it.
 `util/check-reproducible-build.sh run` tests build determinism across six fresh checkouts
 of `HEAD` (`c-j1` as the reference, `a-j1`, `c-j16`, `c-j64`, `a-j64`, and
 `d-j64`), building and installing each in its own directory at the `-j` count
-in its name, hashing the build tree and `inst/bluehs`, and comparing every leg
+in its name, hashing the build tree and the installed tree `inst`, and comparing every leg
 against the reference. The serial legs (`c-j1`, `a-j1`) also rebuild in place
 with no changes and, on GHC >= 9.12, after a comment edit and its revert: first
 of one optimised module (`Libs/IOUtil.hs`), then of the `-O0` module
@@ -222,7 +231,10 @@ A leg gives its count to Cabal, and GHC takes its jobs from the project's job
 semaphore, as in any build. Where the count is above the number of CPUs, the
 leg also passes `-jN` to GHC itself, which then does not use the semaphore:
 that keeps GHC at one capability a CPU, where under the semaphore it runs one,
-each with its own allocation area, for every job it holds.
+each with its own allocation area, for every job it holds. `make` itself runs
+one job a CPU on every leg. So the Bluespec libraries and the C and C++
+libraries of the installed tree are compared across checkout paths and in-place
+rebuilds, not across job counts.
 
 Objects, archives, shared libraries, programs and installed files are compared
 as bytes. An interface is compared as the text that `ghc --show-iface` prints
@@ -239,4 +251,6 @@ lists, toolchain records, and logs as an artifact. Source-only PRs skip this
 workflow because `src/comp/check-warmup-roots.sh` already enforces the
 `Warmup` root-import invariant on every PR. If the check fails, check for a
 root module missing `import Warmup ()`, non-deterministic interface content, or
-an executable entry module discrepancy.
+an executable entry module discrepancy. For a difference under `installed`,
+look in the file for a checkout path, a date or an archive member time, for
+example with `strings` or `readelf --debug-dump=info`.
