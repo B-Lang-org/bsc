@@ -1,0 +1,45 @@
+# Kept witnesses of the expression disjointness queries (Yices backend).  A
+# query asks whether conditions can hold together.  The witnesses of earlier
+# queries are kept, and a query that one of them satisfies is answered without
+# the solver.  The -trace-smt-witness line of the first conflict map (CF)
+# shows the solver checks, the queries that a kept witness answered, and the
+# evaluations of a condition in a kept witness.
+
+if {$vtest == 1} {
+
+# Every condition holds exactly when sel is 1000, so the witness of the first
+# check answers the other 23 conditions and all 276 pairs, whatever values
+# the solver picks, and each of the 24 conditions is evaluated in it once.
+# Every pair of rules must still be reported.
+compile_verilog_pass_warning KeptModelShared.bsv G0036 276 mkKeptModelShared "-trace-smt-witness"
+set out [make_bsc_vcomp_output_name KeptModelShared.bsv]
+find_n_warning $out G0117 276
+find_regexp $out {mkConflictMap CF [a-zA-Z_]*mkKeptModelShared: expression checks 1, decided by a kept model 299, evaluations in kept models 24$}
+
+# Exclusive conditions: no witness can answer a pair, so the 24 conditions and
+# all 276 pairs go to the solver, and no pair is reported.  Lookups that fail
+# must stay cheap: fewer than 100 evaluations for the 300 queries.
+compile_verilog_pass_no_warning KeptModelExclusive.bsv mkKeptModelExclusive "-trace-smt-witness"
+set out [make_bsc_vcomp_output_name KeptModelExclusive.bsv]
+find_regexp $out {mkConflictMap CF [a-zA-Z_]*mkKeptModelExclusive: expression checks 300, decided by a kept model 0, evaluations in kept models [0-9][0-9]?$}
+
+# Conditions over separate registers: which queries a witness answers depends
+# on the values the solver picks, so the counts are not fixed.  Some query
+# must be answered by a kept witness, and all 66 pairs of rules must still be
+# reported.
+compile_verilog_pass_warning KeptModelMany.bsv G0036 66 mkKeptModelMany "-trace-smt-witness"
+set out [make_bsc_vcomp_output_name KeptModelMany.bsv]
+find_n_warning $out G0117 66
+find_regexp $out {mkConflictMap CF [a-zA-Z_]*mkKeptModelMany: expression checks [0-9]+, decided by a kept model [1-9][0-9]*, evaluations in kept models [0-9]+$}
+
+# 64 such rules.  The first query on each rule finds no witness, so the
+# lookups back off early.  A query that passes without a lookup must not push
+# the kept witnesses out: after the back-off they answer most of the 2016
+# pairs, and fewer than 1000 of the 2080 queries go to the solver.  All 2016
+# pairs of rules must still be reported.
+compile_verilog_pass_warning KeptModelBackoff.bsv G0036 2016 mkKeptModelBackoff "-trace-smt-witness"
+set out [make_bsc_vcomp_output_name KeptModelBackoff.bsv]
+find_n_warning $out G0117 2016
+find_regexp $out {mkConflictMap CF [a-zA-Z_]*mkKeptModelBackoff: expression checks [0-9][0-9][0-9]?, decided by a kept model [12][0-9][0-9][0-9], evaluations in kept models [0-9]+$}
+
+}

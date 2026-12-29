@@ -72,7 +72,7 @@ import APaths(PathUrgencyPairs, PathNode)
 import AScheduleInfo
 import RSchedule(rSchedule, RAT)
 import DisjointTest(DisjointTestState, initDisjointTestState,
-                    checkDisjointExprWithCtx,
+                    checkDisjointExprWithCtx, traceExprCounts,
                     RuleDisjointTest, genDisjointSet)
 import DOT
 import PreIds(idErrorTask)
@@ -756,7 +756,7 @@ aSchedule_step1 errh flags prefix pps amod = do
       -- rule disjoint info, and rule method use map.
 
   (cfConflictMap0, setToTestForStaticSchedule_cf, disjointState3) <-
-      mkConflictMap flags disjointState2
+      mkConflictMap flags "CF" disjointState2
                     ruleMethodUseMap objUserIndex ncSetCF cf_or_disjoint
 
   -- for better memory performance, force the computation
@@ -775,7 +775,7 @@ aSchedule_step1 errh flags prefix pps amod = do
       cf_map_test r1 r2 = isNothing $ G.lookup (r1, r2) cfConflictMap0
 
   (pcConflictMap0, setToTestForStaticSchedule_pc, disjointState4) <-
-      mkConflictMap flags disjointState3
+      mkConflictMap flags "PC" disjointState3
                     ruleMethodUseMap objUserIndex ncSetPC cf_map_test
 
   -- for better memory performance, force the computation
@@ -799,7 +799,7 @@ aSchedule_step1 errh flags prefix pps amod = do
       -- Using the conflict test, build an initial conflict graph
       -- for methods and rules (just the method conflict edges)
   (scConflictMap0, setToTestForStaticSchedule_sc, disjointState5) <-
-      mkConflictMap flags disjointState4
+      mkConflictMap flags "SC" disjointState4
                     ruleMethodUseMap objUserIndex ncSetSC pc_map_test
 
   -- for better memory performance, force the computation
@@ -4131,11 +4131,11 @@ restrictedRulePairs ruleNames objUserIndex usesFF pragmas =
     in
         map cvt (S.toAscList pset3)
 
-mkConflictMap :: Flags -> DisjointTestState ->
+mkConflictMap :: Flags -> String -> DisjointTestState ->
                  RuleMethodUseMap -> M.Map AId (S.Set ARuleId) ->
                  NoConflictSet -> RuleDisjointTest ->
                  SM (ConflictMap, S.Set (ARuleId, ARuleId), DisjointTestState)
-mkConflictMap flags dtstate rule_meth_map obj_user_index ncset ignore_conflicts =
+mkConflictMap flags kind dtstate rule_meth_map obj_user_index ncset ignore_conflicts =
     let
         checkOneUse :: AExpr -> AExpr ->
                        ([(MethodId, MethodId)], Bool, DisjointTestState) ->
@@ -4198,6 +4198,7 @@ mkConflictMap flags dtstate rule_meth_map obj_user_index ncset ignore_conflicts 
     in
         do (res, igns, dtstate') <-
                foldM checkRule ([], S.empty, dtstate) (M.toList rule_meth_map)
+           convIO $ traceExprCounts ("mkConflictMap " ++ kind) dtstate dtstate'
            return (G.fromList res, igns, dtstate')
 
 -- ----------
