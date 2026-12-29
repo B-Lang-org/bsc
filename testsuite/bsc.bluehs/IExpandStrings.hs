@@ -102,7 +102,7 @@ compileStrings errh flags source = do
       (imodf, alldefsList) = fixupDefs redirects imod binmods
       alldefs = M.fromList [(i, e) | IDef i _ e _ <- alldefsList]
       (imodsd, dictBodies) = iSimpDicts imodf
-      IPackage _ _ _ defs = iSimplify alldefs dictBodies imodsd
+      IPackage _ _ _ defs = iSimplify flags alldefs dictBodies imodsd
   pure (internalSymt, alldefs, defs)
 
 evaluate :: Flags -> SymTab -> M.Map Id HExpr -> [HDef] -> String -> IO ()
