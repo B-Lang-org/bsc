@@ -1,0 +1,22 @@
+package ConFuncFieldDynamic where
+
+-- A constructor with a function field, chosen at run time.  The match
+-- applies the field of the constructor that was not chosen as well; that
+-- value is not used.
+data Op = OpF (Bit 8 -> Bit 8) | OpNot
+
+apply :: Op -> Bit 8 -> Bit 8
+apply (OpF f) x = f x
+apply OpNot   x = invert x
+
+{-# verilog sysConFuncFieldDynamic #-}
+sysConFuncFieldDynamic :: Module Empty
+sysConFuncFieldDynamic = module
+    cnt :: Reg (Bit 8) <- mkReg 0
+    rules
+        "r": when True ==> action
+            let c = (cnt[0:0] == 1)
+                op = if c then OpF (\v -> v ^ 3) else OpNot
+            $display "%0d" (apply op cnt)
+            cnt := cnt + 1
+            if cnt == 5 then $finish 0 else noAction

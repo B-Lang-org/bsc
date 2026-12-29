@@ -5003,12 +5003,11 @@ doOut out c tys ty cti as ee (p, e) =
         IAps (ICon _ (ICCon { conTagInfo = cti' })) _ [e'] ->
             if conNo cti == conNo cti'
             then addPredG p $ evalAp "outC C" e' as
-            else addPredG p $
-                 evalAp "out-1" (icUndet ty UNotUsed) as
+            else addPredG p $ unusedValue "out-1"
 
         -- outC (primChr e)  -->  _
         IAps (ICon _ (ICPrim _ PrimChr)) _ [_] ->
-            addPredG p $ evalAp "out-2" (icUndet ty UNotUsed) as
+            addPredG p $ unusedValue "out-2"
 
         -- XXX evalStaticOp can't do this for us because of "as"
         -- outC _  -->  _
@@ -5022,6 +5021,14 @@ doOut out c tys ty cti as ee (p, e) =
 
         -- otherwise fail
         _ -> internalError ("doOut: " ++ ppReadable (out, e, as))
+  where
+    -- An undefined value cannot be applied to a value argument.  When one
+    -- is pending (the field is a function), the unused value is built for
+    -- the arguments.
+    unusedValue tag =
+        case as of
+          (E _ : _) -> doBuildUndefined ty (getPosition c) uNotUsedInteger as
+          _         -> evalAp tag (icUndet ty UNotUsed) as
 
 doSel :: HExpr -> Id -> [IType] -> IType -> Integer -> [Arg] ->
          HExpr -> (HPred, HExpr) -> G PExpr
