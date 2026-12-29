@@ -1,0 +1,15 @@
+package HexEscRange where
+
+-- The largest code point, the codes on either side of the surrogates,
+-- code 0, and leading zeros before a short and before the longest code
+s :: String
+s = "\x10FFFF\xD7FF\xE000\x0\x00000041\x000010FFFF"
+
+c :: Char
+c = '\x10FFFF'
+
+z :: Char
+z = '\x0'
+
+a :: Char
+a = '\x00000041'

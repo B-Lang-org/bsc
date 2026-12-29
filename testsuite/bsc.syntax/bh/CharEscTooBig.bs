@@ -1,0 +1,4 @@
+package CharEscTooBig where
+
+c :: Char
+c = '\x110000'
