@@ -2,6 +2,10 @@
 
 set -e
 
+# GitHub asks for a login when a repo does not exist. Fail at once then,
+# also where git has a terminal to ask on (it would wait for an answer).
+export GIT_TERMINAL_PROMPT=0
+
 OWNER=$1
 REPO=$2
 
@@ -9,10 +13,31 @@ if [ -z "$OWNER" ] || [ -z "$REPO" ] ; then
     echo "Usage: $0 <owner> <repo>"
     exit 1;
 fi
-    
+
+# The commit of each outside repo that CI runs when there is no
+# same-named branch to use; submodules come from that commit's gitlinks.
+# Only a reviewed change here moves one. A new pin is normally the head of
+# the repo's default branch, as printed by
+#     git ls-remote https://github.com/<owner>/<repo> HEAD
+# With a new bdw pin, compare install_dependencies_bdw_ubuntu.sh with the
+# package list of bdw at that commit.
+case "${OWNER}/${REPO}" in
+    bluespec/Toooba)        PIN=81f926f863a591478638ee9e182ac4b6fbf86d5a ;;
+    B-Lang-org/bsc-contrib) PIN=23b018ad999fb0673608b15e784a58e3512a400c ;;
+    B-Lang-org/bdw)         PIN=a2d1f5affe88660e6f0895b4a63042f8fe5dde9f ;;
+    *)
+        echo "No pinned commit for ${OWNER}/${REPO}"
+        exit 1 ;;
+esac
+
 default_checkout () {
-    echo "Checkout default"
-    git clone --recursive https://github.com/${OWNER}/${REPO} ../${REPO}
+    echo "Checkout ${OWNER}/${REPO} at pinned commit ${PIN}"
+    git clone "https://github.com/${OWNER}/${REPO}" "../${REPO}"
+    cd "../${REPO}"
+    git -c advice.detachedHead=false checkout "${PIN}"
+    git submodule update --init --recursive
+    test "$(git rev-parse HEAD)" = "${PIN}"
+    git submodule status --recursive
 }
 
 user_branch_checkout () {
