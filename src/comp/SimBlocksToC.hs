@@ -7,6 +7,7 @@ import Data.List(nub, (\\), find, genericLength, sortBy, groupBy)
 import Data.List.Split(wordsBy)
 import Data.Maybe(catMaybes, isJust, fromJust)
 import Data.Function(on)
+import Control.Monad(filterM, liftM)
 import Control.Monad.State(runState)
 import System.Time -- XXX: in old-time package
 import qualified Data.Map as M
@@ -41,10 +42,11 @@ simBlocksToC :: Flags -> TimeInfo -> SBId ->
                 SBMap -> ForeignFuncMap ->
                 [String] -> [SimCCBlock] -> [SimCCSched] ->
                 [SimCCClockGroup] -> SimCCGateInfo ->
-                (String -> String -> IO String) -> IO [String]
+                (String -> String -> IO Bool) ->
+                (String -> String -> IO String) -> IO ([String], [String])
 simBlocksToC flags time top_block def_clk def_rst
-             sb_map ff_map reused mod_blocks scheds
-             clk_groups gate_info writeFileC = do
+             sb_map ff_map reusable mod_blocks scheds
+             clk_groups gate_info sameAsFileC writeFileC = do
     let sub_ids = [ i | sb <- M.elems sb_map, (i, _, _) <- sb_state sb ]
         top_mod_id = find (not . isPrimBlock) ((M.keys sb_map) \\ sub_ids)
         -- Build up a structure to map a module block id and the signal name
@@ -95,14 +97,36 @@ simBlocksToC flags time top_block def_clk def_rst
                   (inst, mod) <- mkInstanceMap sb_map top_block,
                   let wide_defs = M.findWithDefault [] mod wdef_mod_map ]
 
-    let cvtModBlock = convertModuleBlock flags sb_map ff_map clk_map wdef_mod_map reused top_block
+    let cvtModBlock :: (String -> String -> IO a) -> SimCCBlock -> IO [a]
+        cvtModBlock = convertModuleBlock flags sb_map ff_map clk_map wdef_mod_map top_block
+
     -- In -c mode only the named root's files are written (the cc -c contract:
     -- one module in, that module's outputs out).  Submodules get their files
     -- from their own -c invocations.
     let gen_blocks = if blockCodegen flags
                      then filter ((== top_block) . sb_id) mod_blocks
                      else mod_blocks
-    module_names <- concatMapM (cvtModBlock writeFileC) gen_blocks
+
+    -- The modules in "reusable" were chosen from the times and generation
+    -- options of their files.  The code generated for a module can also
+    -- depend on the design around it (on how the clocks of its instances
+    -- are connected, for one), so reuse a module only if its files are
+    -- the ones generated now, for it and for all the modules below it.
+    let reusable_set = S.fromList reusable
+    same_blocks <- filterM (\sb -> liftM and (cvtModBlock sameAsFileC sb))
+                           [ sb | sb <- gen_blocks
+                                , sb_name sb `S.member` reusable_set ]
+    let same_set = S.fromList (map sb_id same_blocks)
+        -- (lazily defined in terms of itself; the hierarchy has no cycles)
+        reuse_map = M.fromList [ (sb_id sb, canReuse sb) | sb <- mod_blocks ]
+        canReuse sb = (sb_id sb `S.member` same_set) &&
+                      and [ M.findWithDefault True sub_id reuse_map
+                          | (sub_id, _, _) <- sb_state sb ]
+        isReused sb = M.findWithDefault False (sb_id sb) reuse_map
+        reused = [ sb_name sb | sb <- gen_blocks, isReused sb ]
+
+    module_names <- concatMapM (cvtModBlock writeFileC)
+                               (filter (not . isReused) gen_blocks)
     -- In -c mode the root is a reusable block, not a runnable top: it
     -- has no schedule of its own and no "model_" wrapper (whatever instantiates
     -- it supplies the schedule), matching submodule form.
@@ -110,7 +134,7 @@ simBlocksToC flags time top_block def_clk def_rst
                       then return []
                       else convertSchedules flags time top_block def_clk def_rst sb_map ff_map
                                             wdef_inst_map scheds clk_groups gate_info writeFileC
-    return $ module_names ++ schedule_names
+    return (reused, module_names ++ schedule_names)
 
 lookupInstance :: SBMap -> Maybe SBId -> String -> Maybe SBId
 lookupInstance _ Nothing _ = Nothing
@@ -189,10 +213,10 @@ schedCallsForeignFn sched = fnCallsForeignFn (sched_fn sched)
 -- Convert the block for a module into .cxx and .h files
 convertModuleBlock :: Flags -> SBMap -> ForeignFuncMap ->
                        M.Map SBId (M.Map (Bool,AId) ClockDomain) ->
-                       M.Map SBId [AId] -> [String] -> SBId ->
-                       (String -> String -> IO String)-> SimCCBlock ->
-                       IO [String]
-convertModuleBlock flags sb_map ff_map clk_map wdef_mod_map reused top_blk writeFileC sb = do
+                       M.Map SBId [AId] -> SBId ->
+                       (String -> String -> IO a)-> SimCCBlock ->
+                       IO [a]
+convertModuleBlock flags sb_map ff_map clk_map wdef_mod_map top_blk writeFileC sb = do
     let name = sb_name sb
         dom_map = M.findWithDefault M.empty (sb_id sb) clk_map
         wide_defs = M.findWithDefault [] (sb_id sb) wdef_mod_map
@@ -223,14 +247,12 @@ convertModuleBlock flags sb_map ff_map clk_map wdef_mod_map reused top_blk write
         lit_defs = mkLiteralDecls (nub (literals state))
         str_defs = mkStringDecls (M.toList (str_map state))
         class_defs = lit_defs ++ str_defs ++ method_defs
-    if (name `elem` reused)
-    then return [] -- don't generate any files for reused blocks
-    else mkCxxAndH flags sb_map name foreign_decls is_top
-                   ( include_ids
-                   , [class_decl]
-                   , class_defs
-                   )
-                   writeFileC
+    mkCxxAndH flags sb_map name foreign_decls is_top
+              ( include_ids
+              , [class_decl]
+              , class_defs
+              )
+              writeFileC
 
 -- Convert the schedule and reset functions into .cxx and .h files
 convertSchedules :: Flags -> TimeInfo -> SBId ->
@@ -643,7 +665,7 @@ mkBacking sb =
 -- referenced blocks, class declarations and method definitions.
 mkCxxAndH :: Flags -> SBMap -> String -> [CCFragment] -> Bool ->
              ([SBId],[CCFragment],[CCFragment]) ->
-             (String -> String -> IO String) -> IO [String]
+             (String -> String -> IO a) -> IO [a]
 mkCxxAndH flags sb_map name foreign_decls is_top (ids,decls,meths) writeFileC = do
   let c_file_name = mkCxxName Nothing "" name
       h_file_name = mkHName Nothing "" name
