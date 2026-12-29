@@ -1,0 +1,9 @@
+checking package dependencies
+compiling EForeignParamSolved_Value.bs
+Error: "EForeignParamSolved_Value.bs", line 5, column 8: (T0181)
+  Foreign function `vfixed' is bound to a module, and its provisos determine
+  the type variable `n' of its type. The module gets an instance parameter for
+  each numeric type variable of the type, and it would get none for a variable
+  that the provisos determine. Declare the function with the type that the
+  provisos leave:
+  Type: Prelude.Bit 8 -> Prelude.Bit m

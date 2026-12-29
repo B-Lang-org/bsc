@@ -1,0 +1,5 @@
+package EForeignParamSolved_Result(vres) where
+
+-- The proviso gives the type variable of the result a value (8), so the
+-- module would get no parameter for it.
+foreign vres :: (Add 4 4 m) => Bit n -> Bit m = "Mod",("i","o")

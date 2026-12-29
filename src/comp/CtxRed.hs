@@ -6,7 +6,7 @@ import Control.Monad(when)
 import PFPrint
 import Id
 import PreIds(tmpTyVarIds)
-import Error(internalError, EMsg, ErrorHandle, bsWarning, bsError)
+import Error(internalError, EMsg, ErrMsg(..), ErrorHandle, bsWarning, bsError)
 import Flags(Flags)
 import CSyntax
 import Type
@@ -95,9 +95,28 @@ instance CtxRed CDefn where
         return (Cinstance cqt' ds')
 
     ctxRed f@(Cforeign {}) = do
-        (_, cqt') <- ctxRedCQType (cforg_type f)
+        (s, cqt') <- ctxRedCQType (cforg_type f)
         popBoundTVs  -- necessary after call to ctxRedCQType
-        return (f { cforg_type = cqt' })
+        -- A function that is bound to a module passes its sizes to the
+        -- module as instance parameters, one for each numeric type
+        -- variable of its type.  A proviso that is solved here can
+        -- determine such a variable (give it a value, or make it equal
+        -- to another variable of the type), and the module would then
+        -- silently not get that parameter.
+        let CQType _ t = cforg_type f
+            (lost, renamed) = solvedSizeVars s (tv t)
+            -- a variable that the provisos only renamed keeps its name
+            cqt'' = if isNullSubst renamed then cqt'
+                    else apSub renamed cqt'
+        case (cforg_ports f, cforg_is_noinline f) of
+          (Just _, False) -> do
+              when (not (null lost)) $
+                  err (getPosition (cforg_name f),
+                       EForeignParamSolved (pfpString (cforg_name f))
+                           (map (pfpString . getTyVarId) lost)
+                           (pfpString cqt''))
+              return (f { cforg_type = cqt'' })
+          _ -> return (f { cforg_type = cqt' })
 
     ctxRed d@(Cclass incoh cpreds ik vs fds ats fs) = do
        -- get any kind information we have for the type parameters
@@ -365,6 +384,35 @@ instance CtxRed CPat where
     ctxRed p = return p
 instance CtxRed VArgInfo where
     ctxRed a = return a
+
+-- What context reduction (the substitution s) did to the type variables
+-- vs of the declared type of a foreign function, taken in the order of
+-- vs.  Only a numeric variable matters: it is an instance parameter of
+-- the module that the function is bound to.  The first result holds the
+-- variables that no longer stand for a parameter of their own: s replaced
+-- them by a type that is not a variable, by another variable of vs, or by
+-- the variable that an earlier one of vs was replaced by.  Any other
+-- replaced variable was only renamed, to a variable that occurs in the
+-- provisos alone; the second result renames it back.
+solvedSizeVars :: Subst -> [TyVar] -> ([TyVar], Subst)
+solvedSizeVars s vs = (lost, mkSubst renames)
+  where
+    declared = S.fromList vs
+    -- the variables of s have their inferred kinds, those of vs may not
+    replaced = S.fromList [ u | u <- getSubstDomain s, kind u == KNum ]
+    (lost, renames) = go S.empty vs
+    go _ [] = ([], [])
+    go used (v:rest)
+      | not (v `S.member` replaced) = go used rest
+      | otherwise =
+          case apSub s (TVar v) of
+            TVar u | u == v -> go used rest
+                   | not (u `S.member` declared), not (u `S.member` used) ->
+                       let (ls, rs) = go (S.insert u used) rest
+                           v' = tVarKind (getTyVarId v) KNum
+                       in  (ls, (u, TVar v') : rs)
+            _ -> let (ls, rs) = go used rest
+                 in  (v : ls, rs)
 
 -- A separate entry point into ctxRedCQType for instance heads
 -- (to avoid synonym-expansion and SizeOf issues without unduly
