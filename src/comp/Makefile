@@ -353,6 +353,16 @@ vcdcheck: $(SOURCES)
 	$(BUILDCOMMAND) -main-is Main_$@ $(BUILDFLAGS) $(RTSFLAGS)
 	$(POSTBUILDCOMMAND)
 
+# A unit test of the Ord instances in Verilog.hs.  The target is not named
+# after its source file, so it gives the file to --make itself.
+.PHONY: test-verilog-ord
+test-verilog-ord: GHCMAKEFLAGS = --make tests/VerilogOrdTest.hs -j$(GHCJOBS)
+test-verilog-ord: $(SOURCES) tests/VerilogOrdTest.hs
+	$(PREBUILDCOMMAND)
+	$(BUILDCOMMAND) -main-is Main_verilogordtest -o $(BUILDDIR)/verilogordtest $(BUILDFLAGS) $(RTSFLAGS)
+	$(BUILDDIR)/verilogordtest
+	$(POSTBUILDCOMMAND)
+
 .PHONY: showrules
 showrules: $(SOURCES)
 	$(PREBUILDCOMMAND)
