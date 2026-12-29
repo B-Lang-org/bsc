@@ -1,0 +1,10 @@
+package NegLitMinusOp where
+
+-- A clause that defines the minus operator with a literal as its second
+-- argument is still a definition of the operator: a negative literal
+-- that is not parenthesized is not a clause argument.
+data T = T (Bit 4)
+
+(-) :: T -> Integer -> T
+x - 1 = x
+x - _ = x

@@ -1,0 +1,65 @@
+package NegLitValueFun where
+
+-- Which clause or arm a value takes when the patterns are negative
+-- literals.  The result is read at elaboration.
+
+-- Bit 2: -1 is 3 and -2 is 2
+bitArm :: Bit 2 -> Integer
+bitArm (-1) = 0
+bitArm (-2) = 1
+bitArm 1 = 2
+bitArm 0 = 3
+
+-- Int 2: -2 is the least value, which the expression (negate 2) cannot
+-- give
+intArm :: Int 2 -> Integer
+intArm x = case x of
+             -2 -> 0
+             -1 -> 1
+             0 -> 2
+             1 -> 3
+
+integerArm :: Integer -> Integer
+integerArm (-7) = 0
+integerArm 7 = 1
+integerArm _ = 2
+
+realArm :: Real -> Integer
+realArm x = case x of
+              -1.5 -> 0
+              1.5 -> 1
+              _ -> 2
+
+struct Pair =
+    a :: Int 2
+    b :: Bool
+
+-- as a constructor argument, a tuple element and a struct field
+nestedArm :: Maybe (Int 2, Pair) -> Integer
+nestedArm (Valid (-1, Pair { a = -2; b = True })) = 0
+nestedArm (Valid (-1, _)) = 1
+nestedArm (Valid _) = 2
+nestedArm Invalid = 3
+
+{-# synthesize sysNegLitValueFun #-}
+sysNegLitValueFun :: Module Empty
+sysNegLitValueFun =
+  module
+    let least :: Int 2
+        least = minBound
+        m1 :: Int 2
+        m1 = negate 1
+        show4 :: (a -> Integer) -> a -> a -> a -> a -> String
+        show4 f w x y z = integerToString (f w) +++ integerToString (f x) +++
+                          integerToString (f y) +++ integerToString (f z)
+    messageM ("bitArm 3 2 1 0 = " +++ show4 bitArm 3 2 1 0)
+    messageM ("intArm least -1 0 1 = " +++ show4 intArm least m1 0 1)
+    messageM ("integerArm -7 7 0 0 = " +++ show4 integerArm (negate 7) 7 0 0)
+    messageM ("realArm -1.5 1.5 0 0 = " +++ show4 realArm (negate 1.5) 1.5 0 0)
+    messageM ("nestedArm = " +++
+              show4 nestedArm
+                    (Valid (m1, Pair { a = least; b = True }))
+                    (Valid (m1, Pair { a = least; b = False }))
+                    (Valid (1, Pair { a = least; b = True }))
+                    Invalid)
+    interface Empty { }

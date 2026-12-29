@@ -1,0 +1,10 @@
+checking package dependencies
+compiling NegLitValueFun.bs
+code generation for sysNegLitValueFun starts
+Compilation message: "NegLitValueFun.bs", line 54, column 52: bitArm 3 2 1 0 = 0123
+Compilation message: "NegLitValueFun.bs", line 54, column 52: intArm least -1 0 1 = 0123
+Compilation message: "NegLitValueFun.bs", line 54, column 52: integerArm -7 7 0 0 = 0122
+Compilation message: "NegLitValueFun.bs", line 54, column 52: realArm -1.5 1.5 0 0 = 0122
+Compilation message: "NegLitValueFun.bs", line 54, column 52: nestedArm = 0123
+Verilog file created: sysNegLitValueFun.v
+All packages are up to date.

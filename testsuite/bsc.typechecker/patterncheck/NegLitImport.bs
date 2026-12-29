@@ -1,0 +1,19 @@
+package NegLitImport (sysNegLitImport) where
+
+import NegLitProvider
+
+data T = T
+
+-- inherits the default that is read from the .bo
+instance Sign T where {}
+
+{-# synthesize sysNegLitImport #-}
+sysNegLitImport :: Module Empty
+sysNegLitImport =
+  module
+    let least :: Int 2
+        least = minBound
+    messageM ("arm least -1 1 = " +++ integerToString (arm T least) +++
+              integerToString (arm T (negate 1)) +++
+              integerToString (arm T 1))
+    interface Empty { }

@@ -1,0 +1,29 @@
+checking package dependencies
+compiling NegLitFun.bs
+Warning: "NegLitFun.bs", line 17, column 15: (T0165)
+  Pattern matching in this case expression is not exhaustive. The following
+  pattern is not covered:
+    -2
+Warning: "NegLitFun.bs", line 26, column 13: (T0166)
+  This pattern in this case expression can never match, because the preceding
+  patterns cover all of its cases:
+    -1
+Warning: "NegLitFun.bs", line 30, column 8: (T0165)
+  Pattern matching in the clauses for `twoArgs' is not exhaustive. The
+  following patterns are not covered:
+    (-2) _
+    (-1) _
+    1 _
+    0 False
+Warning: "NegLitFun.bs", line 33, column 9: (T0165)
+  Pattern matching in the clauses for `payload' is not exhaustive. The
+  following patterns are not covered:
+    Invalid
+    Valid (-2)
+    Valid (-1)
+    Valid 1
+Warning: "NegLitFun.bs", line 38, column 11: (T0166)
+  This pattern in the clauses for `dupClause' can never match, because the
+  preceding patterns cover all of its cases:
+    (-1) True
+All packages are up to date.

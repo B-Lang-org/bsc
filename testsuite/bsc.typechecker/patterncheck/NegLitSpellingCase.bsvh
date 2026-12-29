@@ -1,0 +1,5 @@
+(case (x) matches
+    -`NEG_MAG: True;
+    3: False;
+    default: False;
+ endcase)
