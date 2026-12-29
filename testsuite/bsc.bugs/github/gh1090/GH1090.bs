@@ -1,0 +1,7 @@
+package GH1090 where
+
+(~) :: a -> b -> a
+(~) x _ = x
+
+y :: Integer
+y = 1 ~ 2
