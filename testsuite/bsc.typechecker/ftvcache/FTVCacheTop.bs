@@ -1,0 +1,55 @@
+package FTVCacheTop where
+
+import Vector
+import FIFO
+import GetPut
+import Connectable
+import FTVCacheLib
+
+interface FTVCacheIfc =
+    joined :: Bit 8
+    mapped :: Vector 3 (Bit 4)
+    opt    :: Opt (Bit 5)
+    pair   :: (Bit 6, Bool)
+
+sysFTVCache :: Module FTVCacheIfc
+sysFTVCache =
+    module
+        r3 :: Reg (Bit 3) <- mkReg 5
+        r5 :: Reg (Bit 5) <- mkReg 17
+        rv :: Reg (Vector 3 (Bit 4)) <- mkReg (replicate 9)
+        ro :: Reg (Opt (Bit 5)) <- mkReg None
+        r6 :: Reg (Bit 6) <- mkReg 1
+        rb :: Reg Bool <- mkReg False
+        fa :: FIFO (Bit 8) <- mkFIFO
+        fb :: FIFO (Bit 8) <- mkFIFO
+        fc :: FIFO (Bit 4) <- mkFIFO
+        fd :: FIFO (Bit 4) <- mkFIFO
+        let c :: Chan (Bit 8) (Bit 4)
+            c = interface Chan
+                    req = toGet fa
+                    resp = toPut fc
+            s :: ChanRev (Bit 8) (Bit 4)
+            s = interface ChanRev
+                    req = toPut fb
+                    resp = toGet fd
+        mkConnection c s
+        rules
+            "step": when True ==> action
+                r3 := r3 + 1
+                r5 := r5 + 3
+                rv := remap (\ x -> x + 1) rv
+                ro := remap (\ x -> x + r5) (Some r5)
+                r6 := r6 + 1
+                rb := not rb
+            "feed": when True ==> action
+                fa.enq (swapJoin r5 r3)
+                fd.enq (truncate r5)
+            "drain": when True ==> action
+                fb.deq
+                fc.deq
+        interface
+            joined = swapJoin r5 r3
+            mapped = rv
+            opt = ro
+            pair = both applyTwice (\ x -> x + 3) not r6 rb
