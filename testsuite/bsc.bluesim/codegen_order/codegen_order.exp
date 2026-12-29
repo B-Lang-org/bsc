@@ -1,0 +1,41 @@
+#
+# Tests that the code generated for a module does not depend on the
+# other modules in the design.  The object for a module can be reused
+# by a later link, of the same design or of another one.
+#
+
+if {$ctest == 1} {
+
+# -------------------------
+# A clock gate is known to the code of a module, and to the code of
+# whatever instantiates it, by its position in a list.
+
+compile_object_pass GateOrder.bsv
+
+# Link a design that has only the module, then a design in which a
+# module with the same clock names in the opposite order comes first
+link_objects_pass {} sysGateOrderA
+link_objects_pass {} sysGateOrderB
+
+# The second link reuses the object from the first ...
+find_regexp [make_bsc_ccomp_output_name sysGateOrderB] \
+    {Bluesim object reused: mkGateSub}
+
+# ... and each method is still gated by its own clock
+sim_output sysGateOrderB
+compare_file sysGateOrderB.out
+
+# -------------------------
+# The temporaries for the values of ActionValue methods are declared in
+# the same order, whatever was compiled first.
+
+compile_object_pass AvOrder.bsv
+
+mkdir av_alone
+link_objects_pass {} mkAvBoth {-simdir av_alone}
+mkdir av_design
+link_objects_pass {} sysAvOrder {-simdir av_design}
+
+compare_file av_alone/mkAvBoth.cxx av_design/mkAvBoth.cxx
+
+}

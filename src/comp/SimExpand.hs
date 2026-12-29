@@ -2,7 +2,7 @@
 module SimExpand ( simExpand, simExpandSched, simCheckPackage ) where
 
 import Data.Maybe (isNothing, isJust, catMaybes, mapMaybe, maybeToList)
-import Data.List (partition, union, nub, sort, sortBy, delete)
+import Data.List (partition, union, nub, sort, sortBy, sortOn, delete)
 import Control.Monad (when, guard, msum {-, mapM_ -})
 import Debug.Trace
 import qualified Data.Map as M
@@ -2371,8 +2371,19 @@ findGates is fs ds =
 
         def_gate_uses = findAExprs (exprFold findGate []) ds
         ifc_gate_uses = findAExprs (exprFold findGate []) fs
+
+        -- A gate's position in the result is its index in the generated
+        -- code, for the module and for whatever instantiates it.  Order
+        -- by name, since the order of Ids depends on what else has been
+        -- loaded and an object file can be reused by a later link.
+        gateKey :: AExpr -> (Int, String, String)
+        gateKey (ASPort _ i)   = (0, getIdString i, "")
+        gateKey (AMGate _ o c) = (1, getIdString o, getIdString c)
+        gateKey e = internalError ("findGates: unexpected gate: " ++
+                                   ppReadable e)
     in
         -- combine and remove duplicates
-        S.toList $ S.union (S.fromList def_gate_uses) (S.fromList ifc_gate_uses)
+        sortOn gateKey $ S.toList $
+            S.union (S.fromList def_gate_uses) (S.fromList ifc_gate_uses)
 
 -- ===============

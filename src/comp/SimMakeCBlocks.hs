@@ -1450,10 +1450,18 @@ tsortActionsAndDefs modId rId mmap ds acts reset_ids =
         unrank_map :: M.Map Integer AId
         unrank_map = M.fromList [ (r,i) | (i,r) <- M.toList rank_map ]
         encNode :: Node -> EncNode
-        encNode (Left i)  = Left (fromJust (M.lookup i rank_map))
+        encNode (Left i)  =
+            case (M.lookup i rank_map) of
+              Just r  -> Left r
+              Nothing -> internalError ("tsortActionsAndDefs: encNode: " ++
+                                        ppReadable i)
         encNode (Right n) = Right n
         decNode :: EncNode -> Node
-        decNode (Left r)  = Left (fromJust (M.lookup r unrank_map))
+        decNode (Left r)  =
+            case (M.lookup r unrank_map) of
+              Just i  -> Left i
+              Nothing -> internalError ("tsortActionsAndDefs: decNode: " ++
+                                        ppReadable r)
         decNode (Right n) = Right n
         enc_edges :: [EncEdge]
         enc_edges = [ (encNode n, map encNode ns) | (n,ns) <- g_edges ]
@@ -1598,7 +1606,10 @@ mkAVMethEdges ds method_calls =
             let id = mkAVMethTmpId obj meth
             in  SFSDef False (ty, id) Nothing
 
-        av_meths = unions (map snd av_meth_refs)
+        -- "ds" arrives in Id order, which depends on what else has been
+        -- loaded, so order the declarations by name
+        av_meths = sortOn (\ (o,m,_) -> (getIdString o, getIdString m)) $
+                       unions (map snd av_meth_refs)
         av_meth_local_vars = map mkAVMethDecl av_meths
 
         av_meth_set = M.fromList (map (\ (o,m,t) -> ((o,m),t)) av_meths)
