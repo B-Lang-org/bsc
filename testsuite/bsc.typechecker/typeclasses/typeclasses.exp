@@ -177,6 +177,33 @@ compile_pass ATFExportWithDots.bs
 compile_fail_error ATFExportNoDots.bs T0007
 compare_file ATFExportNoDots.bs.bsc-out
 
+# An exported type must resolve in the importing package.  Multi has one
+# missing ATF with three users.  NoClass and TwoNamed name ATFs in the export
+# list without their class: one error, for the class.
+foreach name {ATFExportValue ATFExportNoClass ATFExportSynonym ATFExportStruct
+              ATFExportMulti ATFExportTwoNamed} {
+    erase $name.bo
+    compile_fail_error $name.bs T0010
+    compare_file $name.bs.bsc-out
+}
+erase ATFExportValueBSV.bo
+compile_fail_error ATFExportValueBSV.bsv T0010
+compare_file ATFExportValueBSV.bsv.bsc-out
+
+# A re-exported class that has an ATF with the same base name does not carry
+# the local ATF.
+erase ATFExportReexport.bo
+compile_fail_error ATFExportReexport.bs T0010
+compare_file ATFExportReexport.bs.bsc-out
+
+# The valid forms, used from an importer.  Erase the .bo files first, so
+# that a rerun without "make clean" compiles them again.
+foreach name {ATFExportAll ATFExportNamed ATFExportImplicit ATFExportHidden
+              ATFExportValid} {
+    erase $name.bo
+}
+compile_pass ATFExportValid.bs
+
 # Test ATF in BSV syntax
 
 compile_pass ATFDeclBSV.bsv

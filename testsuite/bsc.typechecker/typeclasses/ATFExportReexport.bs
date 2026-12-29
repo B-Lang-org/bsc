@@ -1,0 +1,11 @@
+package ATFExportReexport (Container(..), Wrapper, unwrapElem) where
+
+import ATFExportLib
+
+-- The re-exported class carries ATFExportLib.Elem, not this Elem.
+class Wrapper g h | g -> h where
+  type Elem g = h
+  unwrapW :: g -> h
+
+unwrapElem :: (Wrapper g h) => g -> ATFExportReexport.Elem g
+unwrapElem = unwrapW

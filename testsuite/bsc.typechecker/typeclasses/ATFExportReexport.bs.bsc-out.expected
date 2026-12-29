@@ -1,0 +1,6 @@
+checking package dependencies
+compiling ATFExportReexport.bs
+Error: "ATFExportReexport.bs", line 7, column 7: (T0010)
+  Missing export for type `Elem'
+  used in the definition of `unwrapElem' at "ATFExportReexport.bs", line 10,
+  column 0

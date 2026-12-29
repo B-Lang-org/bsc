@@ -1,0 +1,6 @@
+checking package dependencies
+compiling ATFExportValueBSV.bsv
+Error: "ATFExportValueBSV.bsv", line 8, column 10: (T0010)
+  Missing export for type `Elem'
+  used in the definition of `unbox' at "ATFExportValueBSV.bsv", line 12,
+  column 19
