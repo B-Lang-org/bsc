@@ -63,6 +63,15 @@ compile_object_pass GenerateTest3.bsv mkGenerateTest3
 link_objects_pass mkGenerateTest3.ba mkGenerateTest3
 }
 
+# The name of a module has more than 100 characters: bsc shortens the names of
+# its generated files, and the includes and the C++ compile use those names
+if {$ctest == 1} {
+compile_object_pass LongModuleName.bsv
+link_objects_pass {} sysLongModuleName
+sim_output sysLongModuleName
+compare_file sysLongModuleName.out
+}
+
 # Test that we generate correct code for renaming a
 # wide method port.
 if {$ctest == 1} {

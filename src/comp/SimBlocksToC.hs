@@ -18,7 +18,7 @@ import SimCCBlock
 import ASyntax
 import ASyntaxUtil(exprForeignCalls,actionForeignCalls)
 import ForeignFunctions
-import FileNameUtil(mkCxxName, mkHName)
+import FileNameUtil(mkCxxName, mkHName, mangleFileName)
 import FStringCompat(mkFString)
 import CCSyntax
 import Wires(ClockDomain)
@@ -219,7 +219,7 @@ convertSchedules flags creation_time top_id def_clk def_rst sb_map ff_map
         top_inst = (modName top_blk) ++ "_instance"
 
         model_includes = [ cpp_include "bs_model.h"
-                         , cpp_include $ (modName top_blk) ++ ".h" ]
+                         , cpp_include $ mangleFileName ((modName top_blk) ++ ".h") ]
 
         -- declaration of the model class, named for the top module
         model_name = pfxModel ++ (modName top_blk)
@@ -616,7 +616,7 @@ mkCxxAndH flags sb_map name include_foreign is_top (ids,decls,meths) writeFileC 
   let c_file_name = mkCxxName Nothing "" name
       h_file_name = mkHName Nothing "" name
       c_includes  = [ cpp_include "bluesim_primitives.h"
-                    , cpp_include h_file_name ]
+                    , cpp_include (mangleFileName h_file_name) ]
       foreign_includes = if include_foreign
                          then [cpp_include "imported_BDPI_functions.h"]
                          else []
@@ -640,7 +640,7 @@ mkCxxAndH flags sb_map name include_foreign is_top (ids,decls,meths) writeFileC 
   where idToHFile sb_map id =
           if isPrimBlock id
           then Nothing
-          else Just (sb_name (lookupSB sb_map id) ++ ".h")
+          else Just (mangleFileName (sb_name (lookupSB sb_map id) ++ ".h"))
 
 -- Extract the name from an expression naming a clock port
 mkClkName :: AExpr -> String

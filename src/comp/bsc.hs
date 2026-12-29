@@ -1506,6 +1506,8 @@ compileBluesimCFile errh flags cName = do
 -- (this is shared by the serial and parallel compilation paths)
 cmdCompileBluesimCFile :: Flags -> String -> IO (String, String, String)
 cmdCompileBluesimCFile flags cName = do
+    -- cName is the name under which the file was written: genFileName has
+    -- already shortened a long name, and a second shortening gives another name
     systemc <- getEnvDef "SYSTEMC" ""
     let engine = if (genSysC flags) && ("_systemc" `isSuffixOf` (dropSuf cName))
                  then "SystemC"
@@ -1523,11 +1525,11 @@ cmdCompileBluesimCFile flags cName = do
                    , "-fPIC"
                    , "-c"
                    , "-o"
-                   , show (mangleFileName oName)
+                   , show oName
                    ]
         -- show is used for quoting
         opts = map show (cxxFlags flags)
-        files = [show (mangleFileName cName)]
+        files = [show cName]
     cmd <- cmdCXXCompile flags (opts ++ switches) files
     let cNameRel = getRelativeFilePath cName
     -- we lie here and mention both header and object (un-mangled name)
@@ -1772,7 +1774,7 @@ cxxLink errh flags toplevel names creation_time = do
     -- The schedule.o object should come after libkernel.a
     -- in the link order.  We remove it from names and let
     -- cFiles put it in the correct place.
-    let isSchedule n = (baseName n == ("model_" ++ toplevel ++ ".o"))
+    let isSchedule n = (baseName n == mangleFileName ("model_" ++ toplevel ++ ".o"))
         (schedule_name, other_names) = partition isSchedule names
         compile_names =
             other_names ++
