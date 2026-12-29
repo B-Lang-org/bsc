@@ -1,0 +1,9 @@
+checking package dependencies
+compiling ClassicArgument2ReturnValue.bs
+code generation for mkClassicArgument2ReturnValue starts
+Error: "ClassicArgument2ReturnValue.bs", line 21, column 0: (G0032)
+  A cycle was detected in the design prior to scheduling. It is likely that an
+  action in this module uses circular logic. The cycle is through the
+  following:
+    [Argument 1 port 1 of method `start' of submodule `dut',
+     Return value 1 of method `result' of submodule `dut']

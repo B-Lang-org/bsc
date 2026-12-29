@@ -1,0 +1,14 @@
+-- The design of ClassicEn2ReturnValue.bs, with an import that declares
+-- no path: there is no loop, so it compiles.
+
+package ClassicEnNoPath where
+
+import ClassicEnPathImport
+
+{-# verilog mkClassicEnNoPath #-}
+mkClassicEnNoPath :: Module Empty
+mkClassicEnNoPath =
+    module
+        dut :: En2ReturnValueInter <- vEnNoPath
+        rules
+            "fire": when dut.result >= 5 ==> fromPrimAction dut.start

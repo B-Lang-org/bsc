@@ -1,0 +1,13 @@
+package ModuleVerilogPathBad where
+
+-- Each entry of a "path" clause needs a source and a destination port
+
+interface Inverter =
+    inv :: Bit 8 -> Bit 8
+
+vInverter :: Module Inverter
+vInverter =
+    module verilog "inverter8" "CLK" {
+        inv = "A" "Z";
+    } [ inv <> inv ]
+      path [ "A" ]

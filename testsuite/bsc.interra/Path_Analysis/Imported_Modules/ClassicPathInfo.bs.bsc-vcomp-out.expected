@@ -1,0 +1,26 @@
+checking package dependencies
+compiling ClassicPathInfo.bs
+code generation for mkClassicPathInfo starts
+=== pathsPostSched (ClassicPathInfo mkClassicPathInfo):
+Combinational paths from inputs to outputs:
+  (sum_1, sum_2) -> sum
+
+-----
+
+Verilog file created: mkClassicPathInfo.v
+code generation for mkClassicOnePathInfo starts
+=== pathsPostSched (ClassicPathInfo mkClassicOnePathInfo):
+Combinational paths from inputs to outputs:
+  sum_2 -> sum
+
+-----
+
+Verilog file created: mkClassicOnePathInfo.v
+code generation for mkClassicNoPathInfo starts
+=== pathsPostSched (ClassicPathInfo mkClassicNoPathInfo):
+No combinational paths from inputs to outputs
+
+-----
+
+Verilog file created: mkClassicNoPathInfo.v
+All packages are up to date.

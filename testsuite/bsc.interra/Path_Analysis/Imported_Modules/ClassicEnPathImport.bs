@@ -1,0 +1,25 @@
+-- A Verilog module imported in Classic syntax, with and without a declared
+-- path from the enable of one method to the result of another.  The
+-- imports are in their own package, so that the packages that use them
+-- read the paths from the compiled package file.
+
+package ClassicEnPathImport where
+
+interface En2ReturnValueInter =
+    start  :: PrimAction
+    result :: Bit 8
+
+vEnPath :: Module En2ReturnValueInter
+vEnPath =
+    module verilog "Imported_Verilog" "CLK" {
+        start  = "En_start";
+        result = "Result";
+    } [ result <> result, result < start, start << start ]
+      path [ "En_start" -> "Result" ]
+
+vEnNoPath :: Module En2ReturnValueInter
+vEnNoPath =
+    module verilog "Imported_Verilog" "CLK" {
+        start  = "En_start";
+        result = "Result";
+    } [ result <> result, result < start, start << start ]

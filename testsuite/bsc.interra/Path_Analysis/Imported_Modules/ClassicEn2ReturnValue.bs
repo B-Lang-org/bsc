@@ -1,0 +1,17 @@
+-- Classic version of En2ReturnValue.bsv:
+-- In the imported module, the enable of one method reaches the result of
+-- another method.  A rule that calls the first method under a condition
+-- on the second completes the loop.
+-- Should report an error with -verilog flag
+
+package ClassicEn2ReturnValue where
+
+import ClassicEnPathImport
+
+{-# verilog mkClassicEn2ReturnValue #-}
+mkClassicEn2ReturnValue :: Module Empty
+mkClassicEn2ReturnValue =
+    module
+        dut :: En2ReturnValueInter <- vEnPath
+        rules
+            "fire": when dut.result >= 5 ==> fromPrimAction dut.start

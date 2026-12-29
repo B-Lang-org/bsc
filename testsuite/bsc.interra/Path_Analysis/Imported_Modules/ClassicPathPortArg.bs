@@ -1,0 +1,58 @@
+-- Paths from the port arguments of an imported module.
+-- An entry that names a port argument declares a path from it.  A port
+-- argument is also taken to reach the destination of every other entry,
+-- whichever source that entry names.
+
+package ClassicPathPortArg where
+
+interface Sel =
+    sel :: Bit 8 -> Bit 8
+
+-- the entry names the port argument
+vSel :: Bit 8 -> Module Sel
+vSel s =
+    module verilog "sel" "CLK" "RST" (("SEL", s)) {
+        sel = "A" "Z";
+    } [ sel <> sel ]
+      path [ "SEL" -> "Z" ]
+
+-- the entry names the method's argument, and not the port argument
+vSelOther :: Bit 8 -> Module Sel
+vSelOther s =
+    module verilog "sel" "CLK" "RST" (("SEL", s)) {
+        sel = "A" "Z";
+    } [ sel <> sel ]
+      path [ "A" -> "Z" ]
+
+-- no entry
+vSelNone :: Bit 8 -> Module Sel
+vSelNone s =
+    module verilog "sel" "CLK" "RST" (("SEL", s)) {
+        sel = "A" "Z";
+    } [ sel <> sel ]
+
+interface Pass =
+    put :: Bit 8 -> Action
+    get :: Bit 8 -> Bit 8
+
+-- The argument of "put" drives the port argument through a wire
+mkPass :: (Bit 8 -> Module Sel) -> Module Pass
+mkPass mkSel =
+    module
+        w :: Wire (Bit 8) <- mkDWire 0
+        a :: Sel <- mkSel w
+        interface
+            put x = w := x
+            get x = a.sel x
+
+{-# verilog mkClassicPathPortArg #-}
+mkClassicPathPortArg :: Module Pass
+mkClassicPathPortArg = mkPass vSel
+
+{-# verilog mkClassicPathPortArgOther #-}
+mkClassicPathPortArgOther :: Module Pass
+mkClassicPathPortArgOther = mkPass vSelOther
+
+{-# verilog mkClassicPathPortArgNone #-}
+mkClassicPathPortArgNone :: Module Pass
+mkClassicPathPortArgNone = mkPass vSelNone
