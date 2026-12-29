@@ -1,0 +1,15 @@
+package DerivingViaRecord() where
+
+-- A constructor with named fields holds its argument in a struct, so it
+-- cannot wrap the derived type directly.
+
+class MyC a where
+  flag :: a -> Bool
+
+data W a = W { val :: a }
+
+instance MyC (W a) where
+  flag _ = True
+
+data T = T (Int 8)
+  deriving MyC via W

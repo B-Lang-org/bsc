@@ -539,8 +539,9 @@ pDeriving = l L_deriving ..+
 pDerivingStock :: CParser CDeriving
 pDerivingStock = lp ..+ sepBy pTypeclass cm +.. rp         >>- CStock
 
+-- "via" is special only here, so it stays usable as an identifier
 pDerivingVia :: CParser CDeriving
-pDerivingVia = pTypeclass +.+ l L_via ..+ pTyConId          >>> CVia
+pDerivingVia = pTypeclass +.+ literal (mkFString "via") ..+ pTyConId  >>> CVia
 
 pDer :: CParser [CDeriving]
 pDer = many pDeriving

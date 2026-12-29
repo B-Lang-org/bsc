@@ -1,0 +1,11 @@
+package DerivingEmpty() where
+
+-- an empty class list is accepted, alone or next to other clauses
+
+data T = T (Int 8)
+  deriving ()
+
+struct S =
+  { x :: Int 8
+  } deriving ()
+    deriving (Bits)

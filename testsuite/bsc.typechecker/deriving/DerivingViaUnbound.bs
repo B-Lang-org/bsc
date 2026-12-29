@@ -1,0 +1,7 @@
+package DerivingViaUnbound() where
+
+class MyC a where
+  flag :: a -> Bool
+
+data T = T (Int 8)
+  deriving MyC via NoSuchType

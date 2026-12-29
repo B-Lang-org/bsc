@@ -876,21 +876,13 @@ returns names of classes to be derived, or error if deriving not permitted
 >        failWithErr (pos, EForbiddenDeriving)
 > pDerivationsIf True = option [] $ (: []) <$> pDeriving
 
+BSV has no syntax for "deriving ... via"
+
 > pDeriving :: SV_Parser CDeriving
-> pDeriving = pKeyword SV_KW_deriving
->        *> ( pDerivingStock
->      -- <|> pDerivingVia
->           )
+> pDeriving = pKeyword SV_KW_deriving *> pDerivingStock
 
 > pDerivingStock :: SV_Parser CDeriving
 > pDerivingStock = CStock <$> pInParens (pCommaSep1 (pTypeclass <?> "typeclass name"))
-
-For now Deriving Via is disabled for bsv.
-pDerivingVia :: SV_Parser CDeriving
-pDerivingVia = CVia
-           <$> (pTypeclass <?> "typeclass name")
-            *> pKeyword SV_KW_via
-           <*> (pIdentifier <?> "via target")
 
 > pTypeclass :: SV_Parser CTypeclass
 > pTypeclass = CTypeclass <$> pQualConstructor
