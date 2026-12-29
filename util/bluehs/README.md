@@ -215,6 +215,13 @@ hooks write (`SetupHooks.hs`), so a later program needs no change here.
 Build it in the same tree as the `bsc` beside it: the library rejects `.ba`
 files whose build version stamp differs (see Caveats).
 
+The reproducible-build check (`doc/cabal.md` section 7) also hashes `inst/bluehs` on
+every leg, to verify that the distribution is the same across checkout paths
+and parallelism settings: its files as bytes, and the interface files of its
+store as that section compares interfaces, without two of their hash lines.
+The units of other packages in it are built once and copied by every leg, so
+the check says nothing about them.
+
 Everything redistributed is covered in `inst/bluehs/LICENSES/`: `COPYING`
 lists the components, with BSC's own terms (`COPYING.bsc`), the texts the
 release ships for code adapted into the compiler and for the bundled solver
