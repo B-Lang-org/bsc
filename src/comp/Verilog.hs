@@ -617,8 +617,14 @@ data VLValue
 
 instance Ord VLValue where
          compare (VLId lid) (VLId rid)               = compare lid rid
+         compare (VLId _) _                          = LT
+
+         compare (VLSub _ _) (VLId _)                = GT
          compare (VLSub vvl _) (VLSub vvr _)         = compare vvl vvr
-         compare _ _                                 = EQ
+         compare (VLSub _ _) _                       = LT
+
+         compare (VLConcat _) (VLConcat _)           = EQ
+         compare (VLConcat _) _                      = GT
 
 instance PPrint VLValue where
         pPrint d p (VLId i) = pPrint d p i
