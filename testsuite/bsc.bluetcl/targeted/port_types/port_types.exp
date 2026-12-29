@@ -13,6 +13,24 @@ bsc_compile ZeroSize.bsv {-verilog -elab}
 bluetcl_run_compare_pass zero_size.tcl
 
 # ---------------
+# Test that, in a synthesized module, no port type is saved for a method
+# port of zero size, whether it is a whole argument or result or the first
+# or the last part of a split one, and that the ports of non-zero size
+# beside them keep their types
+
+compile_backend_pass ZeroSizeTypes.bs {-elab -dATSexpand=%m.atsexpand}
+find_n_strings sysZeroSizeTypes.atsexpand {Prelude.Bit 4} 4
+find_n_strings sysZeroSizeTypes.atsexpand {Prelude.Bit 0} 0
+bluetcl_run_compare_pass zero_size_types.tcl
+
+# ---------------
+# Test that a port of non-zero size keeps its own type when a method port
+# of zero size has the same name
+
+compile_backend_pass ZeroSizeSameName.bs {-elab}
+bluetcl_run_compare_pass zero_size_same_name.tcl
+
+# ---------------
 # Test the port types and ifc mapping for primitives
 
 bsc_compile Prims.bsv {-verilog -elab}

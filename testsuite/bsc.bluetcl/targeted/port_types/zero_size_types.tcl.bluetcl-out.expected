@@ -1,0 +1,7 @@
+-verilog
+mkZeroSizeTypes_Sub sysZeroSizeTypes
+----------
+{s mkZeroSizeTypes_Sub {ports {{CLK Clock} {RST_N Reset} {put_d Bit#(4)} {EN_put Bool} {RDY_put Bool} {RDY_get Bool} {EN_pop Bool} {RDY_pop Bool} {putTail_t_hi Bit#(4)} {EN_putTail Bool} {RDY_putTail Bool} {getTail_hi Bit#(4)} {RDY_getTail Bool} {putHead_h_hi UInt#(4)} {EN_putHead Bool} {RDY_putHead Bool} {getHead_hi UInt#(4)} {RDY_getHead Bool} {getD Bit#(4)} {RDY_getD Bool}}}}
+----------
+{CLK Clock} {RST_N Reset} {put_d Bit#(4)} {EN_put Bool} {RDY_put Bool} {RDY_get Bool} {EN_pop Bool} {RDY_pop Bool} {putTail_t_hi Bit#(4)} {EN_putTail Bool} {RDY_putTail Bool} {getTail_hi Bit#(4)} {RDY_getTail Bool} {putHead_h_hi UInt#(4)} {EN_putHead Bool} {RDY_putHead Bool} {getHead_hi UInt#(4)} {RDY_getHead Bool} {getD Bit#(4)} {RDY_getD Bool}
+----------

@@ -1,0 +1,7 @@
+-verilog
+mkZeroSizeSameName_Sub sysZeroSizeSameName
+----------
+{s mkZeroSizeSameName_Sub {ports {{CLK Clock} {RST_N Reset} {RDY_put_x Bool} {put_x UInt#(4)} {EN_put Bool} {RDY_put Bool} {EN_set Bool} {RDY_set Bool} {set_v Int#(4)} {RDY_set_v Bool}}}}
+----------
+{CLK Clock} {RST_N Reset} {RDY_put_x Bool} {put_x UInt#(4)} {EN_put Bool} {RDY_put Bool} {EN_set Bool} {RDY_set Bool} {set_v Int#(4)} {RDY_set_v Bool}
+----------

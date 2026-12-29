@@ -1,0 +1,51 @@
+package ZeroSizeTypes where
+
+-- In a synthesized module, a method port of size zero does not exist, so
+-- no port type is saved for it: neither when it is a whole argument or
+-- result, nor when it is the first or the last part of a split argument or
+-- result.  The ports of non-zero size beside them keep their types.
+
+import SplitPorts
+
+struct Tail =
+  hi :: Bit 4
+  lo :: Bit 0
+ deriving (Bits)
+
+struct Head =
+  lo :: Bit 0
+  hi :: UInt 4
+ deriving (Bits)
+
+interface ZeroSizeTypes =
+  put     :: Bit 0 -> Bit 4 -> Action
+    {-# arg_names = ["z", "d"] #-}
+  get     :: Bit 0
+  pop     :: ActionValue (Bit 0)
+  putTail :: DeepSplit Tail -> Action
+    {-# arg_names = ["t"] #-}
+  getTail :: DeepSplit Tail
+  putHead :: DeepSplit Head -> Action
+    {-# arg_names = ["h"] #-}
+  getHead :: DeepSplit Head
+  getD    :: Bit 4
+
+{-# synthesize mkZeroSizeTypes_Sub #-}
+mkZeroSizeTypes_Sub :: Module ZeroSizeTypes
+mkZeroSizeTypes_Sub =
+  module
+    interface
+      put _ _ = noAction
+      get = 0
+      pop = return 0
+      putTail _ = noAction
+      getTail = DeepSplit (Tail { hi = 0; lo = 0 })
+      putHead _ = noAction
+      getHead = DeepSplit (Head { lo = 0; hi = 0 })
+      getD = 0
+
+{-# synthesize sysZeroSizeTypes #-}
+sysZeroSizeTypes :: Module Empty
+sysZeroSizeTypes =
+  module
+    s :: ZeroSizeTypes <- mkZeroSizeTypes_Sub

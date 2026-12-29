@@ -1,0 +1,33 @@
+package ZeroSizeSameName where
+
+-- In a synthesized module, a method port of size zero does not exist, so a
+-- port of non-zero size can have the same name, and that port keeps its own
+-- type.  The result of put_x (size zero) and the argument of put are both
+-- named "put_x"; the argument of set (size zero) and the result of set_v
+-- are both named "set_v".  In each pair the method with the port of size
+-- zero is first.
+
+interface ZeroSizeSameName =
+  put_x :: Bit 0
+  put   :: UInt 4 -> Action
+    {-# arg_names = ["x"] #-}
+  set   :: Bit 0 -> Action
+    {-# arg_names = ["v"] #-}
+  set_v :: Int 4
+
+{-# synthesize mkZeroSizeSameName_Sub #-}
+mkZeroSizeSameName_Sub :: Module ZeroSizeSameName
+mkZeroSizeSameName_Sub =
+  module
+    r :: Reg (UInt 4) <- mkReg 0
+    interface
+      put_x = 0
+      put x = r := x
+      set _ = noAction
+      set_v = unpack (pack r)
+
+{-# synthesize sysZeroSizeSameName #-}
+sysZeroSizeSameName :: Module Empty
+sysZeroSizeSameName =
+  module
+    s :: ZeroSizeSameName <- mkZeroSizeSameName_Sub
