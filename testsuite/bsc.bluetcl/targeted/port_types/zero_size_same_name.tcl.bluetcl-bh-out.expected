@@ -1,0 +1,7 @@
+-verilog
+mkZeroSizeSameName_Sub sysZeroSizeSameName
+----------
+{s mkZeroSizeSameName_Sub {ports {{CLK Prelude.Clock} {RST_N Prelude.Reset} {RDY_put_x Prelude.Bool} {put_x {Prelude.UInt 4}} {EN_put Prelude.Bool} {RDY_put Prelude.Bool} {EN_set Prelude.Bool} {RDY_set Prelude.Bool} {set_v {Prelude.Int 4}} {RDY_set_v Prelude.Bool}}}}
+----------
+{CLK Prelude.Clock} {RST_N Prelude.Reset} {RDY_put_x Prelude.Bool} {put_x {Prelude.UInt 4}} {EN_put Prelude.Bool} {RDY_put Prelude.Bool} {EN_set Prelude.Bool} {RDY_set Prelude.Bool} {set_v {Prelude.Int 4}} {RDY_set_v Prelude.Bool}
+----------
