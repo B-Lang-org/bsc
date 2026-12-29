@@ -1,0 +1,20 @@
+package IntParamTwo where
+interface IntParamTwoIfc =
+    showVals :: Action
+{-# verilog mkIntParamTwoSub { parameter a, parameter b } #-}
+mkIntParamTwoSub :: Integer -> Integer -> Module IntParamTwoIfc
+mkIntParamTwoSub a b =
+  module
+    let va :: UInt 32
+        va = fromInteger a
+        vb :: UInt 32
+        vb = fromInteger b
+    interface
+      showVals = $display "lt=%b le=%b quot=%h rem=%h" (va < vb) (va <= vb) (va / vb) (va % vb)
+{-# verilog sysIntParamTwo #-}
+sysIntParamTwo :: Module Empty
+sysIntParamTwo =
+  module
+    s :: IntParamTwoIfc <- mkIntParamTwoSub (negate 3) 5
+    rules
+      "show": when True ==> do { s.showVals; $finish 0 }

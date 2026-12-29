@@ -1487,11 +1487,17 @@ mkDef iprags pps (CDef i (CQType _ qt) _) cqt = do
               Just _ -> return [(CApply ePrimInoutCast0 [vexpr], t)]
               _ ->
                do
+                 t' <- expandSynSym t
                  isClock <- isClockType t
                  isReset <- isResetType t
                  isParam <- isParamType t
-                 if (isClock || isReset || isParam)
-                   then return [(vexpr,t)]
+                 if t' == tInteger
+                   then do let pos = getPosition vexpr
+                               tInt32 = CQType [] (TAp tInt (cTNum 32 pos))
+                               expr32 = CHasType (cVApply (idFromInteger pos) [vexpr]) tInt32
+                           return [(expr32, t)]
+                   else if (isClock || isReset || isParam)
+                     then return [(vexpr,t)]
                    else do isVector <- isVectorType t
                            case isVector of
                              Just (n,tVec,_) -> genVecArg vexpr n tVec
@@ -1817,7 +1823,7 @@ isParamType :: Type -> GWMonad Bool
 isParamType t =
   do
     t' <- expandSynSym t
-    return (t' == tReal || t' == tString)
+    return (t' == tReal || t' == tString || t' == tInteger)
 
 isClockType :: Type -> GWMonad Bool
 isClockType t =

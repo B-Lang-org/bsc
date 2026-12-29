@@ -147,7 +147,7 @@ data IdProp = IdPCanFire
               | IdP_SuffixCount Integer -- the number of suffixes added ... not to be used with IdP_suffixed
               | IdP_bad_name            -- a name generated without good information (e.g., __d5)
               | IdP_from_rhs            -- a name generated from the right-hand-side of an assignment (e.g., x_PLUS_5__d32)
-              | IdP_signed              -- in C backend, an id created from $signed()
+              | IdP_signed              -- an id created from $signed() (for the C backend), or of a negative Int literal
               | IdP_NakedInst           -- id associated with a "naked" instantiation (i.e. without a bind)
               | IdPDisplayName FString  -- provide an alternate display string
               | IdP_hide

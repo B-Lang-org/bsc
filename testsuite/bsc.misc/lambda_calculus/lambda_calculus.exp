@@ -99,6 +99,19 @@ compare_file_filter_ids lc-mkStringInstArg_Sub.out
 
 # -----
 
+# Test Integer types
+
+if { $vtest == 1 } {
+compile_verilog_pass IntegerInstArg.bsv {} $opts
+# an Integer instantiation argument is represented as 32 bits
+string_occurs lc-mkIntegerInstArg_Sub.out \
+    {ctor_mkIntegerInstArg_Sub :: Bit #32 -> MOD_mkIntegerInstArg_Sub;}
+string_occurs lc-sysIntegerInstArg.out \
+    {ctor_mkIntegerInstArg_Sub (17 :: Bit #32)}
+}
+
+# -----
+
 # Test when a design uses dynamic instantiation arguments
 
 if { $vtest == 1 } {

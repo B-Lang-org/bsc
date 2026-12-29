@@ -1,0 +1,5 @@
+prod=00000004ffffffce prod_reg=00000004ffffffe7
+sum64=00000000fffffffb
+nestlt=0 nestdiv=33333332
+eq=0 asr=fffffffd lsr=3ffffffd
+slt=1

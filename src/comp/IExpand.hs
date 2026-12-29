@@ -859,8 +859,10 @@ iExpandModulePortArgs i clkRst ((Right (li,t)):as) e = do
                   then makeArgParamId pps li
                   else makeArgPortId pps li
         arg_str = getIdBaseString arg_id
+        -- an Integer is supplied as Bit 32 (see PrimParam in the Prelude)
+        arg_t = if t == itInteger then itBitN 32 else t
         iconinfo = if isParam
-                   then ICModParam t
+                   then ICModParam arg_t
                    else ICModPort t
         e'= eSubst li (ICon arg_id iconinfo) e
 
@@ -878,7 +880,7 @@ iExpandModulePortArgs i clkRst ((Right (li,t)):as) e = do
         varginfo = if isParam
                    then Param vname
                    else Port (vname,[]) mclk_name mrst_name
-        abs_input = IAI_Port (arg_id, t)
+        abs_input = IAI_Port (arg_id, arg_t)
     let a' = Left (abs_input, varginfo)
 
     (as', e'') <- iExpandModulePortArgs i clkRst as e'
@@ -887,6 +889,15 @@ iExpandModulePortArgs i clkRst (a:as) e = do
   (as', e') <- iExpandModulePortArgs i clkRst as e
   return (a:as', e')
 iExpandModulePortArgs i clkRst [] e = return ([], e)
+
+-- An Integer module parameter is supplied as Bit 32; take it to k bits
+integerParamToBits :: Integer -> HExpr -> G PExpr
+integerParamToBits k e
+    | k < 32    = conv icPrimTrunc   [32 - k, k, 32]
+    | k > 32    = conv icPrimSignExt [k - 32, 32, k]
+    | otherwise = return $ pExpr e
+  where conv op sizes = evalAp "integerParamToBits" op
+                            (map (T . mkNumConT) sizes ++ [E e])
 
 {- -- obsoleted support for interface arguments
 iExpandModuleIfcArgs :: (?pps :: [PProp])
@@ -3634,6 +3645,7 @@ conAp' tfs (ICPrim _ PrimIntegerToBit) fe [T ty@(ITNum k), E e] = evalStaticOp e
             | otherwise        = result
           where err = errG (getIdPosition i, EInvalidLiteral "Bit" k (pfpString il))
                 result = return $ pExpr $ iMkLitWBAt (getIdPosition i) (itBitN k) w b (mask k l)
+        handleInt e'@(ICon _ (ICModParam {})) = integerParamToBits k e'
         handleInt e' = nfError "primIntegerToBit" $ mkAp fe [T ty, E e']
 
 -- Special case of doPrimOp that checks bounds and keeps the base.
@@ -3644,6 +3656,7 @@ conAp' tfs (ICPrim _ PrimIntegerToUIntBits) fe [T ty@(ITNum k), E e] = evalStati
             errG (getIdPosition i, EInvalidLiteral "UInt" k (pfpString il))
           else
             return $ pExpr $ iMkLitWBAt (getIdPosition i) (itBitN k) w b (mask k l)
+        handleInt e'@(ICon _ (ICModParam {})) = integerParamToBits k e'
         handleInt e' = nfError "primIntegerToUIntBits" $ mkAp fe [T ty, E e']
 
 -- Special case of doPrimOp that checks bounds and keeps the base.
@@ -3658,7 +3671,12 @@ conAp' tfs (ICPrim _ PrimIntegerToIntBits) fe [T ty@(ITNum k), E e] = evalStatic
             | l < -(2^(k-1))   = err
             | otherwise        = result
           where err = errG (getIdPosition i, EInvalidLiteral "Int" k (pfpString il))
-                result = return $ pExpr $ iMkLitWBAt (getIdPosition i) (itBitN k) w b (mask k l)
+                -- the bits lose the sign, so the Id keeps it
+                keepSign (ICon li ic) | l < 0 = ICon (setSignedId li) ic
+                keepSign lit                  = lit
+                result = return $ pExpr $ keepSign $
+                             iMkLitWBAt (getIdPosition i) (itBitN k) w b (mask k l)
+        handleInt e'@(ICon _ (ICModParam {})) = integerParamToBits k e'
         handleInt e' = nfError "primIntegerToIntBits" $ mkAp fe [T ty, E e']
 
 -- XXX This could go in doPrimOp
