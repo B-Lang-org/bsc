@@ -96,9 +96,10 @@ responsible for everything submitted under your name (code, tests,
 documentation, PR descriptions, and review comments), even when drafted
 by an agent. Do a sanity read before posting a draft. Before marking a
 PR “Ready for review” or posting a review reply, review it closely
-enough that you understand every part, stand behind every claim, trim
-verbose generated prose or comments, and can answer reviewer questions
-yourself without blindly relaying feedback through an agent.
+enough that you understand every part, stand behind every claim, own
+the wording and tone, trim verbose generated prose or comments, and can
+answer reviewer questions yourself without blindly relaying feedback
+through an agent.
 
 Give each PR one purpose. Use the title and a short summary to identify
 the affected area and what changes. Explain the problem, intended behavior,
