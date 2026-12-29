@@ -1568,16 +1568,19 @@ getDoBO = do
 newExprT :: IType -> IExpr a -> T (IExpr a) a
 newExprT t e = do
   ts <- get
-  cmap <- gets cse_map
-  case (M.lookup e cmap) of
-    Just (e', _) -> return e'
-    Nothing -> do
-        n <- gets idNo
-        let i = setBadId $ mkId noPosition (mkFString ((prefix ts) ++ itos n))
-            e' = ICon i (ICValue t e)
-            d = IDef i t e []  -- props get lost here, but restored in iTransRenameIdsInDef
-            cmap' = M.insert e (e', d) cmap
-            emap  = exp_map ts
+  let n = idNo ts
+      i = setBadId $ mkId noPosition (mkFString ((prefix ts) ++ itos n))
+      e' = ICon i (ICValue t e)
+      d = IDef i t e []  -- props get lost here, but restored in iTransRenameIdsInDef
+      -- Left: the reference of the def that is there.  Right: the map with
+      -- the new def, which alterF inserts along the path of its lookup
+      -- without comparing e again.
+      refOrNewDef (Just (ref, _)) = Left ref
+      refOrNewDef Nothing = Right (Just (e', d))
+  case M.alterF refOrNewDef e (cse_map ts) of
+    Left ref -> return ref
+    Right cmap' -> do
+        let emap  = exp_map ts
             emap' = case e of
                       IAps (ICon _ (ICPrim _ p)) _ _ | isAndOrCmp p
                         -> let x = expandWithStrict emap e
