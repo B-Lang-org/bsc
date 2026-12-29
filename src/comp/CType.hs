@@ -191,14 +191,21 @@ instance Show Type where
 -- Representation of a type variable.
 --
 -- TyVarG is a variable the typechecker drew (TIMonad.newTVar), or one
--- read from a .bo under that spelling: its name is _tctyvarN for its
+-- read from a file under that spelling: its name is _tctyvarN for its
 -- number N, and the last field holds that Id lazily.  Two TyVarGs are
 -- compared by number alone, so the Id is built and its spelling
 -- interned only where tv_name is demanded (printing or ISyntax
 -- conversion).  TyVarU is every other variable.
+--
+-- Eq and Ord rely on the naming rule: the Id of a TyVarG numbered N is
+-- the unqualified name _tctyvarN with the property IdP_bad_name (what
+-- enumId gives).  Two TyVarGs are compared by number alone and every
+-- other pair by number and name; the two agree only while the rule
+-- holds.  Only mkGenTyVar and loadedTyVar build a TyVarG, and there is
+-- no Data instance, so that no generic rebuild can break the rule.
 data TyVar = TyVarU Id Int Kind
            | TyVarG Position {-# UNPACK #-} !Int Kind Id
-    deriving (Generic.Data, Generic.Typeable)
+    deriving (Generic.Typeable)
 
 pattern TyVar :: Id -> Int -> Kind -> TyVar
 pattern TyVar {tv_name, tv_num, tv_kind} <- (tyVarView -> (tv_name, tv_num, tv_kind))
@@ -217,12 +224,17 @@ instance Show TyVar where
         showString ", tv_num = " . showsPrec 0 n .
         showString ", tv_kind = " . showsPrec 0 k . showString "}"
 
--- A variable drawn by the typechecker, numbered n.
+-- A variable drawn by the typechecker, numbered n: a number of the
+-- typechecker's supply (TIMonad.getTyVarNum), never noTyVarNo.
 mkGenTyVar :: Position -> Int -> Kind -> TyVar
 mkGenTyVar pos n k = TyVarG pos n k (enumId "tctyvar" pos n)
 
--- A variable decoded from a .bo: a generated spelling with its own
+-- A variable decoded from a file: a generated spelling with its own
 -- number and newTVar's properties becomes a TyVarG holding the decoded Id.
+-- The variables of a signature carry no number (noTyVarNo) and stay
+-- TyVarU.  A typechecked package can hold a numbered variable (for a
+-- field with a type variable of its own), so the first arm is taken
+-- when such a package is read back.
 loadedTyVar :: Id -> Int -> Kind -> TyVar
 loadedTyVar i n k
     | n /= noTyVarNo, isUnqualId i, getIdProps i == [IdP_bad_name],
@@ -235,7 +247,8 @@ setTyVarKind (TyVarG p n _ i) k = TyVarG p n k i
 
 setTyVarPosition :: Position -> TyVar -> TyVar
 setTyVarPosition pos (TyVarU i n k) = TyVarU (setIdPosition pos i) n k
-setTyVarPosition pos (TyVarG _ n k i) = TyVarG pos n k (setIdPosition pos i)
+-- the name follows from the number, so the old Id is not kept
+setTyVarPosition pos (TyVarG _ n k _) = mkGenTyVar pos n k
 
 -- Whether the variable's Id is a generated (bad) name; TIMonad.isNewTVar.
 isBadTyVar :: TyVar -> Bool
