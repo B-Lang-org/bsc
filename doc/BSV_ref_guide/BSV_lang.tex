@@ -7515,6 +7515,15 @@ declaration.  Within the braces are listed, recursively, the
 member name and a pattern for each member of the struct.  The members
 can be listed in any order, and members can be omitted.
 
+If a struct member has its own type variables or provisos (Section
+\ref{sec-struct-union-type}), a pattern variable for that member keeps
+the member's polymorphic type, so it can be used at more than one type.
+In \texttt{case} statements, \texttt{case} expressions and conditions,
+the pattern for such a member must be a pattern variable or the
+wildcard.  In a pattern matching assignment statement (Section
+\ref{sec-assignment-statement-patterns}), a struct or tuple pattern for
+such a member uses the member at one type.
+
 A tuple pattern is enclosed in braces and lists, recursively, a
 pattern for each member of the tuple (tuples are described in Section
 \ref{sec-tuple-type}).

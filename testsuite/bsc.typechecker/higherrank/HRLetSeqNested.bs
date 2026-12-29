@@ -1,0 +1,39 @@
+package HRLetSeqNested where
+
+-- In a sequential let or a monadic bind, a tuple or struct sub-pattern on a
+-- field that has its own type variables or contexts instantiates the field
+-- once.
+
+struct P =
+    fld :: (Literal a) => (a, a)
+
+struct Q a =
+    two :: (Eq a) => (a, Bool)
+
+sumP :: P -> Bit 8
+sumP p =
+    letseq P { fld = (x, y) } = p
+    in  x + y
+
+pickQ :: Q (Bit 8) -> Bit 8
+pickQ q =
+    letseq Q { two = (a, b) } = q
+    in  if b then a else 0
+
+-- the as-pattern variable keeps the scheme of the field
+asQ :: Q (Bit 8) -> (Bit 8, Bool)
+asQ q =
+    letseq Q { two = w@(a, b) } = q
+    in  if b then (a + 1, w.snd) else w
+
+mkQ :: ActionValue (Q (Bit 8))
+mkQ = return (Q { two = (5, True) })
+
+sysHRLetSeqNested :: Module Empty
+sysHRLetSeqNested = module
+  rules
+    when True ==> do
+      Q { two = (a, b) } <- mkQ
+      let (c, d) = asQ (Q { two = (7, True) })
+      $display "p=%0d q=%0d a=%0d b=%0d c=%0d d=%0d" (sumP (P { fld = (1, 2) })) (pickQ (Q { two = (5, True) })) a b c d
+      $finish 0

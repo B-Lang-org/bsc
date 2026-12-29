@@ -1,0 +1,9 @@
+package HRLetSeqBadFieldNeg where
+
+struct Tech =
+    wrap :: a -> a
+
+bad :: Tech -> Bool
+bad t =
+    letseq Tech { typo = _ } = t
+    in  True

@@ -1,0 +1,8 @@
+package HRPatNested where
+
+struct BoxMaybe =
+    val :: Maybe a
+
+bad :: BoxMaybe -> Bool
+bad (BoxMaybe { val = Just _ }) = True
+bad _ = False

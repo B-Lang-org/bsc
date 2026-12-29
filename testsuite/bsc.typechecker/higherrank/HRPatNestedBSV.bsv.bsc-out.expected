@@ -1,0 +1,6 @@
+checking package dependencies
+compiling HRPatNestedBSV.bsv
+Error: "HRPatNestedBSV.bsv", line 7, column 28: (T0172)
+  The field `HRPatNestedBSV::val' has its own type variables or provisos. A
+  pattern for it must be a pattern variable (`.x') or wildcard (`.*'). Bind a
+  variable and match on its result in the body.

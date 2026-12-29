@@ -1,0 +1,23 @@
+package HRLetSeqTyVarName where
+
+-- A type variable of a signature may be spelled like a name that the
+-- compiler generates.  It must stay distinct from the type variables of
+-- a field that a sequential pattern binds.
+
+struct Q a =
+    fld :: b -> a
+
+useSeq :: Q _lsp0 -> _lsp0
+useSeq q =
+    letseq Q { fld = g } = q
+    in  g True
+
+useSeqF :: Q _lspf0 -> _lspf0
+useSeqF q =
+    letseq Q { fld = g } = q
+    in  g True
+
+useBind :: (Monad m) => m (Q _lsp0) -> m _lsp0
+useBind mq = do
+    Q { fld = g } <- mq
+    return (g True)

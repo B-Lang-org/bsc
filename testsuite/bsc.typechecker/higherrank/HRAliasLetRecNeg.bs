@@ -1,0 +1,12 @@
+package HRAliasLetRecNeg where
+
+struct Outer t =
+    val :: t
+
+type Fixed = Outer Bool
+
+-- Recursive let pattern matching on a concrete struct alias must enforce
+-- Fixed = Outer Bool (T0020).
+bad :: Outer (Bit 8) -> Bit 8
+bad r = let Fixed { val = y } = r
+        in y

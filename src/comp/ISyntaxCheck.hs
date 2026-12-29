@@ -19,6 +19,7 @@ import ISyntaxSubst(tSubst)
 import ISyntaxUtil
 import Changed(changedOrId)
 import IExpandUtils
+import IConv(atfEqsFromDict)
 import SymTab(SymTab, mustFindClass, findSClass)
 
 import Pred
@@ -362,33 +363,6 @@ addDict flags symt cache t e@(E tm km used eqs _) =
         eqVars = List.foldl' (\acc (x, y) -> acc `S.union` aTVars x `S.union` aTVars y)
                              used raw_eqs
         used' = if predAdded then eqVars `S.union` aTVars t else eqVars
-
--- Generate type function equivalences from a class dictionary type.
--- For a class with "type Elem f = e", when dict type "Container a Maybe"
--- is added, produce the equivalence (Elem a, Maybe).
-atfEqsFromDict :: SymTab -> IType -> [(IType, IType)]
-atfEqsFromDict symt dictType =
-    let (hd, classArgs) = splitITAp dictType
-        nthMaybe idx xs
-            | idx < 0   = Nothing
-            | otherwise = case drop idx xs of
-                            (x : _) -> Just x
-                            []      -> Nothing
-        kToIK KStar = IKStar
-        kToIK KNum  = IKNum
-        kToIK KStr  = IKStr
-        kToIK (Kfun a b) = IKFun (kToIK a) (kToIK b)
-        kToIK (KVar _) = IKStar
-    in case hd of
-         ITCon cid _ _
-           | Just cls <- findSClass symt (CTypeclass cid) ->
-             [ (List.foldl' ITAp atfTyCon paramArgs, targetArg)
-             | (TyCon atfId (Just atfK) ti, pIdxs, tIdx) <- assocTypes cls
-             , Just targetArg <- [nthMaybe tIdx classArgs]
-             , Just paramArgs <- [mapM (`nthMaybe` classArgs) pIdxs]
-             , let atfTyCon = ITCon atfId (kToIK atfK) ti
-             ]
-         _ -> []
 
 addT :: Flags -> SymTab -> IATFCache -> Id -> IType -> Env -> Env
 addT flags symt cache i t (E tm km used eqs ps) =

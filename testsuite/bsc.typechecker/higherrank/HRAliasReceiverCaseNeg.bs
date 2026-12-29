@@ -1,0 +1,12 @@
+package HRAliasReceiverCaseNeg where
+
+struct R t =
+    val :: t
+    ident :: a -> a
+
+type Fixed = R Bool
+
+bad :: R (Bit 8) -> Bool
+bad r =
+    case r of
+        Fixed { ident = f } -> f True

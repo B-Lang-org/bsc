@@ -1,0 +1,22 @@
+package HRPatAs where
+
+struct PolyBox =
+    fn :: a -> a
+
+useCaseAs :: PolyBox -> (Bool, Bit 8)
+useCaseAs (PolyBox { fn = f@g }) = (f True, g 8'h21)
+
+useLetAs :: PolyBox -> (Bool, Bit 8)
+useLetAs b =
+    letseq PolyBox { fn = f@g } = b
+    in  (f False, g 8'h43)
+
+sysHRPatAs :: Module Empty
+sysHRPatAs = module
+  rules
+    when True ==> do
+      let b = PolyBox { fn = \ x -> x }
+      let (c1, c2) = useCaseAs b
+      let (l1, l2) = useLetAs b
+      $display "c1=%0d c2=%0h l1=%0d l2=%0h" c1 c2 l1 l2
+      $finish 0

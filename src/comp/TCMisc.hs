@@ -12,7 +12,8 @@ module TCMisc(
         defaultClasses,
         checkForAmbiguousPreds,
         propagateFunDeps, isReduciblePred, findFunDepConflict,
-        warnTransitiveIncoherent
+        warnTransitiveIncoherent,
+        ownTyVars, polyFieldScheme, polyPatVars, instantiateStructType
               ) where
 
 import Data.Char(isDigit, isSpace)
@@ -2372,5 +2373,64 @@ matchExplPred bound_tyvars p1@(IsIn c1 ts1) p2@(IsIn c2 ts2) =
       case (matchList ts1 ts2) of
           Nothing -> NoMatch
           Just s  -> Match ()
+
+-------
+
+ownTyVars :: [Type] -> [TyVar]
+ownTyVars = map getTV
+  where getTV (TVar v) = v
+        getTV t = internalError ("TCMisc.ownTyVars: " ++ ppReadable t)
+
+-- Compute the scheme of field f on receiver type rt:
+-- returns (hasOwnVarsOrPreds, eqPreds, fieldScheme, qualFieldId, monoFieldType).
+polyFieldScheme :: (HasPosition a, PPrint a, PVPrint a)
+                => a -> Type -> Id -> TI (Bool, [VPred], Scheme, Id, Type)
+polyFieldScheme posSrc rt f = do
+    rt' <- apSubTI rt >>= expandFullType
+    (f' :>: sc, _, n) <- findFields rt' f
+    (qs :=> t', ts) <- freshInst "B" f sc
+    (t_res, eq_ps) <- unifyFnTo f posSrc t' rt'
+    s <- getSubst
+    let own = ownTyVars (drop n ts)
+        isPolyOrQual = not (null own && null qs)
+        fsc = quantifyInOrder own (apSub s (qs :=> t_res))
+    return (isPolyOrQual, eq_ps, fsc, f', t_res)
+
+-- Bind pattern variables to a polymorphic or proviso-bearing field scheme,
+-- rejecting nested constructor, struct, or literal patterns (including
+-- rmPatLit-generated variables) with T0172.
+polyPatVars :: Id -> Scheme -> CPat -> TI [Assump]
+polyPatVars _ _  (CPAny {}) = return []
+polyPatVars f sc (CPVar x)
+    | isBadId x =
+        err (getPosition x, EPolyFieldPattern (pfpString f))
+    | otherwise = return [x :>: sc]
+polyPatVars f sc (CPAs x p) = do
+    as <- polyPatVars f sc p
+    return ((x :>: sc) : as)
+polyPatVars f _  p = err (getPosition p, EPolyFieldPattern (pfpString f))
+
+-- Instantiate a struct (or type alias naming a struct) with fresh type
+-- variables for its unapplied parameters, preserving concrete arguments
+-- supplied by a type synonym (such as `type Fixed = R Bool`).
+instantiateStructType :: Id -> TyCon -> TI Type
+instantiateStructType origId tyc@(TyCon _ (Just k) (TIstruct {})) = do
+    let mkTS t KStar = return t
+        mkTS t (Kfun ka kr) = do
+            v <- newTVar "instantiateStructType" ka origId
+            mkTS (TAp t v) kr
+        mkTS _ k_bad = internalError ("TCMisc.instantiateStructType: " ++ ppReadable k_bad)
+    r <- getSymTab
+    case findType r origId of
+      Just (TypeInfo (Just origQId) kc _ ts@(TItype _ _) pkg) -> do
+        recordPackageUse pkg
+        st0 <- mkTS (TCon (TyCon origQId (Just kc) ts)) kc
+        let st1 = expandSyn st0
+        case leftTyCon st1 of
+          Just tyc' | tyc' == tyc -> return st1
+          _ -> mkTS (TCon tyc) k
+      _ -> mkTS (TCon tyc) k
+instantiateStructType _ tc =
+    internalError ("TCMisc.instantiateStructType: non-struct " ++ ppReadable tc)
 
 -------

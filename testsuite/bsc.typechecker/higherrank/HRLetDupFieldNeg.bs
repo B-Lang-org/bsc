@@ -1,0 +1,11 @@
+package HRLetDupFieldNeg where
+
+struct S =
+    a :: Bool
+    b :: Bool
+
+-- a pattern names a field at most once
+bad :: S -> Bool
+bad s =
+    let S { a = x; a = y } = s
+    in  x && y

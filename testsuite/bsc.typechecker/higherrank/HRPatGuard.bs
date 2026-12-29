@@ -1,0 +1,23 @@
+package HRPatGuard where
+
+-- A pattern in a guard keeps the type of a polymorphic field.
+
+struct PolyId =
+    ident :: a -> a
+
+struct Tech =
+    wrap :: (Bits a sa) => a -> Bit sa
+
+useGuard :: PolyId -> Tech -> (Bool, Bit 8, Bit 8)
+useGuard p t
+    when PolyId { ident = f } <- p, Tech { wrap = w } <- t
+    = (f True, f 8'h5A, w (8'hC3 :: UInt 8))
+
+sysHRPatGuard :: Module Empty
+sysHRPatGuard = module
+  r :: Reg Bool <- mkReg True
+  rules
+    when PolyId { ident = g } <- PolyId { ident = id }, r ==> do
+      let (a, b, c) = useGuard (PolyId { ident = id }) (Tech { wrap = pack })
+      $display "a=%0d b=%0h c=%0h g1=%0d g8=%0h" a b c (g r) (g (8'h77 :: Bit 8))
+      $finish 0

@@ -1,0 +1,16 @@
+package HRPatProviso where
+
+struct Conv =
+    conv :: (Bits a sa) => a -> Bit sa
+
+useConv :: Conv -> (Bit 1, Bit 16)
+useConv (Conv { conv = f }) = (f True, f (16'hBEEF :: UInt 16))
+
+sysHRPatProviso :: Module Empty
+sysHRPatProviso = module
+  rules
+    when True ==> do
+      let c = Conv { conv = pack }
+      let (b1, b16) = useConv c
+      $display "b1=%0h b16=%0h" b1 b16
+      $finish 0

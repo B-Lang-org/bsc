@@ -1,0 +1,24 @@
+package HRPatViewReceiver where
+
+class HasView a r | a -> r where
+    type View a = r
+
+struct ViewS t =
+    fn  :: b -> (b, t)
+    tag :: t
+
+data TagKey = TagKey
+
+instance HasView TagKey (ViewS Bool) where {}
+
+useView :: (HasView a (ViewS Bool)) => a -> View a -> (Bit 8, Bool)
+useView _ (ViewS { fn = f }) = if (f True).fst then f 8'h5C else (0, False)
+
+sysHRPatViewReceiver :: Module Empty
+sysHRPatViewReceiver = module
+  rules
+    when True ==> do
+      let s = ViewS { fn = \ b -> (b, True); tag = True }
+      let (v, b) = useView TagKey s
+      $display "v=%0h b=%0d" v b
+      $finish 0

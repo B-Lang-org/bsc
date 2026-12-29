@@ -1,0 +1,25 @@
+package HRPatCon where
+
+data NamedHR = NamedHR {
+    run :: (Bits a sa) => a -> Bit sa;
+    tag :: Bit 4
+}
+
+data PosHR = PosHR (a -> a) Bool
+
+useNamed :: NamedHR -> (Bit 1, Bit 8, Bit 4)
+useNamed (NamedHR { run = f; tag = t }) = (f True, f (8'h5A :: Bit 8), t)
+
+usePos :: PosHR -> (Bool, Bit 8)
+usePos (PosHR f flag) = (f flag, f 8'h99)
+
+sysHRPatCon :: Module Empty
+sysHRPatCon = module
+  rules
+    when True ==> do
+      let n = NamedHR { run = pack; tag = 4'hC }
+      let p = PosHR (\ x -> x) True
+      let (b1, b8, t) = useNamed n
+      let (pf, pv) = usePos p
+      $display "b1=%0h b8=%0h t=%0h pf=%0d pv=%0h" b1 b8 t pf pv
+      $finish 0

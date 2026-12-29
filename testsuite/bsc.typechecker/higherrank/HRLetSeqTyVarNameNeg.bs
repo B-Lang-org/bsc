@@ -1,0 +1,10 @@
+package HRLetSeqTyVarNameNeg where
+
+struct Q a =
+    fld :: b -> a
+
+-- g :: b -> _lsp0, so its result is not a Bool
+bad :: Q _lsp0 -> Bool
+bad q =
+    letseq Q { fld = g } = q
+    in  g True
