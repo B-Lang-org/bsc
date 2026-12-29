@@ -1,0 +1,12 @@
+package Recursion where
+
+-- A dictionary that is passed on counts as used, also when it is only
+-- passed to a recursive call.
+count :: (Eq a) => a -> Integer -> Integer
+count x n = if n == 0 then 0 else 1 + count x (n - 1)
+
+ping :: (Eq a) => a -> Integer -> Integer
+ping x n = if n == 0 then 0 else pong x (n - 1)
+
+pong :: (Eq a) => a -> Integer -> Integer
+pong x n = if n == 0 then 0 else ping x (n - 1)

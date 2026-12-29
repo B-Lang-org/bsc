@@ -1,0 +1,44 @@
+package InstanceTyping where
+
+-- A proviso that an instance needs in order to resolve an associated type.
+-- The dictionary is unused, and typing still needs the proviso.
+
+class Helper a b | a -> b where
+  help :: a -> b
+
+class Plain a where
+  plain :: a -> String
+
+class Kind k t | k -> t where
+  type Tag k = t
+
+data Wrap k = Wrap k
+data Wrap2 k = Wrap2 k
+
+instance (Helper k t) => Kind (Wrap k) t where {}
+instance (Plain k) => Kind (Wrap2 k) (Bit 8) where {}
+
+struct Box k =
+    tag :: Tag k
+
+-- Tag (Wrap k) is Bit 8 through the instance, which needs Helper k (Bit 8).
+getWrap :: (Helper k (Bit 8)) => Box (Wrap k) -> Bit 8
+getWrap b = b.tag
+
+-- Likewise for a class without a functional dependency.
+getWrap2 :: (Plain k) => Box (Wrap2 k) -> Bit 8
+getWrap2 b = b.tag
+
+class Same a b | a -> b where {}
+instance Same a a where {}
+
+class Outer k where
+  outer :: k -> String
+
+instance (Outer k, Same (Bit 8) (Tag k)) => Outer (Wrap k) where
+  outer (Wrap x) = outer x
+
+-- Outer (Wrap k) reduces to Outer k and to a proviso on Tag k that the
+-- field types need.
+rebox :: (Outer (Wrap k)) => Box k -> Box k
+rebox b = Box { tag = b.tag }

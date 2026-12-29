@@ -1,0 +1,18 @@
+checking package dependencies
+compiling Attributes.bsv
+Warning: "Attributes.bsv", line 7, column 58: (T0167)
+  The proviso `Arith#(a)' on `mkStore' is redundant: the definition does not
+  use it.
+Warning: "Attributes.bsv", line 13, column 61: (T0167)
+  The proviso `Eq#(a)' on `mkOldStore' is redundant: the definition does not
+  use it.
+Warning: "Attributes.bsv", line 19, column 54: (T0167)
+  The proviso `Ord#(a)' on `mkPlainStore' is redundant: the definition does
+  not use it.
+Warning: "Attributes.bsv", line 25, column 54: (T0167)
+  The proviso `Bounded#(a)' on `mkReadyStore' is redundant: the definition
+  does not use it.
+Warning: "Attributes.bsv", line 30, column 73: (T0167)
+  The proviso `Literal#(a)' on `mkParamStore' is redundant: the definition
+  does not use it.
+All packages are up to date.

@@ -1,0 +1,7 @@
+package AttributesClassic where
+
+-- A property that does not make a synthesis boundary does not turn the
+-- check off.
+{-# properties keep = { deprecate = "use id" } #-}
+keep :: (Eq a) => a -> a
+keep x = x

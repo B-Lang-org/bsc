@@ -1,0 +1,13 @@
+package CommutativeSuper where
+
+class (Add n 1 m) => Step n m where
+  stepName :: Bit n -> Bit m -> String
+
+-- zeroExtend needs Add 1 n m.  The written Add proviso supplies it,
+-- whichever dictionary the typechecker takes it from, so Step n m is unused
+-- in either order.
+order1 :: (Add 1 n m, Step n m) => Bit n -> Bit m
+order1 x = zeroExtend x
+
+order2 :: (Step n m, Add 1 n m) => Bit n -> Bit m
+order2 x = zeroExtend x

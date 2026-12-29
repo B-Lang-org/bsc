@@ -1,0 +1,9 @@
+package TypeErrorSkips where
+
+-- Eq a is unused, but nothing is reported for a package that has type
+-- errors.
+same :: (Eq a) => a -> a
+same x = x
+
+wrong :: Bool
+wrong = "not a Bool"

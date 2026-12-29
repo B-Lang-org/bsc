@@ -1,0 +1,9 @@
+package TrialFallback where
+
+class (Bits a 8) => Byte a where
+  byteName :: a -> String
+
+-- Both dictionaries are unused.  SizeOf a in the type needs the Bits a 8
+-- superclass of Byte a, so only Eq a can be deleted.
+zeroOf :: (Byte a, Eq a) => a -> Bit (SizeOf a)
+zeroOf _ = 0

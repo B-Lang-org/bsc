@@ -1,0 +1,21 @@
+package AncestrySubst where
+
+class Step1 c b | c -> b where {}
+instance Step1 c (Maybe c) where {}
+
+class Step2 u c | u -> c where {}
+instance Step2 () (Bit 8) where {}
+
+class Inner a b where
+  inner :: a -> b -> String
+
+class Outer a b where
+  outerM :: a -> b -> String
+
+instance (Inner a b) => Outer a (Maybe b) where
+  outerM _ _ = "outer"
+
+-- The other two provisos give b and then c their types while Outer a b
+-- reduces to Inner a (Bit 8), which is still traced to Outer a b.
+unusedOuter :: (Step1 c b, Outer a b, Step2 () c) => a -> a
+unusedOuter x = x

@@ -1,0 +1,59 @@
+package Improvement where
+
+-- A proviso whose reduction fixes a type that the definition relies on.
+
+class TypeEq a b | a -> b where {}
+instance TypeEq a a where {}
+
+class Check a b where
+  checkMeth :: a -> b -> Bool
+
+data Box a = Box a
+
+instance (TypeEq a b, Eq a) => Check (Box a) b where
+  checkMeth _ _ = True
+
+-- Reducing the proviso makes b the same type as a.
+coerce :: (Check (Box a) b) => a -> b
+coerce x = x
+
+class Shape a where
+  area :: a -> Integer
+
+-- Bits t 8 makes SizeOf t be 8, which Shape (Bit (SizeOf t)) relies on.
+f :: (Bits t 8, Shape (Bit (SizeOf t))) => t -> Bit 8 -> Integer
+f _ x = area x
+
+f2 :: (Shape (Bit (SizeOf t)), Bits t 8) => t -> Bit 8 -> Integer
+f2 _ x = area x
+
+class Convert a b | a -> b where
+  convert :: a -> b
+
+class Named a where
+  nameOf :: a -> String
+
+instance (Named a) => Convert (Box a) Bool where
+  convert _ = True
+
+-- The annotation in the body names b, which only the proviso makes Bool.
+g :: (Convert (Box a) b) => Box a -> Bool
+g _ = (True :: b)
+
+instance Convert Bool (Bit 8) where
+  convert x = if x then 1 else 0
+
+class Holder x y z where
+  held :: x -> y -> z -> Bool
+
+instance (Convert a b, Eq c) => Holder (Box a) b c where
+  held _ _ _ = True
+
+-- Reducing the proviso makes t be Bit 8 and leaves Eq c.  The body uses
+-- neither, but without the proviso keepFirst has the type t -> c -> t, and
+-- its caller below no longer typechecks.
+keepFirst :: (Holder (Box Bool) t c) => t -> c -> t
+keepFirst x _ = x
+
+kept :: Bit 8
+kept = pack (keepFirst 5 True)

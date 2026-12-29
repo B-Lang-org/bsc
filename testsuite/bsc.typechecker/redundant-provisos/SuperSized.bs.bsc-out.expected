@@ -1,0 +1,6 @@
+checking package dependencies
+compiling SuperSized.bs
+Warning: "SuperSized.bs", line 12, column 13: (T0167)
+  The proviso `Sized a n' on `sameBits' is redundant: the definition does not
+  use it.
+All packages are up to date.
