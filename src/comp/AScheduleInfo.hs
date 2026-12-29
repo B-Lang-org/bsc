@@ -10,6 +10,7 @@ module AScheduleInfo (
     SchedNode(..),
     areRulesDisjoint,
     areRulesExclusive,
+    computePortUsePri,
     defaultRuleRelationship,
     erdbFromList,
     erdbToList,
@@ -17,6 +18,7 @@ module AScheduleInfo (
     getSchedNodeId,
     isSchedNode,
     printRuleRelationInfo,
+    ratPortUses,
     rrdbFromList,
     unionRuleRelationInfo
 ) where
@@ -27,8 +29,8 @@ import Prelude hiding ((<>))
 
 import qualified Data.Map as M
 import qualified Data.Set as S
-import Data.List(intersperse)
-import Util(thd)
+import Data.List(intersperse, sortBy)
+import Util(thd, mapFst)
 import Eval
 
 import ErrorUtil
@@ -67,6 +69,16 @@ data AScheduleInfo = AScheduleInfo
 
       asi_resource_alloc_table :: RAT,
       asi_exclusive_rules_db   :: ExclusiveRulesDB,
+      -- Allocated (method, port) pairs whose multiple uses are not
+      -- pairwise mutually exclusive, requiring a priority mux in AState
+      -- (and modeled as such in VIOProps).
+      -- This is a cache: it is always computePortUsePri of the method
+      -- uses map, the RAT and the ExclusiveRulesDB above, so a pass
+      -- which replaces one of those fields must recompute it (as
+      -- AAddSchedAssumps does).  It is stored in the .ba so that
+      -- Verilog generation from a .ba does not need ExclusiveRulesDB
+      -- (Bluesim still reads the disjoint sets).
+      asi_port_use_pri         :: S.Set (MethodId, Integer),
       asi_sched_order          :: [SchedNode],
       asi_schedule             :: ASchedule,
       asi_sched_graph          :: [(SchedNode, [SchedNode])],
@@ -91,13 +103,17 @@ instance PPrint AScheduleInfo where
             text "-- rule uses map" $+$
             pPrint d 0 (asi_rule_uses_map asi) $+$
             text "-- resource allocation table" $+$
-            pPrint d 0 (asi_resource_alloc_table asi)
+            pPrint d 0 (asi_resource_alloc_table asi) $+$
+            text "-- priority mux ports" $+$
+            -- sorted by the printed text, like the RAT
+            (let cmp x y = compare (ppString x) (ppString y)
+             in  pPrint d 0 (sortBy cmp (S.toList (asi_port_use_pri asi))))
             -- no dump of DBs, sched graph and order
             )
 
 instance NFData AScheduleInfo where
-  rnf (AScheduleInfo w m r rat er so sched graph rrdb vsi) =
-    rnf10 w m r rat er so sched graph rrdb vsi
+  rnf (AScheduleInfo w m r rat er pup so sched graph rrdb vsi) =
+    rnf11 w m r rat er pup so sched graph rrdb vsi
 
 
 -- ---------------
@@ -210,8 +226,93 @@ erdbFromList xs =
     let conv (r, (ds, es)) = (r, (S.fromList ds, S.fromList es))
     in  ExclusiveRulesDB (M.fromList (map conv xs))
 
+
 instance Show ExclusiveRulesDB where
     show erdb = show (erdbToList erdb)
+
+-- ---------------
+
+-- The uses which the RAT allocates to each port of a method, by ascending
+-- port number, each use paired with its users from the method uses map.
+-- The uses of a port keep the order which they have in the RAT entry.
+--
+-- AState.mkBlob makes the mux arms of a port from this list, and
+-- computePortUsePri decides from it whether the mux needs priority, so
+-- both must get the list from here.
+ratPortUses :: MethodUsesMap -> MethodId -> [(UniqueUse, Integer)] ->
+               [(Integer, [(UniqueUse, MethodUsers)])]
+ratPortUses mumap method usedPorts =
+  let
+      -- The RAT is made from the method uses map, so a method or a use
+      -- which the map does not have is a compiler bug
+      lookupErr :: (PPrint a) => a -> b
+      lookupErr m = internalError ("AScheduleInfo.ratPortUses: " ++
+                                   "RAT inconsistent with UseMap " ++
+                                   ppReadable m)
+
+      -- List of unique expressions for calling this method
+      -- and the rules which use those expressions
+      -- (separated into those using it in the predicate, and those
+      -- using it in the action)
+      -- XXX calling useDropCond here because we still do
+      -- condition insensitive resource allocation
+      -- so the RAT has uses without their conditions (see RSchedule.hs)
+      methodUses :: [(UniqueUse, MethodUsers)]
+      methodUses = case (M.lookup method mumap) of
+                       Just mUse -> mapFst useDropCond mUse
+                       Nothing -> lookupErr method
+
+      -- This is a list lookup (the first match by Eq) and not a Map,
+      -- because Eq on AExpr ignores Ids which its derived Ord compares
+      users :: UniqueUse -> MethodUsers
+      users use = case (lookup use methodUses) of
+                      Just us -> us
+                      Nothing -> lookupErr use
+
+      -- Create the mapping (port_num, [uses]) -- the inverse of the
+      -- mapping "usedPorts" found in RAT, which is a list of pairs
+      -- that map uses to ports.  Each use is added at the front and the
+      -- lists are reversed at the end, which preserves the order of the
+      -- uses without copying a list for every use.
+      portUses :: M.Map Integer [UniqueUse]
+      portUses = M.map reverse $
+                 M.fromListWith (++)
+                     [ (port, [uUse]) | (uUse, port) <- usedPorts ]
+  in
+      [ (port, [ (uUse, users uUse) | uUse <- uUses ])
+      | (port, uUses) <- M.toAscList portUses ]
+
+-- Compute the set of (method, port) pairs in RAT whose multiple uses are
+-- not pairwise mutually exclusive, so AState and VIOProps know which muxes
+-- require priority arbitration without reading ExclusiveRulesDB.
+--
+-- Should a port use a PrimPriMux?
+-- Old decision: If any rule Id is not in the order map, then it
+--   must be a read method, and we can assume that the scheduler
+--   has taken care to only enable one unique use at a time, so
+--   PrimMux is sufficient.  For all other cases (rules and
+--   action methods), use PrimPriMux.
+-- New decision: We can do better for rules and action methods by
+--   only using PrimPriMux when some of the rules are not disjoint.
+--   (If the ExclusiveRulesDB says all the rules are disjoint, no pri
+--   mux is needed.)  Note that we even do this check for read
+--   methods (to be safe), even though we could have continued to
+--   use the same assumption as in the "old decision".
+-- In both cases: We assume that predicate uses can be ignored,
+--   by matching "([], rs, [])".  If we ever support multiple
+--   predicate uses (due to urgency) we will need to fix this.
+computePortUsePri :: MethodUsesMap -> RAT -> ExclusiveRulesDB
+                  -> S.Set (MethodId, Integer)
+computePortUsePri mumap rat erdb =
+    S.fromList
+        [ (method, port)
+        | (method, usedPortsMap) <- M.toList rat
+        , (port, uses@(_:_:_)) <-
+              ratPortUses mumap method (M.toList usedPortsMap)
+        , let arm_rules = [ r | (_, ([], rs, [])) <- uses, r <- rs ]
+        , not (and [ areRulesExclusive erdb r r'
+                   | r <- arm_rules, r' <- arm_rules, r /= r' ])
+        ]
 
 -- ---------------
 

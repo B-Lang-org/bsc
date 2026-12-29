@@ -23,8 +23,7 @@ import VModInfo(VModInfo, vArgs, vFields, vClk, VName(..), VeriPortProp(..),
 import Prim
 import ASyntax
 import ASyntaxUtil( AVars(..), aType )
-import AScheduleInfo(AScheduleInfo(..), ExclusiveRulesDB,
-                     areRulesExclusive)
+import AScheduleInfo(AScheduleInfo(..))
 import AState(MethBlob, ratToBlobs, genMethodMult)
 import BackendNamingConventions(createVerilogNameMapForAVInst,
                                 xLateIdUsingFStringMap,
@@ -1954,13 +1953,14 @@ getIOPropsA _flags pps mschedinfo apkg =
         mkArmClassMaps si =
             let multMap = M.fromList (concatMap genMethodMult vs)
                 (expr_blobs, action_blobs) =
-                    ratToBlobs (asi_method_uses_map si) multMap
+                    ratToBlobs (asi_method_uses_map si)
+                               (asi_port_use_pri si)
+                               multMap
                                (asi_resource_alloc_table si)
-                edb = asi_exclusive_rules_db si
                 (ASchedule _ rev_exec_order) = asi_schedule si
                 omPos :: M.Map AId Integer
                 omPos = M.fromList (zip rev_exec_order [0..])
-                a_arms = map (blobArms edb omPos) action_blobs
+                a_arms = map (blobArms omPos) action_blobs
                 -- a rule which calls the method more than once has
                 -- several arms under one key; join their fates
                 a_map = M.fromListWith classJoin
@@ -1970,19 +1970,19 @@ getIOPropsA _flags pps mschedinfo apkg =
                 sel_set = S.fromList (concat [ k | (_, _, _, k) <- a_arms ])
                 sole_ports =
                     S.fromList [ (obj, unQualId meth) |
-                                 (((obj, meth), _), [[_]]) <- action_blobs ]
-                e_results = map (exprBlobArms edb omPos) expr_blobs
+                                 (((obj, meth), _), [(_, [_])]) <- action_blobs ]
+                e_results = map (exprBlobArms omPos) expr_blobs
                 e_map = M.fromListWith classJoin (concatMap fst e_results)
                 sel_uses = concatMap snd e_results
             in  (a_map, en_set, sole_set, sel_set, sole_ports,
                  e_map, sel_uses)
 
-        blobArms :: ExclusiveRulesDB -> M.Map AId Integer -> MethBlob
+        blobArms :: M.Map AId Integer -> MethBlob
                  -> ([((AId, AId, AId), ArmClass)],
                      [(AId, AId, AId)],
                      [(AId, AId, AId)],
                      [(AId, AId, AId)])
-        blobArms edb omPos (((obj, meth), _), port_blobs) =
+        blobArms omPos (((obj, meth), _), port_blobs) =
             let meth' = unQualId meth
                 key r = (obj, meth', r)
 
@@ -2055,23 +2055,18 @@ getIOPropsA _flags pps mschedinfo apkg =
                         else if (all (== (Just 0)) vs) then Just 0
                         else Nothing
 
-                portArms :: [(AExpr, Maybe [AId])]
+                portArms :: (Bool, [(AExpr, Maybe [AId])])
                          -> ([((AId, AId, AId), ArmClass)],
                              [(AId, AId, AId)],
                              [(AId, AId, AId)],
                              [(AId, AId, AId)])
                 -- a single use is a direct connection (see mkEmux):
                 -- there is no mux, and so no selector
-                portArms uses@[(_, mrs)] =
+                portArms (_, uses@[(_, mrs)]) =
                     ([ (key r, ArmDirect) | Just rs <- [mrs], r <- rs ],
                      enFold uses, enSoleOf uses, [])
-                portArms uses =
-                    let arm_rules = concat [ rs | (_, Just rs) <- uses ]
-                        usePri = not (and [ areRulesExclusive edb r r' |
-                                                r <- arm_rules,
-                                                r' <- arm_rules,
-                                                r /= r' ])
-                    in  if usePri
+                portArms (usePri, uses) =
+                    if usePri
                         then
                           -- arms split per rule, in priority order,
                           -- as in mkEmux's "order"
@@ -2109,9 +2104,9 @@ getIOPropsA _flags pps mschedinfo apkg =
         -- the surviving muxes reference.  Under a priority mux the
         -- arms are split per user (as in mkEmux's "order"), so the
         -- fates of an expression's split arms are joined.
-        exprBlobArms :: ExclusiveRulesDB -> M.Map AId Integer -> MethBlob
+        exprBlobArms :: M.Map AId Integer -> MethBlob
                      -> ([(AExpr, ArmClass)], [(AId, AUse)])
-        exprBlobArms edb omPos (_, port_blobs) =
+        exprBlobArms omPos (_, port_blobs) =
             let results = map portArms port_blobs
             in  (concatMap fst results, concatMap snd results)
           where
@@ -2132,23 +2127,19 @@ getIOPropsA _flags pps mschedinfo apkg =
                     else if (all (== Just 0) vs) then Just 0
                     else Nothing
 
-            portArms :: [(AExpr, Maybe [AId])]
+            portArms :: (Bool, [(AExpr, Maybe [AId])])
                      -> ([(AExpr, ArmClass)], [(AId, AUse)])
             -- a single use is a direct connection (see mkEmux);
             -- this includes predicate and instance uses, which the
             -- allocation always gives their own port
-            portArms [(e, _)] = ([(e, ArmDirect)], [])
-            portArms uses
+            portArms (_, [(e, _)]) = ([(e, ArmDirect)], [])
+            portArms (usePri, uses)
                 -- a multi-use port with a predicate or instance use
                 -- is not something AState will mux; leave the port
                 -- unclassified (conservative)
                 | any (isNothing . snd) uses = ([], [])
                 | otherwise =
                     let arm_rules = concat [ rs | (_, Just rs) <- uses ]
-                        usePri = not (and [ areRulesExclusive edb r r' |
-                                                r <- arm_rules,
-                                                r' <- arm_rules,
-                                                r /= r' ])
                         arm_classes
                           | not usePri =
                               -- a parallel mux keeps the arms per

@@ -171,3 +171,59 @@ erase sysETb.v
 compile_verilog_pass ElabOnly.bsv sysETb {-semantic-ports-comment}
 compare_file mkESub.v mkESub-from-c-sem.v
 compare_file sysETb.v sysETb-from-c-sem.v
+
+# -------------------------
+# Argument muxes from a .ba: which ports need a priority mux is decided
+# with the schedule and stored in the .ba, and -c reads it back for the
+# muxes (AState) and for the Ports comment (getIOPropsA).  These checks
+# read the -dastate dump and the Ports comment of the -c step, so they
+# fail if the stored set is lost or wrong.  They do not compare bytes
+# with a direct compile: for this design the two flows differ in the
+# order of the arms of a parallel mux and of the terms of an enable
+# (both follow the identifier order of the compiling process).
+
+elab_run "compile ElabOnlyMux with -elab-only" elabmux.bsc-out \
+    {-verilog -elab-only -u ElabOnlyMux.bsv}
+files_exist { mkEMuxLut.ba mkESink.ba mkEAcc.ba mkEMuxTop.ba mkEMuxShadow.ba }
+files_dont_exist { mkEMuxLut.v mkESink.v mkEAcc.v mkEMuxTop.v mkEMuxShadow.v }
+
+elab_run "-c on ElabOnlyMux" cgenmux.bsc-out \
+    {-verilog -semantic-ports-comment -dastate=%m-from-c.astate -c mkEMuxLut -c mkESink -c mkEAcc -c mkEMuxTop -c mkEMuxShadow}
+files_exist { mkEMuxLut.v mkESink.v mkEAcc.v mkEMuxTop.v mkEMuxShadow.v }
+
+# callers which may fire together get a priority mux, with the last
+# rule in the execution order first; the first and the last writer of cr
+# write the same value and keep separate arms
+find_regexp mkEMuxTop-from-c.astate {cr\$write_1  \= primux \(WILL_FIRE_RL_cr_from_c, MUX_cr\$write_1__VAL_1\)\s+\(WILL_FIRE_RL_cr_from_b, MUX_cr\$write_1__VAL_2\)\s+\(WILL_FIRE_RL_cr_from_a, MUX_cr\$write_1__VAL_3\)}
+find_regexp mkEMuxTop-from-c.astate {sink\$put_1  \= primux \(WILL_FIRE_RL_sink_from_b, MUX_sink\$put_1__VAL_1\)\s+\(WILL_FIRE_RL_sink_from_a, MUX_sink\$put_1__VAL_2\)}
+find_n_strings mkEMuxTop-from-c.astate {= primux (} 2
+# exclusive callers (disjoint conditions, or a conflict which the
+# scheduler arbitrates) get a parallel mux; its arm order is not fixed
+find_regexp mkEMuxTop-from-c.astate {lut\$lookup_1  \= mux \(WILL_FIRE_RL_lut_from_[abc],}
+find_regexp mkEMuxTop-from-c.astate {acc\$add_1  \= mux \(WILL_FIRE_RL_acc_from_[abc],}
+# and the Verilog has a parallel case statement for each of the two
+find_n_strings mkEMuxTop.v {// synopsys parallel_case} 2
+
+# The Ports comment is modeled with the same set: the always firing
+# rule's arm comes first in the priority mux of mkEMuxShadow, so the
+# method's argument "a" is unused (with a parallel mux it would be
+# connected to the register)
+find_regexp mkEMuxShadow-from-c.astate {val\$write_1  \= primux \(WILL_FIRE_RL_overwrite, MUX_val\$write_1__VAL_1\)\s+\(WILL_FIRE_start, MUX_val\$write_1__VAL_2\)}
+find_regexp mkEMuxShadow.v {^// start_a +I +8 unused$}
+find_regexp mkEMuxShadow.v {^// start_b +I +8$}
+
+# the direct compile makes the same choices
+erase mkEMuxLut.v
+erase mkESink.v
+erase mkEAcc.v
+erase mkEMuxTop.v
+erase mkEMuxShadow.v
+compile_verilog_pass ElabOnlyMux.bsv {} \
+    {-semantic-ports-comment -dastate=%m-direct.astate}
+if { $vtest == 1 } {
+    find_regexp mkEMuxTop-direct.astate {cr\$write_1  \= primux \(WILL_FIRE_RL_cr_from_c, MUX_cr\$write_1__VAL_1\)\s+\(WILL_FIRE_RL_cr_from_b, MUX_cr\$write_1__VAL_2\)\s+\(WILL_FIRE_RL_cr_from_a, MUX_cr\$write_1__VAL_3\)}
+    find_regexp mkEMuxTop-direct.astate {sink\$put_1  \= primux \(WILL_FIRE_RL_sink_from_b, MUX_sink\$put_1__VAL_1\)\s+\(WILL_FIRE_RL_sink_from_a, MUX_sink\$put_1__VAL_2\)}
+    find_n_strings mkEMuxTop-direct.astate {= primux (} 2
+    find_regexp mkEMuxShadow-direct.astate {val\$write_1  \= primux \(WILL_FIRE_RL_overwrite, MUX_val\$write_1__VAL_1\)\s+\(WILL_FIRE_start, MUX_val\$write_1__VAL_2\)}
+    find_regexp mkEMuxShadow.v {^// start_a +I +8 unused$}
+}
