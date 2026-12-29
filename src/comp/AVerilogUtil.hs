@@ -668,8 +668,14 @@ splitByTupleWidth (t':ts')  pts =
     let (grp, rest) = takeWidth (aSize t') pts
     in  (t', grp) : splitByTupleWidth ts' rest
   where takeWidth 0 ps      = ([], ps)
-        takeWidth _ []      = ([], [])
-        takeWidth w (p:ps)  = let (g, r) = takeWidth (w - snd p) ps
+        takeWidth w []      =
+            internalError ("AVerilogUtil.splitByTupleWidth: no port left for " ++
+                           ppReadable (w, t', pts))
+        takeWidth w (p:ps)
+            | snd p > w     =
+                internalError ("AVerilogUtil.splitByTupleWidth: port too wide: " ++
+                               ppReadable (w, t', pts))
+            | otherwise     = let (g, r) = takeWidth (w - snd p) ps
                               in  (p:g, r)
 
 -- Apply a selector path (1-based ATupleSel indices) to a tuple value.
