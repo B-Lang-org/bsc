@@ -569,7 +569,15 @@ aExpr (ICon i (ICValue { iValDef = e })) = aEDef i e []
 -- ^this destroys defprops, add them back with "union" in aEDef.
 aExpr e@(ICon id (ICInt { iConType = t, iVal = i })) = return $ ASInt id (aTypeConvE e t) i
 aExpr e@(ICon id (ICReal { iConType = t, iReal = r})) = return $ ASReal id (aTypeConvE e t) r
-aExpr e@(ICon id (ICString { iConType = t, iStr = s })) = return $ ASStr id (aTypeConvE e t) s
+aExpr e@(ICon id (ICString { iConType = t, iStr = s })) =
+  -- the generated code has one byte for each character of a string
+  case filter (> '\xFF') s of
+    (c:_) -> throwError (getPosition id,
+                         EGeneric ("Cannot generate code for a string that " ++
+                                   "contains the character with code point " ++
+                                   itos (fromEnum c) ++ " because it is " ++
+                                   "out of range (0 - 255)."))
+    []    -> return $ ASStr id (aTypeConvE e t) s
 aExpr e@(ICon _ (ICChar { })) =
   internalError ("aExpr: ICChar: " ++ ppReadable e)
 aExpr e@(ICon id (ICUndet { iConType = t, iuKind = u, imVal = mv })) | t /= itString = --trace ("ICAny: " ++ ppDebug e) $

@@ -1,0 +1,11 @@
+package HexEscape where
+
+{-# verilog sysHexEscape #-}
+sysHexEscape :: Module Empty
+sysHexEscape =
+  module
+    rules
+      when True ==>
+        action
+          $display "<\x100>"
+          $finish 0

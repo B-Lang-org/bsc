@@ -1,0 +1,6 @@
+checking package dependencies
+compiling HexEscape.bs
+code generation for sysHexEscape starts
+Error: "HexEscape.bs", line 10, column 19: (S0015)
+  Cannot generate code for a string that contains the character with code
+  point 256 because it is out of range (0 - 255).

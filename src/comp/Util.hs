@@ -125,7 +125,7 @@ instance ToString Char where
         '\\' -> "\\\\"
         '"' -> "\\\""        -- backslash double-quote
         _ | n < 0 ||
-            n > 0x100 -> internalError "quoting a character value " ++ show n
+            n > 0xFF -> internalError ("quoting a character value " ++ show n)
         _ | n < 0x20 || n >= 0x7F ->
             [ '\\', intToDigit highest, intToDigit middle, intToDigit lowest ]
         _ -> [a]

@@ -1,0 +1,6 @@
+checking package dependencies
+compiling CharCode256.bsv
+code generation for sysCharCode256 starts
+Error: "CharCode256.bsv", line 4, column 16: (S0015)
+  Cannot generate code for a string that contains the character with code
+  point 256 because it is out of range (0 - 255).
