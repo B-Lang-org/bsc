@@ -1,0 +1,25 @@
+package HexEscRangeTest where
+
+import List
+import HexEscRange
+
+-- The literals of HexEscRange are read back from its .bo file and must
+-- have the codes that their escapes name.  An escape takes every hex
+-- digit that follows it, so "\x0AB" is one character.
+
+codes :: String -> List Integer
+codes str = map charToInteger (stringToCharList str)
+
+{-# verilog sysHexEscRangeTest #-}
+sysHexEscRangeTest :: Module Empty
+sysHexEscRangeTest =
+  module
+    rules
+      when True ==>
+        action
+          if codes s == 0x10FFFF :> 0xD7FF :> 0xE000 :> 0 :> 0x41 :> 0x10FFFF :> Nil &&
+             charToInteger c == 0x10FFFF && charToInteger z == 0 && a == 'A' &&
+             codes "\x0AB" == 0xAB :> Nil && codes "\x41B" == 0x41B :> Nil
+            then $display "PASS"
+            else $display "FAIL"
+          $finish 0

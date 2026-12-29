@@ -1,0 +1,5 @@
+package StringEscZerosSurrogate where
+
+-- Leading zeros do not change the code: this is still a surrogate
+s :: String
+s = "\x0000DFFF"
