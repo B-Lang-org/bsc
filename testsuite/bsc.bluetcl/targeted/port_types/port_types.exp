@@ -27,3 +27,12 @@ bsc_compile SplitPortTypes.bs {-verilog -elab}
 bluetcl_run_compare_pass split_port_types.tcl
 
 # ---------------
+# Test the port lists of a module with many methods, some of them named
+# in an always_ready list and some in an always_enabled list: no RDY
+# port for the first, no RDY and no EN port for the second, and each
+# port once, in the order of the interface
+
+bsc_compile PortLists.bsv {-verilog -elab}
+bluetcl_run_compare_pass port_lists.tcl
+
+# ---------------
