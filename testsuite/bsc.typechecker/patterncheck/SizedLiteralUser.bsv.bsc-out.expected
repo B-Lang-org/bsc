@@ -1,0 +1,9 @@
+checking package dependencies
+compiling SizedLiteralUser.bsv
+Warning: "SizedLiteralUser.bsv", line 5, column 10: (T0127)
+  Exporting orphan typeclass instance SizedLiteral#(Integer, 1). The
+  instance's typeclass as well as all of the instance's source type parameters
+  are defined in other packages. This can lead to confusing and inconsistent
+  instance resolution if the orphan instance is not imported everywhere it
+  could be used.
+All packages are up to date.

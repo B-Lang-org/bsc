@@ -1,0 +1,13 @@
+package InterfaceMethod where
+
+interface PutM =
+  put :: Maybe (Bit 8) -> Action
+
+-- The clauses of a method that is defined without a signature of its own
+-- are checked.
+mkPutM :: Module PutM
+mkPutM =
+  module
+    r :: Reg (Bit 8) <- mkReg 0
+    interface
+      put (Just v) = r := v

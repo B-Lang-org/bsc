@@ -1,0 +1,9 @@
+package AbstractColumnA(AbsT, mkAbs) where
+
+-- exported without its fields
+struct AbsT =
+  hiddenOne :: Bool
+  hiddenTwo :: Bit 4
+
+mkAbs :: AbsT
+mkAbs = AbsT { hiddenOne = True; hiddenTwo = 0 }

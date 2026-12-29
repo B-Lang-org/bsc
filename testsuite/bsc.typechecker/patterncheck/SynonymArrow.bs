@@ -1,0 +1,7 @@
+package SynonymArrow where
+
+type BinOp = Bool -> Bool -> Bool
+
+-- The signature names the argument types only through a type synonym.
+andOp :: BinOp
+andOp True True = True

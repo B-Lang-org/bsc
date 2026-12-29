@@ -1,0 +1,31 @@
+package OpaqueBinderGuard where
+
+-- A column whose type is an associated type is not analyzed, and neither
+-- is a tuple pattern in it.  A variable bound by such a pattern is part of
+-- the matched value, so a guard on it is not a condition that the clauses
+-- share.
+
+class HasPair f p | f -> p where
+  type PairOf f = p
+
+data K = K
+
+instance HasPair K (Bool, Bool) where { }
+
+-- The second clause binds its own b, which shadows the b that guards the
+-- first clause.  It can match: "sel False (True, False)" is 1.
+sel :: Bool -> PairOf K -> Integer
+sel b x =
+  let h :: PairOf K -> Integer
+      h _ when b = 0
+      h (b, _) when b = 1
+      h _ = 2
+  in  h x
+
+-- The two guards test different components under one name, so they do not
+-- cover both values of a variable: "two True (False, True)" matches no
+-- clause.
+two :: Bool -> PairOf K -> Integer
+two True (g, _) when g = 0
+two True (_, g) when not g = 1
+two False _ = 2

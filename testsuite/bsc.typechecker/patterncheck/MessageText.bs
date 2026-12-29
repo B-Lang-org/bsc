@@ -1,0 +1,32 @@
+package MessageText where
+
+struct MyS =
+  a :: Bool
+  b :: Bit 4
+
+data Wrap = Wrap MyS | Other
+
+-- The clause named by the second warning has several arguments, among them
+-- constructors with fields and a tuple.
+dup :: Maybe Bool -> List Bool -> (Bool, Bool) -> Integer
+dup (Just _) (Cons _ _) (_, _) = 0
+dup (Just _) (Cons _ _) (_, _) = 1
+dup _ _ _ = 2
+
+-- Each example has two columns, and a missing constructor has two fields.
+both :: List Bool -> List Bool -> Integer
+both Nil Nil = 0
+both (Cons _ _) (Cons _ _) = 1
+
+-- A column that no clause looks at is a wildcard in the example.
+second :: Bit 8 -> Maybe Bool -> Bool
+second _ (Valid v) = v
+
+-- Nor does any clause look inside the interface.
+writeIfValid :: Reg (Bit 8) -> Maybe (Bit 8) -> Action
+writeIfValid r (Valid x) = r := x
+
+-- The constructor holds a struct that has its own declaration.
+wrapped :: Wrap -> Bool
+wrapped (Wrap (MyS { a = True })) = True
+wrapped Other = False

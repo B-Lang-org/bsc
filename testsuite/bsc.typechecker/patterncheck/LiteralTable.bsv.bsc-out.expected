@@ -1,0 +1,15 @@
+checking package dependencies
+compiling LiteralTable.bsv
+Warning: "LiteralTable.bsv", line 5, column 12: (T0165)
+  Pattern matching in this case expression is not exhaustive. The following
+  patterns are not covered:
+    1
+    2
+    3
+    4
+    ...
+Warning: "LiteralTable.bsv", line 108, column 15: (T0166)
+  This pattern in this case expression can never match, because the preceding
+  patterns cover all of its cases:
+    .*
+All packages are up to date.

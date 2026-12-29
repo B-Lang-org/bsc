@@ -1,0 +1,8 @@
+checking package dependencies
+compiling SynonymArrow.bs
+Warning: "SynonymArrow.bs", line 7, column 6: (T0165)
+  Pattern matching in the clauses for `andOp' is not exhaustive. The following
+  patterns are not covered:
+    False _
+    True False
+All packages are up to date.
