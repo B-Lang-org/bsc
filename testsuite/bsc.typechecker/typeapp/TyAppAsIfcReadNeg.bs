@@ -1,0 +1,5 @@
+package TyAppAsIfcReadNeg where
+
+-- the type argument is the type of the operand, which is not read
+f :: Reg Bool -> Bool
+f r = asIfc @Bool r

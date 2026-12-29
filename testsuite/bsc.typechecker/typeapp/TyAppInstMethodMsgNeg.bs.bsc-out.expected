@@ -1,0 +1,14 @@
+checking package dependencies
+compiling TyAppInstMethodMsgNeg.bs
+Warning: "TyAppInstMethodMsgNeg.bs", line 7, column 8: (P0223)
+  Definition of `y' is not used.
+Error: "TyAppInstMethodMsgNeg.bs", line 7, column 12: (T0020)
+  Type error at:
+    x
+
+  Expected type:
+    a__
+
+  Inferred type:
+    Prelude.Bool
+

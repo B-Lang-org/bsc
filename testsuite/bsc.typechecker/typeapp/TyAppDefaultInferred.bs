@@ -1,0 +1,100 @@
+package TyAppDefaultInferred where
+
+-- A struct literal whose type argument is not yet known when a default of
+-- one of its fields is checked.
+
+struct S a =
+    f :: a
+    g :: a
+    g = 0
+
+-- the literal has no expected type
+mk1 :: S (Bit 8)
+mk1 = let s = S { f = 3 }
+      in  s
+
+pick :: S c -> c
+pick s = s.g
+
+-- the expected type is S applied to a type that is not yet known
+t2 :: Bit 8
+t2 = let r = pick (S { f = 3 })
+     in  r
+
+struct P a b =
+    x :: a
+    y :: b
+    y = 7
+
+class HasDefault a where
+    dfltVal :: a
+
+instance HasDefault Bool where
+    dfltVal = True
+
+-- the struct argument follows from the sibling field only
+struct AutoPair a =
+    first :: a
+    second :: a
+    second = dfltVal
+
+t3 :: Bool
+t3 = (AutoPair { first = True }).second
+
+struct RegMaker a =
+    seed :: a
+    mkR :: Module (Reg a)
+    mkR = module
+              r <- mkRegU
+              return r
+
+-- the header variable does not occur in the type of the defaulted field,
+-- and the default names it in a typed bind and in a type argument
+struct RegPh a =
+    seed2 :: a
+    mk :: Module (Reg Bool)
+    mk = module
+             r :: Reg a <- mkReg (unpack 0)
+             q :: Reg Bool <- mkReg (pack (id @a (unpack 0)) == 0)
+             return q
+
+struct Box a =
+    bx :: a
+    bx = True
+
+-- the argument is checked before the body of the lambda gives Box Bool
+late :: Bool
+late = (\ r -> (r :: Box Bool).bx) (Box {})
+
+-- the default fixes the numeric struct argument by a functional dependency
+struct W n =
+    wx :: Bit n
+    wx = pack (5 :: UInt 8)
+
+-- a local definition of a default that is used at one type
+struct PhantomOk a =
+    chk :: Bool
+    chk = let helper y = id @a y
+          in  let u1 :: UInt 8
+                  u1 = helper 5
+              in  u1 == 5
+    tag :: a
+
+{-# verilog sysTyAppDefaultInferred #-}
+sysTyAppDefaultInferred :: Module Empty
+sysTyAppDefaultInferred = module
+    r :: Reg (UInt 8) <- (RegMaker { seed = (5 :: UInt 8) }).mkR
+    q :: Reg Bool <- (RegPh { seed2 = (5 :: UInt 8) }).mk
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            let p = P { x = True }
+                v :: UInt 8 = p.y
+                w = W {}
+            $display "%0d %0d %0d %0d" mk1.g t2 (pack p.x) v
+            $display "%b %b %0d %b %b" t3 q w.wx ((PhantomOk { tag = (5 :: UInt 8) }).chk) late
+            r := 9
+            done := True
+        "fin": when done ==> action
+            $display "%0d" r
+            $finish 0

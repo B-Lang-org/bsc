@@ -1,0 +1,9 @@
+package TyAppProvisoWrittenNeg where
+
+-- The written order of the two proviso-only variables is n1, m2: the type
+-- arguments in the other order do not satisfy the provisos.
+widths :: (Add n 1 n1, Add m 2 m2) => Bit n -> Bit m -> (Integer, Integer)
+widths _ _ = (valueOf n1, valueOf m2)
+
+bad :: (Integer, Integer)
+bad = widths @4 @8 @10 @5 0 0

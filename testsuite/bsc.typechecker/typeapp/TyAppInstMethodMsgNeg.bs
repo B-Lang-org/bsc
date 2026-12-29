@@ -1,0 +1,7 @@
+package TyAppInstMethodMsgNeg where
+
+class C a where
+    m :: a -> b -> b
+
+instance C Bool where
+    m x y = x

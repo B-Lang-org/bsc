@@ -1,0 +1,26 @@
+package TyAppDefaultBoundVars where
+
+-- the header variable, a variable of the field and a variable of a local
+-- signature are bound for the type arguments of a default
+struct S n =
+    v :: Bit n
+    size :: Integer
+    size = primValueOf @n 0
+    wide :: Bit k -> Integer
+    wide _ = primValueOf @k 0
+    loc :: Integer
+    loc = let h :: Bit j -> Integer
+              h _ = primValueOf @j 0
+          in  h (3 :: Bit 6)
+
+{-# verilog sysTyAppDefaultBoundVars #-}
+sysTyAppDefaultBoundVars :: Module Empty
+sysTyAppDefaultBoundVars = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            let s :: S 4
+                s = S { v = 1 }
+            $display "%0d %0d %0d" s.size (s.wide (0 :: Bit 9)) s.loc
+            done := True
+            $finish 0

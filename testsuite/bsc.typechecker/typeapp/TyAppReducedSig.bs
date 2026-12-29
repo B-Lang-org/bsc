@@ -1,0 +1,22 @@
+package TyAppReducedSig where
+
+-- The provisos are simplified before the type variables that take a type
+-- argument are counted.
+
+-- n is fixed by its proviso: no type argument
+fnFixedWidth :: (Add 1 1 n) => Bit n -> Bit n
+fnFixedWidth x = x
+
+-- n and m are made equal: one type argument
+fnMerged :: (Add n 0 m) => Bit n -> Bool -> Bit m
+fnMerged x _ = x
+
+{-# verilog sysTyAppReducedSig #-}
+sysTyAppReducedSig :: Module Empty
+sysTyAppReducedSig = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            $display "%0d %0d" (fnFixedWidth 2) (fnMerged @4 9 True)
+            done := True
+            $finish 0

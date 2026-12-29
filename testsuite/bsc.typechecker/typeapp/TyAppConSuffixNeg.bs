@@ -1,0 +1,5 @@
+package TyAppConSuffixNeg where
+
+-- a type argument after a finished constructor application
+x :: Maybe Bool
+x = (Just True) @Bool

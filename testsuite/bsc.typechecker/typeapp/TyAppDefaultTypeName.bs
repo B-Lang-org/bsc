@@ -1,0 +1,17 @@
+package TyAppDefaultTypeName where
+
+import TyAppDefaultTypeNameLib
+
+-- A type of this package with the name that the imported default uses.
+-- The default keeps the type of its own package.
+type Depth = 9
+
+{-# verilog sysTyAppDefaultTypeName #-}
+sysTyAppDefaultTypeName :: Module Empty
+sysTyAppDefaultTypeName = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            $display "%0d" ((X { u = True }).d)
+            done := True
+            $finish 0

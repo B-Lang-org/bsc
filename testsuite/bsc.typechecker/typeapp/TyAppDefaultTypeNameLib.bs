@@ -1,0 +1,20 @@
+package TyAppDefaultTypeNameLib(W(..), X(..), Depth) where
+
+-- not exported
+type Width = 3
+
+-- exported
+type Depth = 4
+
+-- the type argument of the default names a type that the package does not
+-- export
+struct W =
+    v :: Bool
+    w :: Integer
+    w = primValueOf @Width 0
+
+-- the type argument of the default names an exported type
+struct X =
+    u :: Bool
+    d :: Integer
+    d = primValueOf @Depth 0

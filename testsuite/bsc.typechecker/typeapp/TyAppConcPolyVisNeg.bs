@@ -1,0 +1,18 @@
+package TyAppConcPolyVisNeg where
+
+-- Two polymorphic fields that differ only in which variables take a visible
+-- type argument: k is written in SVis and hidden in SSyn.
+struct SVis =
+    gv :: (Bits b k) => b -> Bool
+
+struct SSyn =
+    gs :: (Bits b _) => b -> Bool
+
+fieldPayload :: Meta m1 (Meta m2 (Meta m3 p)) -> p
+fieldPayload (Meta (Meta (Meta x))) = x
+
+useVS :: Bool -> SVis -> SSyn -> UInt 8 -> Bool
+useVS sel sv ss x =
+    let p = if sel then fieldPayload (from sv) else fieldPayload (from ss)
+    in  case p of
+          ConcPoly g -> g @(UInt 8) @8 x

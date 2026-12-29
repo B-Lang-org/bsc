@@ -1,0 +1,8 @@
+package TyAppReducedSigFixedNeg where
+
+-- n is fixed by its proviso and takes no type argument
+fnFixedWidth :: (Add 1 1 n) => Bit n -> Bit n
+fnFixedWidth x = x
+
+u :: Bit 2
+u = fnFixedWidth @2 0

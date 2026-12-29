@@ -1,0 +1,17 @@
+package TyAppDefaultLetGenNeg where
+
+-- The local definition of the default is used at two types.  Its type
+-- argument is the struct argument, one type, so the default is rejected,
+-- with and without -let-gen and whatever the order of the fields.
+struct PhantomLet a =
+    chk :: Bool
+    chk = let helper y = id @a y
+          in  let u1 :: UInt 8
+                  u1 = helper 5
+                  u2 :: Bool
+                  u2 = helper True
+              in  u2 && (u1 == 5)
+    tag :: a
+
+t1 :: Bool
+t1 = (PhantomLet { tag = (5 :: UInt 8) }).chk

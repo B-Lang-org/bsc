@@ -1,0 +1,27 @@
+package TyAppDefaultInInstance where
+
+-- A struct with a defaulted polymorphic field is built in an instance method.
+-- The field and the method each have a type variable of their own and a
+-- hidden size variable (a proviso wildcard).
+struct S =
+    g :: Bool
+    f :: (Bits c _) => c -> Bool
+    f = \ x -> pack x == 0
+
+class C a where
+    m :: (Bits b _) => a -> b -> Bool
+
+instance C Bool where
+    m sel y = let s :: S
+                  s = S { g = sel }
+              in  s.f sel && s.f y
+
+{-# verilog sysTyAppDefaultInInstance #-}
+sysTyAppDefaultInInstance :: Module Empty
+sysTyAppDefaultInInstance = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            $display "%b" (m False (0 :: Bit 8))
+            done := True
+            $finish 0

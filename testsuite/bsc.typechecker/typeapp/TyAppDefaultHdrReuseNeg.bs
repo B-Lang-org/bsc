@@ -2,7 +2,8 @@ package TyAppDefaultHdrReuseNeg where
 
 -- Enclosing struct header variable `a` scopes over default clauses, so a nested
 -- signature `f :: a -> a` refers to the struct's fixed `a` rather than
--- introducing an unrelated polymorphic variable (T0020).
+-- introducing an unrelated polymorphic variable: `f` is used at two types
+-- (T0080).
 struct BadDefault a =
     pair :: (Bool, UInt 8)
     pair =

@@ -1,0 +1,12 @@
+checking package dependencies
+compiling TyAppDefaultMsgNeg.bs
+Error: "TyAppDefaultMsgNeg.bs", line 6, column 12: (T0020)
+  Type error at:
+    x
+
+  Expected type:
+    b
+
+  Inferred type:
+    Prelude.Bool
+

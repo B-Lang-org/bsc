@@ -71,3 +71,6 @@ compile_ppp_pass ZeroArgFunctionResult.bsv
 compile_pass ZeroArgFunctionResult.bsv {-dparsed}
 find_n_strings ZeroArgFunctionResult.bsv.bsc-out {method (function Bool f(Bool x1)) getFn();} 1
 find_n_strings ZeroArgFunctionResult.bsv.bsc-out {function (function Bool f(t x1)) getFnC();} 1
+
+# visible type applications #(type ...)
+compile_ppp_pass TyAppPretty.bsv

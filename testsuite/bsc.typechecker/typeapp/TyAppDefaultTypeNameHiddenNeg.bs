@@ -1,0 +1,7 @@
+package TyAppDefaultTypeNameHiddenNeg where
+
+import TyAppDefaultTypeNameLib
+
+-- the default of field "w" names a type that its package does not export
+x :: Integer
+x = (W { v = True }).w

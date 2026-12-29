@@ -1,11 +1,17 @@
-# Tests for scheme-directed visible type applications (@T in BH)
+# Tests for scheme-directed visible type applications (@T in BH, #(type T) in BSV)
 
 # Positive execution tests (Bluesim and Verilog)
 test_c_veri TyAppVar
+test_c_veri_bsv TyAppVarBSV
+test_c_veri_bsv TyAppStmtBSV
 test_c_veri TyAppFieldMethod
+test_c_veri_bsv TyAppFieldMethodBSV
 test_c_veri TyAppProvisoOrder
+test_c_veri_bsv TyAppProvisoOrderBSV
 test_c_veri TyAppConStruct
+test_c_veri_bsv TyAppConStructBSV
 test_c_veri TyAppWildPhantom
+test_c_veri_bsv TyAppWildPhantomBSV
 test_c_veri TyAppDefaultScoping
 test_c_veri TyAppPrimOrder
 
@@ -15,12 +21,14 @@ compile_object_pass TyAppDefaultExport.bs
 test_c_veri TyAppDefaultImport
 test_c_veri TyAppEdgeCases
 test_c_veri TyAppGadtCon
+test_c_veri_bsv TyAppGadtConBSV
 compile_pass TyAppLetGen.bs "-let-gen"
 
 # Negative tests: arity (T0179), non-scheme head (T0180), kind, scope, T0079
 compile_fail_error TyAppTooManyVarNeg.bs T0179
 compare_file TyAppTooManyVarNeg.bs.bsc-out
 compile_fail_error TyAppTooManySynthNeg.bs T0179
+compile_fail_error TyAppTooManyBSVModNeg.bsv T0179
 compile_fail_error TyAppTooManyFieldNeg.bs T0179
 compile_fail_error TyAppTooManyConNeg.bs T0179
 compile_fail_error TyAppBoundFieldTooManyNeg.bs T0179
@@ -32,12 +40,91 @@ compile_fail_error TyAppLetNoSigNeg.bs T0179
 compile_fail_error TyAppBadHeadApplyNeg.bs T0180
 compare_file TyAppBadHeadApplyNeg.bs.bsc-out
 compile_fail_error TyAppBadHeadLamNeg.bs T0180
+compile_fail_error TyAppBadHeadBSVNeg.bsv T0180
 compile_fail_error TyAppKindMismatchNeg.bs T0027
 compile_fail_error TyAppKindFunMismatchNeg.bs T0025
 compile_fail_error TyAppUnboundVarNeg.bs T0008
 compile_fail_error TyAppAmbigDeclNeg.bs T0079
 compile_fail_error TyAppDefaultHdrReuseNeg.bs T0080
+compile_fail_error TyAppDefMonadBareNeg.bsv P0005
+compile_fail_error TyAppDefMonadNestedNeg.bsv P0005
+compile_fail_error TyAppSecondArgBadSyntaxNeg.bsv P0005
 compile_fail_error TyAppUnconstrainedStrHoleNeg.bs T0033
 compile_fail_error TyAppUnconstrainedStrSuffixNeg.bs T0033
 compile_fail_error TyAppUnconstrainedHigherKindNeg.bs T0033
 compile_fail_error TyAppUnitConArityNeg.bs T0144
+
+# Variables that only provisos mention take type arguments in the order in
+# which the provisos are written
+test_c_veri TyAppProvisoWritten
+test_c_veri_bsv TyAppProvisoWrittenBSV
+compile_fail_error TyAppProvisoWrittenNeg.bs T0031 2
+test_c_veri_bs_modules_options TyAppLetGenOrder {} "-let-gen"
+
+# A signature whose provisos fix or merge type variables; the BSV order of
+# argument types and result type
+test_c_veri TyAppReducedSig
+compile_fail_error TyAppReducedSigFixedNeg.bs T0179
+compile_fail_error TyAppReducedSigMergedNeg.bs T0179
+test_c_veri_bsv TyAppResultTypeBSV
+compile_fail_error TyAppResultTypeSwapNegBSV.bsv T0080
+
+# Field defaults: a struct literal whose type argument is not yet known,
+# the type variables that a default can name, operators
+test_c_veri TyAppDefaultInferred
+compile_fail_error TyAppDefaultLetGenNeg.bs T0080
+compile_fail_error TyAppDefaultLetGenNeg.bs T0080 1 "-let-gen"
+test_c_veri TyAppDefaultBoundVars
+compile_fail_error TyAppDefaultUnboundVarNeg.bs T0008
+compare_file TyAppDefaultUnboundVarNeg.bs.bsc-out
+compile_fail_error TyAppDefaultUnboundVarRenamedNeg.bs T0008
+test_c_veri TyAppDefaultInInstance
+test_c_veri TyAppOwnVarNames
+test_c_veri TyAppDefaultOperator
+
+# The type argument of a default keeps the type of its own package
+test_c_veri TyAppDefaultTypeName
+compile_fail_error TyAppDefaultTypeNameHiddenNeg.bs T0007
+find_regexp [make_bsc_output_name TyAppDefaultTypeNameHiddenNeg.bs] \
+    {Unbound type constructor `TyAppDefaultTypeNameLib\.Width'}
+compile_fail_error TyAppDefaultTypeNameShadowNeg.bs T0007
+find_regexp [make_bsc_output_name TyAppDefaultTypeNameShadowNeg.bs] \
+    {Unbound type constructor `TyAppDefaultTypeNameLib\.Width'}
+
+# Names in messages about a default and about an instance method
+compile_fail_error TyAppDefaultMsgNeg.bs T0020
+compare_file TyAppDefaultMsgNeg.bs.bsc-out
+compile_fail_error TyAppInstMethodMsgNeg.bs T0020
+compare_file TyAppInstMethodMsgNeg.bs.bsc-out
+
+# asIfc and primGetName with a type argument
+test_c_veri TyAppAsIfc
+compile_fail_error TyAppAsIfcReadNeg.bs T0020
+compile_fail_error TyAppAsIfcTooManyNeg.bs T0179
+compile_fail_error TyAppPrimGetNameNeg.bs T0180
+
+# A type argument inside an expression with a type ascription
+test_c_veri TyAppAscription
+
+# A type argument after a constructor that already has value arguments
+compile_fail_error TyAppConSuffixNeg.bs T0180
+compile_fail_error TyAppConSuffixPartialNeg.bs T0180
+compile_pass TyAppConPrefix.bs
+
+# Polymorphic field types that differ only in which variables are visible
+compile_fail_error TyAppConcPolyVisNeg.bs T0159
+compile_fail_error TyAppConcPolyVisSwapNeg.bs T0159
+compile_pass TyAppConcPolyVis.bs
+
+# Constructors in scope only under their qualified names
+test_c_veri TyAppQualImport
+
+# An ActionValue method and a register write with a type argument
+test_c_veri TyAppActionValue
+
+# The default of a typeclass member of an imported BSV package
+test_c_veri_bsv TyAppClassDefaultImportBSV
+
+# The `type' keyword in a type
+compile_fail_error TyAppTypeKwInTypeNeg.bsv P0005 2
+compare_file TyAppTypeKwInTypeNeg.bsv.bsc-out

@@ -1,0 +1,17 @@
+package TyAppAsIfc where
+
+-- asIfc with a visible type argument still gives the interface, not its value
+{-# verilog sysTyAppAsIfc #-}
+sysTyAppAsIfc :: Module Empty
+sysTyAppAsIfc = module
+    r :: Reg (UInt 8) <- mkReg 5
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            (asIfc @_ r)._write 7
+            $display "%0d" ((asIfc @_ r)._read)
+            done := True
+        "fin": when done ==> action
+            (asIfc @(Reg (UInt 8)) r)._write 9
+            $display "%0d" ((asIfc @(Reg (UInt 8)) r)._read)
+            $finish 0

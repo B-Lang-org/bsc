@@ -1,0 +1,22 @@
+package TyAppAscription where
+
+-- a proviso of a type ascription fixes or merges a variable that a type
+-- argument inside the expression names
+x7 :: Bit 2
+x7 = ((id @(Bit n) 2'd1) :: (Add 1 1 n) => Bit n)
+
+x8 :: Bit 3 -> Bit 3
+x8 v = ((\ y -> id @(Bit m) (id @(Bit n) y)) :: (Add n 0 m) => Bit n -> Bit m) v
+
+x9 :: Integer
+x9 = ((valueOf n) :: (Add 2 3 n) => Integer)
+
+{-# verilog sysTyAppAscription #-}
+sysTyAppAscription :: Module Empty
+sysTyAppAscription = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            $display "%0d %0d %0d" x7 (x8 5) x9
+            done := True
+            $finish 0

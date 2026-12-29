@@ -1,0 +1,9 @@
+package TyAppDefaultMsgNeg where
+
+struct F a =
+    h :: a
+    g :: a -> b -> b
+    g x y = x
+
+v :: F Bool
+v = F { h = True }

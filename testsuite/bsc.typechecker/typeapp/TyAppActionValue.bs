@@ -1,0 +1,55 @@
+package TyAppActionValue where
+
+fitBits :: Bit a -> Bit b
+fitBits x =
+    case cmpNat @a @b of
+        NatLt -> zeroExtend x
+        NatEq -> x
+        NatGt -> truncate x
+
+-- a guarded method with a type variable of its own that returns an
+-- ActionValue
+interface Src =
+    take :: (Bits t 8) => ActionValue t
+    count :: Bit 8
+
+mkSrc :: Module Src
+mkSrc = module
+    cnt :: Reg (Bit 8) <- mkReg 0
+    interface
+        take = do { cnt := cnt + 1; return (unpack cnt) } when cnt < 3
+        count = cnt
+
+-- a register seen at any type of 8 bits
+viewReg :: (Bits t 8) => Reg (Bit 8) -> Reg t
+viewReg r =
+    interface Reg
+        _read = unpack r._read
+        _write x = r._write (pack x)
+
+struct RegBox =
+    rb :: (Bits t 8) => Reg t
+
+{-# verilog sysTyAppActionValue #-}
+sysTyAppActionValue :: Module Empty
+sysTyAppActionValue = module
+    src <- mkSrc
+    r :: Reg (Bit 8) <- mkReg 0
+    let box = RegBox { rb = viewReg r }
+    rules
+        -- fires while the method is ready: three times
+        "take": when True ==> action
+            v :: UInt 8 <- src.take @(UInt 8)
+            $display "took %0d" v
+        -- a register write through a field with a type argument
+        "write": when src.count == 3 && r == 0 ==> action
+            box.rb @(UInt 8) := 7
+        "fin": when r == 7 ==> action
+            let v :: UInt 8 = box.rb @(UInt 8)
+                eq :: Bit 8 = fitBits @8 @8 5
+                tr :: Bit 4 = fitBits @8 @4 8'h35
+                z0 :: Bit 8 = fitBits @0 @8 0
+                z1 :: Bit 1 = 1'b1 ++ fitBits @8 @0 5
+            $display "count %0d reg %0d" src.count v
+            $display "fit %0d %0d %0d %0d" eq tr z0 z1
+            $finish 0

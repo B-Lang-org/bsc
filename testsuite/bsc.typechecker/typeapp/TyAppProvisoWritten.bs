@@ -1,0 +1,89 @@
+package TyAppProvisoWritten where
+
+import Vector
+import TyAppProvisoWrittenLib
+
+-- Type variables that only provisos mention take visible type arguments in
+-- the order in which the provisos are written, for every kind of declaration
+-- and also when context reduction changes the provisos.
+
+-- the last proviso is solved and fixes n: the visible ones are m and k
+r1 :: (Bits a n, Bits b m, Bits c k, Add 1 1 n) => a -> b -> c -> (Integer, Integer)
+r1 _ _ _ = (valueOf m, valueOf k)
+
+struct LS =
+    lsf :: (Add n 1 n1, Add m 2 m2) => Bit n -> Bit m -> (Integer, Integer)
+
+interface LI =
+    lim :: (Add n 1 n1, Add m 2 m2) => Bit n -> Bit m -> (Integer, Integer)
+
+class LC a where
+    lcm :: (Add n 1 n1, Add m 2 m2) => a -> Bit n -> Bit m -> (Integer, Integer)
+
+instance LC Bool where
+    lcm _ x y = w2 x y
+
+-- a constructor with its own signature
+data PD where
+    MkPD :: (Add n 1 n1, Add m 2 m2) => Bit n -> Bit m -> PD
+
+readPD :: PD -> Integer
+readPD (MkPD _ _) = 1
+
+viaLet :: (Integer, Integer)
+viaLet =
+    let lf :: (Add n 1 n1, Add m 2 m2) => Bit n -> Bit m -> (Integer, Integer)
+        lf _ _ = (valueOf n1, valueOf m2)
+    in  lf @4 @8 @5 @10 0 0
+
+viaLetseq :: (Integer, Integer)
+viaLetseq =
+    letseq sf :: (Add n 1 n1, Add m 2 m2) => Bit n -> Bit m -> (Integer, Integer)
+           sf _ _ = (valueOf n1, valueOf m2)
+    in  sf @4 @8 @5 @10 0 0
+
+{-# verilog sysTyAppProvisoWritten #-}
+sysTyAppProvisoWritten :: Module Empty
+sysTyAppProvisoWritten = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            -- a local definition in the body of a synthesized module
+            let af :: (Add n 1 n1, Add m 2 m2) => Bit n -> Bit m -> (Integer, Integer)
+                af _ _ = (valueOf n1, valueOf m2)
+                s :: PS
+                s = PS { psf = w2 }
+                ls :: LS
+                ls = LS { lsf = w2 }
+                li :: LI
+                li = interface LI { lim = w2 }
+            let (a1, a2, a3) = t3 @4 @8 @16 @5 @10 @19 0 0 0
+            $display "t3 %0d %0d %0d" a1 a2 a3
+            let (b1, b2, b3) = r3 @(Bit 2) @(Bit 3) @8 @2 @3 0 0
+            $display "r3 %0d %0d %0d" b1 b2 b3
+            let (c1, c2, c3) = r4 @(Bit 2) @(Bit 3) @2 @8 @3 0 0
+            $display "r4 %0d %0d %0d" c1 c2 c3
+            let (d1, d2) = r1 @(Bit 2) @(Bit 3) @(Bit 5) @3 @5 0 0 0
+            $display "r1 %0d %0d" d1 d2
+            let (e1, e2) = pcm @Bool @4 @8 @5 @10 True 0 0
+            $display "pcm %0d %0d" e1 e2
+            let (f1, f2) = s.psf @4 @8 @5 @10 0 0
+            $display "psf %0d %0d" f1 f2
+            let (g1, g2) = af @4 @8 @5 @10 0 0
+            $display "af %0d %0d" g1 g2
+            -- the base variables left to inference: the last two arguments decide them
+            let (h1, h2) = w2 @_ @_ @5 @10 0 0
+            $display "w2 %0d %0d" h1 h2
+            let (i1, i2) = ls.lsf @4 @8 @5 @10 0 0
+            $display "lsf %0d %0d" i1 i2
+            let (j1, j2) = li.lim @4 @8 @5 @10 0 0
+            $display "lim %0d %0d" j1 j2
+            let (k1, k2) = lcm @Bool @4 @8 @5 @10 True 0 0
+            $display "lcm %0d %0d" k1 k2
+            let (l1, l2) = viaLet
+            $display "let %0d %0d" l1 l2
+            let (m1, m2) = viaLetseq
+            $display "letseq %0d %0d" m1 m2
+            $display "con %0d" (readPD (MkPD @4 @8 @5 @10 0 0))
+            done := True
+            $finish 0
