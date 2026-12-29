@@ -1,0 +1,6 @@
+longFirst  pack=1211 fold=23
+shortFirst pack=1211 fold=23
+pairs      pack=02100110 fold=23
+three1     pack=3231 fold=63
+three2     pack=3231 fold=63
+lengths    2 2
