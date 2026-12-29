@@ -424,7 +424,8 @@ instance AExprs ASPackage where
         = pkg { aspkg_state_instances = (mapAExprs f vs),
                 aspkg_values = (mapAExprs f defs),
                 aspkg_inout_values = (mapAExprs f iodefs),
-                aspkg_foreign_calls = (mapAExprs f fs) }
+                aspkg_foreign_calls = (mapAExprs f fs),
+                aspkg_expr_types = mapExprTypes (mapAExprs f) (aspkg_expr_types pkg) }
     -- monadic
     mapMAExprs f pkg@(ASPackage { aspkg_state_instances = vs,
                                   aspkg_values = defs,
@@ -434,10 +435,12 @@ instance AExprs ASPackage where
              defs' <- mapMAExprs f defs
              iodefs' <- mapMAExprs f iodefs
              fs' <- mapMAExprs f fs
+             ets' <- mapMExprTypes (mapMAExprs f) (aspkg_expr_types pkg)
              return (pkg { aspkg_state_instances = vs',
                            aspkg_values = defs',
                            aspkg_inout_values = iodefs',
-                           aspkg_foreign_calls = fs' })
+                           aspkg_foreign_calls = fs',
+                           aspkg_expr_types = ets' })
     -- find
     findAExprs f pkg@(ASPackage { aspkg_state_instances = vs,
                                 aspkg_values = defs,
@@ -451,7 +454,8 @@ instance AExprs APackage where
         apkg_interface = mapAExprs f (apkg_interface pack),
         apkg_rules = mapAExprs f (apkg_rules pack),
         apkg_state_instances = mapAExprs f (apkg_state_instances pack),
-        apkg_local_defs = mapAExprs f (apkg_local_defs pack) }
+        apkg_local_defs = mapAExprs f (apkg_local_defs pack),
+        apkg_expr_types = mapExprTypes (mapAExprs f) (apkg_expr_types pack) }
     -- monadic
     mapMAExprs f pack@(APackage { apkg_interface = ifc,
                                   apkg_rules = rs,
@@ -461,10 +465,12 @@ instance AExprs APackage where
              rs' <- mapMAExprs f rs
              insts' <- mapMAExprs f insts
              defs' <- mapMAExprs f defs
+             ets' <- mapMExprTypes (mapMAExprs f) (apkg_expr_types pack)
              return (pack { apkg_interface = ifc',
                             apkg_rules = rs',
                             apkg_state_instances = insts',
-                            apkg_local_defs = defs' })
+                            apkg_local_defs = defs',
+                            apkg_expr_types = ets' })
     -- find
     findAExprs f pack =
         findAExprs f (apkg_interface pack) ++
@@ -472,6 +478,47 @@ instance AExprs APackage where
         findAExprs f (apkg_state_instances pack) ++
         findAExprs f (apkg_local_defs pack)
 
+
+-- Type observations follow rewrites but deliberately do not participate in
+-- findAExprs: debug metadata must never retain hardware or change use counts.
+mapExprTypes :: (a -> b) -> [(a, t)] -> [(b, t)]
+mapExprTypes f = map (\(e, ts) -> (f e, ts))
+
+mapMExprTypes :: Monad m => (a -> m b) -> [(a, t)] -> m [(b, t)]
+mapMExprTypes f = mapM (\(e, ts) -> do e' <- f e; return (e', ts))
+
+-- When a pass removes unused definitions, the observations must not keep
+-- them alive, and must not unfold them either: an unused definition can
+-- head a shared cone, which unfolding would write out as a tree.  Follow a
+-- removed definition only while it is another name for a value (a port, a
+-- parameter, a method value or one of its parts, another definition).  An
+-- observation that needs more of it describes no remaining signal and is
+-- dropped.
+inlineDroppedExprTypes :: [ADef] -> [ADef] -> [(AExpr, t)] -> [(AExpr, t)]
+inlineDroppedExprTypes oldDefs newDefs ets =
+    [(e', ts) | (e, ts) <- ets, Just e' <- [rename e]]
+  where kept = S.fromList (map adef_objid newDefs)
+        dropped = M.fromList [(i, e) | ADef i _ e _ <- oldDefs,
+                                       i `S.notMember` kept]
+        -- the same traversal as aSubst
+        rename e@(ASDef {}) = target e
+        rename (APrim aid t p es) = APrim aid t p <$> mapM rename es
+        rename (AMethCall t i meth es) = AMethCall t i meth <$> mapM rename es
+        rename (ATuple t es) = ATuple t <$> mapM rename es
+        rename (ATupleSel t e n) = (\e' -> ATupleSel t e' n) <$> rename e
+        rename (ANoInlineFunCall t i f es) =
+            ANoInlineFunCall t i f <$> mapM rename es
+        rename (AFunCall t i f isC es) = AFunCall t i f isC <$> mapM rename es
+        rename (ASAny t me) = ASAny t <$> mapM rename me
+        rename e = Just e
+        -- the value that an expression only renames, through removed names
+        target e@(ASDef _ i) = maybe (Just e) target (M.lookup i dropped)
+        target e@(ASPort {}) = Just e
+        target e@(ASParam {}) = Just e
+        target e@(AMethValue {}) = Just e
+        target e@(AMethCall _ _ _ []) = Just e
+        target (ATupleSel t e n) = (\e' -> ATupleSel t e' n) <$> target e
+        target _ = Nothing
 
 -- ---------------
 

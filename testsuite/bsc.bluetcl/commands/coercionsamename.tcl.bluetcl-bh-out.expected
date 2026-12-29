@@ -1,0 +1,2 @@
+put_x CoercionSameName.Nibbles
+put_x {Prelude.Bit 4}
