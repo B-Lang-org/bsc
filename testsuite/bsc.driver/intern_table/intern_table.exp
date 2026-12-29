@@ -98,6 +98,14 @@ find_regexp InternTable.bs.bsc-out {^-trace-intern-table: no-such-dir/InternTabl
 unset ::env(BSC_INTERN_DUMP)
 compare_file InternTable.env.intern.json InternTable.default.intern.json
 
+# The dump is written 512 entries at a time: the entries on both sides of
+# the first batch boundary are separated like any others.
+find_regexp InternTable.default.intern.json {^\[511,".*"\],\n\[512,"}
+
+# Every way of interning a spelling (as a String, joined by ++ or concat,
+# as a generated name) gives one entry.  Untested without bluehs.
+bluehs_run_pass PackedSpelling.hs
+
 # A program against the bsc library restores snapshots in fresh processes:
 # RestoreReject.hs runs one restore case per process, the snapshots that
 # must be rejected and the ones that must restore.  Untested without bluehs.
