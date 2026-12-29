@@ -141,3 +141,24 @@ find_n_strings [make_bsc_output_name PoolGate.bsv] {dictPool hit before conversi
 find_n_strings [make_bsc_output_name PoolGate.bsv] {dictPool hit:} 1
 test_c_veri_bsv_modules_options PoolGate {} {} sysPoolGate.out.expected
 
+# -----
+# One redirect map serves the whole compile of a package: the fixup of
+# the package and the fixup that follows each synthesized module
+# ("updDef").  MultiSynth imports DA and DB, which lift the same 400
+# dictionaries, and has two dictionaries of its own that equal two of
+# DA's, and a third that stays and refers to one of those two.  The
+# map is computed once (402 entries); the first fixup drops the two
+# local dictionaries; each of the four later fixups still redirects
+# DB's 400 dictionaries to DA's.
+compile_pass MultiSynth.bsv {-sim -trace-drop-dicts}
+find_n_strings [make_bsc_output_name MultiSynth.bsv] {dictRedirects computed:} 1
+find_n_strings [make_bsc_output_name MultiSynth.bsv] {dictRedirects computed: 402 entries} 1
+find_n_strings [make_bsc_output_name MultiSynth.bsv] {dropDict:} 2
+find_n_strings [make_bsc_output_name MultiSynth.bsv] {dictRedirects in use:} 5
+find_n_strings [make_bsc_output_name MultiSynth.bsv] {dictRedirects in use: 402 of 402 entries} 1
+find_n_strings [make_bsc_output_name MultiSynth.bsv] {dictRedirects in use: 400 of 402 entries} 4
+test_c_veri_bsv_modules_options MultiSynth {mkProbeA mkProbeB mkProbeC} {} sysMultiSynth.out.expected
+
+# A consumer that imports neither DA nor DB: what it loads from
+# MultiSynth refers to DA's dictionaries, and to the one that stayed.
+test_c_veri_bsv_modules_options MultiSynthUse {mkProbeA mkProbeC} {} sysMultiSynthUse.out.expected

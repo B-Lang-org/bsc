@@ -1,4 +1,6 @@
-module FixupDefs(fixupDefs, updDef, DictBuckets, mkDictBuckets) where
+module FixupDefs(fixupDefs, updDef,
+                 DictBuckets, mkDictBuckets,
+                 DictRedirects, mkDictRedirects) where
 
 import Control.Monad.State.Strict(State, evalState, gets, modify)
 import Data.List(nub)
@@ -57,9 +59,9 @@ type EvMap = M.Map Id (IType, Maybe DictEv)
 --
 -- This map depends only on the imported packages, which are fixed for
 -- the entire compilation of a package; so it is built once (in
--- "compilePackage" in bsc.hs) and passed to every call of "fixupDefs"
--- and "updDef" (which is called once per synthesized module), rather
--- than rebuilt on each call.  Within a bucket the first verified-equal
+-- "compilePackage" in bsc.hs) and used there to compute the redirect
+-- map ("DictRedirects" below) that every call of "fixupDefs" and
+-- "updDef" receives.  Within a bucket the first verified-equal
 -- def in import order wins; any verified-equal candidate is
 -- semantically interchangeable, and import order is fixed by the
 -- source, so the choice is deterministic.
@@ -76,10 +78,43 @@ mkDictBuckets ipkgs =
 -- The canonical redirection for every lifted dictionary (local or
 -- imported): the first import-order bucket candidate of the same
 -- interned type whose evidence identity verifies equal, when that is
--- a different def.  Computed once per fixupDefs call over the
--- dictionary defs only; fixUp then redirects by plain Id lookup, with
--- no per-occurrence type work.
+-- a different def.  Computed once per compile over the dictionary
+-- defs only; fixUp then redirects by plain Id lookup, with no
+-- per-occurrence type work.
+type DictRedirects = M.Map Id Id
+
+-- The redirect map for a whole compile, computed ONCE (in
+-- "compilePackage") over the package's own post-liftdicts defs plus
+-- all imported defs, and passed to every "fixupDefs"/"updDef" call.
+-- It is invariant across those calls: the imported packages never
+-- change, and the local dictionaries it redirects are dropped from the
+-- package by the first "fixupDefs", after which the extra entries
+-- match nothing (redirection is idempotent).  Recomputing it per call
+-- -- once per synthesized module via "updDef" -- rebuilt the evidence
+-- map over every imported def each time.
 --
+-- Two rules keep one map valid for the whole compile.  A pass that
+-- creates a lifted dictionary after the map is built (while it
+-- compiles a module wrapper, say) has to extend the map with it.  And
+-- the map keeps its entries for the dropped local dictionaries, so
+-- such a pass must never give the name of a dropped dictionary to a
+-- new one: the old entry would redirect the uses of the new
+-- dictionary and drop its definition.
+mkDictRedirects :: DictBuckets -> IPackage a -> [(IPackage a, String)]
+                -> DictRedirects
+mkDictRedirects buckets (IPackage _ _ _ ds _) ipkgs =
+    let ads = concat (ds : [ ds' | (IPackage _ _ _ ds' _, _) <- ipkgs ])
+        evmap = M.fromList [ (i, (t, getDictEv props))
+                           | IDef i t _ props <- ads, isLiftedDict i ]
+        -- no bucket, so no candidate to redirect to: do not scan the
+        -- imported definitions (evmap stays unevaluated)
+        redirects | M.null buckets = M.empty
+                  | otherwise = mkRedirects buckets evmap
+    in  tracep trace_drop_dicts
+               ("dictRedirects computed: " ++ show (M.size redirects) ++
+                " entries")
+               redirects
+
 -- Verification of a pair of dictionaries ("verifyPair"): equal names
 -- are one def; otherwise both must carry evidence identities, and the
 -- interned types must be equal, the renderings must be EQUAL STRINGS
@@ -96,7 +131,7 @@ mkDictBuckets ipkgs =
 -- on the (Id, Id) pair across the whole computation, and a visited
 -- set guards defensively against a cycle in corrupted input by
 -- refusing (never trusting) a revisited pair.
-mkRedirects :: DictBuckets -> EvMap -> M.Map Id Id
+mkRedirects :: DictBuckets -> EvMap -> DictRedirects
 mkRedirects buckets evmap =
     M.fromList (concat (evalState (mapM tryRedirect dicts) M.empty))
   where
@@ -152,7 +187,7 @@ mkRedirects buckets evmap =
 -- package verifies kid slots against the defs it can see, so a kid
 -- entry naming a dropped local def must be rewritten to name the
 -- canonical def instead.
-redirectDictProps :: M.Map Id Id -> IDef a -> IDef a
+redirectDictProps :: DictRedirects -> IDef a -> IDef a
 redirectDictProps redirects d@(IDef i t e props)
   | M.null redirects = d
   | otherwise = IDef i t e (map upd props)
@@ -175,10 +210,12 @@ redirectDictProps redirects d@(IDef i t e props)
 -- package's own dictionaries that were redirected away are dropped
 -- from the package (they remain in the returned alldefs).
 --
--- The first argument must be "mkDictBuckets" applied to the same
--- imported packages that are passed as the third argument.
-fixupDefs :: DictBuckets -> IPackage a -> [(IPackage a, String)] -> (IPackage a, [IDef a])
-fixupDefs buckets (IPackage mi _ ps ds own_atf_cache) ipkgs =
+-- The first argument must be "mkDictRedirects" computed from the same
+-- imported packages that are passed as the third argument (and this
+-- package's own defs; see mkDictRedirects on why one map serves every
+-- call).
+fixupDefs :: DictRedirects -> IPackage a -> [(IPackage a, String)] -> (IPackage a, [IDef a])
+fixupDefs redirects (IPackage mi _ ps ds own_atf_cache) ipkgs =
     let
         (ms, _) = unzip ipkgs
 
@@ -191,15 +228,6 @@ fixupDefs buckets (IPackage mi _ ps ds own_atf_cache) ipkgs =
         -- Get all the defs from this package and the imported packages
         ads = concat (ds : map (\ (IPackage _ _ _ ds _) -> ds) ms)
 
-        -- The evidence identities are read from the defs as their
-        -- packages recorded them, before any redirection this pass
-        -- performs.
-        evmap = M.fromList [ (i, (t, getDictEv props))
-                           | IDef i t _ props <- ads, isLiftedDict i ]
-
-        redirects :: M.Map Id Id
-        redirects = mkRedirects buckets evmap
-
         -- Create a recursive data structure by populating the map "m"
         -- with defs created using the map itself
         m = M.fromList [ (i, e) | (IDef i _ e _) <- ads' ]
@@ -210,6 +238,9 @@ fixupDefs buckets (IPackage mi _ ps ds own_atf_cache) ipkgs =
         ipkg_sigs = [ (mi, s) | (m@(IPackage mi _ _ _ _), s) <- ipkgs ]
         ds' = map (redirectDictProps redirects)
                   (iDefsMap (fixUp redirects m) ds)
+        -- (for -trace-drop-dicts) the definitions of this call that the
+        -- redirect map applies to
+        nredir = length [ () | IDef i _ _ _ <- ads', i `M.member` redirects ]
         dropDict i t = case M.lookup i redirects of
                          Just _ -> tracep trace_drop_dicts
                                        ("dropDict: " ++ ppReadable (i, t))
@@ -224,6 +255,9 @@ fixupDefs buckets (IPackage mi _ ps ds own_atf_cache) ipkgs =
         -- module (via "updDef"), so any merging added here is multiplied by
         -- the number of modules.
     in
+        tracep trace_drop_dicts
+               ("dictRedirects in use: " ++ show nredir ++ " of " ++
+                show (M.size redirects) ++ " entries") $
         --trace ("fixup " ++ ppReadable (map fst (M.toList m))) $
         (IPackage mi ipkg_sigs ps' ds'' own_atf_cache, ads')
 
@@ -233,10 +267,10 @@ fixupDefs buckets (IPackage mi _ ps ds own_atf_cache) ipkgs =
 -- Replace the definition for a top-level variable with a new definition.
 -- (This is used to replace the pre-synthesis definition for a module with
 -- the post-synthesis definition.)
--- The first argument must be "mkDictBuckets" applied to the same
+-- The first argument must be "mkDictRedirects" computed from the same
 -- imported packages that are passed as the fourth argument.
-updDef :: DictBuckets -> IDef a -> IPackage a -> [(IPackage a, String)] -> IPackage a
-updDef buckets d@(IDef i _ _ _) ipkg@(IPackage { ipkg_defs = ds }) ips =
+updDef :: DictRedirects -> IDef a -> IPackage a -> [(IPackage a, String)] -> IPackage a
+updDef redirects d@(IDef i _ _ _) ipkg@(IPackage { ipkg_defs = ds }) ips =
     let
         -- replace the def in the list
         ds' = [ if i == i' then d else d' | d'@(IDef i' _ _ _) <- ds ]
@@ -252,14 +286,14 @@ updDef buckets d@(IDef i _ _ _) ipkg@(IPackage { ipkg_defs = ds }) ips =
         -- We use "fixupDefs" to perform both changes.
         -- XXX However, "fixupDefs" is overkill, for just one def.
         -- XXX Note that we throw away alldefs, when we could return it.
-        (ipkg'', _) = fixupDefs buckets ipkg' ips
+        (ipkg'', _) = fixupDefs redirects ipkg' ips
     in
         ipkg''
 
 
 -- ===============
 
-fixUp :: M.Map Id Id -> M.Map Id (IExpr a) -> IExpr a -> IExpr a
+fixUp :: DictRedirects -> M.Map Id (IExpr a) -> IExpr a -> IExpr a
 fixUp r m (ILam i t e) = ILam i t (fixUp r m e)
 fixUp r m (ILAM i k e) = ILAM i k (fixUp r m e)
 fixUp r m (IAps f ts es) = IAps (fixUp r m f) ts (map (fixUp r m) es)
