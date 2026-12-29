@@ -1,0 +1,32 @@
+package GenericHRClosedProviso where
+
+-- A proviso without a type variable does not make the field polymorphic,
+-- so its implicit condition is seen.
+struct Closed =
+    v :: (Eq Bool) => Bit 1
+    k :: Bit 4
+
+-- A proviso on the parameter of the struct does.
+struct OnParam a =
+    pv :: (Eq a) => Bit 1
+    pk :: Bit 4
+
+c1 :: Closed
+c1 = Closed { v = _when_ False 1; k = 3 }
+
+p1 :: OnParam Bool
+p1 = OnParam { pv = _when_ False 1; pk = 3 }
+
+field1 :: Meta m (Meta n (q, r)) -> q
+field1 (Meta (Meta (q, _))) = q
+
+closedField :: Closed -> Meta (MetaField "v" 0) (Conc (Bit 1))
+closedField x = field1 (from x)
+
+sysGenericHRClosedProviso :: Module Empty
+sysGenericHRClosedProviso = module
+  rules
+    when True ==> do
+      $display (fshow (impCondOf c1))
+      $display (fshow (impCondOf p1))
+      $finish 0

@@ -7,3 +7,58 @@ compare_file GenericNegativeTests.bs.bsc-out
 
 test_c_veri CustomBits
 test_c_veri CPrintType
+
+# Higher-rank and proviso-bearing fields represented directly via ConcPoly
+test_c_veri GenericHR
+test_c_veri_bsv GenericHRBSV
+test_c_veri GenericHRReduce
+compile_pass GenericHRAbstractLib.bs
+test_c_veri GenericHRAbstractUse
+compile_fail_error GenericHRAbstractHiddenNeg.bs T0139
+test_c_veri GenericHRTypeOf
+test_c_veri GenericHRQuantifiedCases
+test_c_veri GenericHRGhcCases
+compile_fail_error GenericHRInputIncompatibleNeg.bs T0031
+compile_fail_error GenericHRMixedIncompatibleNeg.bs T0031
+compile_fail_error GenericHRMonoArgNeg.bs T0159
+compile_fail_error GenericHRKnownMonoNeg.bs T0020
+compile_fail_error GenericHRKindSwapNeg.bs T0159
+bluetcl_run_compare_pass GenericHRNoPolyWrap.tcl
+
+# Field provisos that are reduced: the derived instance agrees with the field
+compile_pass GenericHRReduceShapes.bs
+compile_pass GenericHRReduceBSV.bsv
+compile_pass GenericHRProvisoReduced.bs
+# ... and that names the representation of another struct
+test_c_veri GenericHRReducedRep
+# A representation that reaches another instance head or a signature
+compile_pass GenericHRInstHead.bs
+compile_pass GenericHRSamePackage.bs
+compile_pass GenericRepGivenPoly.bs
+compile_pass GenericRepGivenElem.bs
+compile_pass GenericRepGivenTwo.bs
+compile_pass GenericHRBinderKinds.bs
+# A representation that mentions itself under a quantifier
+compile_fail_error GenericHRSelfRepNeg.bs T0112
+compile_fail_error GenericHRMutualRepNeg.bs T0112
+# Instance selection on quantified types
+compile_pass GenericHRDisjointInst.bs
+compile_pass GenericHRFallbackInst.bs
+compile_fail_error GenericHRRigidConflictNeg.bs T0159
+compile_pass GenericHRInputRefine.bs
+# ConcPoly at a known quantified type
+compile_pass GenericHRPayloadSynonym.bs
+compile_pass GenericHRKnownPayload.bs
+compile_fail_error GenericHRKnownPayloadNeg.bs T0020
+# Fields that have provisos and no type variable of their own
+test_c_veri GenericHRProvisoField
+compile_fail_error GenericHRNoConcPolyInstNeg.bs T0032
+test_veri_only GenericHRClosedProviso
+# Unassigned polymorphic fields
+test_c_veri_bsv GenericHRUninit
+compile_verilog_fail_error GenericHRUninitPolyNeg.bsv G0028
+compile_verilog_fail_error GenericHRUninitProvisoNeg.bsv G0028
+# Names of the variables of a quantifier inside a quantifier
+test_c_veri GenericHRNestedNames
+# Equality of types that differ in the kind of a quantified variable
+test_c_veri GenericHRTypeEq

@@ -10,15 +10,18 @@ import Error(internalError, EMsg, ErrorHandle, bsWarning, bsError)
 import Flags(Flags)
 import CSyntax
 import Type
-import CType(getTyVarId, isGeneratedTVar, tVar, tVarKind)
+import CType(getTyVarId, isGeneratedTVar, tVar, tVarKind,
+             hasTForall, mkTForall, allTyVarIds, replaceTyVarsCQ)
 import Subst
 import Pred
 import TIMonad
 import TCMisc
 import SymTab
-import MakeSymTab(convCQTypeWithAssumps)
+import MakeSymTab(convCQTypeWithAssumps, mkSymTab)
 import VModInfo(VArgInfo(..))
-import Util(concatMapM)
+import Util(concatMapM, itos)
+import FStringCompat(mkFString)
+import Position(noPosition)
 
 import Debug.Trace(traceM)
 import IOUtil(progArgs)
@@ -36,7 +39,8 @@ doTraceCtxReduce = "-trace-ctxreduce" `elem` progArgs
 --    bsc.hs and threaded through iConvPackage into elaboration)
 cCtxReduceIO :: ErrorHandle -> Flags -> SymTab -> CPackage ->
                IO (CPackage, S.Set Id, CATFCache)
-cCtxReduceIO errh flags s (CPackage mi exps imps impsigs fixs ds includes) = do
+cCtxReduceIO errh flags s0 pkg@(CPackage mi exps imps impsigs fixs ds includes) = do
+    s <- reducedInstHeadSymTab errh flags s0 pkg
     -- The False argument to 'runTI' indicates that incoherent instances should not be matched at this time
     -- We want to preserve those contexts to be handled in typecheck (XXX why?)
     let ti_res = runTI flags False s (mapM ctxRed ds)
@@ -45,6 +49,44 @@ cCtxReduceIO errh flags s (CPackage mi exps imps impsigs fixs ds includes) = do
       Left emsgs -> bsError errh emsgs
       Right ds' -> return (CPackage mi exps imps impsigs fixs ds' includes,
                            tiUsedPackages ti_res, tiATFCache ti_res)
+
+-- The head of a derived Generic instance holds the type of each
+-- polymorphic field, and reducing the provisos of such a type can change
+-- it.  The symbol table that context reduction is given was built before
+-- that, so a use of the representation elsewhere in the package (a
+-- signature that mentions "Rep S", say) would be reduced against the type
+-- as it was.  Return a symbol table that has the reduced heads instead.
+-- One head can depend on another, so this repeats until no head changes;
+-- each round follows one more such dependency, which bounds the rounds
+-- by the number of these instances.
+reducedInstHeadSymTab :: ErrorHandle -> Flags -> SymTab -> CPackage -> IO SymTab
+reducedInstHeadSymTab errh flags s0 (CPackage mi exps imps impsigs fixs ds includes) =
+    rounds (length heads0) s0 heads0
+  where
+    hasProvisos (TForall _ (CQType ps _)) = not (null ps)
+    hasProvisos (TAp l r) = hasProvisos l || hasProvisos r
+    hasProvisos _ = False
+    -- the heads as derived
+    heads0 = [ t | Cinstance (CQType _ t) _ <- ds, hasProvisos t ]
+    reduce s = tiResult (runTI flags False s
+                           (mapM (\ t -> ctxRedForalls (S.fromList (tv t)) t) heads0))
+    setHeads (Cinstance (CQType ps t0) body : rest) (t : ts)
+        | hasProvisos t0 = Cinstance (CQType ps t) body : setHeads rest ts
+    setHeads (d : rest) ts = d : setHeads rest ts
+    setHeads [] _ = []
+    rounds :: Int -> SymTab -> [Type] -> IO SymTab
+    rounds n s prev
+        | n <= 0 = return s
+        | otherwise =
+            case reduce s of
+              -- reducing the package reports the error, at the field
+              Left _ -> return s
+              Right hs
+                | hs == prev -> return s
+                | otherwise -> do
+                    s' <- mkSymTab errh (CPackage mi exps imps impsigs fixs
+                                                  (setHeads ds hs) includes)
+                    rounds (n - 1) s' hs
 
 cCtxReduceDef :: Flags -> SymTab -> CDefn -> Either [EMsg] CDefn
 cCtxReduceDef flags s def =
@@ -370,7 +412,46 @@ instance CtxRed VArgInfo where
 -- (to avoid synonym-expansion and SizeOf issues without unduly
 -- disturbing non-instance types)
 ctxRedInstHead :: CQType -> TI (Subst, CQType)
-ctxRedInstHead = ctxRedCQType' True
+ctxRedInstHead (CQType ps headTy) | hasTForall headTy = do
+    -- Only a derived Generic instance is written with quantified types in
+    -- its head: one for each polymorphic field.  A quantified type that
+    -- reaches another instance head by improvement is an instance of such
+    -- a representation and has to stay as it is.
+    headTy' <- ctxRedForalls (S.fromList (tv headTy)) headTy
+    ctxRedCQType' True (CQType ps headTy')
+ctxRedInstHead cqt = ctxRedCQType' True cqt
+
+-- Reduce the provisos of the quantified types in the head of a derived
+-- instance, the way the provisos of the field itself are reduced (see the
+-- CField instance), so that the representation agrees with the reduced
+-- field type.  The variables of the head (hdrSet) are not bound while this
+-- happens, as the parameters of a struct are not bound when its fields are
+-- reduced.  A variable that is left and is not one of them is bound by the
+-- quantifier.
+ctxRedForalls :: S.Set TyVar -> Type -> TI Type
+ctxRedForalls hdrSet (TAp l r) = do
+    l' <- ctxRedForalls hdrSet l
+    r' <- ctxRedForalls hdrSet r
+    return (TAp l' r')
+ctxRedForalls hdrSet tf@(TForall vs cqt@(CQType (_:_) _)) = do
+    let avoidIds = S.fromList (map getTyVarId (S.toList hdrSet)) `S.union` allTyVarIds tf
+        pickOpen _ _ [] = []
+        pickOpen used j (v:rest) =
+            let i = setBadId (mkId noPosition (mkFString ("_tfo#" ++ itos j)))
+            in  if S.member i used
+                then pickOpen used (j + 1) (v:rest)
+                else tVarKind i (kind v) : pickOpen (S.insert i used) (j + 1) rest
+        openVars = pickOpen avoidIds (0 :: Int) vs
+    (_, CQType rPs rBody) <- ctxRedCQType (replaceTyVarsCQ (zip vs (map TVar openVars)) cqt)
+    popBoundTVs  -- necessary after call to ctxRedCQType
+    let rawVars = concat [tv arg | CPred _ ts <- rPs, arg <- ts] ++ tv rBody
+        dedup _ [] = []
+        dedup seen (u:us)
+          | S.member u seen || S.member u hdrSet = dedup seen us
+          | otherwise = u : dedup (S.insert u seen) us
+    return (mkTForall (dedup S.empty rawVars) (CQType rPs rBody))
+-- without provisos there is nothing to reduce
+ctxRedForalls _ t = return t
 
 ctxRedCQType :: CQType -> TI (Subst, CQType)
 ctxRedCQType = ctxRedCQType' False

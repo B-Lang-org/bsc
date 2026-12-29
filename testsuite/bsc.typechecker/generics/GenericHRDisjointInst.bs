@@ -1,0 +1,17 @@
+package GenericHRDisjointInst where
+
+-- The two field types differ in a way that no instantiation can change
+-- (TAdd n 1 and TAdd n 2 under the quantifier of n), so the instances do
+-- not overlap.
+struct S1 =
+    f1 :: Bit (TAdd n 1) -> Bit 1
+struct S2 =
+    f2 :: Bit (TAdd n 2) -> Bit 1
+
+class PickField t q r | t q -> r where
+    pickField :: t -> q -> r
+
+instance (Generic S1 (Meta m1 (Meta m2 (Meta m3 q1)))) => PickField Bool q1 (UInt 8) where
+    pickField _ _ = 8
+instance (Generic S2 (Meta m1 (Meta m2 (Meta m3 q2)))) => PickField t q2 (UInt 16) where
+    pickField _ _ = 16

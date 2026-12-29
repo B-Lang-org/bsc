@@ -1,0 +1,3 @@
+rep=Prelude.Meta (Prelude.MetaData "TypeOfHR" "GenericHRTypeOf" () 1) (Prelude.Meta (Prelude.MetaConsNamed "TypeOfHR" 0 2) (Prelude.Meta (Prelude.MetaField "poly2" 0) (Prelude.ConcPoly (forall (t0 :: *) (t1 :: #) (t2 :: *) . (Prelude.Bits t0 t1) => t0 -> t2 -> (Prelude.Bit t1, t2))), Prelude.Meta (Prelude.MetaField "num" 1) (Prelude.Conc (Prelude.UInt 8))))
+undef=Prelude.Meta (Prelude.MetaData "TypeOfHR" "GenericHRTypeOf" () 1) (Prelude.Meta (Prelude.MetaConsNamed "TypeOfHR" 0 2) (Prelude.Meta (Prelude.MetaField "poly2" 0) (Prelude.ConcPoly (forall (t0 :: *) (t1 :: #) (t2 :: *) . (Prelude.Bits t0 t1) => t0 -> t2 -> (Prelude.Bit t1, t2))), Prelude.Meta (Prelude.MetaField "num" 1) (Prelude.Conc (Prelude.UInt 8))))
+mono=Prelude.ConcPoly (Prelude.Bit 0) val=0

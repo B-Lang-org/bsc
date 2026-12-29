@@ -1,0 +1,49 @@
+package GenericHR where
+
+import CShow
+import SShow
+
+struct PolyS h =
+    ident  :: a -> a
+    packIt :: (Bits a sa) => a -> Bit sa
+    eqHdr  :: (Eq h) => h -> Bool
+    tag    :: UInt 8
+
+data PolyD
+    = NamedP { runP :: a -> a; lbl :: Bit 4 }
+    | PosP (a -> a) (Bit 8)
+
+roundTrip :: (Generic a r) => a -> a
+roundTrip x = to (from x)
+
+sysGenericHR :: Module Empty
+sysGenericHR = module
+  rules
+    when True ==> do
+      -- Instantiate h at a function type (Bool -> Bool) that has no Eq instance,
+      -- proving Generic (PolyS h) imposes no Eq h constraint on the outer struct.
+      let s0 :: PolyS (Bool -> Bool)
+          s0 = PolyS { ident = \ x -> x
+                     ; packIt = pack
+                     ; eqHdr = \ _ -> True
+                     ; tag = 42 }
+      let s1 = roundTrip s0
+      let d0 = NamedP { runP = \ x -> x; lbl = 4'hA }
+      let d1 = roundTrip d0
+      let d2 = roundTrip (PosP (\ x -> x) 8'hEF)
+      let posRes = case d2 of
+                     PosP f v -> (f True, f v)
+                     NamedP {} -> (False, 0)
+      let namedRes = case d1 of
+                       NamedP { runP = g; lbl = l } -> (g False, g l)
+                       PosP _ _ -> (True, 0)
+      let undefS :: PolyS Bool
+          undefS = roundTrip _
+      let sBool :: PolyS Bool
+          sBool = PolyS { ident = \ x -> x; packIt = pack; eqHdr = \ x -> x == True; tag = 7 }
+      $display "s1_b=%0d s1_p=%0h tag=%0d" (s1.ident True) (s1.packIt (8'hBE :: Bit 8)) s1.tag
+      $display "pos=%0d,%0h named=%0d,%0h" posRes.fst posRes.snd namedRes.fst namedRes.snd
+      $display "sshow=%s" (sshow sBool)
+      $display (cshow undefS)
+      $display (cshow d1)
+      $finish 0

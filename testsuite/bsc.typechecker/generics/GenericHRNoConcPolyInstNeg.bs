@@ -1,0 +1,24 @@
+package GenericHRNoConcPolyInstNeg where
+
+-- a generic function without an instance for ConcPoly
+class Cnt' r where
+    cnt' :: r -> Integer
+
+instance (Cnt' a, Cnt' b) => Cnt' (a, b) where
+    cnt' (x, y) = cnt' x + cnt' y
+
+instance Cnt' (Conc a) where
+    cnt' _ = 1
+
+instance (Cnt' r) => Cnt' (Meta m r) where
+    cnt' (Meta x) = cnt' x
+
+cnt :: (Generic a r, Cnt' r) => a -> Integer
+cnt x = cnt' (from x)
+
+struct W a =
+    w :: (Bits a 8) => a
+    n :: Bit 8
+
+v :: Integer
+v = cnt ((W { w = 3; n = 1 }) :: W (UInt 8))

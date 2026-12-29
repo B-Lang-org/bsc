@@ -15,6 +15,7 @@ import Position
 import Id
 import PreIds
 import ISyntax
+import IType(TKey(..), unTKey)
 import ISyntaxSubst(tSubst)
 import ISyntaxUtil
 import Changed(changedOrId)
@@ -304,27 +305,6 @@ tCheckIModule flags symt (IModule { imod_type_args  = iks,
         in  all defOK ds && rulesOK rs && all ifcOK ifc
 
 -------
-
--- An IType as a key of the equivalence classes.  Unlike the ordering of
--- IType, the ordering of the key includes binder kinds.
-newtype TKey = TKey IType
-
-unTKey :: TKey -> IType
-unTKey (TKey t) = t
-
-instance Eq TKey where
-    a == b = compare a b == EQ
-
-instance Ord TKey where
-    compare (TKey a) (TKey b) =
-        case compare a b of
-          EQ -> compare (binderKinds a []) (binderKinds b [])
-          o  -> o
-
-binderKinds :: IType -> [IKind] -> [IKind]
-binderKinds (ITForAll _ k t) ks = k : binderKinds t ks
-binderKinds (ITAp f a) ks = binderKinds f (binderKinds a ks)
-binderKinds _ ks = ks
 
 data Env = E (M.Map Id IType) (M.Map Id IKind) (S.Set Id) (EC.EquivClasses TKey) PredEnv
 

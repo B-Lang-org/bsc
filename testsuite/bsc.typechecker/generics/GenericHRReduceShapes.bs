@@ -1,0 +1,40 @@
+package GenericHRReduceShapes where
+
+-- Each declaration has a field whose provisos involve a parameter of the
+-- type.  Reducing the provisos changes the field's type, and the derived
+-- Generic instance has to agree with the result.
+
+-- the proviso fixes the parameter
+struct (FixParam :: # -> *) n =
+    fixedHdr :: (Add 1 n 2) => Bit n -> Bool
+    plain    :: Bit 8
+
+-- the proviso makes the field's own variable equal to the parameter
+struct (SameSize :: # -> *) n =
+    same :: (Add n 0 m) => Bit n -> Bit m
+
+struct (SameSize2 :: # -> *) p =
+    f1 :: (Add 0 p q) => Bit q -> Bit p
+    f2 :: (Add q 0 p) => Bit q -> Bit p
+
+-- the proviso holds for one size only
+struct (OneSize :: # -> *) n =
+    asByte :: (Bits (Bit n) 8) => Bit n -> Bit 8
+
+-- the proviso fixes a parameter of kind *
+class HasElem c e | c -> e where
+    extractElem :: c -> e
+
+instance HasElem (Maybe a) a where
+    extractElem (Just x) = x
+    extractElem Nothing  = _
+
+struct ElemIs h =
+    isElem :: (HasElem (Maybe Bool) h) => h -> Bool
+
+data (FixParamD :: # -> *) n = MkFixParamD { df :: (Add 1 n 2) => Bit n -> Bool; dg :: Bit 8 }
+                             | OtherD (UInt 4)
+
+interface (SameSizeIfc :: # -> *) n =
+    put :: (Add n 0 m) => Bit m -> Action
+    get :: Bit n

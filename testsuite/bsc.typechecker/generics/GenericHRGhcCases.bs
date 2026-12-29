@@ -1,0 +1,43 @@
+package GenericHRGhcCases where
+
+-- 1. Zero-own-variable proviso-bearing field (`TForall [] ((Eq a) => ...)`).
+struct ZeroOwnQual a =
+    check :: (Eq a) => a -> Bool
+    tag   :: Bit 8
+
+roundTripZeroOwn :: ZeroOwnQual (UInt 8) -> ZeroOwnQual (UInt 8)
+roundTripZeroOwn s = to (from s)
+
+-- 2. Higher-kinded outer parameter `c :: * -> *` + inner quantifier.
+struct (FA :: (* -> *) -> *) c =
+    runFA :: c x
+
+roundTripFA :: FA Maybe -> FA Maybe
+roundTripFA fa = to (from fa)
+
+-- 3. Type function (`SizeOf`) inside quantified field under Generic.
+struct PackElem =
+    lowBit :: (Bits a sa, Add 1 k sa) => a -> Bit (SizeOf (Bit 1))
+
+roundTripPack :: PackElem -> PackElem
+roundTripPack p = to (from p)
+
+{-# verilog sysGenericHRGhcCases #-}
+sysGenericHRGhcCases :: Module Empty
+sysGenericHRGhcCases = module
+  rules
+    "run": when True ==> do
+      let z0 = ZeroOwnQual { check = \ x -> x == 7; tag = 8'h42 }
+          z1 = roundTripZeroOwn z0
+          ok1 = z1.check 7 && not (z1.check 8) && (z1.tag == 8'h42)
+          fa0 = FA { runFA = Invalid }
+          fa1 = roundTripFA fa0
+          mB :: Maybe Bool = fa1.runFA
+          mU :: Maybe (UInt 16) = fa1.runFA
+          ok2 = not (isValid mB) && not (isValid mU)
+          p0 = PackElem { lowBit = \ v -> truncate (pack v) }
+          p1 = roundTripPack p0
+          bA = p1.lowBit (8'h05 :: Bit 8)
+          bB = p1.lowBit (16'h0002 :: UInt 16)
+      $display "ok1=%0d ok2=%0d bA=%0d bB=%0d" ok1 ok2 bA bB
+      $finish 0

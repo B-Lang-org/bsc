@@ -277,6 +277,9 @@ getFreeD vs _ = internalError "TypeCheck.getFreeD: not CLValueSign"
 getFreeT :: [TyVar] -> CType -> [TyVar]
 getFreeT vs (TVar v) | v `notElem` vs = [v]
 getFreeT vs (TAp t1 t2) = getFreeT vs t1 ++ getFreeT vs t2
+getFreeT vs (TForall bvs (CQType ps t)) =
+    let vs' = bvs ++ vs
+    in  concat [ concatMap (getFreeT vs') ts | CPred _ ts <- ps ] ++ getFreeT vs' t
 getFreeT vs t = []
 
 getFreeQT :: [TyVar] -> CQType -> [TyVar]

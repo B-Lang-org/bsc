@@ -1,0 +1,49 @@
+package GenericHRReducedRep where
+
+-- The proviso of each field f fixes k, so the field type is left with no
+-- variable and no proviso and is an ordinary type.  It names the
+-- representation of another struct, one and two levels deep.
+struct Leaf =
+    g :: Bool
+
+struct Mid =
+    f :: (Add 1 2 k) => Bit k -> Rep Leaf -> Bool
+    g :: Bool
+
+struct Top =
+    f :: (Add 1 2 k) => Bit k -> Rep Mid -> Bool
+    g :: Bool
+
+field1 :: Meta m (Meta n (Meta p q, r)) -> q
+field1 (Meta (Meta (Meta q, _))) = q
+
+getMid :: Mid -> ConcPoly (Bit 3 -> Rep Leaf -> Bool)
+getMid s = field1 (from s)
+
+getTop :: Top -> ConcPoly (Bit 3 -> Rep Mid -> Bool)
+getTop s = field1 (from s)
+
+callMid :: Mid -> Bool
+callMid s = case getMid s of
+              ConcPoly h -> h 5 (from (Leaf { g = True }))
+
+callTop :: Top -> Mid -> Bool
+callTop s m = case getTop s of
+                ConcPoly h -> h 3 (from m)
+
+rtMid :: Mid -> Mid
+rtMid s = to (from s)
+
+rtTop :: Top -> Top
+rtTop s = to (from s)
+
+sysGenericHRReducedRep :: Module Empty
+sysGenericHRReducedRep = module
+  let mid :: Mid
+      mid = Mid { f = \ b _ -> b == 5; g = False }
+      top :: Top
+      top = Top { f = \ b _ -> b == 3; g = True }
+  rules
+    when True ==> do
+      $display "%b %b %b %b" (callMid mid) (callMid (rtMid mid)) (callTop (rtTop top) mid) ((rtTop top).g)
+      $finish 0

@@ -13,9 +13,10 @@ import Pred
 import Scheme
 import Assump
 import TIMonad
-import TCMisc(unify, unifyFnFrom, mkVPred, niceTypes,
-              polyFieldScheme, polyPatVars, instantiateStructType)
-import PreIds(idPrimUnit, tupleIds, idComma, idPrimPair, idPrimFst, idPrimSnd)
+import TCMisc(unify, unifyFnFrom, mkVPred, niceTypes, expandFullType,
+              polyFieldScheme, polyPatVars, instantiateStructType, forallScheme)
+import PreIds(idPrimUnit, tupleIds, idComma, idPrimPair, idPrimFst, idPrimSnd,
+              idConcPoly)
 import CSyntax
 import CType(leftTyCon, getArrows, isTypeUnit)
 import PFPrint
@@ -119,7 +120,13 @@ tiPCon td c args = do
           Right ps   -> CPstruct (Just True) (mkTCId ti c) $ zipWith mkField tupleIds ps
 
     (tp,eq_ps) <- unifyFnFrom pat (CPCon c [pat]) t td
-    (ps,as,pat')   <- tiPat' tp pat
+    tp' <- if c' == idConcPoly then apSubTI tp >>= expandFullType else return tp
+    (ps,as,pat') <- case tp' of
+                      TForall vs cqt -> do
+                          sc <- forallScheme vs cqt
+                          as_p <- polyPatVars c' sc pat
+                          return ([], as_p, pat)
+                      _ -> tiPat' tp pat
     qs'            <- concatMapM (mkVPred (getPosition c)) qs
     return (eq_ps ++ qs' ++ ps, as, CPConTs ti c' ts [pat'])
 

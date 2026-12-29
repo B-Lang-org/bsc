@@ -33,4 +33,4 @@ Error: "GenericNegativeTests.bs", line 63, column 9: (T0032)
     GenericNegativeTests.Trans GenericNegativeTests.Bar
   An instance for this context exists, but it depends on the following context
   for which there is no instance:
-    GenericNegativeTests.Trans' (Prelude.ConcPoly GenericNegativeTests.Bar_x)
+    GenericNegativeTests.Trans' (Prelude.ConcPoly (forall (t0 :: *) . (Prelude.Literal t0) => t0))

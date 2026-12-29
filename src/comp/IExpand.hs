@@ -68,7 +68,8 @@ import VModInfo
 import Pragma
 import Changed(changedOrId)
 import ISyntax
-import ISyntaxSubst(eSubst, eSubstBatch, tSubstBatch)
+import IType(TKey(..))
+import ISyntaxSubst(eSubst, eSubstBatch, tSubst, tSubstBatch)
 import IConv(iConvT, iConvExpr)
 import ISyntaxUtil
 import IExpandUtils
@@ -3465,6 +3466,16 @@ conAp' i (ICPrim _ PrimWarning) _ (T t : E pos_e : E s : E e : as) = do
   showPrimWarning pos s
   evalAp "PrimWarning - result" e as
 
+conAp' _ (ICPrim _ PrimUninitialized) c (T (ITForAll v _ body) : E pos_e : E name_e : T ta : as) =
+  evalAp "PrimUninitialized forall" c (T (tSubst v ta body) : E pos_e : E name_e : as)
+conAp' _ (ICPrim _ PrimUninitialized) c as@(T (ITForAll {}) : _) =
+  bldAp' "PrimUninitialized forall" c as
+conAp' _ (ICPrim _ PrimUninitialized) c (T (ITAp (ITAp arr dTy) body) : E pos_e : E name_e : E _ : as)
+  | arr == itArrow && isDictIType dTy =
+  evalAp "PrimUninitialized dict" c (T body : E pos_e : E name_e : as)
+conAp' _ (ICPrim _ PrimUninitialized) c as@(T (ITAp (ITAp arr dTy) _) : _)
+  | arr == itArrow && isDictIType dTy =
+  bldAp' "PrimUninitialized dict" c as
 conAp' i (ICPrim _ PrimUninitialized) _ (T t : as) = do
   let it = itPosition `itFun` itString `itFun` t
   -- polymorphism should be resolved
@@ -3608,7 +3619,7 @@ conAp' i (ICPrim _ PrimStringOf) _ [T t, _] = internalError ("PrimStringOf unsim
 
 -- typeOf needs to expand type operators like SizeOf that are implemented via
 -- synonym-expansion - no other synonyms should survive in the evaluator
--- XXX using iToCT here means we're assuming the type is not polymorphic
+-- (iToCT also reconstructs quantified ConcPoly payloads via TForall).
 conAp' i (ICPrim _ PrimTypeOf) _ [T t, _] = do
    flags <- getFlags
    symt <- getSymTab
@@ -3952,13 +3963,15 @@ conAp' _ (ICPrim _ op) fe@(ICon prim_id _) as | strictPrim op = do
 
             -- reflective type primitives
             (PrimTypeEQ, [E (ICon _ (ICType {iType = t1 })), E (ICon _ (ICType {iType = t2}))]) ->
-                return (P p (iMkBool (t1 == t2)))
+                -- as keys, so that the kinds of quantified variables count
+                return (P p (iMkBool (TKey t1 == TKey t2)))
             -- does not detect polymorphic (i.e. not fully applied) interface types by design
             (PrimIsIfcType, [E (ICon _ (ICType { iType = t }))]) ->
                 return (P p (iMkBool (isIfcType t)))
 
             -- XXX we're inheriting the assumption of TypeOf
-            --     that t is not polymorphic
+            --     that t is not polymorphic (iToCT converts a quantified
+            --     type only as the argument of ConcPoly)
             (PrimPrintType, [E (ICon _ (ICType { iType = t }))]) ->
                 return (P p (iMkString (pfpString (iToCT t))))
 
@@ -5214,6 +5227,18 @@ cExprToIExpr tag ce it = do
       return ie'
 
 doBuildUndefined :: IType -> Position -> Integer -> [Arg] -> G PExpr
+doBuildUndefined (ITForAll v _ body) pos i (T ta : as) =
+  doBuildUndefined (tSubst v ta body) pos i as
+doBuildUndefined t@(ITForAll {}) pos i as =
+  bldAp' "PrimBuildUndefined forall" icPrimBuildUndefined
+         (T t : E (iMkPosition pos) : E (iMkLit itInteger i) : as)
+doBuildUndefined (ITAp (ITAp arr dTy) body) pos i (E _ : as)
+  | arr == itArrow && isDictIType dTy =
+  doBuildUndefined body pos i as
+doBuildUndefined t@(ITAp (ITAp arr dTy) _) pos i as
+  | arr == itArrow && isDictIType dTy =
+  bldAp' "PrimBuildUndefined dict" icPrimBuildUndefined
+         (T t : E (iMkPosition pos) : E (iMkLit itInteger i) : as)
 doBuildUndefined t pos i as = do
   -- safe because all polymorphism is resolved if an actual value is demanded
   let as' =  [E (iMkPosition pos), E (iMkLit itInteger i)] ++ as

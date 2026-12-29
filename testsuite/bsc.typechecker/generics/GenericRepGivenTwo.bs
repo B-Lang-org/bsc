@@ -1,0 +1,18 @@
+package GenericRepGivenTwo where
+
+-- two fields of the same type, written with different variable names
+struct TwoA =
+    fa :: (Bits a sa, Add sa k 8) => a -> Bit 8
+struct TwoB =
+    fb :: (Bits x sx, Add sx j 8) => x -> Bit 8
+
+field1 :: Meta m (Meta n (Meta p q)) -> q
+field1 (Meta (Meta (Meta q))) = q
+
+-- the given names the representation of the first struct, and the body
+-- builds the second one from the field it finds there
+conv :: (Generic a (Rep TwoA)) => a -> TwoB
+conv v = let r :: Rep a
+             r = from v
+         in  case field1 r of
+               ConcPoly g -> TwoB { fb = g }

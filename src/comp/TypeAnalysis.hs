@@ -145,6 +145,7 @@ analyzeType' flags symtab unqual_ty primpair_is_interface = doRight analyze (kin
              -- need more context
              Right Variable  -- Unknown?
          (TGen {}, as) -> internalError "analyzeType': found TGen"
+         (TForall {}, _) -> Right Function
          (TAp {}, as)  -> internalError "analyzeType': found TAp"
          (TCon (TyNum n pos), as) ->
              if (null as)
@@ -270,9 +271,6 @@ analyzeType' flags symtab unqual_ty primpair_is_interface = doRight analyze (kin
     -- anonymous struct in Classic tagged union
     analyzeNonNumTCon t qi k vs as isC (TIstruct (SDataCon _ _) fields) =
         analyzeStructCon t qi k vs as isC fields
-    -- polymorpic field wrapper
-    analyzeNonNumTCon t qi k vs as isC (TIstruct (SPolyWrap _ _ _) fields) =
-      analyzeStructCon t qi k vs as isC fields
     -- type class
     analyzeNonNumTCon t qi k vs as isC (TIstruct SClass fields) =
         let

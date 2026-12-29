@@ -216,10 +216,63 @@ instance Types Type where
                                      ppString (getPosition v))
         Nothing -> v
   apSub s (TAp l r) = normTAp (apSub s l) (apSub s r)
+  apSub (S seo _) tf@(TForall vs cqt)
+      -- Most quantified types have no free variable that the substitution
+      -- changes.  Find that out without building the list of variables.
+      | Map.null seo || not (inDomain [] tf) = tf
+      | otherwise =
+          let freeVars = tv tf
+              active = [ (w, rhs) | w <- freeVars, Just rhs <- [slookup w seo] ]
+          in  if null active
+              then tf
+              else
+                let activeSubst = S (Map.fromList active) Map.empty
+                    avoidIds = Set.unions (allTyVarIdsCQ cqt
+                                           : Set.fromList (map getTyVarId freeVars)
+                                           : [allTyVarIds rhs | (_, rhs) <- active])
+                    tmpVs = freshForallSkolems avoidIds (map kind vs)
+                    CQType ps' body' = replaceTyVarsCQ (zip vs (map TVar tmpVs)) cqt
+                in  mkTForall tmpVs
+                        (CQType [CPred c (map (apSub activeSubst) ts) | CPred c ts <- ps']
+                                (apSub activeSubst body'))
+    where
+      -- whether a free variable of the type is in the domain; "bound" has
+      -- the variables of the quantifiers around the type
+      inDomain bound (TVar u) = not (any (u `elem`) bound) && Map.member u seo
+      inDomain bound (TAp l r) = inDomain bound l || inDomain bound r
+      inDomain bound (TForall vs' (CQType ps body)) =
+          let bound' = vs' : bound
+          in  inDomain bound' body ||
+              any (\ (CPred _ ts) -> any (inDomain bound') ts) ps
+      inDomain _ _ = False
   apSub s t         = t
 
   tv (TVar u)  = [u]
   tv (TAp l r) = tv l `union` tv r
+  -- The free variables in the order of their first occurrence, provisos
+  -- before the body.  Usually there is none, so this builds nothing for
+  -- the variables that the quantifiers bind ("bound"), which are few.
+  tv tf@(TForall _ _) = reverse (free [] [] tf)
+    where
+      free bound acc (TVar u)
+          | any (u `elem`) bound || u `elem` acc = acc
+          | otherwise = u : acc
+      free bound acc (TAp l r) =
+          let acc' = free bound acc l
+          in  acc' `seq` free bound acc' r
+      free bound acc (TForall vs (CQType ps body)) =
+          let bound' = vs : bound
+              acc' = freePreds bound' acc ps
+          in  acc' `seq` free bound' acc' body
+      free _ acc _ = acc
+      freePreds _ acc [] = acc
+      freePreds bound acc (CPred _ ts : ps) =
+          let acc' = freeTypes bound acc ts
+          in  acc' `seq` freePreds bound acc' ps
+      freeTypes _ acc [] = acc
+      freeTypes bound acc (t : ts) =
+          let acc' = free bound acc t
+          in  acc' `seq` freeTypes bound acc' ts
   tv t         = []
 
 instance Types a => Types [a] where

@@ -13,7 +13,7 @@ module TCMisc(
         checkForAmbiguousPreds,
         propagateFunDeps, isReduciblePred, findFunDepConflict,
         warnTransitiveIncoherent,
-        ownTyVars, polyFieldScheme, polyPatVars, instantiateStructType
+        ownTyVars, polyFieldScheme, polyPatVars, instantiateStructType, forallScheme
               ) where
 
 import Data.Char(isDigit, isSpace)
@@ -532,15 +532,16 @@ sat dvs ps p =
                             givens = concatMap bySuperE (ps ++ stack_eps)
                             -- Rigid variables of an in-scope given are fixed
                             -- until generalization, so unify against
-                            -- bound_tyvars; metavariable-headed goals can
-                            -- still bind to rigid givens.  At a numeric or
-                            -- type-function position the guarded unifier
+                            -- bound_tyvars while allowing pending quantified
+                            -- residuals; metavariable-headed goals can still
+                            -- refine to match rigid givens.  At a numeric or
+                            -- type-function position the guarded check
                             -- answers with an equality instead of failing,
                             -- so a given that can never equal the predicate
-                            -- (the unguarded unifier fails) is excluded first.
+                            -- (unguarded check fails) is excluded first.
                             unifiable (EPred _ gp) =
-                                predUnify [] p_pred gp &&
-                                predUnify bound_tyvars p_pred gp
+                                predMayUnify [] p_pred gp &&
+                                predMayUnify bound_tyvars p_pred gp
                         return (if any unifiable givens
                                 then Provisional else Committable)
                     if commitment == Committable
@@ -873,12 +874,12 @@ reducePredsAggressive' dvs es sbs1 s1 vps1 = do
   -- performance of type checking.
   (SolveResult vps2 sbs2 s2, _) <- maskAllowIncoherent $ satMany' Committable dvs es [] emptySBs s1 vps1
   checkJoinCtxs "reducePredsAggressive 2" vps1 s2 vps2
-  let allPredTyCons = concat [ concatMap allTyCons ts | IsIn _ ts <- map toPred vps2 ]
   let badCon (TyCon _ _ (TItype _ _)) = True
       badCon (TyCon _ _ (TIatf {})) = True
       badCon (TyCon i _ _) | i == idId = True
       badCon _ = False
-  if (any badCon allPredTyCons) then do
+      hasBadCon = any (anyOpenTyCon badCon) [ t | IsIn _ ts <- map toPred vps2, t <- ts ]
+  if hasBadCon then do
     -- loop to keep synonyms and type functions out of instance heads
     vps2' <- concatMapM (expTConPred . expandSynVPred) vps2
     reducePredsAggressive' dvs es (sbs2 <++ sbs1) s2 vps2'
@@ -1052,9 +1053,9 @@ reducePred _eps dvs (VPred w pp@(PredWithPositions pr@(IsIn c ts) pos anc)) = do
     -- whole residual set in one solver session (see there).
     return r
 
-predUnify :: [TyVar] -> Pred -> Pred -> Bool
-predUnify bound_tyvars (IsIn c1 ts1) (IsIn c2 ts2)
-    | c1 == c2 = isJust (mgu bound_tyvars ts1 ts2)
+predMayUnify :: [TyVar] -> Pred -> Pred -> Bool
+predMayUnify bound_tyvars (IsIn c1 ts1) (IsIn c2 ts2)
+    | c1 == c2 = mayUnify bound_tyvars ts1 ts2
     | otherwise = False
 
 -- Check shared by the walk (reducePred) and the reducibility
@@ -1068,7 +1069,9 @@ predUnify bound_tyvars (IsIn c1 ts1) (IsIn c2 ts2)
 -- sites would select the specific instance -- exactly the
 -- incoherence this check exists to detect.
 earlierInstanceMayCapture :: Pred -> Pred -> Bool
-earlierInstanceMayCapture = predUnify []
+earlierInstanceMayCapture (IsIn c1 ts1) (IsIn c2 ts2)
+    | c1 == c2 = isJust (mguModal [] ts1 ts2)
+    | otherwise = False
 
 -- Could the predicate's inputs still select this instance under some
 -- refinement?  Under ordered-clause semantics an instance is selected
@@ -1082,7 +1085,7 @@ inputsMaySelect (IsIn c1 ts1) (IsIn c2 ts2)
     | otherwise = any inputs_unify (funDeps c1)
   where inputs_unify bs =
             let nbs = map not bs
-            in  isJust (mgu [] (boolCompress nbs ts1) (boolCompress nbs ts2))
+            in  isJust (mguModal [] (boolCompress nbs ts1) (boolCompress nbs ts2))
 
 -- What allows output-driven fall-through: the class's own
 -- `incoherent' annotation, with
@@ -1163,7 +1166,7 @@ matchFDRow bound_tyvars mtch ts1 ts2 bs =
                         -- improvement would have to substitute a rigid
                         -- variable, so defer rather than commit a false
                         -- conflict.
-                        case mgu [] fd1 fd2 of
+                        case mguModal [] fd1 fd2 of
                           Nothing -> Conflict
                           Just _  -> Defer
 
@@ -2304,7 +2307,7 @@ matchTopIsReducible bound_tyvars p1@(IsIn c1 ts1) p2@(IsIn c2 ts2) =
                   -- runs unguarded -- rigid variables are instantiable at
                   -- call sites, and the bound-variable guards would turn
                   -- "not yet" into "never"
-                  uv = mgu [] v1 v2
+                  uv = mguModal [] v1 v2
                   -- check if the fundeps unify, given a subst for the
                   -- non-fundeps (unguarded, as above).  Normalize type
                   -- functions under the trial substitution first: a
@@ -2320,29 +2323,54 @@ matchTopIsReducible bound_tyvars p1@(IsIn c1 ts1) p2@(IsIn c2 ts2) =
                   check_fds s = do
                       fd1 <- mapM normT (apSub s (boolCompress bs ts1))
                       fd2 <- mapM normT (apSub s (boolCompress bs ts2))
-                      return (isJust (mgu [] fd1 fd2))
+                      return (isJust (mguModal [] fd1 fd2))
               in
                   case (mv) of
                     Nothing ->
                         -- doesn't match, so try unify
                         case (uv) of
                            Nothing -> return NoMatch
-                           Just (s,ty_eqs)
-                             | not (null ty_eqs) -> return NoMatch
-                             | otherwise -> do
-                               fds_ok <- check_fds s
-                               return (if fds_ok then Match () else NoMatch)
+                           Just (s,ty_eqs) ->
+                               let isQuantEq (TForall {}, TForall {}) = True
+                                   isQuantEq _                        = False
+                                   (quant_eqs, outer_eqs) = partition isQuantEq ty_eqs
+                               -- Plain structural residuals without any deferred TForall
+                               -- comparison (null quant_eqs) mean non-matching inputs as
+                               -- before, without running normT in check_fds.
+                               in  if not (null outer_eqs) && null quant_eqs
+                                   then return NoMatch
+                                   else do
+                                     fds_ok <- check_fds s
+                                     if not fds_ok
+                                     then return NoMatch
+                                     else if null outer_eqs
+                                     then return (Match ())
+                                     else do
+                                         ls <- mapM (normT . apSub s . fst) outer_eqs
+                                         rs <- mapM (normT . apSub s . snd) outer_eqs
+                                         case mguModal [] ls rs of
+                                           Nothing -> return NoMatch
+                                           Just (_, rem_eqs) ->
+                                               return $ if all (\(a, b) -> not (null (tv a)) || not (null (tv b))) rem_eqs
+                                                        then Match ()
+                                                        else NoMatch
                     Just s  ->
                         -- the inputs match: the shared row core renders
                         -- the conclusive answer (a conflict is final
                         -- pending the caller's earlier-unifiable check;
-                        -- a rigid deferral is no conclusion from this
-                        -- instance)
-                        return $ case matchFDRow bound_tyvars matchList ts1 ts2 bs of
-                          Match _  -> Match ()
-                          Defer    -> NoMatch
-                          Conflict -> Conflict
-                          NoMatch  -> NoMatch
+                        -- a pending quantified residual on flexible vars
+                        -- remains reducible after refinement)
+                        case matchFDRow bound_tyvars matchList ts1 ts2 bs of
+                          Match _  -> return (Match ())
+                          Defer    -> do
+                              fd1 <- mapM normT (apSub s (boolCompress bs ts1))
+                              fd2 <- mapM normT (apSub s (boolCompress bs ts2))
+                              let hasQuant = any hasTForall (fd1 ++ fd2)
+                              return $ if hasQuant && mayUnify bound_tyvars fd1 fd2
+                                       then Match ()
+                                       else NoMatch
+                          Conflict -> return Conflict
+                          NoMatch  -> return NoMatch
       in
           -- the rows join as in firstMatch; stop at the first row that
           -- matches, since the remaining rows cannot change the answer
@@ -2366,13 +2394,15 @@ byExplPredIsReducible (VPred _ p) (EPred _ ep) = do
 
 
 matchExplPred :: [TyVar] -> Pred -> Pred -> Match ()
-matchExplPred bound_tyvars p1@(IsIn c1 ts1) p2@(IsIn c2 ts2) =
+matchExplPred bound_tyvars (IsIn c1 ts1) (IsIn c2 ts2) =
   if c1 /= c2 then
       NoMatch
   else
       case (matchList ts1 ts2) of
-          Nothing -> NoMatch
-          Just s  -> Match ()
+          Just _  -> Match ()
+          Nothing
+            | any hasTForall (ts1 ++ ts2) && mayUnify bound_tyvars ts1 ts2 -> Match ()
+            | otherwise -> NoMatch
 
 -------
 
@@ -2432,5 +2462,14 @@ instantiateStructType origId tyc@(TyCon _ (Just k) (TIstruct {})) = do
       _ -> mkTS (TCon tyc) k
 instantiateStructType _ tc =
     internalError ("TCMisc.instantiateStructType: non-struct " ++ ppReadable tc)
+
+-- Convert an AST TForall's binder list and qualified body into a Scheme.
+forallScheme :: [TyVar] -> CQType -> TI Scheme
+forallScheme vs (CQType cps body) = do
+    let convCP (CPred c args) = do
+            cls <- findCls c
+            return (mkPredWithPositions [] (IsIn cls args))
+    qs <- mapM convCP cps
+    return (quantifyInOrder vs (qs :=> body))
 
 -------

@@ -1,0 +1,19 @@
+package GenericHRNestedNames where
+
+-- The representation of Outer has a quantified type inside a quantified
+-- type.  The variable of the inner one is not used outside it, so it has
+-- to be printed with a name that the outer quantifier does not use.
+struct Inner a =
+    innerFn :: c -> (a, c)
+
+struct Outer =
+    outerFn :: a -> b -> (b, Rep (Inner a))
+
+sysGenericHRNestedNames :: Module Empty
+sysGenericHRNestedNames = module
+  rules
+    when True ==> do
+      let v :: Outer
+          v = Outer { outerFn = \ x y -> (y, from (Inner { innerFn = \ z -> (x, z) })) }
+      $display "%s" (printType (typeOf (from v)))
+      $finish 0

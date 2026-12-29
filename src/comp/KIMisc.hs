@@ -359,6 +359,7 @@ showUnapType t =
       TCon (TyStr s _) -> show s
       TVar (TyVar i _ _) -> getIdString i
       unapType@(TGen _ _) -> show unapType
+      TForall _ _ -> "<forall>"
       -- These shouldn't happen
       TAp _ _ -> internalError "KIMisc.showUnapType (TAp)"
       TDefMonad _ -> internalError "KIMisc.showUnapType (TDefMonad)"

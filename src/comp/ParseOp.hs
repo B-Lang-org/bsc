@@ -46,8 +46,6 @@ pDefn ft def@(Cstruct _ sst idk _ fs _) =
        -- These don't exist until later:
        -- Created by MakeSymTab
        SClass -> internalError("ParseOp.pDefn: unexpected structure type: SClass\n" ++ ppReadable def)
-       -- Created by Deriving
-       SPolyWrap _ _ _ -> internalError("ParseOp.pDefn: unexpected structure type: SPolyWrap\n" ++ ppReadable def)
 
 pDefn ft def@(Cclass incoh cps idk is fdps ats fs) = do
   let pField f@(CField { cf_default = fcs }) = do

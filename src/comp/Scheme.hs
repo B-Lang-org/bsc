@@ -68,6 +68,9 @@ freeTyVarSet (ps :=> t) =
         in  foldr collectType acc args
     collectType (TVar u) acc = S.insert u acc
     collectType (TAp l r) acc = collectType l (collectType r acc)
+    collectType (TForall bvs (CQType cps body)) acc =
+        let inner = foldr (\(CPred _ ts) s -> foldr collectType s ts) (collectType body S.empty) cps
+        in  S.union acc (inner S.\\ S.fromList bvs)
     collectType _ acc = acc
 
 -- turn an unqualified type (t) into a type scheme over no variables

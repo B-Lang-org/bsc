@@ -1,0 +1,11 @@
+package GenericRepGivenPoly where
+
+struct PolyId =
+    ident :: a -> a
+
+-- the given fixes the representation of a to that of a struct with a
+-- polymorphic field
+conv :: (Generic a (Rep PolyId)) => a -> PolyId
+conv x = let r :: Rep a
+             r = from x
+         in  to r

@@ -1,0 +1,18 @@
+package GenericHRAbstractUse where
+
+import GenericHRAbstractLib
+import SShow
+
+roundTrip :: (Generic a r) => a -> a
+roundTrip x = to (from x)
+
+sysGenericHRAbstractUse :: Module Empty
+sysGenericHRAbstractUse = module
+  rules
+    when True ==> do
+      let s = roundTrip (mkAbsStruct 17)
+      let (b, v, t) = runAbsStruct s
+      let d = roundTrip (mkAbsData 8'h4D)
+      let (db, dv) = runAbsData d
+      $display "s=%0h,%0h,%0d d=%0d,%0h sshow=%s" b v t db dv (sshow s)
+      $finish 0

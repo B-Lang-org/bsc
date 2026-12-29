@@ -1,0 +1,12 @@
+package GenericHRSamePackage where
+
+-- Reducing the proviso changes the type of the field to "a -> Bit 1".
+-- A signature in the same package that names the representation has to
+-- see that type too.
+struct S =
+    f :: (Bits Bool sz) => a -> Bit sz
+
+conv :: (Generic x (Rep S)) => x -> S
+conv x = let r :: Rep x
+             r = from x
+         in  to r

@@ -16,8 +16,9 @@ import qualified SCC(tsort,Graph)
 --import Util(trace_answer)
 import FStringCompat(getFString)
 import PPrint(ppReadable, ppString)
-import Error(internalError, ErrorHandle)
-import Flags(Flags)
+import Error(internalError, ErrorHandle, ErrMsg(ETypeStackOverflow),
+             bsErrorReallyUnsafe)
+import Flags(Flags, maxTIStackDepth)
 import Position
 import CSyntax
 import CSyntaxTypes
@@ -37,6 +38,7 @@ import VModInfo(mkVModInfo, VName(..), VFieldInfo(..))
 import Type(tString, fn, tName, tAttributes)
 import TCMisc(expandSynN)
 import ISyntax
+import IType(TKey(..))
 import ISyntaxSubst
 import ISyntaxUtil
 import Changed(Changed(..), changed2)
@@ -53,7 +55,7 @@ import IConvLet(docycles, reorderDs, unpoly)
 
 type Env a = M.Map Id (IExpr a)
 
-data CEnv a = CEnv (Env a) (M.Map IType IType)
+data CEnv a = CEnv (Env a) (M.Map TKey IType)
 
 mkCEnv :: Env a -> CEnv a
 mkCEnv m = CEnv m M.empty
@@ -80,7 +82,7 @@ atfEqsFromDict symt dictTy =
 
 addDictATFs :: SymTab -> IType -> CEnv a -> CEnv a
 addDictATFs symt dictTy (CEnv m atfs) =
-    CEnv m (foldl' (\acc (lhs, rhs) -> M.insert lhs rhs acc) atfs
+    CEnv m (foldl' (\acc (lhs, rhs) -> M.insert (TKey lhs) rhs acc) atfs
                    (atfEqsFromDict symt dictTy))
 
 normCEnvType :: CEnv a -> IType -> IType
@@ -91,21 +93,21 @@ normCEnvType (CEnv _ atfs) t0
     stepC :: IType -> Changed IType
     stepC t@(ITAp f a) =
         case changed2 normITAp f a (stepC f) (stepC a) of
-          Changed t1 -> Changed (M.findWithDefault t1 t1 atfs)
+          Changed t1 -> Changed (M.findWithDefault t1 (TKey t1) atfs)
           Unchanged  ->
-              case M.lookup t atfs of
-                Just t1 | t1 /= t -> Changed t1
-                _                 -> Unchanged
+              case M.lookup (TKey t) atfs of
+                Just t1 | TKey t1 /= TKey t -> Changed t1
+                _                           -> Unchanged
     stepC t =
-        case M.lookup t atfs of
-          Just t1 | t1 /= t -> Changed t1
-          _                 -> Unchanged
+        case M.lookup (TKey t) atfs of
+          Just t1 | TKey t1 /= TKey t -> Changed t1
+          _                           -> Unchanged
     go visited t
-        | S.member t visited = t
+        | S.member (TKey t) visited = t
         | otherwise =
             case stepC t of
               Unchanged  -> t
-              Changed t' -> go (S.insert t visited) t'
+              Changed t' -> go (S.insert (TKey t) visited) t'
 
 iConvPackage :: ErrorHandle -> Flags -> SymTab ->
                CATFCache -> CPackage -> IO (IPackage a)
@@ -228,15 +230,31 @@ iConvVS errh flags r env pvs i vs (CQType _ t) cs =
 -- expandSynN resolves ATFs before conversion to IType, so the resulting
 -- IType contains no ATF applications and does not need the ATF cache.
 iConvT :: Flags -> SymTab -> Type -> IType
-iConvT flags s t = iConvT' (expandSynN flags s t)
+iConvT = iConvTN 0
 
-iConvT' :: Type -> IType
-iConvT' (TVar (TyVar i _ _)) = ITVar i
-iConvT' (TCon (TyCon i (Just k) s)) = ITCon i (iConvK k) s
-iConvT' (TCon (TyNum n _)) = ITNum n
-iConvT' (TCon (TyStr s _)) = ITStr s
-iConvT' (TAp t1 t2) = normITAp (iConvT' t1) (iConvT' t2)
-iConvT' t = internalError("iConvT': " ++ ppReadable t)
+-- The Int is the number of quantified types around the type.
+iConvTN :: Int -> Flags -> SymTab -> Type -> IType
+iConvTN n flags s t = iConvT' n flags s (expandSynN flags s t)
+
+iConvT' :: Int -> Flags -> SymTab -> Type -> IType
+iConvT' _ _ _ (TVar (TyVar i _ _)) = ITVar i
+iConvT' _ _ _ (TCon (TyCon i (Just k) s)) = ITCon i (iConvK k) s
+iConvT' _ _ _ (TCon (TyNum n _)) = ITNum n
+iConvT' _ _ _ (TCon (TyStr s _)) = ITStr s
+iConvT' n flags s (TAp t1 t2) = normITAp (iConvT' n flags s t1) (iConvT' n flags s t2)
+iConvT' n flags s tf@(TForall vs (CQType ps body))
+    -- A representation that mentions itself under a quantifier, as in
+    -- "struct S = f :: a -> Rep S", has no finite expansion.
+    | n >= maxTIStackDepth flags =
+        bsErrorReallyUnsafe [(getPosition tf, ETypeStackOverflow)]
+    | otherwise =
+        let dictTys = [ cTApplys (TCon (tyConOf (mustFindClass s c))) args
+                      | CPred c args <- ps ]
+            arrowTy = foldr fn body dictTys
+            -- expandSynN does not go under a quantifier
+            bodyITy = iConvTN (n + 1) flags s arrowTy
+        in  foldr (\(TyVar i _ k) acc -> ITForAll i (iConvK k) acc) bodyITy vs
+iConvT' _ _ _ t = internalError("iConvT': " ++ ppReadable t)
 
 iConvK :: Kind -> IKind
 iConvK KStar = IKStar
