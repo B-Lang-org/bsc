@@ -203,12 +203,40 @@ compile_pass_warning StringLiteralOpaque.bsv T0165 1
 erase StringLiteralOpaque.bo
 compile_pass_warning StringLiteralOpaque.bsv T0166 1
 
+# Concrete Real patterns use numeric equality (including signed zero and the
+# closed Integer-to-Real conversion); custom RealLiteral targets stay opaque.
+# The minus sign is part of the literal.
+compile_pass_warning RealPatterns.bsv T0165 2
+erase RealPatterns.bo
+compile_pass_warning RealPatterns.bsv T0166 5
+compare_file RealPatterns.bsv.bsc-out
+
+# A real literal at a type with a user RealLiteral instance has no value
+# that the analysis knows, also at a type whose integer literals it
+# compares.  (T0127 is the orphan-instance warning.)
+compile_pass_warning RealLiteralUser.bsv T0165 1
+erase RealLiteralUser.bo
+compile_pass_warning RealLiteralUser.bsv T0166 1
+compare_file RealLiteralUser.bsv.bsc-out
+
 # Int#(0) has the singleton literal domain {0}; BSV singleton-string Char
 # patterns use the closed Prelude conversion and retain exact equality.
 compile_pass_no_warning ZeroWidthInt.bsv
 compile_pass_warning CharPatterns.bsv T0165 1
 erase CharPatterns.bo
 compile_pass_warning CharPatterns.bsv T0166 1
+
+# An infinite real literal is shown as a literal that overflows, in a
+# pattern that can never match and in an example, and that literal is read
+# as the same value.
+compile_pass_warning InfiniteReal.bsv T0165 1
+erase InfiniteReal.bo
+compile_pass_warning InfiniteReal.bsv T0166 3
+compare_file InfiniteReal.bsv.bsc-out
+compile_pass_warning InfiniteRealFun.bs T0165 1
+erase InfiniteRealFun.bo
+compile_pass_warning InfiniteRealFun.bs T0166 2
+compare_file InfiniteRealFun.bs.bsc-out
 
 # Classic: function clauses, tuples and integer literals
 compile_pass_warning PatFun.bs T0165 3

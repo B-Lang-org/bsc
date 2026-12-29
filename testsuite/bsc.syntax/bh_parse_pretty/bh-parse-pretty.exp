@@ -36,3 +36,6 @@ compile_ppp_pass_bug DollarColonEqualsPrecedencePretty1.bs "github#568"
 compile_ppp_pass DollarColonEqualsPrecedencePretty2.bs
 compile_ppp_pass DollarColonEqualsPrecedencePretty3.bs
 
+# real literals, also an infinite one, in a pattern and in an expression
+compile_ppp_pass RealLiteral.bs
+find_n_strings RealLiteral.bs-pretty-out.bs {1.0e309} 2

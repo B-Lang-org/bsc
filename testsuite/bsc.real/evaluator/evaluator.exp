@@ -7,6 +7,41 @@ compile_verilog_pass LiteralEqOrd.bsv
 compare_file [make_bsc_vcomp_output_name LiteralEqOrd.bsv]
 
 # ---------------
+# Test positive and negative Real patterns.  A minus sign is part of the
+# literal.  The literal is converted with fromReal and compared with ==, so
+# -0.0 matches 0.0.
+
+compile_verilog_pass PatternReal.bsv
+compare_file [make_bsc_vcomp_output_name PatternReal.bsv]
+
+# ---------------
+# Test Real patterns in each place a pattern can stand: nested, in a
+# condition, with an exponent or underscores, and at a type that has
+# RealLiteral and Eq instances and no Arith instance.  Also test that the
+# comparison is exact.
+
+compile_verilog_pass_no_warning PatternRealForms.bsv sysPatternRealForms
+compare_file [make_bsc_vcomp_output_name PatternRealForms.bsv]
+
+# ---------------
+# Test Real patterns at a hardware type: the patterns become the
+# comparisons that the == form gives
+
+compile_verilog_pass_no_warning PatternRealFixedPoint.bsv sysPatternRealFixedPoint
+find_n_strings sysPatternRealFixedPoint.v {(arm_x[7:4] == 4'd1 && arm_x[3:0] == 4'd8)} 1
+find_n_strings sysPatternRealFixedPoint.v {(arm_x[7:4] == 4'd13 && arm_x[3:0] == 4'd12)} 1
+find_n_strings sysPatternRealFixedPoint.v {(armEq_x[7:4] == 4'd1 && armEq_x[3:0] == 4'd8)} 1
+find_n_strings sysPatternRealFixedPoint.v {(armEq_x[7:4] == 4'd13 && armEq_x[3:0] == 4'd12)} 1
+
+# ---------------
+# Test that Real patterns in an exported typeclass default are written to
+# the .bo and read back by an importer that inherits the default
+
+compile_pass_no_warning PatternRealProvider.bsv
+compile_verilog_pass_no_warning PatternRealImport.bsv sysPatternRealImport
+compare_file [make_bsc_vcomp_output_name PatternRealImport.bsv]
+
+# ---------------
 # Test basic Arith instance operators
 
 compile_verilog_pass Arith.bsv

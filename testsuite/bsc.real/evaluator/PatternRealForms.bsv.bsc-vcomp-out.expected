@@ -1,0 +1,11 @@
+checking package dependencies
+compiling PatternRealForms.bsv
+code generation for sysPatternRealForms starts
+Compilation message: "PatternRealForms.bsv", line 84, column 15: negZeroArm(0.0, -0.0, 1.0) = 001
+Compilation message: "PatternRealForms.bsv", line 90, column 15: spellingArm(15.0, 0.5, 10.25, -0.25, 0.25) = 01234
+Compilation message: "PatternRealForms.bsv", line 96, column 15: nestedArm = 01234
+Compilation message: "PatternRealForms.bsv", line 100, column 15: condArm = 0123
+Compilation message: "PatternRealForms.bsv", line 103, column 15: signArm(negative, positive) = 01
+Compilation message: "PatternRealForms.bsv", line 106, column 15: roundingArm(0.3, 0.1 + 0.2) = 01
+Verilog file created: sysPatternRealForms.v
+All packages are up to date.

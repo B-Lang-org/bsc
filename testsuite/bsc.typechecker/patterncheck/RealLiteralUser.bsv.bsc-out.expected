@@ -1,0 +1,23 @@
+checking package dependencies
+compiling RealLiteralUser.bsv
+Warning: "RealLiteralUser.bsv", line 39, column 12: (T0165)
+  Pattern matching in this case expression is not exhaustive. The following
+  pattern is not covered:
+    tagged Other
+Warning: "RealLiteralUser.bsv", line 48, column 22: (T0166)
+  This pattern in this case expression can never match, because the preceding
+  patterns cover all of its cases:
+    tagged Other
+Warning: "RealLiteralUser.bsv", line 5, column 10: (T0127)
+  Exporting orphan typeclass instance RealLiteral#(Integer). The instance's
+  typeclass as well as all of the instance's source type parameters are
+  defined in other packages. This can lead to confusing and inconsistent
+  instance resolution if the orphan instance is not imported everywhere it
+  could be used.
+Warning: "RealLiteralUser.bsv", line 9, column 10: (T0127)
+  Exporting orphan typeclass instance RealLiteral#(Bit#(1)). The instance's
+  typeclass as well as all of the instance's source type parameters are
+  defined in other packages. This can lead to confusing and inconsistent
+  instance resolution if the orphan instance is not imported everywhere it
+  could be used.
+All packages are up to date.

@@ -1530,7 +1530,8 @@ showLitKey :: LitKey -> String
 showLitKey (LKInt v) = show v
 showLitKey (LKStr s) = show s
 showLitKey (LKChar c) = show c
-showLitKey (LKReal d) = show d
+-- the literal printer gives a real the same text in both syntaxes
+showLitKey (LKReal d) = ppString (LReal d)
 
 -- collapse right-nested pairs, so tuple witnesses print as (a, b, c)
 tupleElems :: NConDesc -> [WPat] -> [WPat]
