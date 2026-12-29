@@ -227,6 +227,7 @@ data ASupport = DMethod AId AId -- state port
                 | DDef ADef AId
                 | DClkGate AId AId
                 | DTask AId
+                | DFunc AId -- foreign function
                 deriving (Show, Eq, Ord)
 
 
@@ -235,6 +236,7 @@ isLeafDef (DMethod _ _)  = True
 isLeafDef (DLeaf _)      = True
 isLeafDef (DClkGate _ _) = True
 isLeafDef (DTask _)      = True
+isLeafDef (DFunc _)      = True
 isLeafDef (DDef _ _)     = False
 
 lookupSupport :: DSupportMap -> AId -> (S.Set ASupport)
@@ -292,6 +294,11 @@ buildSupportMap adefs avis rs = --trace ("XXX support map:" ++ ppReadable res) $
           ports = getMethodOutputPorts portMap (ae_objid e) (ameth_id e)
           vlogport = genericIndex ports (idx - 1)
     findSupport e@(ANoInlineFunCall{ ae_args = es})      = findAExprs findSupport es
+    -- The solver sees a foreign function call as an unknown value, the same
+    -- value for the same call: conditions that call one function can exclude
+    -- each other, whatever the arguments read.
+    findSupport (AFunCall {ae_objid = i, ae_args = es}) =
+        DFunc i : findAExprs findSupport es
     findSupport e@(ATaskValue {ae_objid=id})             = [DTask id]
     findSupport e@(ASPort {ae_objid = id})               = [DLeaf id]
     findSupport e@(ASParam {ae_objid = id})              = [DLeaf id]
@@ -312,3 +319,4 @@ instance PPrint ASupport where
     pPrint d _ (DDef _ i)    = parens $ text "DDef" <+> pPrint d 0 i
     pPrint d _ (DClkGate m c) = parens $ text "DClkGate" <+> pPrint d 0 (m,c)
     pPrint d _ (DTask i)    = parens $ text "DTask" <+> pPrint d 0 i
+    pPrint d _ (DFunc i)    = parens $ text "DFunc" <+> pPrint d 0 i

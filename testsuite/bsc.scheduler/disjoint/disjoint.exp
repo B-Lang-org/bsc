@@ -63,3 +63,15 @@ compile_verilog_pass_no_warning_bug SharedPortsInArg.bsv G0010
 
 # -------------------------
 
+# A foreign function call is part of what a rule condition reads.  Rules
+# under a foreign predicate and its negation are disjoint, with and without
+# an argument.  The test of the rule conditions must find that by itself, so
+# the conditions of the method uses are turned off.
+if { $vtest == 1 } {
+    compile_verilog_pass_no_warning DisjointForeign.bsv {} {-no-sched-conditions}
+    compile_verilog_pass_no_warning DisjointForeignNoArg.bsv {} {-no-sched-conditions}
+    # Calls with different arguments can both hold
+    compile_verilog_pass_warning DisjointForeignArgs.bsv G0036 1 {} {-no-sched-conditions}
+}
+
+# -------------------------
