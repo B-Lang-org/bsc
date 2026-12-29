@@ -69,7 +69,7 @@ import Data.Maybe
 import Data.List(partition, intersperse, intercalate, nub, sortBy)
 import Data.List.Split(wordsBy)
 import Numeric(showHex)
-import Control.Monad(when)
+import Control.Monad(when, foldM)
 import Control.Monad.State(State, gets, modify)
 import Data.Char(toLower)
 import qualified Data.Map as Map
@@ -1183,8 +1183,7 @@ simFnStmtToCStmt (SFSDef isPort (ty,aid) (Just expr)) =
 -- as SFSSwitch (and we can move other stmts into the arms, as further opt)
 simFnStmtToCStmt (SFSAssign isPort aid
                       (APrim _ _ PrimCase (idx:def:flat_arms))) =
-  do c_idx <- aExprToCExpr noRet idx
-     let arms = makePairs flat_arms
+  do let arms = makePairs flat_arms
          -- Combine arms with the same result value; reordering is assumed
          -- to be OK because the expressions should be constant
          -- First, eliminate the arms that have the same value as the default.
@@ -1206,9 +1205,24 @@ simFnStmtToCStmt (SFSAssign isPort aid
                                      lastOrErr "armToCCFragment" c_ns)
            return $ [ (n, []) | n <- ns_empty ] ++
                     [ (n_last, [c_e, break_loop]) ]
-     c_arms <- concatMapM armToCCFragment arms_combined
+         -- A C++ switch needs a selector of an integral type.  A selector
+         -- wider than 64 bits is a WideData value, so compare arm by arm.
+         armToIf c_rest (ns, e) = do
+           let eqs = [ APrim aid aTBool PrimEQ [idx, n]
+                     | n <- sortBy cmpASInt ns ]
+               cond = case eqs of
+                        [c] -> c
+                        _   -> APrim aid aTBool PrimBOr eqs
+           c_cond <- aExprToCExpr noRet cond
+           c_e <- simFnStmtToCStmt (SFSAssign isPort aid e)
+           return $ if_cond c_cond c_e (Just c_rest)
      c_def <- simFnStmtToCStmt (SFSAssign isPort aid def)
-     return $ switch c_idx c_arms (Just [c_def])
+     if aSize idx > 64
+       then foldM armToIf c_def (reverse arms_combined)
+       else do
+         c_idx <- aExprToCExpr noRet idx
+         c_arms <- concatMapM armToCCFragment arms_combined
+         return $ switch c_idx c_arms (Just [c_def])
 simFnStmtToCStmt (SFSAssign isPort aid expr) =
   do ff_map <- gets function_map
      wdata_test <- getWDataTest
