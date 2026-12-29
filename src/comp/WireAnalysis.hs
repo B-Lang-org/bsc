@@ -25,7 +25,8 @@
 --
 -- Over-emission is intentional: a correlator building a name -> type
 -- dict can index by VCD wire name and match whichever form appears.
-module WireAnalysis (getWireTypeMap, getWireTypeCandidates) where
+module WireAnalysis (getWireTypeMap, getWireTypeCandidates,
+                     getFinalWireTypeCandidates) where
 
 import qualified Data.Map as M
 import qualified Data.Map.Strict as MS
@@ -36,6 +37,7 @@ import Id(getIdString, unQualId, mkRdyId, isRdyId, mkIdCanFire, mkIdWillFire)
 import ISyntax(IType(..))
 import ISyntaxUtil(itBool, itClock, itReset, itBit)
 import ASyntax
+import ASourceTypes(canonicalSourceExpr, containsAny, namedSourceTypes)
 import VModInfo
 import BackendNamingConventions(isRegInst, isCRegInst, cregToReg,
                                 qoutPortStr,
@@ -47,32 +49,35 @@ import BackendNamingConventions(isRegInst, isCRegInst, cregToReg,
 -- new internal wires only when there is a single observed interpretation.
 getWireTypeMap :: APackage -> [(String, IType)]
 getWireTypeMap apkg =
-    let declared = declaredWireTypeMap apkg
-        known = M.fromListWith S.union [(n, S.singleton t) | (n,t) <- declared]
-        inferred = observedWireTypesBySize apkg
+    let declared = namedDeclaredWireTypeMap apkg
+        known = MS.fromListWith S.union [(n, S.singleton t) | (n,t) <- declared]
+        (cached, sized) = observedWireTypesBySize apkg
+        inferred = MS.unionWith S.union cached (M.map (S.unions . M.elems) sized)
         -- One name can stand for wires of different sizes (a port and an
-        -- instance, for example).  An observation refines only a declared
-        -- Bit type of its own size.
+        -- instance, for example).  A raw observation refines only a declared
+        -- Bit type of its own size.  A name of the backend's map is one
+        -- emitted signal, which has one size.
         refine (n, t@(ITAp _ (ITNum w))) | isBitType t =
-            let seen = M.findWithDefault S.empty w $
-                           M.findWithDefault M.empty n inferred
+            let seen = M.findWithDefault S.empty n cached `S.union`
+                       M.findWithDefault S.empty w
+                           (M.findWithDefault M.empty n sized)
                 choices = seen `S.union` S.filter (not . isBitType)
                                              (M.findWithDefault S.empty n known)
             in case S.toList choices of
                  [t'] | not (S.null seen) -> (n,t')
                  _ -> (n,t)
         refine nt = nt
-        extra = [(n,t) | (n,ws) <- M.toList inferred, M.notMember n known,
-                         [t] <- [S.toList (S.unions (M.elems ws))]]
+        extra = [(n,t) | (n,ts) <- M.toList inferred, M.notMember n known,
+                         [t] <- [S.toList ts]]
     in stableOrdNub (map refine declared ++ extra)
 
 -- Unlike wiretypemap, this query represents ambiguity explicitly. A CSE'd
 -- expression can be unpacked at several unrelated nominal source types.
 getWireTypeCandidates :: APackage -> [(String, [IType])]
 getWireTypeCandidates apkg = M.toList $ M.map S.toList $
-    M.unionWith S.union (observedWireTypes apkg)
-        (M.fromListWith S.union [(n,S.singleton t) |
-                                 (n,t) <- declaredWireTypeMap apkg])
+    MS.unionWith S.union (observedWireTypes apkg)
+        (MS.fromListWith S.union [(n,S.singleton t) |
+                                 (n,t) <- namedDeclaredWireTypeMap apkg])
 
 isBitType :: IType -> Bool
 isBitType (ITAp t _) = t == itBit
@@ -82,20 +87,80 @@ isBitType _ = False
 -- those names. Only actual definitions and named boundary wires are emitted;
 -- metadata expressions do not manufacture wires in the generated netlist.
 observedWireTypes :: APackage -> M.Map String (S.Set IType)
-observedWireTypes = M.map (S.unions . M.elems) . observedWireTypesBySize
+observedWireTypes apkg =
+    MS.unionWith S.union cached (M.map (S.unions . M.elems) sized)
+  where (cached, sized) = observedWireTypesBySize apkg
+
+-- The observations of a name, in two parts: the ones that the backend
+-- recorded for the emitted signal of that name, and the raw ones, by the
+-- size in bits of the observed expression.
+observedWireTypesBySize :: APackage -> (M.Map String (S.Set IType),
+                                        M.Map String (M.Map Integer (S.Set IType)))
+observedWireTypesBySize apkg =
+    (cached, MS.unionWith (M.unionWith S.union) boundary mapped)
+  where
+    -- Once the backend has supplied physical candidates, raw observations
+    -- are needed only for safe declared boundary aliases (e.g. Bluesim names).
+    -- Restrict the join itself so it does not construct discarded internals.
+    wanted = case apkg_final_wire_types apkg of
+        Just _ -> Just (S.filter safeAlias declaredNames)
+        Nothing -> Nothing
+    raw = sourceObservedWireTypes wanted apkg
+    declaredNames = S.fromList (map fst (declaredWireTypeMap apkg))
+    -- Established boundary aliases are useful for both Verilog and Bluesim.
+    -- Internal observations require a binding to an emitted signal: retaining
+    -- the old name can silently alias a DIFFERENT wire after stable renaming.
+    boundary = M.filterWithKey (\n _ -> n `S.member` declaredNames && safeAlias n) raw
+    safeAlias = case apkg_final_wire_names apkg of
+        Nothing -> const True
+        Just names -> let emitted = S.fromList (M.elems names)
+                      in case apkg_final_wire_types apkg of
+                           Just _ -> (`S.notMember` emitted)
+                           Nothing -> \n -> n `S.notMember` emitted || M.lookup n names == Just n
+    (cached, mapped) = case apkg_final_wire_types apkg of
+        Just ts -> (ts, M.empty)
+        Nothing -> (M.empty, case apkg_final_wire_names apkg of
+            -- Preserve the upstream pre-codegen/Bluesim query fallback.
+            Nothing -> raw
+            Just names -> MS.fromListWith (M.unionWith S.union)
+                [(final, ts) | (n, ts) <- M.toList raw,
+                               Just final <- [M.lookup n names]])
+
+-- Capture the backend's actual expression aliases after optimization. The
+-- emitted-name map both proves liveness and applies final Verilog renaming.
+getFinalWireTypeCandidates :: M.Map String String -> ASPackage -> M.Map String (S.Set IType)
+getFinalWireTypeCandidates names pkg = MS.fromListWith S.union
+    [(final, ts) | (name, ts0) <- M.toList observed,
+                   let ts = S.filter (not . isBitType) ts0,
+                   not (S.null ts), Just final <- [M.lookup name names]]
+  where observed = namedSourceTypes (aspkg_values pkg ++ aspkg_inout_values pkg)
+                                   (aspkg_expr_types pkg)
+
+-- Keep the declared map's existing aliases, and add their physical spelling
+-- when codegen renamed them (including collision-aware dollar removal).
+namedDeclaredWireTypeMap :: APackage -> [(String, IType)]
+namedDeclaredWireTypeMap apkg = stableOrdNub (declared ++ renamed)
+  where
+    declared = declaredWireTypeMap apkg
+    renamed = case apkg_final_wire_names apkg of
+        Nothing -> []
+        Just names -> [(final, t) | (n,t) <- declared,
+                                   Just final <- [M.lookup n names], final /= n]
 
 -- by name, and then by the size in bits of the observed expression
-observedWireTypesBySize :: APackage -> M.Map String (M.Map Integer (S.Set IType))
-observedWireTypesBySize apkg = MS.fromListWith (M.unionWith S.union)
+sourceObservedWireTypes :: Maybe (S.Set String) -> APackage -> M.Map String (M.Map Integer (S.Set IType))
+sourceObservedWireTypes (Just wanted) _ | S.null wanted = M.empty
+sourceObservedWireTypes wanted apkg = MS.fromListWith (M.unionWith S.union)
     [(name, M.singleton (size e) ts) | (e,ts) <- M.toList observed,
                                        name <- S.toList (names e)]
   where
     size e = case ae_type e of
                ATBit n -> n
                _ -> -1
-    -- Many retained observations can refer to aliases of the same value.
-    -- Union their interpretations before expanding names so this join does
-    -- not generate a quadratic number of repeated (name, type-set) pairs.
+    -- CSE and retained anchors can observe the same expression through many
+    -- aliases. Union those interpretations before expanding its names: doing
+    -- that expansion per observation generates a quadratic number of repeated
+    -- (name, type-set) pairs when there are many aliases of one value.
     -- A key that a later pass reduced to a constant or to an unspecified
     -- value no longer identifies a signal: it equals the body of every
     -- definition with that value.
@@ -113,18 +178,23 @@ observedWireTypesBySize apkg = MS.fromListWith (M.unionWith S.union)
               [(d, fi) | AIActionValue { aif_value = d, aif_fieldinfo = fi } <- apkg_interface apkg]
     -- A method result can be split across several physical ports. Match
     -- each element to its own port; the aggregate method is not a wire.
-    outputDefs (ADef _ (ATTuple ts) (ATuple _ es) _, fi) =
-        zipWith3 (\i t e -> ADef i t e []) (mkNamedOutputs fi) ts es
-    outputDefs (ADef _ t e _, fi) =
-        [ADef i t e [] | [i] <- [mkNamedOutputs fi]]
-    namedDefs = apkg_local_defs apkg ++ concatMap outputDefs ifcDefs
-    defs = namedDefs ++ map fst ifcDefs
-    defmap = M.fromList [(i, canonical e) | ADef i _ e _ <- defs]
-    canonical e@(ASDef _ i) = M.findWithDefault e i defmap
-    canonical e = e
-    nameIndex = M.fromListWith S.union
-        [(canonical e, S.singleton (getIdString i)) | ADef i _ e _ <- namedDefs]
-    names e = M.findWithDefault S.empty e nameIndex `S.union` leafNames e
+    -- A result port is keyed by the value it carries, never by its own
+    -- name: a renamed port can have the name of another method or of a
+    -- local definition, and would then be given that signal's types.
+    outputKeys (ADef _ (ATTuple _) (ATuple _ es) _, fi) =
+        [(canonical e, i) | (i, e) <- zip (mkNamedOutputs fi) es,
+                            not (containsAny e)]
+    outputKeys (ADef m t _ _, fi) =
+        [(canonical (ASDef t m), i) | [i] <- [mkNamedOutputs fi]]
+    localKeys = [(canonical (ASDef t i), i) | ADef i t _ _ <- apkg_local_defs apkg]
+    canonical = canonicalSourceExpr (apkg_local_defs apkg ++ map fst ifcDefs)
+    nameIndex = MS.fromListWith S.union
+        [(key, S.singleton name) |
+          (key, i) <- localKeys ++ concatMap outputKeys ifcDefs,
+          let name = getIdString i, wantedName name]
+    wantedName n = maybe True (S.member n) wanted
+    names e = M.findWithDefault S.empty e nameIndex `S.union`
+              S.filter wantedName (leafNames e)
     leafNames (ASPort _ i) = S.singleton (getIdString i)
     leafNames (AMethValue _ i m) = methodNames i m Nothing
     leafNames (AMethCall _ i m _) = methodNames i m Nothing
@@ -136,7 +206,7 @@ observedWireTypesBySize apkg = MS.fromListWith (M.unionWith S.union)
     -- A method with one copy has one result port whatever its arguments
     -- are.  The ports of a method with several copies are numbered, and
     -- which copy a call uses is not recorded here, so it gets no name.
-    methodIndex = M.fromListWith S.union
+    methodIndex = MS.fromListWith S.union
         [((avi_vname v,m,index), S.fromList $
             [inst ++ "$" ++ port, inst ++ "." ++ port] ++
             [inst | isRegInst v && port == qoutPortStr]) |

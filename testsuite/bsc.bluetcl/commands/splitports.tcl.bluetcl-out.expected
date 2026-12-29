@@ -80,7 +80,6 @@
   inflight.ENQ Bool
   inflight.FULL_N Bool
   inflight.RST Reset
-  inflight_first____d6 SplitPortsTest::Inner
   last_header SplitPortsTest::Header
   last_header.CLK Clock
   last_header.D_IN SplitPortsTest::Header

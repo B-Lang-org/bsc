@@ -12,6 +12,10 @@ bsc_compile CoercionMethodConds.bsv {-verilog -elab -keep-method-conds}
 bsc_compile CoercionOrder.bsv {-verilog -elab}
 bsc_compile CoercionSameName.bsv {-sim -elab}
 bsc_compile DeadCoercion.bsv {-verilog -elab}
+bsc_compile LateCseTypes.bsv {-verilog -elab -opt-join-defs}
+bsc_compile IsolationTypes.bs {-verilog -elab}
+bsc_compile ResultPortNames.bsv {-sim -elab}
+bsc_compile DeclaredNames.bsv {-verilog -elab -remove-dollar}
 bsc_compile SplitPortsTest.bs {-verilog -elab}
 bsc_compile ClockTest.bsv {-verilog -elab}
 bsc_compile WireTypeMapPorts.bsv {-verilog -elab -keep-fires}
@@ -81,6 +85,14 @@ if {[file exists $dead_ba] && [file size $dead_ba] < 100000} {
 } else {
     fail "`mkDeadCoercion.ba' should hold no dropped logic"
 }
+bluetcl_run_compare_pass latecsetypes.tcl
+bluetcl_run_compare_pass isolationtypes.tcl
+
+# A result port named like another method keeps its own type in the Bluesim
+# query, and declared types follow dollar removal without observations.
+bluetcl_run_compare_pass resultportnames.tcl
+bluetcl_run_compare_pass declarednames.tcl
+
 
 # Coverage: SplitPorts sub-interface with collapsed method arg
 bluetcl_run_compare_pass splitports.tcl
