@@ -814,6 +814,8 @@ matchTop bound_tyvars mtch (IsIn c1 ts1) (IsIn c2 ts2) =
         -- rtrace ("matchTop 0: " ++ ppReadable (name c1, funDeps c1, ts1, ts2)) $
         let mfd bs =
                 -- first check that the nonfundep types match
+                -- (lookfor's mayEqMatch repeats this test for its equality
+                -- matcher, so a change to it must be made there too)
                 let nbs = map not bs
                     v1 = (boolCompress nbs ts1)
                     v2 = (boolCompress nbs ts2)
