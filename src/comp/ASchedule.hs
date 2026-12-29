@@ -65,7 +65,7 @@ import AUses(-- re-exported interface
              Rule(..), ruleName, rulePred, ruleAncestor,
              RuleUsesMap,
              rumToObjectMap, rumToMethodUseMap,
-             rumGetMethodIds, rumRuleUsesFF,
+             rumGetMethodIds, rumRuleUsesTaskAction, rulesWithEscapingTaskValue,
              getMethodActionUses, rumGetActionUses, lookupMethodActionUse)
 import Wires(WireProps(..), ClockDomain(..))
 import APaths(PathUrgencyPairs, PathNode)
@@ -1550,18 +1550,37 @@ aSchedule_step3 errh flags prefix pps amod ( scConflictMap0
       all_domain_map =
           M.union rule_domain_map (M.fromList (concatMap ifcDomains ifs))
 
-  -- the second list is edges which only result from foreign function
-  -- execution order.  since these could be as simple as using $display
-  -- in two rules, they are not used to constrain schedinfo (the user
-  -- already gets a warning for uses of $display in methods)
+      -- the rules and methods from which the result of a value-returning
+      -- task can get out in the cycle of the call
+      task_value_escape_rules =
+          rulesWithEscapingTaskValue (apkg_local_defs amod) state ifs userARules
+
+  -- arb_earliness_av_edges and arb_earliness_ffunc_edges are edges which
+  -- only result from foreign task execution order: the Verilog executes the
+  -- tasks of a clock domain in earliness order, in one block at the
+  -- negative clock edge.
+  -- arb_earliness_av_edges are the edges into a rule or method from which
+  -- the result of a value-returning task (such as $stime, $swriteAV or an
+  -- imported ActionValue function) can get out in the cycle of the call.
+  -- The Verilog assigns that result after the tasks of the earlier rule or
+  -- method have executed, so a caller must not be able to feed the result
+  -- back into the earlier one: these edges are used for schedinfo (where
+  -- they give SBR).  They still carry CFFuncArbitraryChoice, so that Bluesim
+  -- can drop them from a cycle when it merges schedules.
+  -- arb_earliness_ffunc_edges are all the other edges.  since these could
+  -- be as simple as using $display in two rules, they are not used to
+  -- constrain schedinfo (the user already gets a warning for uses of
+  -- $display in methods)
+
   -- we use cf_or_disjoint here even though conflict-free rules have an order
   -- because their order will be enforced by the ME and CF arbitrary edges below
   -- XXX we might miss some ordering warnings this way
-  (arb_earliness_edges, arb_earliness_ffunc_edges) <-
+  (arb_earliness_edges, arb_earliness_av_edges, arb_earliness_ffunc_edges) <-
       convEM errh $
       warnAndRecordArbitraryEarliness flags nm final_reverse_earliness_order
           cf_or_disjoint ruleUseMap cfConflictMapFinal scConflictMapFinal
           sched_id_order userARulesMap all_domain_map
+          task_value_escape_rules
 
   -- ====================
   -- We also need to add arbitrary execution order edges for CF and ME rules
@@ -1600,7 +1619,8 @@ aSchedule_step3 errh flags prefix pps amod ( scConflictMap0
   let
       -- We want to add the following edges to the seq_graph.
       new_map_edges = arb_urgency_edges ++
-                      arb_earliness_edges ++ arb_earliness_ffunc_edges ++
+                      arb_earliness_edges ++ arb_earliness_av_edges ++
+                      arb_earliness_ffunc_edges ++
                       me_and_cf_assump_edges
 
       seq_graph_final = addEdgesToCSGraph new_map_edges seq_graph
@@ -1621,9 +1641,9 @@ aSchedule_step3 errh flags prefix pps amod ( scConflictMap0
   -- ----------
   -- For computing schedInfo
 
-  -- make a version of the map without the ffunc edges,
-  -- for computing the schedinfo (but without the ffunc edges,
-  -- because $display shouldn't restrict method use)
+  -- make a version of the map without arb_earliness_ffunc_edges,
+  -- for computing the schedinfo (because $display shouldn't restrict
+  -- method use), but with arb_earliness_av_edges
 
   -- we also need to make updated versions of the cf/sc/pc conflict maps
 
@@ -1632,6 +1652,7 @@ aSchedule_step3 errh flags prefix pps amod ( scConflictMap0
   let
       -- in the form (r1,r2) where r1 executes before r2
       new_edges_no_ffunc = arb_urgency_edges ++ arb_earliness_edges
+                           ++ arb_earliness_av_edges
                            ++ me_and_cf_assump_edges
 
       seq_graph_final_no_ffunc =
@@ -1649,16 +1670,31 @@ aSchedule_step3 errh flags prefix pps amod ( scConflictMap0
               add_func (v1,v2,e) g =
                   -- XXX use addEdgeWith internalError
                   G.addWeakEdge (G.addWeakEdge g (v1,v2,e)) (v2,v1,e)
-          in  foldr add_func cfConflictMapFinal conflict_edges_to_add
+              -- (arb_earliness_av_edges can hold an edge for each pair of
+              -- rules, so fold strictly; the reversed list adds the edges
+              -- in the order of foldr, and addWeakEdge keeps the first)
+          in  foldl' (flip add_func) cfConflictMapFinal
+                  (reverse conflict_edges_to_add)
 
       scMap_with_arb =
-          let add_func edge graph =
-                  -- XXX use addEdgeWith internalError
-                  G.addWeakEdge graph edge
-          in  foldr add_func scConflictMapFinal conflict_edges_to_add
+          -- XXX use addEdgeWith internalError
+          foldl' G.addWeakEdge scConflictMapFinal
+              (reverse conflict_edges_to_add)
 
-      -- the pcmap should be unchanged
-      pcMap_with_arb = pcConflictMapFinal
+      -- an edge of arb_earliness_av_edges between two methods makes the
+      -- pair SBR (not SB), so that one rule of a caller cannot feed the
+      -- result of the later method into an argument or the enable of the
+      -- earlier one (schedInfo looks up this map only for pairs of methods)
+      pc_av_edges_to_add =
+          [ (r1, r2, [CArbitraryChoice])
+          | (v1, v2, _) <- arb_earliness_av_edges,
+            let r1 = getCSNId v1,
+            let r2 = getCSNId v2,
+            r1 `S.member` ifcRuleNamesSet,
+            r2 `S.member` ifcRuleNamesSet ]
+
+      pcMap_with_arb =
+          foldl' G.addWeakEdge pcConflictMapFinal (reverse pc_av_edges_to_add)
 
   -- ----------
   -- make the combined map too
@@ -1667,14 +1703,14 @@ aSchedule_step3 errh flags prefix pps amod ( scConflictMap0
   -- so if there's a path found in some of the later checking,
   -- we can use this map to explain the edges along the path
   let seq_map_final_no_ffunc =
-          foldl G.addWeakEdge seq_map new_edges_no_ffunc
+          foldl' G.addWeakEdge seq_map new_edges_no_ffunc
 
   -- also, we want to dump it
   -- XXX alternatively, we dump the seq_graph_final and just look up the
   -- XXX new edges in a map
   --
-  -- XXX this does not include the ffunc edges, which only exist for
-  -- XXX making Verilog and Bluesim try to do tasks in the same order.
+  -- XXX this does not include arb_earliness_ffunc_edges, which only exist
+  -- XXX for making Verilog and Bluesim try to do tasks in the same order.
   -- XXX We don't warn about those edges, though (do we?), so the user
   -- XXX probably doesn't need them in debugging anyway
   when (dumpDOT) $
@@ -1703,7 +1739,8 @@ aSchedule_step3 errh flags prefix pps amod ( scConflictMap0
                        mkRuleRelationDB ruleNames rule_disjoint
                            cfConflictMap0 scConflictMap0
                            resDrops' cycleDrops scConflictEdgesSP
-                           (arb_earliness_edges ++ arb_earliness_ffunc_edges)
+                           (arb_earliness_edges ++ arb_earliness_av_edges ++
+                            arb_earliness_ffunc_edges)
 
   -- record the db in the state
   s <- get
@@ -1853,13 +1890,14 @@ warnAndRecordArbitraryEarliness ::
                  Flags -> AId -> [ARuleId] ->
                  RuleDisjointTest -> RuleUsesMap ->
                  ConflictMap -> ConflictMap -> SchedOrdMap -> M.Map AId ARule ->
-                 M.Map ARuleId (Maybe ClockDomain) ->
+                 M.Map ARuleId (Maybe ClockDomain) -> S.Set ARuleId ->
                  ErrorMonad ([(CSNode,CSNode,CSEdge)],
+                             [(CSNode,CSNode,CSEdge)],
                              [(CSNode,CSNode,CSEdge)])
 warnAndRecordArbitraryEarliness
                  flags moduleId reverse_earliness rule_disjoint rmap
                  cmap_cf cmap_sc sched_id_order user_arules_map
-                 all_domain_map =
+                 all_domain_map task_value_escape_rules =
     let
         -- find conflicting methods in r1 and r2 which are problematic
         -- if ordered abitrarily.
@@ -1928,31 +1966,41 @@ warnAndRecordArbitraryEarliness
 
         -- find the clock domain for a rule or interface method
         domain rid = M.findWithDefault Nothing rid all_domain_map
+        same_domain r1 r2 =
+            case (domain r1, domain r2) of
+              (Just d1, Just d2) -> d1 == d2
+              _                  -> False
 
         is_user_rule rid = rid `M.member` user_arules_map
 
         -- in the absence of having added foreign func edges to the
-        -- cfConflict graph to begin with, we check for orders now
-        has_task_order r1 r2 =
+        -- cfConflict graph to begin with, we check for orders now.
+        -- Only sequential foreign task actions (AFCall / ATaskAction) run in
+        -- the negedge CLK block; pure combinational AFunCall (e.g. $signed)
+        -- does not participate in sequential task ordering.
+        has_task_order r_later r_earlier =
             -- it has no order (and was not reported as arbitrary)
-            isNothing (G.lookup (r1, r2) cmap_cf)
+            isNothing (G.lookup (r_later, r_earlier) cmap_cf)
             -- and the reason for CF is not that the rules are exclusive
-            && not (rule_disjoint r1 r2)
-            -- and there are foreign funcs in both rules
+            && not (rule_disjoint r_later r_earlier)
+            -- and there are sequential foreign task actions in both rules
             -- XXX this does not account for disjoint conditions on the ffuncs
             -- XXX nor does it exempt some functions, like $time
-            -- XXX nor does it handle the fact that a predicate use
-            -- XXX probably ought to imply an urgency edge.
             -- XXX (This can be cleaned up when a better mechanism for
             -- XXX importing ffuncs is added -- that allows indicating which
             -- XXX funcs need to order with others?)
-            && rumRuleUsesFF rmap r1
-            && rumRuleUsesFF rmap r2
-            -- and both are rules or both are methods
-            -- (no order is recorded between a method and a rule)
-            && ((is_user_rule r1) == (is_user_rule r2))
-            -- and they are in the same clock domain
-            && ((domain r1) == (domain r2))
+            && rumRuleUsesTaskAction rmap r_later
+            && rumRuleUsesTaskAction rmap r_earlier
+            -- and the rules are in the same clock domain
+            && same_domain r_later r_earlier
+
+        -- An edge of arb_earliness_ffunc_edges is recorded between two rules
+        -- or between two methods, but not between a method and a rule:
+        -- Bluesim replaces a method with the rule that calls it, and if
+        -- that rule also calls a method with a real order after the same
+        -- rule, the two edges form a cycle that Bluesim cannot break.
+        has_ffunc_only_order r_later r_earlier =
+            is_user_rule r_later == is_user_rule r_earlier
 
         has_shadowing r1 r2 =
             let sc1 = (r1, r2) `G.member` cmap_sc
@@ -1970,10 +2018,16 @@ warnAndRecordArbitraryEarliness
              WActionShadowing (pString_r r_earlier) (pString_r r_later)
                  (map pfpString ms))
 
-        foldfunc r (edges, ffunc_edges, arb_msgs, shadow_msgs, rs_so_far) =
+        foldfunc r (edges, av_edges, ffunc_edges, arb_msgs, shadow_msgs, rs_so_far) =
             let arbs = filter (is_earliness_arbitrary r) rs_so_far
                 new_arb_msgs = mapMaybe (warn_earliness_choice r) arbs
-                ffunc_arbs = filter (has_task_order r) rs_so_far
+                task_arbs = filter (has_task_order r) rs_so_far
+                -- the edges into r are av edges if a task result can get
+                -- out of r, and ffunc edges otherwise
+                (av_arbs, ffunc_arbs) =
+                    if (r `S.member` task_value_escape_rules)
+                    then (task_arbs, [])
+                    else ([], filter (has_ffunc_only_order r) task_arbs)
                 shadows = mapMaybe (has_shadowing r) rs_so_far
                 new_shadow_msgs = map warn_action_shadowing shadows
                 new_edges =
@@ -1981,25 +2035,29 @@ warnAndRecordArbitraryEarliness
                     -- says that r2 must execute before r
                     [(mkCSNExec sched_id_order r2, mkCSNExec sched_id_order r, CSE_Conflict [CArbitraryChoice])
                          | r2 <- arbs ]
+                new_av_edges =
+                    [(mkCSNExec sched_id_order r2, mkCSNExec sched_id_order r, CSE_Conflict [CFFuncArbitraryChoice])
+                         | r2 <- av_arbs ]
                 new_ffunc_edges =
                     [(mkCSNExec sched_id_order r2, mkCSNExec sched_id_order r, CSE_Conflict [CFFuncArbitraryChoice])
                          | r2 <- ffunc_arbs ]
             in  (new_edges ++ edges,
+                 new_av_edges ++ av_edges,
                  new_ffunc_edges ++ ffunc_edges,
                  new_arb_msgs ++ arb_msgs,
                  new_shadow_msgs ++ shadow_msgs,
                  r:rs_so_far)
 
         -- this starts with the earliest rule
-        (edges, ffunc_edges, arb_msgs, shadow_msgs, _) =
-            foldr foldfunc ([],[],[],[],[]) reverse_earliness
+        (edges, av_edges, ffunc_edges, arb_msgs, shadow_msgs, _) =
+            foldr foldfunc ([],[],[],[],[],[]) reverse_earliness
 
         msgs = arb_msgs ++
                if (warnActionShadowing flags) then shadow_msgs else []
     in
         if (null msgs)
-        then return (edges, ffunc_edges)
-        else EMWarning msgs (edges, ffunc_edges)
+        then return (edges, av_edges, ffunc_edges)
+        else EMWarning msgs (edges, av_edges, ffunc_edges)
 
 
 warnAndRecordArbitraryUrgency ::
