@@ -5,3 +5,8 @@
 # spellings written to a container and read back (StringTable.hs).
 bluehs_run_pass Utf8Bytes.hs
 bluehs_run_pass StringTable.hs
+
+# The readers of a stored spelling answer as the String does, for an
+# FString (PackedReaders.hs) and for an Id (IdReaders.hs).
+bluehs_run_pass PackedReaders.hs
+bluehs_run_pass IdReaders.hs

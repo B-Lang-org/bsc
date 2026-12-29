@@ -487,16 +487,21 @@ foldrChars f z s =
                   in  go 0
       Gen k -> foldr f z (genSpelling k)
 
--- isSuffixOf str (toString s), comparing code points from the end.
+-- isSuffixOf str (toString s): str is compared with the code points that
+-- end s, found by stepping back from the end, in constant stack.
 isSuffixOfChars :: String -> SString -> Bool
 isSuffixOfChars str s =
     case entryOf s of
-      Packed p -> let endsAt e [] = e
-                      endsAt e (c : cs) =
-                          let j = endsAt e cs
-                              i = codeStart p (j - 1)
-                          in  if j > 0 && codeAt p i == ord c then i else -1
-                  in  endsAt (SBS.length p) str >= 0
+      Packed p -> let -- the start of the last k code points before e, or -1
+                      back :: Int -> Int -> Int
+                      back e k | k <= 0 = e
+                               | e <= 0 = -1
+                               | otherwise = back (codeStart p (e - 1)) (k - 1)
+                      go _ [] = True
+                      go i (c : cs) = codeAt p i == ord c &&
+                                      go (i + leadWidth (byteAt p i)) cs
+                      i0 = back (SBS.length p) (length str)
+                  in  i0 >= 0 && go i0 str
       Gen k -> isSuffixOf str (genSpelling k)
 
 -- lookup (toString s) tbl, comparing each key with packs.

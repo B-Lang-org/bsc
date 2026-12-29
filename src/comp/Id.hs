@@ -553,7 +553,7 @@ isRuleId idx = hasIdProp idx IdPRule
 isBadId :: Id -> Bool
 isBadId idx = hasIdProp idx IdP_bad_name
 
--- Quality score for an optional Id: higher = preferred as canonical.
+-- | Quality score for an optional Id: higher = preferred as canonical.
 -- Used wherever we pick the "best" Id from a group of equivalent ones
 -- (e.g. ITransform.runCSE's pickId, IExpand.eqPtrs's pass-2).
 -- An IdP_keep'd Id beats a non-bad Id beats a bad Id beats no name at all.
