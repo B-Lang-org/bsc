@@ -84,10 +84,17 @@ getOpSizes PrimSL      e = [aSize e, unused]
 getOpSizes PrimSRL     e = [aSize e, unused]
 getOpSizes PrimSRA     e = [aSize e, unused]
 getOpSizes PrimZeroExt _ = [unused, unused, unused]
-getOpSizes PrimSignExt e = [unused, aSize ((ae_args e)!!0), aSize e]
+getOpSizes PrimSignExt e = [unused, aSize (primArg 0 e), aSize e]
 getOpSizes PrimTrunc   e = [unused, aSize e, unused]
-getOpSizes PrimExtract e = [aSize ((ae_args e)!!0), unused, aSize e]
-getOpSizes PrimConcat  e = [aSize ((ae_args e)!!0), aSize ((ae_args e)!!1), aSize e]
+getOpSizes PrimExtract e = [aSize (primArg 0 e), unused, aSize e]
+getOpSizes PrimConcat  e = [aSize (primArg 0 e), aSize (primArg 1 e), aSize e]
 getOpSizes PrimSelect  e = internalError $ "APrims: PrimSelect should not occur"
 getOpSizes _           e = [aSize e]  -- by default just give the result size
 
+-- The argument of a primitive at the given position, counted from 0
+primArg :: Int -> AExpr -> AExpr
+primArg n e =
+    case e of
+      APrim { ae_args = args } | (a:_) <- drop n args -> a
+      _ -> internalError ("APrims.getOpSizes: no argument " ++ show n ++
+                          " in: " ++ ppReadable e)
