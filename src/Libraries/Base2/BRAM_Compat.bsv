@@ -315,8 +315,10 @@ module vBRAM2#(Bool hasOutputRegister, Clock clkA, Reset rstNA, Clock clkB, Rese
       method DOB read() clocked_by(clkB) reset_by(rstB);
    endinterface: b
 
-   schedule (a_put, a_read) CF (a_put, a_read);
-   schedule (b_put, b_read) CF (b_put, b_read);
+   schedule (a_read) CF (a_put, a_read);
+   schedule a_put C a_put;
+   schedule (b_read) CF (b_put, b_read);
+   schedule b_put C b_put;
 
 endmodule: vBRAM2
 
@@ -353,8 +355,10 @@ module vBRAM2Load#(Bool hasOutputRegister, Clock clkA, Reset rstNA, Clock clkB, 
       method DOB read() clocked_by(clkB) reset_by(rstB);
    endinterface: b
 
-   schedule (a_put, a_read) CF (a_put, a_read);
-   schedule (b_put, b_read) CF (b_put, b_read);
+   schedule (a_read) CF (a_put, a_read);
+   schedule a_put C a_put;
+   schedule (b_read) CF (b_put, b_read);
+   schedule b_put C b_put;
 
 endmodule: vBRAM2Load
 
@@ -895,7 +899,8 @@ module vBRAM1#(Bool hasOutputRegister)(BRAM_PORT#(addr, data))
    method put(WE, (* reg *)ADDR, (* reg *)DI) enable(EN) clocked_by(clk) reset_by(rst);
    method DO  read() clocked_by(clk) reset_by(rst);
 
-   schedule (put, read) CF (put, read);
+   schedule (put, read) CF (read);
+   schedule put C put;
 
 endmodule: vBRAM1
 
@@ -919,7 +924,8 @@ module vBRAM1Load#(Bool hasOutputRegister, String file, Integer binary)(BRAM_POR
    method put(WE, (* reg *)ADDR, (* reg *)DI) enable(EN) clocked_by(clk) reset_by(rst);
    method DO read() clocked_by(clk) reset_by(rst);
 
-   schedule (put, read) CF (put, read);
+   schedule (put, read) CF (read);
+   schedule put C put;
 
 endmodule: vBRAM1Load
 
@@ -1170,7 +1176,8 @@ module vBRAM1BE#(Bool hasOutputRegister)(BRAM_PORT_BE#(addr, data, n))
    method put(WE, (* reg *)ADDR, (* reg *)DI) enable(EN) clocked_by(clk) reset_by(rst);
    method DO  read() clocked_by(clk) reset_by(rst);
 
-   schedule (put, read) CF (put, read);
+   schedule (put, read) CF (read);
+   schedule put C put;
 
 endmodule: vBRAM1BE
 
@@ -1202,7 +1209,8 @@ module vBRAM1BELoad#(Bool hasOutputRegister, String file, Integer binary)(BRAM_P
    method put(WE, (* reg *)ADDR, (* reg *)DI) enable(EN) clocked_by(clk) reset_by(rst);
    method DO read() clocked_by(clk) reset_by(rst);
 
-   schedule (put, read) CF (put, read);
+   schedule (put, read) CF (read);
+   schedule put C put;
 
 endmodule: vBRAM1BELoad
 

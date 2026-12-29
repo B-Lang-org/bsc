@@ -1,0 +1,25 @@
+=== Generated schedule for sysCompatBRAM2Load ===
+
+Method schedule
+---------------
+Method: a_put
+Ready signal: True
+Conflict-free: a_read, b_put, b_read
+Conflicts: a_put
+ 
+Method: a_read
+Ready signal: True
+Conflict-free: a_put, a_read, b_put, b_read
+ 
+Method: b_put
+Ready signal: True
+Conflict-free: a_put, a_read, b_read
+Conflicts: b_put
+ 
+Method: b_read
+Ready signal: True
+Conflict-free: a_put, a_read, b_put, b_read
+ 
+Logical execution order: a_put, a_read, b_put, b_read
+
+==================================================
