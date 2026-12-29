@@ -1,0 +1,7 @@
+package UnbasedUnsizedStructUse() where
+
+import UnbasedUnsizedStruct
+
+-- b is left to its default, '1
+ones :: Ones
+ones = Ones { a = 0 }

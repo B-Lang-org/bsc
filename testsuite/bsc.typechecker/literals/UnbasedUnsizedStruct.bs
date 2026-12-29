@@ -1,0 +1,13 @@
+package UnbasedUnsizedStruct(Ones(..), Flag(..)) where
+
+-- A field default is typechecked in the package that uses the struct
+
+struct Ones =
+    a :: Bit 8
+    b :: Bit 8
+    b = '1
+
+struct Flag =
+    a :: Bit 8
+    f :: Bool
+    f = '0
