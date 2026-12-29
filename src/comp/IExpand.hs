@@ -862,7 +862,12 @@ iExpandModulePortArgs i clkRst ((Right (li,t)):as) e = do
         iconinfo = if isParam
                    then ICModParam t
                    else ICModPort t
-        e'= eSubst li (ICon arg_id iconinfo) e
+        -- a port of zero bits is not declared in the generated module,
+        -- so its uses get its only value, 0, and not a reference to it
+        arg_expr = if not isParam && t == itBit0
+                   then iMkLitSizeAt (getPosition li) 0 0
+                   else ICon arg_id iconinfo
+        e'= eSubst li arg_expr e
 
     when (isParamOnlyType t && not isParam) $
          deferErrors [(getPosition li, EParamOnlyType (getIdBaseString li) (pfpString t))]

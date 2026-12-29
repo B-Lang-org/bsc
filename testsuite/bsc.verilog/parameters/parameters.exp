@@ -41,6 +41,10 @@ compile_object_pass ModulePort_WithStaticValue_TopLevel.bsv
 link_objects_pass_bug sysModulePort_WithStaticValue_TopLevel.ba \
     sysModulePort_WithStaticValue_TopLevel
 
+# Test that the uses of a port of width zero, which the generated module
+# does not have, take the value 0 and do not refer to the port
+test_c_veri_bsv_modules ModulePort_ZeroWidth mkModulePort_ZeroWidth_Sub
+
 # ----------
 # Tests for module arguments as parameters
 
