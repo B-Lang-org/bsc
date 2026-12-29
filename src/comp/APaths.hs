@@ -119,7 +119,7 @@ import Pragma
 import Control.Monad(when)
 import Data.Maybe(isJust, isNothing, fromJust)
 import Data.List(partition, genericIndex, genericLength)
-import Id(unQualId, getIdBaseString)
+import Id(unQualId, getIdBaseString, isRdyId, dropReadyPrefixId)
 import Eval
 import Position(getPosition)
 import qualified Data.Map as M
@@ -1061,6 +1061,52 @@ aPathsPostSched flags pps apkg pathGraphInfo (ASchedule scheds _) = do
 
   let
 
+      user_rule_set = S.fromList user_rule_ids
+      rule_set      = S.fromList rule_ids
+
+      -- The RDY_* output port nodes of each method
+      rdy_outputs_by_meth = M.fromList
+          [ (dropReadyPrefixId m, [ PNTopMethodRes m o | o <- mkNamedOutputs (aif_fieldinfo iface) ])
+          | iface@(AIDef { aif_name = m }) <- apkg_interface apkg
+          , isRdyId m
+          ]
+
+      -- The conflicting more urgent rules and methods of each rule and
+      -- method.  A method appears under the names that the schedule uses
+      -- for it (the Ids of its rules, or the Id of a value method).
+      sched_conflicts = M.fromListWith (++)
+          [ (i, cs) | ASchedEsposito ss <- scheds, (i, cs) <- ss ]
+
+      -- AAddScheduleDefs.replaceReadyExpr puts the negated WILL_FIRE of
+      -- each conflicting more urgent user rule into the RDY_* output of
+      -- a method.  Only the output port changes: the CAN_FIRE and
+      -- WILL_FIRE of the method still use the ready condition from before
+      -- scheduling.  In the graph, the node of the RDY_* port also stands
+      -- for that earlier condition (it feeds the CAN_FIRE), so an edge
+      -- from the rule into that node would continue into the logic of
+      -- the method.  The WILL_FIRE nodes are instead recorded here, as
+      -- further sources of the port, for the collection of paths below.
+      --
+      -- For a method with several rules, the output is the OR, over the
+      -- rules, of the CAN_FIRE of the rule ANDed with its negated
+      -- blockers.  The condition that selects a rule then reaches the
+      -- port as well, so the CAN_FIRE nodes are sources too.
+      rdy_sched_sources = M.fromList
+          [ (rdy_node, map PNWillFire blockers ++ selectors)
+          | iface <- apkg_interface apkg
+          , let m = aif_name iface
+          , not (isRdyId m)
+          , let rids = aIfaceSchedNames iface
+          , let blockers = [ r | rid <- rids
+                               , r <- M.findWithDefault [] rid sched_conflicts
+                               , S.member r user_rule_set ]
+          , not (null blockers)
+          , let selectors = case rids of
+                              (_:_:_) -> map PNCanFire rids
+                              _       -> []
+          , rdy_node <- M.findWithDefault [] m rdy_outputs_by_meth
+          ]
+
       -- In Esposito, the scheduler can add the following types of paths:
       --   The WF for a user-generated rule can have paths from the
       --     WF of conflicting more urgent rules
@@ -1069,8 +1115,8 @@ aPathsPostSched flags pps apkg pathGraphInfo (ASchedule scheds _) = do
       --   The RDY of a method can have paths from the WF of
       --     conflicting more urgent rules
       mkSchedEdges (ASchedEsposito ss) =
-        let isUserRule i = i `elem` user_rule_ids
-            isRule     i = i `elem` rule_ids
+        let isUserRule i = S.member i user_rule_set
+            isRule     i = S.member i rule_set
             ss'        = [(i, partition isRule cs) | (i,cs) <- ss ]
             (rule_sched, meth_sched) = partition (isUserRule . fst) ss'
             rr_edges = -- WF of conflicting rule -> WF of user-rule
@@ -1084,6 +1130,8 @@ aPathsPostSched flags pps apkg pathGraphInfo (ASchedule scheds _) = do
                        , vm <- vmcs
                        ]
             rm_edges = -- WF of conflicting rule -> RDY of a method
+                       -- (the internal node; the RDY_* port is handled
+                       -- by rdy_sched_sources)
                        [ (PNWillFire r, PNTopMethodReady m)
                        | (m,(rcs,_)) <- meth_sched
                        , r <- rcs
@@ -1121,8 +1169,12 @@ aPathsPostSched flags pps apkg pathGraphInfo (ASchedule scheds _) = do
   let pathpairs = [ (input, output) |
                         -- we don't need to know the path
                         (input, rs) <- zip mod_inputs reachables,
+                        let reached = S.fromList (map fst rs),
                         output <- mod_outputs,
-                        isJust (lookup output rs) ]
+                        -- an output is reached directly or, for a RDY_*
+                        -- port, through a source that the schedule adds
+                        any (`S.member` reached)
+                            (output : M.findWithDefault [] output rdy_sched_sources) ]
 
   -- --------------------
   -- Convert the path ids from PathNode to VName
