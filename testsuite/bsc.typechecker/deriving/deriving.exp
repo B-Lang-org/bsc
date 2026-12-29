@@ -24,6 +24,7 @@ compare_file NoDerive2.bs.bsc-out
 
 compile_pass DerivingTest.bs 
 compile_pass Multiple.bs
+compile_pass DerivingEmpty.bs
 
 
 # --------------------
@@ -35,17 +36,55 @@ test_veri_only DerivingMod
 # tests for deriving via
 
 compile_pass DerivingVia.bs
-test_veri_only DerivingViaUsage
-# the via target must be a single-constructor single-argument wrapper;
-# anything else would compile to a partial unwrap case (silent
-# unspecified value in the hardware)
+test_c_veri DerivingViaUsage
+
+# methods with the class parameter in several arguments, in the result
+# and in the argument of a function argument; a type with a parameter
+# and a constructor with several arguments
+test_c_veri DerivingViaMethods
+
+# the class, the via target and the delegated method are the ones in
+# scope, whatever else has the same name
+test_c_veri DerivingViaScope
+
+# qualified names for the class and the via target
+compile_pass DerivingViaQualified.bs
+
+# "via" is a keyword only in a deriving clause
+compile_pass ViaIdentifier.bs
+
+# the ports of a via-derived SplitPorts type on a synthesized module
+test_c_veri DerivingViaSplitPorts
+if { $vtest == 1 } {
+    find_regexp mkDerivingViaSplitPorts.v {input  \[7 : 0\] putBar_1_x;}
+    find_regexp mkDerivingViaSplitPorts.v {input  \[15 : 0\] putBar_1_y;}
+    find_regexp mkDerivingViaSplitPorts.v {input  \[7 : 0\] putBaz_1_x;}
+    find_regexp mkDerivingViaSplitPorts.v {input  \[15 : 0\] putBaz_1_y;}
+    find_regexp mkDerivingViaSplitPorts.v {input  \[7 : 0\] putQux_1_1;}
+    find_regexp mkDerivingViaSplitPorts.v {input  \[15 : 0\] putQux_1_2;}
+    find_regexp mkDerivingViaSplitPorts.v {output \[7 : 0\] getBar_x;}
+    find_regexp mkDerivingViaSplitPorts.v {output \[15 : 0\] getBar_y;}
+    find_regexp mkDerivingViaSplitPorts.v {output \[23 : 0\] getBaz;}
+    find_regexp mkDerivingViaSplitPorts.v {output \[7 : 0\] getQux_1;}
+    find_regexp mkDerivingViaSplitPorts.v {output \[15 : 0\] getQux_2;}
+}
+
+# the via target must be a data type with one parameter and one visible
+# constructor that takes only the parameter; anything else would compile
+# to a partial unwrap case (silent unspecified value in the hardware)
 compile_fail_error DerivingViaMultiCon.bs T0000
 compare_file DerivingViaMultiCon.bs.bsc-out
-# if the type class argument is used as type argument in the
-# associated function, DerivingVia will generate a code that is
-# rejected during typechecker
-compile_fail_error DerivingViaHK.bs T0030
+compile_fail_error DerivingViaRecord.bs T0000
+compare_file DerivingViaRecord.bs.bsc-out
+compile_fail_error DerivingViaUnbound.bs T0007
+compare_file DerivingViaUnbound.bs.bsc-out
+
+# a method that has the class parameter under another type constructor
+# cannot be delegated: it would be derived as a call to itself
+compile_fail_error DerivingViaHK.bs T0000
 compare_file DerivingViaHK.bs.bsc-out
+compile_fail_error DerivingViaNested.bs T0000
+compare_file DerivingViaNested.bs.bsc-out
 
 compile_fail_error DerivingViaIllegal.bs T0000
 

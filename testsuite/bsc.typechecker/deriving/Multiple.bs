@@ -9,4 +9,3 @@ minTest = minBound
 
 maxTest :: Test1
 maxTest = maxBound
-

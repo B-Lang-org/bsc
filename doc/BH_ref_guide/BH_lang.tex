@@ -907,7 +907,7 @@ from every primitive type and every other type defined using a
 new type defined by a {\te{data}} definition is a ``sum of products'',
 or a ``union of products''.
 
-\gram{topDefn}{ \term{data} \nterm{typeId} \many{\nterm{tyVarId}} \term{=} \many{\nterm{summand} \term{|}} \opt{\nterm{derive}}}
+\gram{topDefn}{ \term{data} \nterm{typeId} \many{\nterm{tyVarId}} \term{=} \many{\nterm{summand} \term{|}} \many{\nterm{derive}}}
 
 \gram{summand}{\nterm{conId} \many{\nterm{type}}}
 
@@ -915,6 +915,8 @@ or a ``union of products''.
 
 \index{deriving@\te{deriving} (keyword)|textbf}
 \gram{derive}{\term{deriving} \term{(} \many{ \nterm{classId} \term{,} } \term{)} }
+
+\gram{derive}{\term{deriving} \nterm{classId} \term{via} \nterm{typeId} }
 
 \gram{fieldDef}{ \nterm{fieldId} \term{::} \nterm{type} }
 
@@ -945,7 +947,8 @@ operations corresponding to those classes (such as {\te{pack}} and
 {\te{unpack}} for the {\te{Bits}} class).  Type classes, instances,
 and {\te{deriving}} are described in more detail in sections
 {\ref{sec-overloading}}, {\ref{sec-classes}} and
-{\ref{sec-instances}}.
+{\ref{sec-instances}}.  The second form of the {\nterm{derive}} clause
+is described in section {\ref{sec-deriving-via}}.
 
 To construct a value corresponding to some {\te{data}} definition $T$,
 one simply applies the constructor to the appropriate number of
@@ -1050,7 +1053,7 @@ This is a
 specialized form of a {\te{data}} definition. The same field name may
 occur in more than one type.
 
-\gram{topDefn}{ \term{struct} \nterm{typeId} \many{\nterm{tyVarId}} \term{=} \term{\{} \many{ \nterm{fieldDef} \term{;} } \term{\}}  \opt{\nterm{derive}}}
+\gram{topDefn}{ \term{struct} \nterm{typeId} \many{\nterm{tyVarId}} \term{=} \term{\{} \many{ \nterm{fieldDef} \term{;} } \term{\}}  \many{\nterm{derive}}}
 \index{struct@\te{struct} (keyword)}
 
 \gram{fieldDef}{ \nterm{fieldId} \term{::} \nterm{type} }
@@ -1385,6 +1388,51 @@ five = 5
 eatApple :: Apples -> Apples
 eatApple n = n - 1
 \EBS
+
+\subsubsection{Deriving via another type}
+
+\label{sec-deriving-via}
+
+\index{via@\te{via} (in \te{deriving})|textbf}
+A class can also be derived for a type by reusing the instance that
+the class has for a wrapper around that type.  On the definition of a
+type {\te{T}}, the clause {\te{deriving C via W}} declares an instance
+of the class {\te{C}} for {\te{T}}.  Each method of that instance
+calls the same method of the instance for {\te{W T}}, which must
+exist: it wraps each argument of type {\te{T}} with the constructor of
+{\te{W}} and unwraps a result of type {\te{W T}}.
+
+The wrapper {\te{W}} must be a data type with one type parameter and
+one constructor.  The constructor must have the same name as the type
+and take the parameter as its only argument.  In the type of each
+method of the class, the first parameter of the class can only appear
+as a whole argument or as the whole result.
+
+Example:
+\begin{verbatim}
+class Scale a where
+  double :: a -> a
+
+data ViaBits a = ViaBits a
+
+instance (Bits a n) => Scale (ViaBits a) where
+  double (ViaBits x) = ViaBits (unpack (pack x << 1))
+
+data Count = Count (UInt 8)
+  deriving (Bits)
+  deriving Scale via ViaBits
+\end{verbatim}
+
+The derived instance is equivalent to:
+\begin{verbatim}
+instance (Scale (ViaBits Count)) => Scale Count where
+  double x = case double (ViaBits x) of
+               ViaBits y -> y
+\end{verbatim}
+
+A type definition can have more than one {\te{deriving}} clause.  The
+word {\te{via}} has this meaning only in a {\te{deriving}} clause;
+elsewhere it is an ordinary identifier.
 
 % ----------------------------------------------------------------
 

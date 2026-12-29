@@ -1,0 +1,19 @@
+package DerivingViaQualified() where
+
+import qualified DerivingViaScope_Lib
+
+data Foo = Foo (Int 8)
+  deriving (Bits)
+  deriving DerivingViaScope_Lib.MyShow via DerivingViaScope_Lib.Hex
+
+class MyC a where
+  flag :: a -> Bool
+
+data W a = W a
+
+instance MyC (W a) where
+  flag _ = True
+
+-- a local target written with the name of its own package
+data Bar = Bar Bool
+  deriving MyC via DerivingViaQualified.W

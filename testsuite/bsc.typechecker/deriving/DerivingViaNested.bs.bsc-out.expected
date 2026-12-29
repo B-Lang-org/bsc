@@ -1,0 +1,5 @@
+checking package dependencies
+compiling DerivingViaNested.bs
+Error: "DerivingViaNested.bs", line 18, column 11: (T0000)
+  Illegal deriving: MyC via W: cannot delegate method gen, the class parameter
+  must be a whole argument or the whole result of the method

@@ -1,0 +1,61 @@
+package DerivingViaSplitPorts where
+
+import SplitPorts
+
+-- SplitPorts applies to method arguments and to method results.
+
+struct Bar =
+  { x :: UInt 8
+  ; y :: UInt 16
+  } deriving (Bits)
+    deriving SplitPorts via ShallowSplit
+
+-- the same fields, split by wrapping the type
+struct Baz =
+  { x :: UInt 8
+  ; y :: UInt 16
+  } deriving (Bits)
+
+-- a constructor with several arguments
+data Qux = Qux (UInt 8) (UInt 16)
+  deriving (Bits)
+  deriving SplitPorts via ShallowSplit
+
+interface Ifc =
+  putBar :: Bar -> Action
+  putBaz :: ShallowSplit Baz -> Action
+  putQux :: Qux -> Action
+  getBar :: Bar
+  getBaz :: Baz
+  getQux :: Qux
+
+{-# synthesize mkDerivingViaSplitPorts #-}
+mkDerivingViaSplitPorts :: Module Ifc
+mkDerivingViaSplitPorts = module
+  bar :: Reg Bar <- mkReg (Bar { x = 0; y = 0 })
+  baz :: Reg Baz <- mkReg (Baz { x = 0; y = 0 })
+  qux :: Reg Qux <- mkReg (Qux 0 0)
+  interface
+    putBar b = bar := b
+    putBaz (ShallowSplit b) = baz := b
+    putQux q = qux := q
+    getBar = bar
+    getBaz = baz
+    getQux = qux
+
+sysDerivingViaSplitPorts :: Module Empty
+sysDerivingViaSplitPorts = module
+  dut <- mkDerivingViaSplitPorts
+  done :: Reg Bool <- mkReg False
+  rules
+    when not done ==> do
+      dut.putBar (Bar { x = 0x12; y = 0x3456 })
+      dut.putBaz (ShallowSplit (Baz { x = 0x9a; y = 0xbcde }))
+      dut.putQux (Qux 0x78 0xf012)
+      done := True
+    when done ==> do
+      $display "%h %h" dut.getBar.x dut.getBar.y
+      $display "%h %h" dut.getBaz.x dut.getBaz.y
+      case dut.getQux of
+        Qux a b -> $display "%h %h" a b
+      $finish
