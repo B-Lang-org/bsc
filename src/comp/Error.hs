@@ -1018,6 +1018,7 @@ data ErrMsg =
         | WRuleNoActions String Bool
         | WRuleUndetPred Bool String [Position]
         | EDynamicRefinedMatch String
+        | ETypeArgNoValue String String  -- primitive, type
         | WMethodNeverReady String
         | WNoScheduleDump String [String]
 
@@ -4148,6 +4149,11 @@ getErrorText (EDynamicRefinedMatch con) =
             quote con ++ " cannot be elaborated: the constructor of the " ++
             "matched value is not known during elaboration (for example, " ++
             "the value is made from bits)."))
+
+getErrorText (ETypeArgNoValue prim ty) =
+    (Generate 146, empty,
+     s2par ("The type " ++ quote ty ++ ", an argument of " ++ quote prim ++
+            ", has no value."))
 
 
 ---------------------------------------------------------------------------

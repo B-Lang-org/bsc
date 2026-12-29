@@ -107,6 +107,14 @@ idSchedPragma = prelude_id_no fsSchedPragma
 idValueOf = prelude_id_no fsPrimValueOf
 idStringOf = prelude_id_no fsPrimStringOf
 idStringProxy = prelude_id_no fsStringProxy
+idNatCmp, idNatLt, idNatEq, idNatGt, idStrEq, idStrSame, idStrDiff :: Id
+idNatCmp  = prelude_id_no fsNatCmp
+idNatLt   = prelude_id_no fsNatLt
+idNatEq   = prelude_id_no fsNatEq
+idNatGt   = prelude_id_no fsNatGt
+idStrEq   = prelude_id_no fsStrEq
+idStrSame = prelude_id_no fsStrSame
+idStrDiff = prelude_id_no fsStrDiff
 idPrimIndex, idPrimSelectable, idPrimUpdateable, idPrimWriteable :: Id
 idPrimIndex = prelude_id_no fsPrimIndex
 idPrimSelectable = prelude_id_no fsPrimSelectable

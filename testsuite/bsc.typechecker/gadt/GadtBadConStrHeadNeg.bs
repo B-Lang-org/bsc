@@ -1,0 +1,5 @@
+package GadtBadConStrHeadNeg where
+
+-- As GadtBadConNumHeadNeg, with a string literal.
+data Bad where
+    K :: "x" Bool Bool

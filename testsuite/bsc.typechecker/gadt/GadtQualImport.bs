@@ -1,0 +1,32 @@
+package GadtQualImport where
+
+-- Constructors of where-declared types, built and matched through a
+-- qualified import: no, one and two arguments, next to an ordinary type.
+import qualified GadtQualLib
+
+dflt :: GadtQualLib.Wit a -> a
+dflt GadtQualLib.WBool = True
+dflt GadtQualLib.WInt = 7
+
+bitLen :: (Bits a n) => a -> Integer
+bitLen _ = valueOf n
+
+bw :: GadtQualLib.Boxed -> Integer
+bw (GadtQualLib.MkBoxed v) = bitLen v
+
+pw :: GadtQualLib.Pair2 -> Integer
+pw (GadtQualLib.MkPair2 v b) = if b then bitLen v else 0
+
+po :: GadtQualLib.Plain -> UInt 8
+po (GadtQualLib.PA x) = x
+po GadtQualLib.PB = 0
+
+{-# verilog sysGadtQualImport #-}
+sysGadtQualImport :: Module Empty
+sysGadtQualImport = module
+    rules
+        "r": when True ==> action
+            let b = GadtQualLib.MkBoxed (5 :: Bit 3)
+                p = GadtQualLib.MkPair2 (5 :: Bit 11) True
+            $display "%0d %0d %0d %0d %0d" (pack (dflt GadtQualLib.WBool)) (dflt GadtQualLib.WInt) (bw b) (pw p) (po (GadtQualLib.PA 9))
+            $finish 0

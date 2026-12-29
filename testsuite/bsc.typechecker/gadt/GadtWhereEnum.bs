@@ -1,0 +1,26 @@
+package GadtWhereEnum where
+
+-- A "data ... where" declaration whose constructors store nothing is an
+-- enumeration, like the same declaration in the ordinary form.
+data Color where
+    Red :: Color
+    Blue :: Color
+  deriving (Bits, Eq, FShow)
+
+-- A constructor without arguments that refines the type is not: the type
+-- is not an enumeration and nothing can be derived for it.
+data Wit a where
+    WBool :: Wit Bool
+    WAny  :: Wit a
+
+isBool :: Wit a -> Bool
+isBool WBool = True
+isBool WAny  = False
+
+{-# verilog sysGadtWhereEnum #-}
+sysGadtWhereEnum :: Module Empty
+sysGadtWhereEnum = module
+    rules
+        "r": when True ==> action
+            $display (fshow Red) " " (fshow Blue) " %0d %0d %0d" (valueOf (SizeOf Color)) (pack Blue) (pack (isBool WBool))
+            $finish 0

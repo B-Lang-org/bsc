@@ -1,0 +1,13 @@
+Expr a
+TaggedUnion {(GadtConBuild.Expr :: * -> *) a} polymorphic {members {{{GadtConBuild.Expr_$LitBool a} LitBool} {{GadtConBuild.Expr_$LitBits a b} LitBits} {{GadtConBuild.Expr_$AddUInt a} AddUInt} {a Plain}}} {position {GadtConBuild.bs 7 5}}
+GadtConBuild Expr
+GadtConBuild {Expr_$LitBool}
+GadtConBuild {Expr_$LitBits}
+GadtConBuild {Expr_$AddUInt}
+NatCmp a b
+TaggedUnion {(Prelude.NatCmp :: # -> # -> *) a b} polymorphic {members {{{Prelude.NatCmp_$NatLt a b c d e} NatLt} {{Prelude.NatCmp_$NatEq a b} NatEq} {{Prelude.NatCmp_$NatGt a b c d e} NatGt}}} {position {%/Libraries/Prelude.bs NNNN N {Library Prelude}}}
+TaggedUnion {(GadtMixedExBluetcl.MixedEx :: * -> *) a} {members {{{GadtMixedExBluetcl.MixedEx_$MkMixed Prelude.Bool b} MkMixed}}} {position {GadtMixedExBluetcl.bs 5 5}}
+TaggedUnion {(GadtMixedExBluetcl.DropFirst :: * -> # -> *) a n} {members {{{Prelude.Bit 8} MkDrop {width 8}}}} {position {GadtMixedExBluetcl.bs 10 5}}
+Struct {(GadtWildCon.Pos_$IsPos :: # -> # -> *) n _} polymorphic {members {}} {position {GadtWildCon.bs 5 4}}
+Struct {(Prelude.NatCmp_$NatLt :: # -> # -> # -> # -> # -> *) a b d e _} polymorphic {members {}} {position {%/Libraries/Prelude.bs NNNN N {Library Prelude}}}
+Enum {(GadtWhereEnum.Color :: *)} {members {Red Blue}} {width 1} {position {GadtWhereEnum.bs 5 5}}

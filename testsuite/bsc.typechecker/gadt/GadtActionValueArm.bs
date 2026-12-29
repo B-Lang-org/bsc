@@ -1,0 +1,46 @@
+package GadtActionValueArm where
+
+import FIFOF
+
+-- An ActionValue producer whose result goes through a nested refutable
+-- match with a guard: the producer runs once for each firing, and only the
+-- selected arm has an effect.
+data Chain where
+    Nil  :: Chain
+    More :: (Bits a sa) => a -> Chain -> Chain
+
+depthIs2 :: Chain -> Bool
+depthIs2 (More _ (More _ Nil)) = True
+depthIs2 _ = False
+
+mkChain :: Bit 4 -> Chain
+mkChain v = More v (More (v == 3) Nil)
+
+{-# verilog sysGadtActionValueArm #-}
+sysGadtActionValueArm :: Module Empty
+sysGadtActionValueArm = module
+    src   :: FIFOF (Bit 4) <- mkFIFOF
+    cnt   :: Reg (Bit 4) <- mkReg 0
+    produced :: Reg (Bit 4) <- mkReg 0
+    hits  :: Reg (Bit 4) <- mkReg 0
+    misses :: Reg (Bit 4) <- mkReg 0
+    let produce :: ActionValue (Bit 4)
+        produce = do
+            src.deq
+            produced := produced + 1
+            return src.first
+    rules
+        "feed": when cnt < 6 && cnt[0:0] == 0 ==> src.enq cnt
+        "tick": when True ==> cnt := cnt + 1
+        "use": when True ==> action
+            v <- produce
+            case mkChain v of
+                More w (More b Nil) when v > 1 -> action
+                    hits := hits + 1
+                    $display "hit v=%0d depth2=%0d" v (pack (depthIs2 (mkChain v)))
+                _ -> action
+                    misses := misses + 1
+                    $display "miss v=%0d" v
+        "done": when cnt == 10 ==> action
+            $display "produced=%0d hits=%0d misses=%0d" produced hits misses
+            $finish 0

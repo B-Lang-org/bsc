@@ -1,0 +1,29 @@
+package CmpNat where
+
+-- Branch on type-level numeric comparison with zero Add provisos on fitBits
+fitBits :: Bit a -> Bit b
+fitBits x =
+    case (cmpNat :: NatCmp a b) of
+        NatLt -> zeroExtend x
+        NatEq -> x
+        NatGt -> truncate x
+
+checkSumEq :: Bool
+checkSumEq =
+    case (cmpNat :: NatCmp (TAdd 3 5) 8) of
+        NatEq -> True
+        _     -> False
+
+{-# verilog sysCmpNat #-}
+sysCmpNat :: Module Empty
+sysCmpNat = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            let widen :: Bit 8 = fitBits (4'hA :: Bit 4)
+                same  :: Bit 8 = fitBits (8'h5C :: Bit 8)
+                trunc :: Bit 8 = fitBits (12'hABC :: Bit 12)
+            $display "widen=%0h same=%0h trunc=%0h sumeq=%0d"
+                widen same trunc (pack checkSumEq)
+            done := True
+            $finish 0

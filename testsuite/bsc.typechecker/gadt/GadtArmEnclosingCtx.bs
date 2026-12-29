@@ -1,0 +1,42 @@
+package GadtArmEnclosingCtx where
+
+-- An arm is part of the enclosing definition: a context of the enclosing
+-- definition can be used inside the arm, next to the stored evidence.
+class Marker a where
+    mark :: a -> Bit 8
+
+data Tag = Tag
+
+data Ex where
+    Mk :: a -> Ex
+
+data ExB where
+    MkB :: (Bits a sa) => a -> ExB
+
+-- A context without type variables.  There is no instance, so only the
+-- context of the enclosing definition can provide `Marker Tag'.
+use :: (Marker Tag) => Ex -> Bit 8
+use (Mk _) = mark Tag
+
+useB :: (Marker Tag) => ExB -> Bit 8
+useB (MkB _) = mark Tag
+
+data Pos n where
+    IsPos :: (Add 1 q n) => Pos n
+
+nz :: (Bits d w, Add 1 x w) => Maybe d
+nz = Valid (unpack 1)
+
+-- the arm needs (Bits d w) from the enclosing definition and (Add 1 q w)
+-- from the constructor
+poly :: (Bits d w) => Pos w -> Maybe d
+poly IsPos = nz
+
+{-# verilog sysGadtArmEnclosingCtx #-}
+sysGadtArmEnclosingCtx :: Module Empty
+sysGadtArmEnclosingCtx = module
+    rules
+        "r": when True ==> action
+            let v :: Maybe (Bit 4) = poly IsPos
+            $display "%0d" (fromMaybe 9 v)
+            $finish 0

@@ -1,0 +1,37 @@
+package SizeZeroReg where
+
+-- Width-specialized register primitive dispatching via cmpNat
+mkGadtReg :: (Bits a sa) => a -> Module (Reg a)
+mkGadtReg initVal =
+    case (cmpNat :: NatCmp sa 0) of
+        NatEq -> module
+            interface Reg
+                _read = unpack 0
+                _write _ = noAction
+        NatLt -> error "unreachable"
+        NatGt -> mkReg initVal
+
+{-# verilog mkZeroRegMod #-}
+mkZeroRegMod :: Module (Reg PrimUnit)
+mkZeroRegMod = mkGadtReg ()
+
+{-# verilog mkEightRegMod #-}
+mkEightRegMod :: Module (Reg (UInt 8))
+mkEightRegMod = mkGadtReg 10
+
+{-# verilog sysSizeZeroReg #-}
+sysSizeZeroReg :: Module Empty
+sysSizeZeroReg = module
+    phase :: Reg (UInt 2) <- mkReg 0
+    rz    :: Reg PrimUnit <- mkZeroRegMod
+    r8    :: Reg (UInt 8) <- mkEightRegMod
+    rules
+        "step0": when phase == 0 ==> action
+            rz := ()
+            r8 := r8 + 32
+            phase := 1
+        "step1": when phase == 1 ==> action
+            rz := ()
+            $display "z=%0d r8=%0d" (pack rz._read) r8._read
+            phase := 2
+            $finish 0

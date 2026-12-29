@@ -1,0 +1,7 @@
+direct different
+const n same
+const s differ
+sel=1 same
+same payload sel=1 same
+sel=0 differ
+same payload sel=0 differ

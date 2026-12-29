@@ -773,7 +773,11 @@ In the above example, the class {\te{Ord}} had only one type parameter
 have multiple type parameters.  For example, in {\BH} we frequently
 use the class {\mbox{\qbs{Bits a n}}} which constrains the type
 represented by {\te{a}} to be representable in bit strings of length
-represented by the type {\te{n}}.
+represented by the type {\te{n}}.  When a context parameter is uniquely
+determined by functional dependencies and is not referenced elsewhere in
+the signature, an underscore wildcard ({\qbs{_}}) may be written in
+place of a named type variable, e.g., {\mbox{\qbs{Bits a _}}}.  The
+wildcard is not allowed in the context of a class declaration.
 
 \begin{NOTE}
 When using an overloaded identifier {\te{x}} there is always a
@@ -1035,6 +1039,75 @@ to:
  struct Instruction_$Register = { op::Op; target::UInt26; }
 \end{verbatim}
 \end{NOTE}
+
+\subsubsection*{Generalized algebraic data types ({\te{data ... where}})}
+
+\index{GADT|see{generalized algebraic data types}}
+\index{generalized algebraic data types|textbf}
+\index{where@\te{where} (in \te{data} declarations)}
+A {\te{data}} declaration may also give full constructor type signatures
+after {\te{where}}:
+\begin{verbatim}
+ data Term a where
+     IntLit  :: Int 32 -> Term (Int 32)
+     BoolLit :: Bool -> Term Bool
+     Pair    :: Term x -> Term y -> Term (x, y)
+     Pack    :: (Bits x _) => x -> Term (Bit 0)
+\end{verbatim}
+Each constructor signature must return the declared type constructor
+applied to the same number of type arguments as the {\te{data}} header.
+Constructors may specialize result type indices, introduce existentially
+quantified type variables, and store context provisos.  Pattern matching
+on such constructors in {\te{case}} expressions or function clauses
+makes the stored equality or class evidence available in that branch.
+The following rules apply to such a match:
+\begin{itemize}
+\item The constructor of the matched value must be known during
+elaboration.  The value may be a run-time choice between constructor
+applications.  It cannot be made from bits, for example read from a
+register or made by {\te{unpack}}, because the stored types and evidence
+have no bit representation (error G0147).  A don't-care value of such a
+type cannot be inspected (error S0015).
+\item The type indices of the matched value that the constructor
+constrains must be known where the match is checked (error T0177).  When
+the constructor stores a type equality, the result type of the match
+must be known as well (error T0175): give the enclosing definition a
+type signature, or write one on the {\te{case}} expression.  A
+{\te{case}} on the right of a bind in a {\te{module}} or {\te{do}}
+block takes the monad of the block.  The order of the arms of a
+{\te{case}}, or of the clauses of a function, does not matter for this
+rule.
+\item The patterns of a clause, and the arguments of a constructor
+pattern, are checked from left to right.  What a constructor stores is
+available to the patterns on its right and to the body, but not to the
+patterns on its left.
+\item The match must be an arm of a {\te{case}} expression or a
+pattern of a function clause, pattern guards included.  It cannot be
+written in the condition of a rule or of a method (error T0178).  In a
+lambda expression, bind a variable and match it with {\te{case}}.
+\item The existentially quantified type variables of the constructor
+have no name in the branch, whatever they are called in the
+declaration; messages show them with a trailing {\te{\#}}.  A function
+whose signature has the stored contexts can name them, for example to
+take the size of a stored value.
+\item {\te{deriving}} is not available for a type that has such a
+constructor.
+\end{itemize}
+
+The Standard Prelude provides two built-in GADT witness families for
+type-level reflection:
+\begin{verbatim}
+ data NatCmp a b where
+     NatLt :: (Add a d b, Add 1 e d, Add 1 _ b) => NatCmp a b
+     NatEq :: NatCmp a a
+     NatGt :: (Add b d a, Add 1 e d, Add 1 _ a) => NatCmp a b
+ cmpNat :: NatCmp a b
+
+ data (StrEq :: $ -> $ -> *) a b where
+     StrSame :: StrEq a a
+     StrDiff :: StrEq a b
+ eqStr :: StrEq a b
+\end{verbatim}
 
 % ----------------------------------------------------------------
 

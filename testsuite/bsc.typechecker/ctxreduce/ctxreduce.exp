@@ -26,3 +26,10 @@ compile_pass AliasSizeOf_Instance.bsv
 compile_pass SiblingFundepSubst.bs
 
 # ---------------
+
+# A context on a field of an ordinary struct that mentions the parameter of
+# the struct
+
+compile_pass StructFieldCtxParam.bs
+
+# ---------------

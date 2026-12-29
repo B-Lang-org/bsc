@@ -1,0 +1,11 @@
+package UnconstrainedFunKind where
+
+-- A top-level definition that leaves a type variable of kind * -> *
+-- undetermined
+data (Tag :: (* -> *) -> *) c = MkTag
+
+f :: Tag c -> Bool
+f _ = True
+
+x :: Bool
+x = f MkTag

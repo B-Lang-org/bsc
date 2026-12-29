@@ -1,0 +1,11 @@
+package GadtMixedExBluetcl where
+
+-- Mixed-kind existential: header `a :: *` and existential `n :: #` consumed by
+-- width-sensitive `Bit n`.
+data MixedEx a where
+    MkMixed :: Bit n -> MixedEx a
+
+-- Single-field constructor whose argument mentions `n :: #` before phantom
+-- header `a :: *`, so `TGen 0` is `n :: #` and `TGen 1` is `a :: *`.
+data DropFirst a n where
+    MkDrop :: Bit n -> DropFirst a n

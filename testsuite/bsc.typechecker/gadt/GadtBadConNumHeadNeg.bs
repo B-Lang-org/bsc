@@ -1,0 +1,6 @@
+package GadtBadConNumHeadNeg where
+
+-- The result type of a constructor signature must be the declared type;
+-- a numeric literal applied to arguments is reported like any other type.
+data Bad where
+    K :: 1 Bool Bool

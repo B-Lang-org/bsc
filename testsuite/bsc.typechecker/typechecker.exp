@@ -50,3 +50,6 @@ compile_fail_error FinAndBSV_ExplicitBits.bsv T0035 2 -let-gen
 # Fix a bug where lost substitution info resuts in "assert failed: IAp"
 compile_pass FailIAp.bs
 compile_pass FailIAp2.bs
+
+# A variable bound twice in one pattern, the second time by an as-pattern
+compile_fail_error DupAsPatVar.bs T0011

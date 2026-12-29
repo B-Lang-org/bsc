@@ -1,0 +1,9 @@
+package GadtHiddenTyVarScopeNeg where
+
+-- The spelling that the declaration uses for a hidden type variable is not
+-- in scope inside an arm (T0049).
+data Ex where
+    MkEx :: (Bits a sa) => a -> Ex
+
+sizeOfHidden :: Ex -> Integer
+sizeOfHidden (MkEx x) = valueOf sa

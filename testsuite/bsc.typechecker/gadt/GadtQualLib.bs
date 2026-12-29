@@ -1,0 +1,13 @@
+package GadtQualLib(Wit(..), Boxed(..), Pair2(..), Plain(..)) where
+
+data Wit a where
+    WBool :: Wit Bool
+    WInt  :: Wit (UInt 8)
+
+data Boxed where
+    MkBoxed :: (Bits a n) => a -> Boxed
+
+data Pair2 where
+    MkPair2 :: (Bits a n) => a -> Bool -> Pair2
+
+data Plain = PA (UInt 8) | PB

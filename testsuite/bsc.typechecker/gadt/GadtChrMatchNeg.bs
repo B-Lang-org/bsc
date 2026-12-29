@@ -1,0 +1,21 @@
+package GadtChrMatchNeg where
+
+-- A value made from bits has no hidden types and no stored evidence, so
+-- the arm of the constructor with its tag cannot be elaborated (G0147).
+data TwoGadt a where
+    TBool :: TwoGadt Bool
+    TInt  :: TwoGadt (UInt 8)
+
+mk0 :: TwoGadt Bool
+mk0 = primChr (0 :: Bit 1)
+
+dflt :: TwoGadt a -> a
+dflt TBool = True
+dflt TInt  = 7
+
+{-# verilog sysGadtChrMatchNeg #-}
+sysGadtChrMatchNeg :: Module Empty
+sysGadtChrMatchNeg = module
+    r :: Reg Bool <- mkReg False
+    rules
+        "r": when True ==> r := dflt mk0

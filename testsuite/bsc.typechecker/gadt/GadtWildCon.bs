@@ -1,0 +1,5 @@
+package GadtWildCon where
+
+-- A wildcard in the context of a constructor signature.
+data Pos n where
+    IsPos :: (Add 1 _ n) => Pos n
