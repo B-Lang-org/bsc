@@ -720,3 +720,58 @@ find_regexp_fail LoopConfinedArg2.bs.bsc-vcomp-out {Argument 1 port 2 of method 
 find_regexp_fail LoopConfinedArg2.bs.bsc-vcomp-out {Return value 2 of method `op'}
 
 }
+
+# --------------------------------------------------
+# Paths through a task from its ATaskAction to the def or method output that
+# holds its ATaskValue.
+
+test_c_veri_bsv_modules TaskValueUrgencyAuto {mkTaskValueUrgencyAuto_Sub}
+if { $vtest == 1 } {
+    find_regexp mkTaskValueUrgencyAuto_Sub.v {
+// Combinational paths from inputs to outputs:
+//   \(setArg_x\, EN_setArg\) -> getOut
+}
+}
+
+compile_verilog_fail_error TaskValueUrgencyLoop.bsv G0030
+compile_object_fail_error  TaskValueUrgencyLoop.bsv G0030
+
+compile_verilog_fail_error TaskValueMethodPath.bsv G0032
+if { $vtest == 1 } {
+    find_regexp mkTaskValueMethodPath_Sub.v {
+// Combinational paths from inputs to outputs:
+//   \(fmt_x\, EN_fmt\) -> fmt
+}
+}
+compile_object_fail_error  TaskValueMethodPath.bsv G0032
+if { $vtest == 1 } {
+    find_regexp TaskValueMethodPath.bsv.bsc-vcomp-out {Return value 1 of method `fmt' of submodule `sub'}
+}
+
+# The same method with a renamed result port, and with an enable port that
+# has the name of the method
+compile_verilog_pass TaskValueMethodPortNames.bsv
+if { $vtest == 1 } {
+    find_regexp mkTaskValueMethodPortNames.v {
+// Combinational paths from inputs to outputs:
+//   \(fmt_x\, fmt\) -> FMT_OUT
+}
+}
+compile_object_pass TaskValueMethodPortNames.bsv
+
+# The edges from the enable and from the condition of a task to a local def
+# that holds its value.  The condition edge is read in the dump of the graph.
+compile_verilog_pass TaskValueDefPath.bsv {} {-dpathsPreSched=%m.paths-out}
+if { $vtest == 1 } {
+    find_regexp mkTaskValueDefPath_En.v {
+// Combinational paths from inputs to outputs:
+//   EN_fmt -> fmt
+}
+    find_regexp mkTaskValueDefPath_Cond.paths-out {\(WillFire signal of rule/method `setCond',\s+Definition `TASK_swriteAV___d[0-9]+'\)}
+    find_regexp mkTaskValueDefPath_Cond.paths-out {\(Argument setCond_c of top-level method `setCond',\s+Definition `TASK_swriteAV___d[0-9]+'\)}
+}
+
+# A loop through a task value between rules that exclude each other is
+# rejected, like the same loop through a pure expression
+compile_verilog_fail_error TaskValueExclusiveLoop.bsv G0032
+compile_object_fail_error  TaskValueExclusiveLoop.bsv G0032

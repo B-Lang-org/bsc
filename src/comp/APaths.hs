@@ -61,8 +61,10 @@ module APaths(
 --     (These are needed since they can appear in instantiation expressions
 --     to arguments of submodules, e.g. the change_clock module in ClockConv.)
 --
--- We assume that we can ignore paths through foreign action functions
--- and system tasks.
+-- A system task or foreign function that returns a value has paths from
+-- the enable of its action, and from its condition and arguments, to the
+-- def or method output that holds the value.  We assume that we can ignore
+-- paths through foreign action functions and system tasks without a value.
 --
 -- ==========
 --
@@ -663,7 +665,10 @@ aPathsPreSched errh flags apkg = do
 
   -- ----------
 
-  -- We assume there are no paths through tasks and foreign functions
+  -- Paths through a task that returns a value end at the node of the def
+  -- (PNDef) or of the method output (PNTopMethodRes) that holds the value;
+  -- ATaskSplice records the name of that def in the action.  No separate
+  -- task nodes are needed.
 
   -- ----------
 
@@ -786,6 +791,18 @@ aPathsPreSched errh flags apkg = do
       mkMethodEdges iface@(AIActionValue _ wp rdy m rs def@(ADef _ t e _) fi) =
           let rdy_node = PNTopMethodReady m
               en_node  = PNTopMethodEnable m
+              -- A task whose value is the result of this method (see
+              -- ATaskSplice) is connected to the output port(s) of the
+              -- method.  The nodes are named here, and not looked up in the
+              -- environment by the Id of the method, because an input port
+              -- can have the same name as the method.
+              mkMActionEdges wf_node (ATaskAction { aact_args = es,
+                                                    ataskact_temp = Just tmp })
+                  | tmp == adef_objid def =
+                      mkTaskEdges env wf_node
+                          [ PNTopMethodRes m resId
+                          | resId <- methodOutputIds iface ] es
+              mkMActionEdges wf_node action = mkActionEdges env wf_node action
               mkMRuleEdges (ARule ri _ _ _ rpred actions _ _) =
                 -- Note: rule predicate   -> CanFire
                 --       method predicate -> CanFire
@@ -804,7 +821,7 @@ aPathsPreSched errh flags apkg = do
                     -- add edge from the method EN to the WillFire
                     [(en_node, wf_node)] ++
                     -- add edges from rule WillFire to ENs in each action
-                    (concatMap (mkActionEdges env wf_node) actions)
+                    (concatMap (mkMActionEdges wf_node) actions)
               result_types | ATTuple ts <- t = ts
                            | otherwise = [t]
               results | ATuple { ae_elems = elems } <- e = elems
@@ -1248,11 +1265,32 @@ mkActionEdges env en (ACall state_id qual_meth_id (cond:srcArgs)) =
 mkActionEdges env en (AFCall { aact_args = es }) =
     -- XXX right now, we don't track cycles through function calls
     concatMap (snd3 . findEdges env) es
-mkActionEdges env en (ATaskAction { aact_args = es }) =
-    -- XXX right now, we don't track cycles through task calls
-    concatMap (snd3 . findEdges env) es
+mkActionEdges env en (ATaskAction { aact_args = es, ataskact_temp = mtemp }) =
+    -- The value is held by a local def, or it is unused.  (A value that is
+    -- the result of an ActionValue method is handled in mkMethodEdges.)
+    let pns = case mtemp >>= (`M.lookup` env) of
+                Just ns -> ns
+                Nothing -> []
+    in  mkTaskEdges env en pns es
 mkActionEdges env en action =
     internalError ("APaths.mkActionEdges: " ++ show (en, action))
+
+-- Make the edges for a system task or foreign function that returns a value:
+-- from the enable of the action, and from the condition and the arguments,
+-- to the node(s) that hold the value.  When the value is unused there are no
+-- such nodes, and only the connections and muxes found in the condition and
+-- the arguments are returned.
+-- Inputs:
+--   * environment
+--   * action enable node
+--   * node(s) that hold the value
+--   * condition and arguments of the action
+mkTaskEdges :: PathEnv -> PathNode -> [PathNode] -> [AExpr] ->
+               [(PathNode, PathNode)]
+mkTaskEdges env en pns es =
+    let (is, edges, mux_nodes) = concatUnzip3 (map (findEdges env) es)
+    in  edges ++ (connectEdgeR en mux_nodes) ++
+        (connectEdgeR en pns) ++ [ (i, pn) | pn <- pns, i <- is ]
 
 
 -- Returns:
