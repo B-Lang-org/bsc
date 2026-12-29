@@ -68,11 +68,107 @@ find_regexp_fail mkSplitAVPath.v {-> upd_p2}
 compile_verilog_fail_error SplitOutputLoop.bs G0032
 
 # --------------------------------------------------
-# When methods are allowed to be less urgent than rules,
-# we will need tests here that check that the "&& !CF_rl"
-# is added in to the RDY signal and not directly to the WF
+# When a rule is more urgent than a method and conflicts with it, Esposito
+# wires !WILL_FIRE_rule into RDY_method; inputs reaching WILL_FIRE_rule must
+# report combinational paths to RDY_method.
+compile_verilog_pass RuleBlocksMethodReadyPath.bsv
+find_regexp mkRuleBlocksMethodReadyPath.v {
+// Combinational paths from inputs to outputs:
+//   EN_put -> RDY_act
+}
+find_regexp_fail mkRuleBlocksMethodReadyPath.v {-> RDY_val}
 
-#...
+# The other kinds of method: a value method that the rule really blocks,
+# an ActionValue method, a ready port renamed with the "ready" attribute,
+# and a method of a sub-interface.
+compile_verilog_pass RuleBlocksMethodReadyKinds.bsv
+find_regexp mkRuleBlocksValueMethod.v {
+// Combinational paths from inputs to outputs:
+//   EN_put -> val
+//   EN_put -> RDY_val
+}
+find_regexp mkRuleBlocksActionValue.v {
+// Combinational paths from inputs to outputs:
+//   EN_put -> RDY_get
+}
+find_regexp mkRuleBlocksRenamedReady.v {
+// Combinational paths from inputs to outputs:
+//   EN_put -> act_ok
+}
+find_regexp mkRuleBlocksSubIfcMethod.v {
+// Combinational paths from inputs to outputs:
+//   EN_put -> RDY_sub_act
+}
+# Of two methods that conflict with each other, only the one that the
+# rule blocks gets a path, and no method enable reaches a RDY.
+find_regexp mkRuleBlocksOneOfTwoMethods.v {
+// Combinational paths from inputs to outputs:
+//   EN_put -> RDY_a1
+}
+find_regexp_fail mkRuleBlocksOneOfTwoMethods.v {-> RDY_a2}
+find_regexp_fail mkRuleBlocksOneOfTwoMethods.v {EN_a[12] ->}
+
+# A split method, of which the rule blocks one branch.  The path goes to
+# the RDY only, and not on into the outputs that the method drives; a
+# parent that never calls the method compiles.
+compile_verilog_pass RuleBlocksSplitMethodReadyPath.bsv
+find_regexp mkRuleBlocksSplitMethod.v {
+// Combinational paths from inputs to outputs:
+//   \(act_x\, EN_act\) -> status
+//   EN_put -> RDY_act
+}
+find_regexp_fail mkRuleBlocksSplitMethod.v {EN_put\, EN_act}
+
+# A split method whose other branch feeds the condition of the rule
+compile_verilog_pass RuleBlocksSplitMethodFeedback.bsv
+find_regexp mkRuleBlocksSplitMethodFeedback.v {
+// Combinational paths from inputs to outputs:
+//   \(EN_m\, ext\) -> RDY_m
+}
+
+# A split method whose argument reaches the rule through a shared port
+compile_verilog_pass RuleBlocksSplitMethodSharedPort.bsv {} {-resource-simple}
+
+# A rule blocks a value method, and the value method blocks a second rule:
+# the path goes on from the ready of the value method into that rule
+compile_verilog_pass RuleBlocksValueMethodChain.bsv
+find_regexp mkRuleBlocksValueMethodChain.v {
+// Combinational paths from inputs to outputs:
+//   EN_put -> val
+//   EN_put -> RDY_val
+//   EN_put -> out
+}
+
+# A parent in which the reported path closes a loop is rejected
+compile_verilog_fail_error RuleBlocksMethodReadyLoop.bsv G0030
+
+# The condition that selects a rule of a split method reaches the ready
+# signal when a rule blocks only some of the rules of the method
+compile_verilog_pass RuleBlocksSplitMethodSelector.bsv
+find_regexp mkRuleBlocksSplitMethodSelector.v {
+// Combinational paths from inputs to outputs:
+//   EN_setsel -> RDY_m
+}
+find_regexp mkRuleBlocksSplitMethodSelectorPort.v {
+// Combinational paths from inputs to outputs:
+//   selp -> RDY_m
+}
+
+# Combinational value methods with arguments (stateful and pure combinational
+# always_ready): live argument ports report paths to the result, unused ones
+# do not.
+compile_verilog_pass ValueMethodArgPath.bsv
+find_regexp mkValueMethodArgPath.v {
+// Combinational paths from inputs to outputs:
+//   add_x -> add
+//   \(mix_a\, mix_b\) -> mix
+}
+find_regexp_fail mkValueMethodArgPath.v {ign_x ->}
+find_regexp_fail mkValueMethodArgPath.v {-> ign}
+find_regexp mkPureCombValArgPath.v {
+// Combinational paths from inputs to outputs:
+//   f_x -> f
+}
 
 # --------------------------------------------------
 
