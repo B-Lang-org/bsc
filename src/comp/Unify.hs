@@ -244,6 +244,8 @@ mguWorkSyntactic respectBVs rejectSkolEqs mMark boundSet tf1@(TForall vs1 q1@(CQ
     | tf1 == tf2 = Just (nullSubst, [])
     | length vs1 == length vs2
     , map tv_kind vs1 == map tv_kind vs2
+    -- which variables take a visible type argument is part of the type
+    , map isSynthTyVar vs1 == map isSynthTyVar vs2
     , length ps1 == length ps2
     , map cpred_tc ps1 == map cpred_tc ps2 = do
         let avoidIds = S.unions [S.map getTyVarId boundSet,
@@ -411,6 +413,7 @@ match (TVar u)   t          | tv_num u /= boundTyVarNo && kind u == kind t =
 match tf1@(TForall vs1 q1@(CQType ps1 _)) tf2@(TForall vs2 q2@(CQType ps2 _))
     | length vs1 == length vs2
     , map tv_kind vs1 == map tv_kind vs2
+    , map isSynthTyVar vs1 == map isSynthTyVar vs2
     , length ps1 == length ps2
     , map cpred_tc ps1 == map cpred_tc ps2 = do
         let avoidIds = S.union (allTyVarIds tf1) (allTyVarIds tf2)

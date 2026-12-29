@@ -26,7 +26,7 @@ doTrace = elem "-trace-genbin" progArgs
 -- .bo file tag -- change this whenever the .bo format changes
 -- See also GenABin.header
 header :: [Byte]
-header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-bo-20261220-3"
+header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-bo-20261220-4"
 
 headerBS :: B.ByteString
 headerBS = B.pack header
@@ -191,12 +191,13 @@ instance Bin CInternalSummand where
 -- Bin COriginalSummand
 
 instance Bin COriginalSummand where
-    writeBytes (COriginalSummand is ts fns mn mct) =
+    writeBytes (COriginalSummand is ts fns mn mct mvta) =
         section "COriginalSummand" $
-        do toBin is; toBin ts; toBin fns; toBin mn; toBin mct
+        do toBin is; toBin ts; toBin fns; toBin mn; toBin mct; toBin mvta
     readBytes = do when doTrace $ traceM("read COriginalSummand")
-                   is <- fromBin; ts <- fromBin; fns <- fromBin; mn <- fromBin; mct <- fromBin
-                   return (COriginalSummand is ts fns mn mct)
+                   is <- fromBin; ts <- fromBin; fns <- fromBin; mn <- fromBin
+                   mct <- fromBin; mvta <- fromBin
+                   return (COriginalSummand is ts fns mn mct mvta)
 
 -- ----------
 -- Bin CField

@@ -1,6 +1,7 @@
 module CtxRed(cCtxReduceDef, cCtxReduceIO, CtxRed(..)) where
 
 import Data.List(partition, (\\))
+import qualified Data.Map as M
 import qualified Data.Set as S
 import Control.Monad(when)
 import PFPrint
@@ -10,8 +11,9 @@ import Error(internalError, EMsg, ErrorHandle, bsWarning, bsError)
 import Flags(Flags)
 import CSyntax
 import Type
-import CType(getArgKinds, getTyVarId, isGeneratedTVar, tVar, tVarKind,
+import CType(getArgKinds, getTyVarId, isGeneratedTVar, isSynthTyVar, tVar, tVarKind,
              hasTForall, mkTForall, allTyVarIds, replaceTyVarsCQ)
+import Scheme(orderedFreeTyVarsType, provisoOrder)
 import Subst
 import Pred
 import TIMonad
@@ -454,19 +456,26 @@ ctxRedForalls hdrSet tf@(TForall vs cqt@(CQType (_:_) _)) = do
     let avoidIds = S.fromList (map getTyVarId (S.toList hdrSet)) `S.union` allTyVarIds tf
         pickOpen _ _ [] = []
         pickOpen used j (v:rest) =
-            let i = setBadId (mkId noPosition (mkFString ("_tfo#" ++ itos j)))
+            let rawId = mkId noPosition (mkFString ("_tfo#" ++ itos j))
+                i     = if isSynthTyVar v then setBadId rawId else rawId
             in  if S.member i used
                 then pickOpen used (j + 1) (v:rest)
                 else tVarKind i (kind v) : pickOpen (S.insert i used) (j + 1) rest
         openVars = pickOpen avoidIds (0 :: Int) vs
     (_, CQType rPs rBody) <- ctxRedCQType (replaceTyVarsCQ (zip vs (map TVar openVars)) cqt)
     popBoundTVs  -- necessary after call to ctxRedCQType
-    let rawVars = concat [tv arg | CPred _ ts <- rPs, arg <- ts] ++ tv rBody
+    let baseVars = orderedFreeTyVarsType rBody
+        predVars = provisoOrder (concat [ orderedFreeTyVarsType arg | CPred _ ts <- rPs, arg <- ts ])
         dedup _ [] = []
         dedup seen (u:us)
           | S.member u seen || S.member u hdrSet = dedup seen us
           | otherwise = u : dedup (S.insert u seen) us
-    return (mkTForall (dedup S.empty rawVars) (CQType rPs rBody))
+        visGroup = [ u | u <- baseVars, not (isSynthTyVar u) ] ++
+                   [ u | u <- predVars, not (isSynthTyVar u) ]
+        synGroup = [ u | u <- baseVars, isSynthTyVar u ] ++
+                   [ u | u <- predVars, isSynthTyVar u ]
+        newOwn = dedup S.empty (visGroup ++ synGroup)
+    return (mkTForall newOwn (CQType rPs rBody))
 -- without provisos there is nothing to reduce
 ctxRedForalls _ t = return t
 
@@ -537,7 +546,33 @@ ctxRedCQType' isInstHead cqt = do
     -- push the set of tyvars bound at this level (with their inferred kinds)
     let bvs = (tv (ps',t'')) \\ prev_bound_tvs
     addBoundTVs bvs
-    let cqt' = CQType (map (predToCPred . toPred) ps') t''
+    -- The solver returns the provisos in its own order.  Record on each
+    -- type variable of the result its place among the provisos as they
+    -- were written (what a written variable has become, if the reduction
+    -- replaced it), for the order of visible type arguments
+    -- (Scheme.provisoOrder).  A variable that has a place keeps it: the
+    -- body of a synthesized module is reduced once when its wrapper is
+    -- generated and again with the package, and the second time the
+    -- provisos are no longer in the written order.
+    let writtenVars = [ v' | q <- qs
+                           , let IsIn _ args = removePredPositions q
+                           , arg <- args
+                           , v <- orderedFreeTyVarsType arg
+                           , v' <- orderedFreeTyVarsType (apSub s' (apSub s (TVar v))) ]
+        rankMap = M.fromListWith (\ _ old -> old) (zip writtenVars [(0 :: Integer)..])
+        setRank m (TVar v@(TyVar i n k)) =
+            case (getIdProvisoRank i, M.lookup v m) of
+              (Nothing, Just r) -> TVar (TyVar (setIdProvisoRank r i) n k)
+              _ -> TVar v
+        setRank m (TAp f a) = TAp (setRank m f) (setRank m a)
+        setRank m (TForall vs (CQType fps fb)) =
+            let m' = foldr M.delete m vs
+            in  TForall vs (CQType [ CPred c (map (setRank m') ts) | CPred c ts <- fps ]
+                                   (setRank m' fb))
+        setRank _ ty = ty
+        rankedPred p = let CPred c ts = predToCPred (toPred p)
+                       in  CPred c (map (setRank rankMap) ts)
+    let cqt' = CQType (map rankedPred ps') t''
 
     when doTraceCtxReduce $ do
        traceM ("ctxRedCQType\n")

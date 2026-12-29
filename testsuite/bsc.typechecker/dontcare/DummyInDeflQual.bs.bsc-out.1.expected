@@ -16,20 +16,20 @@ DummyInDeflQual.dummyInDeflQual =
       -- IdProp: _tcdict1063[IdP_bad_name,IdPDict]
   in  let f ::
 	    \/(_tctyvar1057 :: *) .
-	    \/(_tctyvar1058 :: *) . Prelude.Literal _tctyvar1057 -> _tctyvar1058 -> _tctyvar1057
+	    \/(_tctyvar1058 :: *) . Prelude.Literal _tctyvar1058 -> _tctyvar1057 -> _tctyvar1058
 	  f =
 	    /\ (_tctyvar1057 :: *) .
 	    /\ (_tctyvar1058 :: *) .
-	    \ (_tcdict1044 :: Prelude.Literal _tctyvar1057) .
+	    \ (_tcdict1044 :: Prelude.Literal _tctyvar1058) .
 	    let _tcdict1030 :: Prelude.Eq (Prelude.Bit 2)
 		_tcdict1030 = Prelude.Prelude.Eq~Prelude.Bit~n= ·2
 		-- IdProp: _tcdict1030[IdP_bad_name,IdPDict]
 	    in  let _tcdict1038 :: Prelude.Literal (Prelude.Bit 2)
 		    _tcdict1038 = Prelude.Prelude.Literal~Prelude.Bit~n= ·2
 		    -- IdProp: _tcdict1038[IdP_bad_name,IdPDict]
-		in  \ (x :: _tctyvar1058) .
+		in  \ (x :: _tctyvar1057) .
 		    PrimIf
-		      ·_tctyvar1057
+		      ·_tctyvar1058
 		      (PrimOrd
 			 ·Prelude.Bool
 			 ·1
@@ -38,9 +38,9 @@ DummyInDeflQual.dummyInDeflQual =
 			    _tcdict1030
 			    (PrimBuildUndefined ·(Prelude.Bit 2) _ 1)
 			    (.Prelude.fromInteger ·(Prelude.Bit 2) _tcdict1038 0b11)))
-		      (.Prelude.fromInteger ·_tctyvar1057 _tcdict1044 0)
-		      (PrimBuildUndefined ·_tctyvar1057 (PrimGetEvalPosition ·_tctyvar1058 x) 2)
-      in  f ·(Prelude.Bit 12) ·Prelude.Bool _tcdict1063 (Prelude.True Prelude.PrimUnit)
+		      (.Prelude.fromInteger ·_tctyvar1058 _tcdict1044 0)
+		      (PrimBuildUndefined ·_tctyvar1058 (PrimGetEvalPosition ·_tctyvar1057 x) 2)
+      in  f ·Prelude.Bool ·(Prelude.Bit 12) _tcdict1063 (Prelude.True Prelude.PrimUnit)
 next def..........................................................
 
 

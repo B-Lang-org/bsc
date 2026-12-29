@@ -18,9 +18,12 @@ module CType(
   isTypeActionValue, isTypeActionValue_,
   isTypePolyBit, bitWidth,
   isTypeUnit,
-  noTyVarNo, boundTyVarNo, mkTForall, freshForallSkolems, displayForall,
+  noTyVarNo, boundTyVarNo, mkTForall,
+  freshForallSkolems, freshForallSkolemsSpec, freshForallSkolemsLike,
+  displayForall,
   allTyVarIds, allTyVarIdsCQ, hasTForall, hasTGenCQ,
   replaceTyVars, replaceTyVarsCQ, isGeneratedTVar,
+  isSynthTyVarId, isSynthTyVar, firstDefMonadPos,
   getArrows,  getRes,
   seqCType,
   -- if the above are not sufficient, use these:
@@ -79,6 +82,7 @@ import Pragma(IfcPragma)
 import TypeOps
 import PVPrint(PVPrint(..))
 import FStringCompat
+import PreStrings(fsM, fsC)
 
 -- Data structures
 
@@ -363,11 +367,21 @@ noTyVarNo = -1
 boundTyVarNo :: Int
 boundTyVarNo = -2
 
-forallBindersAtLevel :: Int -> [Kind] -> [TyVar]
-forallBindersAtLevel lvl ks =
-    zipWith (\j k -> TyVar (setBadId (mkId noPosition (mkFString ("_t#" ++ itos lvl ++ "_" ++ itos j))))
-                           boundTyVarNo k)
-            [(0 :: Int)..] ks
+forallBindersAtLevel :: Int -> [(Bool, Kind)] -> [TyVar]
+forallBindersAtLevel lvl specs =
+    zipWith (\j (isSyn, k) ->
+               let pfx   = if isSyn then "_ts#" else "_t#"
+                   rawId = mkId noPosition (mkFString (pfx ++ itos lvl ++ "_" ++ itos j))
+                   bvId  = if isSyn then setBadId rawId else rawId
+               in  TyVar bvId boundTyVarNo k)
+            [(0 :: Int)..] specs
+
+-- a quantifier variable that still has the name mkTForall gave it
+-- (a visible one is not a bad identifier, so the name decides)
+isCanonForallBinder :: TyVar -> Bool
+isCanonForallBinder (TyVar i _ _) =
+    let s = getIdBaseString i
+    in  isBadId i || "_t#" `isPrefixOf` s || "_ts#" `isPrefixOf` s
 
 nestedForallDepth :: Type -> Int
 nestedForallDepth (TForall _ cqt) = 1 + nestedForallDepthCQ cqt
@@ -381,7 +395,9 @@ nestedForallDepthCQ (CQType ps body) =
 -- Canonical constructor for AST TForall nodes: assigns internal `#`-namespaced
 -- binders indexed by bottom-up quantifier nesting level so bound names can
 -- never collide with user identifiers, generated metavariables, or inner
--- quantifiers, and alpha-equivalent forms share identical structural Eq/Ord.
+-- quantifiers, preserving whether each binder is user-visible (`_t#...`) or
+-- compiler-synthesized (`_ts#...` marked `setBadId`), and ensuring
+-- alpha-equivalent forms with matching visibility share identical Eq/Ord.
 mkTForall :: [TyVar] -> CQType -> Type
 -- with no variable and no proviso there is nothing to quantify
 mkTForall [] (CQType [] body) = body
@@ -389,8 +405,9 @@ mkTForall vs cqt =
     let vsSet   = S.fromList [i | TyVar i _ _ <- vs]
         freeIds = allTyVarIdsCQ cqt S.\\ vsSet
         lvl0    = nestedForallDepthCQ cqt
+        specs   = [ (isSynthTyVar v, tv_kind v) | v <- vs ]
         pickLvl lvl =
-            let cand = forallBindersAtLevel lvl (map tv_kind vs)
+            let cand = forallBindersAtLevel lvl specs
             in  if any (\(TyVar bi _ _) -> S.member bi freeIds) cand
                 then pickLvl (lvl + 1)
                 else cand
@@ -408,15 +425,25 @@ allTyVarIdsCQ :: CQType -> S.Set Id
 allTyVarIdsCQ (CQType ps body) =
     S.unions (allTyVarIds body : [allTyVarIds arg | CPred _ ts <- ps, arg <- ts])
 
-freshForallSkolems :: S.Set Id -> [Kind] -> [TyVar]
-freshForallSkolems avoidIds = go avoidIds (0 :: Int)
+freshForallSkolemsSpec :: S.Set Id -> [(Bool, Kind)] -> [TyVar]
+freshForallSkolemsSpec avoidIds = go avoidIds (0 :: Int)
   where
     go _ _ [] = []
-    go used j (k:ks) =
-        let i = setBadId (mkId noPosition (mkFString ("_fsk#" ++ itos j)))
+    go used j ((isSyn, k) : rest) =
+        let pfx   = if isSyn then "_fsks#" else "_fsk#"
+            rawId = mkId noPosition (mkFString (pfx ++ itos j))
+            i     = if isSyn then setBadId rawId else rawId
         in  if S.member i used
-            then go used (j + 1) (k:ks)
-            else TyVar i boundTyVarNo k : go (S.insert i used) (j + 1) ks
+            then go used (j + 1) ((isSyn, k) : rest)
+            else TyVar i boundTyVarNo k : go (S.insert i used) (j + 1) rest
+
+freshForallSkolemsLike :: S.Set Id -> [TyVar] -> [TyVar]
+freshForallSkolemsLike avoidIds vs =
+    freshForallSkolemsSpec avoidIds [ (isSynthTyVar v, tv_kind v) | v <- vs ]
+
+freshForallSkolems :: S.Set Id -> [Kind] -> [TyVar]
+freshForallSkolems avoidIds ks =
+    freshForallSkolemsSpec avoidIds [ (True, k) | k <- ks ]
 
 -- Render internal `_t#<lvl>_<idx>` binders as friendly `t0`, `t1`, ... names
 -- disjoint from all free identifiers in the body.  The quantifiers inside
@@ -425,7 +452,7 @@ freshForallSkolems avoidIds = go avoidIds (0 :: Int)
 displayForall :: [TyVar] -> CQType -> ([TyVar], CQType)
 displayForall vs0 cqt0
     -- named already, as part of a quantifier around this one
-    | not (any (isBadId . getTyVarId) vs0) = (vs0, cqt0)
+    | not (any isCanonForallBinder vs0) = (vs0, cqt0)
     | otherwise = display (allTyVarIdsCQ cqt0 S.\\ S.fromList (map getTyVarId vs0)) vs0 cqt0
   where
     display used vs cqt =
@@ -478,7 +505,7 @@ replaceTyVars pairs t0 = go (M.fromList pairs) t0
                       | otherwise =
                           let avoid = S.unions [allTyVarIds tf, rhsIds,
                                                 S.fromList (map getTyVarId (M.keys m'))]
-                              sks = freshForallSkolems avoid (map tv_kind vs)
+                              sks = freshForallSkolemsLike avoid vs
                           in  (sks, replaceTyVarsCQ (zip vs (map TVar sks)) cqt)
                   cqt' = CQType [CPred c (map (go m') ts) | CPred c ts <- psOpen]
                                 (go m' bodyOpen)
@@ -855,3 +882,25 @@ setTypePosition pos (TForall vs (CQType ps body)) =
     TForall vs (CQType [CPred c (map (setTypePosition pos) ts) | CPred c ts <- ps]
                        (setTypePosition pos body))
 setTypePosition pos (TDefMonad _) = (TDefMonad pos)
+
+-- True for compiler-synthesized type-variable identifiers on declared
+-- signatures: CtxRed _v* variables, Classic anonymous _ proviso wildcards
+-- (_wild#*), and BSV implicit module monad/context variables (_m__, _c__).
+isSynthTyVarId :: Id -> Bool
+isSynthTyVarId i =
+    isBadId i || (isInternal i && let fs = getIdBase i in fs == fsM || fs == fsC)
+
+isSynthTyVar :: TyVar -> Bool
+isSynthTyVar (TyVar i _ _) = isSynthTyVarId i
+
+firstDefMonadPos :: Type -> Maybe Position
+firstDefMonadPos (TDefMonad pos) = Just pos
+firstDefMonadPos (TAp f a) =
+    case firstDefMonadPos f of
+      Just pos -> Just pos
+      Nothing  -> firstDefMonadPos a
+firstDefMonadPos (TForall _ (CQType ps body)) =
+    foldr (\t acc -> case firstDefMonadPos t of { Just pos -> Just pos; Nothing -> acc })
+          (firstDefMonadPos body)
+          [ arg | CPred _ ts <- ps, arg <- ts ]
+firstDefMonadPos _ = Nothing

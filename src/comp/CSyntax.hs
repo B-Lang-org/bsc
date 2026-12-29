@@ -664,12 +664,13 @@ data COriginalSummand =
                        cos_arg_types :: [CQType],
                        cos_field_names :: Maybe [Id],
                        cos_tag_encoding :: Maybe Integer,
-                       cos_con_type :: Maybe CQType }
+                       cos_con_type :: Maybe CQType,
+                       cos_vta_ids :: Maybe [Id] }
     deriving (Eq, Ord, Show)
 
 instance NFData COriginalSummand where
-    rnf (COriginalSummand names arg_types fnames enc mct) =
-        rnf5 names arg_types fnames enc mct
+    rnf (COriginalSummand names arg_types fnames enc mct mvta) =
+        rnf6 names arg_types fnames enc mct mvta
 
 -- return only the primary name
 getCOSName :: COriginalSummand -> Id
