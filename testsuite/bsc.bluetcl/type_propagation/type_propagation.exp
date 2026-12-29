@@ -33,3 +33,11 @@ foreach primitive_flags [list {-verilog -elab} $mux_flags] {
     bsc_compile PrimitiveTypes.bsv $primitive_flags 1
     bluetcl_run_compare_pass check-primitives.tcl
 }
+
+# Candidates that late Verilog rewrites keep: on the same two sets of wires,
+# and with the flags that change which rewrites run
+set lowering_flags {-verilog -elab -no-use-negate -keep-add-size -no-readable-mux}
+foreach late_flags [list {-verilog -elab} $mux_flags $lowering_flags] {
+    bsc_compile LateRewriteTypes.bsv $late_flags 1
+    bluetcl_run_compare_pass check-late-rewrite.tcl
+}

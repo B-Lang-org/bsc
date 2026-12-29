@@ -1,0 +1,6 @@
+PASS mkSignedShiftSlice: the full-width value has Int#(8) LateRewriteTypes.Payload
+PASS mkUnsignedShiftSlice: the full-width value has LateRewriteTypes.Payload UInt#(8)
+PASS mkSignedShiftConstSlice: the full-width value has Int#(8) LateRewriteTypes.Payload
+PASS mkMuxSlice: the full-width value has LateRewriteTypes.Payload
+PASS mkNegSlice: the full-width value has LateRewriteTypes.Payload
+PASS mkShiftOperandSlice: the full-width value has LateRewriteTypes.Payload
