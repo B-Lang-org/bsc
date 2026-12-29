@@ -1,0 +1,16 @@
+# GitHub issue #1090: a top-level definition whose name contains the
+# character that joins the parts of an instance dictionary name ('~')
+# was left unqualified, and its use failed with an internal error
+# (fixupDefs.get).
+
+# an operator defined and used in one package
+compile_pass GH1090.bs
+
+# operators with fixity declarations, used in another package
+# and inside an instance
+compile_pass GH1090Lib.bs
+test_c_veri GH1090Use
+
+# BSV escaped identifiers can contain any non-blank character
+compile_pass GH1090Esc.bsv
+compile_pass GH1090EscTick.bsv

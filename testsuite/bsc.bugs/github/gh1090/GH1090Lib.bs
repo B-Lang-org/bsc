@@ -1,0 +1,16 @@
+package GH1090Lib((~), (|~>), Wrap(..)) where
+
+infixl 6 ~
+infixr 5 |~>
+
+(~) :: Integer -> Integer -> Integer
+(~) x y = x * 10 + y
+
+(|~>) :: Integer -> Integer -> Integer
+(|~>) x y = x - y
+
+data Wrap = Wrap Integer
+
+instance Eq Wrap where
+    (==) (Wrap a) (Wrap b) = (a ~ 0) == (b ~ 0)
+    (/=) (Wrap a) (Wrap b) = (a ~ 0) /= (b ~ 0)

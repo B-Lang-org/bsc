@@ -14,7 +14,6 @@ import Util(fromJustOrErr)
 import qualified SCC(tsort,Graph)
 --import Util(findDup,traces)
 --import Util(trace_answer)
-import FStringCompat(getFString)
 import PPrint(ppReadable, ppString)
 import Error(internalError, ErrorHandle)
 import Flags(Flags)
@@ -23,7 +22,6 @@ import CSyntax
 import CSyntaxTypes
 import CFreeVars(getFVDl)
 import Id
-import PreStrings(fsTilde)
 import PreIds
 
 import Scheme
@@ -140,18 +138,14 @@ iConvD :: ErrorHandle -> Flags -> Id -> SymTab -> Env a -> IPVars a ->
           CDefn -> [IDef a]
 iConvD errh flags pi r env pvs (CValueSign (CDefT i vs qt cs)) =
     case iConvVS errh flags r env pvs i vs qt cs of
-        (i, t, e) -> [IDef (qualId' pi i) t e [] ]
+        -- Every definition gets the package qualifier.  For an instance
+        -- dictionary this changes nothing: MakeSymTab.mkInstId already
+        -- qualifies its name with the defining package.
+        (i, t, e) -> [IDef (qualId pi i) t e [] ]
         -- ^ start out with no DefProps; they will be added in IExpand
 iConvD errh flags pi r env pvs (CValueSign (CDef i qt cs)) =
     internalError "iConvD"
 iConvD _ _ _ _ _ _ _ = []
-
--- only qualify non-instance names
-qualId' :: Id -> Id -> Id
-qualId' pi i = if tilde `elem` getIdString i then i else qualId pi i
-  where tilde = case getFString fsTilde of
-                  [c] -> c
-                  _ -> internalError "IConv.qualId': unexpected tilde string"
 
 iConvVS :: ErrorHandle
            -> Flags
