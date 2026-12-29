@@ -36,8 +36,8 @@ compile_pass PrimaryInterface_LocalStmt_Decl_AssignField.bsv
 # Test that variables have to be defined in the interface scope
 # XXX Is this a bug to be fixed?
 
-compile_fail ModuleInterface_LocalStmt_NoDecl.bsv P0039
-compile_fail PrimaryInterface_LocalStmt_NoDecl.bsv P0039
+compile_fail_error ModuleInterface_LocalStmt_NoDecl.bsv P0039
+compile_fail_error PrimaryInterface_LocalStmt_NoDecl.bsv P0039
 
 # ---------------
 
@@ -50,8 +50,8 @@ compile_pass PrimaryInterface_LocalStmt_NoFields.bsv
 
 # Test that local statements still have to come before all the methods
 
-compile_fail ModuleInterface_LocalStmt_Between.bsv P0032
-compile_fail PrimaryInterface_LocalStmt_Between.bsv P0032
+compile_fail_error ModuleInterface_LocalStmt_Between.bsv P0032
+compile_fail_error PrimaryInterface_LocalStmt_Between.bsv P0032
 
 # ---------------
 

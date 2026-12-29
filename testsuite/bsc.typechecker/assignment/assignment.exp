@@ -58,4 +58,11 @@ compile_pass StructRegWrite.bsv
 compile_pass RegStructWrite.bsv
 compile_verilog_fail_error RegStructWrite.bsv G0004
 
-compile_fail StructUpdReg.bsv T0015
+# Record update also works on interfaces (GitHub PR #178), so this
+# compiles: it replaces the _read method of the register interface.
+# It does not write the register.  The rule displays the new value.
+compile_backend_pass StructUpdReg.bsv {-g mkStructUpdReg}
+find_n_strings mkStructUpdReg.v {$display(32'd5)} 1
+
+# The struct of a tagged union member is not an updateable structure
+compile_fail_error StructUpdTaggedUnion.bsv T0015
