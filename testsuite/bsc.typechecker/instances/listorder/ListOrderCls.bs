@@ -1,0 +1,14 @@
+package ListOrderCls where
+
+-- Classes for the instance-list order tests.  Pick has one instance
+-- here; an importing package adds one that overlaps it.  Pick2 has no
+-- instance here.
+
+class Pick a b where
+    pick :: a -> b -> Bit 8
+
+instance Pick Bool b where
+    pick _ _ = 1
+
+class Pick2 a b where
+    pick2 :: a -> b -> Bit 8

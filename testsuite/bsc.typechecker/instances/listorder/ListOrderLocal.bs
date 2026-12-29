@@ -1,0 +1,11 @@
+package ListOrderLocal where
+
+import ListOrderCls
+
+-- Neither this instance nor the imported one is more specific.  The
+-- report is anchored at this package's instance and names it first:
+-- the instance list of a class holds the instances of the package
+-- being compiled ahead of the imported ones.
+
+instance Pick a Bool where
+    pick _ _ = 2
