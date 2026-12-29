@@ -1,0 +1,10 @@
+package SuperclassNotAClass where
+
+-- The superclass context names a type, not a class
+
+class (Maybe a) => Bad a where
+  useBad :: a -> a
+
+-- This use needs the superclasses of the given
+g :: (Bad a) => a -> Bool
+g x = x == x
