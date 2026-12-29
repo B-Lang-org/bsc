@@ -1,0 +1,7 @@
+package PartialMatchGeneric where
+
+import PartialMatchLib
+
+-- An orphan instance, so that only an instance match can use this package.
+instance (Eq a) => Choose (Box a) Bool where
+  choose (Box x) _ = x == x

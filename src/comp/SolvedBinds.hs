@@ -39,7 +39,9 @@ mkDefl (i, t, e) = CLValueSign (CDefT i [] (CQType [] t) [CClause [] [] e]) []
 data DirectIncoherence = DirectIncoherence {
   diPred :: Pred,    -- the pred being satisfied (after final substitution)
   diInst :: Pred,    -- the incoherent instance head (after final substitution)
-  diPos  :: Position -- position where the direct match occurred
+  diPos  :: Position, -- position where the direct match occurred
+  diPkg  :: Maybe Id, -- package that the matched instance was imported from
+  diPartial :: Bool  -- a partial match may still be discarded by satisfy
 } deriving (Show)
 
 data SolvedBind = SolvedBind {
@@ -205,7 +207,7 @@ computeTransitiveIncoherent sbs = sbs {
     propagatedSources = propagateSources (directIncoherences sbs)
 
 -- Record the root cause of a direct incoherent match for the given dict Id.
--- Called from sat after niceTypes provides the pretty-printed pred/inst strings.
+-- Called from sat for every incoherent match, complete or partial.
 addDirectIncoherence :: Id -> DirectIncoherence -> SolvedBinds -> SolvedBinds
 addDirectIncoherence i di sbs =
   sbs { directIncoherences = M.insert i di (directIncoherences sbs) }
