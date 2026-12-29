@@ -1,6 +1,6 @@
--- A method with several ports ("sum[2]") is a single node in the path
--- analysis.  A declared path runs from the arguments of every use of
--- the method to the result of every use.
+-- A declared path of a method with several ports ("sum[2]") is followed
+-- for each use of the method: the arguments of a use reach the result of
+-- that use.
 
 package ClassicPathMultiPort where
 

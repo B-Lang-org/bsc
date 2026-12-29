@@ -56,12 +56,12 @@ compile_pass ClassicEnPathImport.bs
 compile_verilog_fail_error ClassicEn2ReturnValue.bs G0033
 compile_verilog_pass ClassicEnNoPath.bs
 
-# A method with several ports is a single node in the path analysis
+# The paths of a method with several ports are followed for each use
 compile_verilog_pass ClassicPathMultiPort.bs "" "-dpathsPostSched"
 if {$vtest == 1} {
 compare_file "ClassicPathMultiPort.bs.bsc-vcomp-out"
 }
-compile_verilog_fail_error ClassicPathMultiPortChain.bs G0032
+compile_verilog_pass ClassicPathMultiPortChain.bs "" "-dpathsPostSched"
 if {$vtest == 1} {
 compare_file "ClassicPathMultiPortChain.bs.bsc-vcomp-out"
 }

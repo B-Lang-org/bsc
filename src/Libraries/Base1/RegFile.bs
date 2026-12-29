@@ -53,7 +53,7 @@ vMkRegFile lo hi =
                               ("lo",lo), ("hi",hi)) "CLK" {
         upd    = "ADDR_IN" "D_IN"{reg} "WE";
         sub[5] = "ADDR" "D_OUT";
-    } [ sub < upd, sub <> sub, upd >< upd ]
+    } [ sub < upd, sub <> sub, upd >< upd ] path [ "ADDR" -> "D_OUT" ]
 
 saveRegFilePortTypes :: VRegFile ni na -> Type -> Type -> Module ()
 saveRegFilePortTypes _a val_type idx_type = do
@@ -127,7 +127,7 @@ vMkRegFileWCF lo hi =
                               ("lo",lo), ("hi",hi)) "CLK" {
         upd    = "ADDR_IN" "D_IN"{reg} "WE";
         sub[5] = "ADDR" "D_OUT";
-    } [ upd <> sub, sub <> sub, upd >< upd]
+    } [ upd <> sub, sub <> sub, upd >< upd] path [ "ADDR" -> "D_OUT" ]
 
 --@ An array which for which the reads and the write are conflict-free.  For
 --@ the implications of this, see the documentation for \te{ConfigReg}.
@@ -162,7 +162,7 @@ vMkRegFileLoad isBin file lo hi =
        ("lo",lo), ("hi",hi), ("binary",pack isBin)) "CLK" {
         upd    = "ADDR_IN" "D_IN"{reg} "WE";
         sub[5] = "ADDR" "D_OUT";
-    } [ sub < upd, sub <> sub, upd >< upd ]
+    } [ sub < upd, sub <> sub, upd >< upd ] path [ "ADDR" -> "D_OUT" ]
 
 --@ \begin{libverbatim}
 --@ module mkRegFileLoad#( String file, index_t lo, index_t hi )
@@ -194,7 +194,7 @@ vMkRegFileWCFLoad isBin file lo hi =
        ("lo",lo), ("hi",hi), ("binary",pack isBin)) "CLK" {
         upd    = "ADDR_IN" "D_IN"{reg} "WE";
         sub[5] = "ADDR" "D_OUT";
-    } [ upd <> sub, sub <> sub, upd >< upd ]
+    } [ upd <> sub, sub <> sub, upd >< upd ] path [ "ADDR" -> "D_OUT" ]
 
 --@ \begin{libverbatim}
 --@ module mkRegFileWCFLoad#( String file, index_t lo, index_t hi )

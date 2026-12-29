@@ -29,6 +29,95 @@ find_regexp sysMethodEnableToArgMux.v {
 compile_verilog_fail_error PortPath.bsv G0032
 
 # --------------------------------------------------
+# Tests for the paths of multi-port methods.  RegFile.sub has five ports and
+# a combinational path from ADDR to D_OUT, so each call has its own path.
+
+# Direct reads, a read whose address is another read (on two ports, so there
+# is no cycle) and mkRegFileWCF record their paths
+compile_verilog_pass RegFileCombPath.bsv
+find_n_strings mkRegFileCombPath.v {lookup_addr -> lookup} 1
+find_n_strings mkRegFileCombPath.v {lookup2_addr -> lookup2} 1
+find_n_strings mkRegFileCombPath.v {wcfLookup_addr -> wcfLookup} 1
+
+# The imports that load their contents from a file declare the path too
+compile_verilog_pass RegFileLoadCombPath.bsv
+find_n_strings mkRegFileLoadCombPath.v {loadLookup_addr -> loadLookup} 1
+find_n_strings mkRegFileLoadCombPath.v {wcfLoadLookup_addr -> wcfLoadLookup} 1
+
+# A read whose address depends on its own result is a cycle, and the message
+# names the method
+compile_verilog_fail_error RegFileCombCycle.bsv G0032
+find_regexp RegFileCombCycle.bsv.bsc-vcomp-out {Argument 1 port 1 of method `sub' of submodule `rf'}
+find_regexp RegFileCombCycle.bsv.bsc-vcomp-out {Return value 1 of method `sub' of submodule `rf'}
+
+# A rule condition that reads at an address from a less urgent rule is an
+# urgency cycle, and the path names the method
+compile_verilog_fail_error RegFileUrgencyLoop.bsv G0030
+find_regexp RegFileUrgencyLoop.bsv.bsc-vcomp-out {Return value 1 of method `sub' of submodule `rf'}
+
+# Two rules that fire in the same cycle read on two ports, so the result of
+# one read can be the address of the other
+compile_verilog_pass RegFileTwoPortChain.bsv
+
+# Two rules that never fire together share a port.  A loop through the
+# shared port is found after scheduling, through the data of the port ...
+compile_verilog_fail_error RegFileSharedPortLoop.bsv G0148
+find_regexp RegFileSharedPortLoop.bsv.bsc-vcomp-out {Argument 1 port 1 of method `sub' of submodule `rf'}
+# ... and through the selector of its address
+compile_verilog_fail_error RegFileSharedPortSelLoop.bsv G0148
+find_regexp RegFileSharedPortSelLoop.bsv.bsc-vcomp-out {WillFire signal of rule/method `RL_r2'}
+
+# The paths through a shared port are in the path table of the module:
+# for a rule and a method ...
+compile_verilog_pass RegFileSharedPortPath.bsv
+find_regexp mkRegFileSharedPortPath.v {
+// Combinational paths from inputs to outputs:
+//   \(go_x\, EN_go\) -> peek
+}
+# ... for a rule and the return value of an ActionValue method (the RegFile
+# form of MethodEnableToArgMux.bsv) ...
+compile_verilog_pass RegFileEnableToArgMux.bsv
+find_regexp sysRegFileEnableToArgMux.v {
+// Combinational paths from inputs to outputs:
+//   \(m_i\, EN_m\) -> m
+}
+# ... and for two value methods, where the ready of a method is the selector
+# (in the second module the selector is the only way to the results)
+compile_verilog_pass RegFileSharedPortMethods.bsv
+find_regexp mkRegFileSharedPortMethods.v {
+// Combinational paths from inputs to outputs:
+//   \(readB_b\, EN_setm\) -> readA
+//   \(readB_b\, EN_setm\) -> readB
+//   EN_setm -> RDY_readA
+//   EN_setm -> RDY_readB
+}
+find_regexp mkRegFileSharedPortSelector.v {
+// Combinational paths from inputs to outputs:
+//   EN_setm -> readA
+//   EN_setm -> RDY_readA
+//   EN_setm -> readB
+//   EN_setm -> RDY_readB
+}
+
+# A shared port does not connect the calls on the other ports
+compile_verilog_pass RegFileSharedPortNoLoop.bsv
+
+# An imported method with two ports and two arguments: only the argument
+# with a path reaches the result, for each call.  A path from the argument
+# of another method reaches the result of every call.
+compile_verilog_pass ImportMultiPortPath.bsv
+find_regexp mkImportMultiPortPath.v {
+// Combinational paths from inputs to outputs:
+//   g_x -> g
+//   h_x -> h
+//   chain_x -> chain
+//   \(r_x\, t_x\) -> r
+}
+
+# The path of a method with an enable is not tracked per call
+compile_verilog_fail_error ImportMultiPortActionValueCycle.bsv G0032
+
+# --------------------------------------------------
 # Tests for path analysis through split (multi-port) method inputs/outputs.
 # Each method result is split into one port per struct field, so paths are
 # tracked per output port rather than per method.

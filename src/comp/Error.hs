@@ -1059,6 +1059,8 @@ data ErrMsg =
         | EPathMethodEnToRdy
             String -- ^ method
             Doc -- ^ description of path
+        | ESharedPortCycle
+            Doc -- ^ description of the cycle
 
         | EReflexiveUserUrgency
             String -- ^ id
@@ -4016,6 +4018,16 @@ getErrorText (WRuleUndetPred is_meth rule poss) =
               s2par ("Don't-care values were introduced at the following positions:") $$
               nest 4 (vcat (map (text . prPosition) poss))
     )
+
+getErrorText (ESharedPortCycle cycle_doc) =
+    (Generate 148, empty,
+     s2par ("A cycle was detected in the design after its method calls " ++
+            "were assigned to the ports of the submodules.  " ++
+            "Calls of a method that are never made in the same clock " ++
+            "cycle share a port, and the argument of each call of a " ++
+            "shared port then affects the return values of the others.  " ++
+            "The cycle is through the following:") $$
+     nest 2 cycle_doc)
 
 
 ---------------------------------------------------------------------------
