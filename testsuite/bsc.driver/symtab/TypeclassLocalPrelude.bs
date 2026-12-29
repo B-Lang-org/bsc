@@ -1,0 +1,13 @@
+package TypeclassLocalPrelude where
+
+-- The Prelude class Bits has two methods.
+class Bits a where
+  mybits :: a -> Bool
+
+data Foo = Foo
+
+instance Bits Foo where
+  mybits _ = True
+
+fn :: Foo -> Bool
+fn x = mybits x
