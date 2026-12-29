@@ -1,0 +1,14 @@
+package ATFCacheSpecMid where
+
+import ATFCacheSpecDef
+
+-- Second package: a more specific instance than the one behind the cache
+-- entry of ATFCacheSpecDef.  The uses below are resolved with it, and
+-- PickWidth (OkTag, OkTag) = 4 goes into this package's cache.
+instance Pick (OkTag, OkTag) 4 where
+  encodePick _ = 4'hA
+
+useIt :: Reg (Bit 4) -> Action
+useIt r = do
+  useUnknown r (OkTag, OkTag)
+  showOnes (OkTag, OkTag)

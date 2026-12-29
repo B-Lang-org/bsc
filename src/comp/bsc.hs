@@ -529,8 +529,14 @@ compilePackage
     -- entries.  The union covers the full transitive closure because
     -- "binmods" does: each .bo's ipkg_depends records its writer's entire
     -- loaded closure (see ipkg_sigs in fixupDefs).
+    --
+    -- An entry is made in the instance environment of its package.  When two
+    -- packages have an entry for the same application, the entry of the
+    -- importing package comes first: it has seen every instance of the
+    -- package that it imports, and it may have a more specific one.
+    -- "binmods" lists a package after the packages that it imports.
     let elabATFCache = foldl' mergeIATFCaches (ipkg_atf_cache imods)
-                              [ ipkg_atf_cache m | (m, _) <- binmods ]
+                              [ ipkg_atf_cache m | (m, _) <- reverse binmods ]
 
     let orderGens :: IPackage HeapData -> [WrapInfo] -> [WrapInfo]
         orderGens (IPackage pid _ _ ds _) gs =

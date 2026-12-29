@@ -1,0 +1,19 @@
+package ATFCacheSpecUse where
+
+import ATFCacheSpecDef
+import ATFCacheSpecMid
+
+-- Third package: it has no use of its own, and elaborates useIt.  Both
+-- imported caches have an entry for PickWidth (OkTag, OkTag).  The entry
+-- of ATFCacheSpecMid has to win, because the instance of that package is
+-- visible here.
+
+{-# verilog sysATFCacheSpecUse #-}
+sysATFCacheSpecUse :: Module Empty
+sysATFCacheSpecUse = module
+  r :: Reg (Bit 4) <- mkRegU
+  rules
+    "test": when True ==>
+      action
+        useIt r
+        $finish 0

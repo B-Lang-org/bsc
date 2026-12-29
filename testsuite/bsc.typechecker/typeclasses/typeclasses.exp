@@ -131,6 +131,16 @@ compile_backend_pass ATFCacheHitUse.bs {-trace-atf-cache} 1
 find_regexp ATFCacheHitUse.bs.bsc-out {ATF cache hit: .*EncSize.*PrimPair}
 find_n_strings ATFCacheHitUse.bs.bsc-out {ATF cache miss: ATFCacheHitDef.EncSize} 0
 
+# Test that the entry of an importing package comes before the entry of
+# a package that it imports.  ATFCacheSpecMid has a more specific instance
+# than the one behind the entry of ATFCacheSpecDef, and ATFCacheSpecUse
+# elaborates a function of ATFCacheSpecMid.
+compile_pass ATFCacheSpecDef.bs
+compile_pass ATFCacheSpecMid.bs
+compile_backend_pass ATFCacheSpecUse.bs {-trace-atf-cache} 1
+find_regexp ATFCacheSpecUse.bs.bsc-out {ATF cache hit: .*PickWidth}
+find_n_strings ATFCacheSpecUse.bs.bsc-out { -> 32} 0
+
 # Test ATF error cases
 
 compile_fail_error ATFWrongArity.bs T0025
