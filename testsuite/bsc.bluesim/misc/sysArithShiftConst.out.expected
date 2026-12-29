@@ -1,0 +1,4 @@
+constant: ff ff ff 00
+register: ff ff ff 00
+count:    ff 00
+wide:     3fffffffffffffffff 3fffffffffffffffff

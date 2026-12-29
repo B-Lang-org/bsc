@@ -39,6 +39,10 @@ test_c_veri_bsv SignedWideLiteral
 # Regress a primitive op implementation bug
 test_c_veri_bsv ArithShift
 
+# A constant shifted right by at least its width is folded to the value
+# that the simulators compute
+test_c_veri_bsv ArithShiftConst
+
 # Make sure that we catch the use of a module argument or parameter at
 # the top-level.
 if {$ctest == 1} {
