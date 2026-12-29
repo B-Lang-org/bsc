@@ -1,0 +1,36 @@
+-- A static operator (fromMaybe) pushed through an if-DAG of depth 64: the
+-- value is built by a loop in which each step refers to the previous
+-- value twice, so the DAG has 2^64 root-to-leaf paths.  The walk of
+-- evalStaticOp' has to visit each heap cell once: a walk along every
+-- path does not finish.
+package StaticOpMemoDeep(sysStaticOpMemoDeep) where
+
+import qualified List
+import Vector
+
+interface Sub =
+  v :: Maybe (Bit 32)
+  put :: Bit 32 -> Action
+
+mkSub :: Module Sub
+mkSub = module
+  c :: Vector 64 (Reg Bool) <- replicateM (mkReg False)
+  d :: Vector 64 (Reg Bool) <- replicateM (mkReg False)
+  r :: Reg (Bit 32) <- mkReg 0
+  w :: Reg (Bit 32) <- mkReg 0
+  let step :: Maybe (Bit 32) -> Integer -> Maybe (Bit 32)
+      step x i = let y = if (d !! i)._read then x else (if w == 0 then Invalid else Valid w)
+                 in if (c !! i)._read then x else y
+  interface
+    v = List.foldl step (Valid r) (List.upto 0 63)
+    put z = r := z
+
+{-# verilog sysStaticOpMemoDeep #-}
+sysStaticOpMemoDeep :: Module Empty
+sysStaticOpMemoDeep = module
+  s :: Sub <- mkSub
+  o :: Reg (Bit 32) <- mkReg 0
+  rules
+    "go": when True ==> action
+      o := fromMaybe 5 s.v
+      s.put o

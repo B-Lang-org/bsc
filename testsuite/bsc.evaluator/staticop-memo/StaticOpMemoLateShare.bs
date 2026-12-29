@@ -1,0 +1,34 @@
+package StaticOpMemoLateShare where
+
+-- Two nested static operators over a conditional in which one value is
+-- used in the first branch and again inside the second.  The inner
+-- operator returns a conditional whose second branch is a bare expression
+-- (not a heap reference), so the walk of the outer operator finds out
+-- that the first branch is reached again only after it has been walked.
+
+{-# verilog sysStaticOpMemoLateShare #-}
+sysStaticOpMemoLateShare :: Module Empty
+sysStaticOpMemoLateShare =
+  module
+    n :: Reg (Bit 6) <- mkReg 0
+    r :: Reg (Bit 8) <- mkReg 3
+
+    rules
+      "step": when True ==> do
+        let c = n[0:0] == 1
+            d = n[1:1] == 1
+            cx = n[2:2] == 1
+            cy = n[3:3] == 1
+            cz = n[4:4] == 1
+        let x :: Maybe (Maybe (Bit 8))
+            x = if cx then Valid (if cy then Valid r else Invalid) else Invalid
+            y :: Maybe (Maybe (Bit 8))
+            y = if cz then Valid (Valid 7) else (if cy then Valid Invalid else Invalid)
+            dag :: Maybe (Maybe (Bit 8))
+            dag = if c then x else (if d then y else x)
+            v :: Bit 8
+            v = fromMaybe 0 (fromMaybe Invalid dag)
+        $display "n=%0d v=%0d" n v
+        r := r + 1
+        n := n + 1
+        if n == 31 then $finish 0 else noAction
