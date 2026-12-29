@@ -1,0 +1,21 @@
+# Tests for the port list of a foreign function that is bound to a module
+# (a Classic "foreign" declaration with a port list)
+
+# The port list must name one input port for each argument and one output
+# port for the result.  The last declaration of the file has a type that
+# is not accepted, and gets that message (T0012) only.  Any .bo file of
+# an earlier compile is removed first, so that the file is compiled.
+erase EForeignPortCount.bo
+compile_fail_error EForeignPortCount.bs T0182 5
+compare_file EForeignPortCount.bs.bsc-out
+
+# The arguments are counted after type synonyms are expanded; a value
+# without arguments has no input port; a function without a port list
+# is not checked
+compile_verilog_pass EForeignPortCount_OK.bs
+if { $vtest == 1 } {
+find_regexp sysEForeignPortCount_OK.v {Add8 instance_vadd_[0-9]+\(\.a\(8'd3\), \.b\(8'd4\), \.o\(}
+find_regexp sysEForeignPortCount_OK.v {Sub8 instance_vsub_[0-9]+\(\.a\(8'd7\), \.b\(8'd2\), \.o\(}
+find_regexp sysEForeignPortCount_OK.v {Const8 instance_vconst_[0-9]+\(\.o\(}
+find_regexp sysEForeignPortCount_OK.v {assign getFn = fn\(8'd5, 8'd6\)}
+}
