@@ -860,7 +860,8 @@ aPathsPreSched errh flags apkg = do
           ]
       findInputPathNodes inst_id vname methods argpairs =
           [ (Nothing, PNStateArgument inst_id arg_id arg_num) |
-                (arg_id, arg_num, _) <- argpairs
+                (arg_id, arg_num, _) <- argpairs,
+                arg_id == vname
           ] ++
           [ (clk, PNStateMethodEnable inst_id meth_id) |
                 (meth_id, _, Just enable, _, clk) <- methods,
