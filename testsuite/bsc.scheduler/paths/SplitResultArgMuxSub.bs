@@ -1,0 +1,37 @@
+package SplitResultArgMuxSub where
+
+import SplitPorts
+
+-- A value method whose result is split into two ports, and an action
+-- method whose argument is split in the same way.
+
+struct Pair8 =
+  p1 :: Bit 8
+  p2 :: Bit 8
+ deriving (Bits)
+
+interface SubIfc =
+  op :: Bit 8 -> ShallowSplit Pair8
+
+{-# synthesize mkSplitResultArgMuxSub #-}
+mkSplitResultArgMuxSub :: Module SubIfc
+mkSplitResultArgMuxSub =
+  module
+    r :: Reg (Bit 8) <- mkReg 0
+    interface
+      op a = ShallowSplit (Pair8 { p1 = a; p2 = r })
+
+interface SinkIfc =
+  put :: ShallowSplit Pair8 -> Action
+
+{-# synthesize mkSplitResultArgMuxSink #-}
+mkSplitResultArgMuxSink :: Module SinkIfc
+mkSplitResultArgMuxSink =
+  module
+    a :: Reg (Bit 8) <- mkReg 0
+    b :: Reg (Bit 8) <- mkReg 0
+    interface
+      put (ShallowSplit x) =
+        action
+          a := x.p1
+          b := x.p2

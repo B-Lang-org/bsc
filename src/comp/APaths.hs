@@ -107,7 +107,7 @@ import ErrorMonad(ErrorMonad(..), convErrorMonadToIO)
 import PFPrint
 import Flags(Flags)
 import ASyntax
-import ASyntaxUtil(argInputPorts)
+import ASyntaxUtil(argInputPorts, aVars)
 import Error(internalError, EMsg, ErrMsg(..), ErrorHandle)
 import VModInfo(vPath, vFields, vArgs,
                 VPathInfo(..), VName(..), VFieldInfo(..),
@@ -127,7 +127,7 @@ import qualified Data.Set as S
 
 import GraphWrapper
 
-import Util(itos, snd3, concatUnzip, concatUnzip3)
+import Util(itos, concatUnzip, concatUnzip3)
 import Debug.Trace(traceM)
 import IOUtil(progArgs)
 
@@ -143,11 +143,23 @@ trace_apaths = "-trace-apaths" `elem` progArgs
 --
 
 
--- Maps the Id of each local def and module input to its PathNode(s).  The
--- value is a list because a def that binds a tuple is a bundle of independent
--- per-element signals, each with its own node (see PNDefTupleElem); ordinary
--- names map to a singleton.
-type PathEnv = M.Map AId [PathNode]
+-- pe_nodes maps the Id of each local def and module input to its
+-- PathNode(s).  The value is a list because a def that binds a tuple is a
+-- bundle of independent per-element signals, each with its own node (see
+-- PNDefTupleElem); ordinary names map to a singleton.  For pe_muxCalls,
+-- see MuxCalls.
+data PathEnv = PathEnv { pe_nodes    :: M.Map AId [PathNode],
+                         pe_muxCalls :: MuxCalls }
+
+-- For each multi-ported value method that can have an argument mux: the
+-- argument lists of the calls that can share a port, and the numbers of
+-- the results that the method's own arguments have a path to.
+type MuxCalls = M.Map (AId, AId) (S.Set [AExpr], S.Set Integer)
+
+-- Maps each local def node (PNDef or PNDefTupleElem) that leads to a
+-- submodule argument mux (PNStateMethodArgMux), directly or through other
+-- local defs, to the node that stands for those muxes (PNDefArgMuxes).
+type DefMuxMap = M.Map PathNode [PathNode]
 
 -- The information that is passed between the pre and post scheduler stages
 data PathGraphInfo = PathGraphInfo
@@ -223,7 +235,11 @@ data PathNode =
     -- clock-gating signal (input)
     PNTopClkGate AId |
     -- clock-gating signal (state element output)
-    PNStateClkGate AId AId
+    PNStateClkGate AId AId |
+    -- stands for the argument muxes that a local def leads to, so that an
+    -- enable can reach them without a path through the value of the def
+    -- (Ids: def, element index as in PNDefTupleElem or 0 for a PNDef)
+    PNDefArgMuxes AId Integer
   deriving (Eq, Ord, Show)
 
 -- The Bool indicates whether to use pPrint or pvPrint
@@ -296,6 +312,9 @@ printPathNode use_pvprint d p node =
                 fsep [s2par "Clock-gating output",
                       s2par "of clock", quotes (pp clk_id),
                       s2par "of submodule", quotes (pp inst_id)]
+            (PNDefArgMuxes def_id idx) ->
+                fsep [s2par "Argument muxes of definition", quotes (pp def_id),
+                      s2par "element", pp idx]
 
 instance PPrint PathNode where
     pPrint d p = printPathNode False d p
@@ -322,6 +341,7 @@ instance NFData PathNode where
     rnf (PNRstN aid) = rnf aid
     rnf (PNTopClkGate aid) = rnf aid
     rnf (PNStateClkGate a1 a2) = rnf2 a1 a2
+    rnf (PNDefArgMuxes aid n) = rnf2 aid n
 
 -- When reporting errors, all of the above are in the user's source
 -- except the defs, so don't report them.  This function filters them out.
@@ -329,6 +349,7 @@ filterPNDefs :: [PathNode] -> [PathNode]
 filterPNDefs pns = filter (not . isPNDef) pns
     where isPNDef (PNDef _) = True
           isPNDef (PNDefTupleElem _ _) = True
+          isPNDef (PNDefArgMuxes _ _) = True
           isPNDef _ = False
 
 alwaysRdyNode :: [PProp] -> PathNode -> Bool
@@ -667,7 +688,8 @@ aPathsPreSched errh flags apkg = do
 
   -- ----------
 
-  let pathnodes = def_nodes ++
+  let pathnodes_no_def_mux =
+                  def_nodes ++
                   state_input_nodes ++ state_output_nodes ++
                   state_enable_nodes ++ state_arg_nodes ++
                   state_mux_nodes ++
@@ -677,6 +699,131 @@ aPathsPreSched errh flags apkg = do
                   module_arg_port_nodes ++ module_arg_param_nodes ++
                   clk_nodes ++ gate_nodes ++ rstn_nodes ++
                   submod_clk_gate_nodes
+
+  -- ====================
+  -- Calls of submodule value methods
+
+  -- AState.mkEmux builds an argument mux for a value method only when two
+  -- calls with different arguments share a port.  RSchedule.uuGraph gives
+  -- a call that is used in a rule or method predicate, or in an
+  -- instantiation argument, a port of its own, so those calls never share.
+  -- Whether two of the other calls share a port depends on the schedule,
+  -- which is not known here, so they are assumed to.
+  let exprCalls :: AExpr -> [((AId, AId), [AExpr])]
+      exprCalls (APrim _ _ _ es) = concatMap exprCalls es
+      exprCalls (AMethCall _ o qmi args) =
+          -- a call without arguments has no argument mux
+          [ ((o, unQualId qmi), args) | not (null args) ] ++
+          concatMap exprCalls args
+      exprCalls (ATupleSel _ e _) = exprCalls e
+      exprCalls (ATuple _ es) = concatMap exprCalls es
+      exprCalls (ANoInlineFunCall { ae_args = es }) = concatMap exprCalls es
+      exprCalls (AFunCall { ae_args = es }) = concatMap exprCalls es
+      exprCalls (ASAny _ (Just e)) = exprCalls e
+      exprCalls _ = []
+
+      actCalls :: AAction -> [((AId, AId), [AExpr])]
+      actCalls (ACall _ _ args) = concatMap exprCalls args
+      actCalls (AFCall { aact_args = es }) = concatMap exprCalls es
+      actCalls (ATaskAction { aact_args = es }) = concatMap exprCalls es
+
+      ruleCalls :: ARule -> [((AId, AId), [AExpr])]
+      ruleCalls (ARule { arule_pred = p, arule_actions = as }) =
+          exprCalls p ++ concatMap actCalls as
+
+      ifcCalls :: AIFace -> [((AId, AId), [AExpr])]
+      ifcCalls (AIDef { aif_pred = p, aif_value = d }) =
+          exprCalls p ++ exprCalls (adef_expr d)
+      ifcCalls (AIAction { aif_pred = p, aif_body = rs }) =
+          exprCalls p ++ concatMap ruleCalls rs
+      ifcCalls (AIActionValue { aif_pred = p, aif_body = rs, aif_value = d }) =
+          exprCalls p ++ exprCalls (adef_expr d) ++ concatMap ruleCalls rs
+      ifcCalls _ = []
+
+      inst_arg_exprs :: [AExpr]
+      inst_arg_exprs = [ arg_expr | (_, _, arg_pairs, _) <- state_instances
+                                  , (_, _, arg_expr) <- arg_pairs ]
+
+      all_val_calls :: [((AId, AId), [AExpr])]
+      all_val_calls =
+          concatMap (exprCalls . adef_expr) ds ++
+          concatMap ruleCalls ors ++
+          concatMap ifcCalls ifc ++
+          concatMap exprCalls inst_arg_exprs
+
+      -- The calls with a port of their own.  The scheduler follows the
+      -- local defs and the value defs of the interface (a method predicate
+      -- refers to the def of its RDY method), so do the same here.
+      ifcPreds :: AIFace -> [AExpr]
+      ifcPreds (AIDef { aif_pred = p }) = [p]
+      ifcPreds (AIAction { aif_pred = p, aif_body = rs }) =
+          p : map arule_pred rs
+      ifcPreds (AIActionValue { aif_pred = p, aif_body = rs }) =
+          p : map arule_pred rs
+      ifcPreds _ = []
+
+      own_port_exprs :: [AExpr]
+      own_port_exprs =
+          map arule_pred ors ++ concatMap ifcPreds ifc ++ inst_arg_exprs
+
+      def_exprs :: M.Map AId AExpr
+      def_exprs = M.fromList
+          [ (i, e)
+          | ADef i _ e _ <- ds ++
+                            [ d | AIDef { aif_value = d } <- ifc ] ++
+                            [ d | AIActionValue { aif_value = d } <- ifc ] ]
+
+      own_port_defs :: S.Set AId
+      own_port_defs = go S.empty (concatMap aVars own_port_exprs)
+        where go seen [] = seen
+              go seen (i:is)
+                  | i `S.member` seen = go seen is
+                  | otherwise =
+                      let refs = maybe [] aVars (M.lookup i def_exprs)
+                      in  go (S.insert i seen) (refs ++ is)
+
+      own_port_calls :: S.Set ((AId, AId), [AExpr])
+      own_port_calls = S.fromList $ concatMap exprCalls $
+          own_port_exprs ++
+          [ e | (i, e) <- M.toList def_exprs, i `S.member` own_port_defs ]
+
+      -- for each value method, the distinct argument lists of the calls
+      -- that can share a port
+      shared_calls :: M.Map (AId, AId) (S.Set [AExpr])
+      shared_calls =
+          S.foldl' addCall M.empty
+                   (S.fromList all_val_calls `S.difference` own_port_calls)
+        where addCall m (k, args) =
+                  let s = S.insert args (M.findWithDefault S.empty k m)
+                  in  s `seq` M.insert k s m
+
+      isMuxedValMeth :: AId -> AId -> Bool
+      isMuxedValMeth inst_id meth_id =
+          S.size (M.findWithDefault S.empty (inst_id, meth_id) shared_calls) > 1
+
+      -- All the calls of a method use one argument node and one result
+      -- node.  For a multi-ported value method that is wrong for the mux:
+      -- the calls that share a port go through it and a call with a port
+      -- of its own does not.  So the mux of such a method is not connected
+      -- to the argument node.  findMethCallEdges makes a call that can
+      -- share a port depend on the mux instead.
+      mux_calls :: MuxCalls
+      mux_calls = M.fromList
+          [ ((inst_id, meth_id), (calls, self_res))
+          | avi <- vs
+          , let inst_id = avi_vname avi
+          , let (VPathInfo pathpairs) = vPath (avi_vmi avi)
+          , Method { vf_name = meth_id, vf_mult = mult, vf_enable = Nothing
+                   , vf_inputs = ins, vf_outputs = outs } <- vFields (avi_vmi avi)
+          , mult > 1
+          , Just calls <- [M.lookup (inst_id, meth_id) shared_calls]
+          , S.size calls > 1
+          , let arg_names = map fst (concat ins)
+          , let self_res = S.fromList
+                    [ res_num | (vname1, vname2) <- pathpairs
+                              , vname1 `elem` arg_names
+                              , (res_num, (res_name, _)) <- zip [1..] outs
+                              , res_name == vname2 ] ]
 
   -- ====================
   -- Determine the edges of the graph
@@ -696,11 +843,12 @@ aPathsPreSched errh flags apkg = do
 
   -- add ifc_env elements one-by-one,
   -- bailing with an error if we ever need to combine
-  let env = foldr (uncurry (M.insertWith overlap_error)) def_map
-                  [ (i, [n]) | (i, n) <- ifc_env ]
+  let node_env = foldr (uncurry (M.insertWith overlap_error)) def_map
+                       [ (i, [n]) | (i, n) <- ifc_env ]
+      env = PathEnv { pe_nodes = node_env, pe_muxCalls = mux_calls }
 
   when trace_apaths $
-    traceM ("env = " ++ ppReadable (M.toList env))
+    traceM ("env = " ++ ppReadable (M.toList node_env))
 
   -- --------------------
   -- Module parameter defaults
@@ -712,21 +860,74 @@ aPathsPreSched errh flags apkg = do
 
   -- For a tuple-binding def, connect each element's contributors to that
   -- element's node; for any other def, connect to its single PNDef node.
-  let mkDefEdges (ADef i (ATTuple ts) e _) =
-          concat [ mkElemEdges i e k et | (k, et) <- zip [1..] ts ]
-      mkDefEdges (ADef i _ e _) = mkEdges (PNDef i) e env
+  -- Also propagate any AMethCall argument-mux nodes transitively across
+  -- local defs so mkEdgesWithMux / mkActionEdges connect rule/method enables
+  -- to submodule argument muxes even when the call was lifted to an ADef.
+  let defEntries :: [(PathNode, AExpr)]
+      defEntries = concatMap mkDefEntry ds
+      mkDefEntry (ADef i (ATTuple ts) e _) =
+          [ (PNDefTupleElem i k, tupleElemExpr e et k)
+          | (k, et) <- zip [1..] ts
+          , checkFlatTuple i et ]
+      mkDefEntry (ADef i _ e _) = [(PNDef i, e)]
       -- APaths assumes tuples are flat (SplitPorts flattens even deep splits to
       -- a tuple of leaves), so a tuple element should never itself be a tuple.
-      mkElemEdges i _ _ (ATTuple _) =
+      checkFlatTuple i (ATTuple _) =
           internalError ("APaths.mkDefEdges: nested tuple in def " ++
                          ppReadable i ++ " -- tuples are expected to be " ++
                          "flattened before path analysis")
-      mkElemEdges i e k et = mkEdges (PNDefTupleElem i k) (tupleElemExpr e et k) env
+      checkFlatTuple _ _ = True
       -- the k-th element (1-based) of a tuple-valued expression: index a
       -- literal tuple directly, otherwise select it (handled by findEdges)
       tupleElemExpr (ATuple _ es) _  k = es `genericIndex` (k - 1)
       tupleElemExpr e             et k = ATupleSel et e k
-      def_edges = concatMap mkDefEdges ds
+
+      defInfo = [ (dn, is, edges, directMuxes)
+                | (dn, expr) <- defEntries
+                , let (is, edges, directMuxes) = findEdges env M.empty expr ]
+      def_edges = concat [ edges ++ connectEdge dn is
+                         | (dn, is, edges, _) <- defInfo ]
+
+      isDefNode (PNDef _)            = True
+      isDefNode (PNDefTupleElem _ _) = True
+      isDefNode _                    = False
+
+      -- The defs that lead to an argument mux, directly or through other
+      -- defs.  One search from all the defs with a mux of their own keeps
+      -- this linear in the defs and the references between them.
+      muxDefs :: S.Set PathNode
+      muxDefs = go S.empty [ dn | (dn, _, _, (_:_)) <- defInfo ]
+        where revDeps :: M.Map PathNode [PathNode]
+              revDeps = M.fromListWith (++)
+                            [ (dep, [dn])
+                            | (dn, is, edges, _) <- defInfo
+                            , dep <- filter isDefNode (is ++ map fst edges) ]
+              go vis [] = vis
+              go vis (x:xs)
+                  | x `S.member` vis = go vis xs
+                  | otherwise =
+                      go (S.insert x vis) (M.findWithDefault [] x revDeps ++ xs)
+
+      -- Each of those defs has a node that stands for its muxes.  A user of
+      -- the def gets that one node, and the node has an edge to each mux in
+      -- the def and to the node of each def that the def refers to.  (A map
+      -- from each def to all the muxes it leads to is quadratic for a chain
+      -- of defs, and its order would follow the order of PathNode.)
+      muxesNode :: PathNode -> PathNode
+      muxesNode (PNDef i)            = PNDefArgMuxes i 0
+      muxesNode (PNDefTupleElem i k) = PNDefArgMuxes i k
+      muxesNode pn = internalError ("APaths.muxesNode: " ++ show pn)
+
+      def_mux_map :: DefMuxMap
+      def_mux_map = M.fromSet (\ dn -> [muxesNode dn]) muxDefs
+
+      muxDefEntries = [ de | de@(dn, _) <- defEntries, dn `S.member` muxDefs ]
+      def_mux_nodes = [ muxesNode dn | (dn, _) <- muxDefEntries ]
+      def_mux_edges =
+          [ (muxesNode dn, m)
+          | (dn, expr) <- muxDefEntries
+          , let (_, _, ms) = findEdges env def_mux_map expr
+          , m <- ms ]
 
   -- --------------------
   -- methods (ifc)
@@ -743,10 +944,11 @@ aPathsPreSched errh flags apkg = do
           then internalError
                  ("APaths.aPathsPreSched: unexpected method results: " ++ ppReadable def)
           -- connect the definition to the method result
-          -- (this method has no enable, so it cannot contribute to any
-          -- methcall argument muxes, so just use "mkEdges")
+          -- (AState.mkEmux uses RDY as the mux selector when a value method
+          -- shares a submodule port, so connect PNTopMethodReady to any
+          -- encountered argument muxes)
           else [edge | (resId, e') <- zip (methodOutputIds iface) results,
-                       edge <- mkEdges (PNTopMethodRes mid resId) e' env]
+                       edge <- mkEdgesWithMux (PNTopMethodReady mid) (PNTopMethodRes mid resId) e' env def_mux_map]
           where result_types | ATTuple ts <- t = ts
                              | otherwise = [t]
                 results | ATuple { ae_elems = elems } <- e = elems
@@ -772,7 +974,7 @@ aPathsPreSched errh flags apkg = do
                     -- add edge from the method EN to the WillFire
                     [(en_node, wf_node)] ++
                     -- add edges from rule WillFire to ENs in each action
-                    (concatMap (mkActionEdges env wf_node) actions)
+                    (concatMap (mkActionEdges env def_mux_map wf_node) actions)
           in
               -- make faux connections from the rdy to the arguments and the
               -- enable, so that dependencies in the other direction are caught
@@ -804,7 +1006,7 @@ aPathsPreSched errh flags apkg = do
                     -- add edge from the method EN to the WillFire
                     [(en_node, wf_node)] ++
                     -- add edges from rule WillFire to ENs in each action
-                    (concatMap (mkActionEdges env wf_node) actions)
+                    (concatMap (mkActionEdges env def_mux_map wf_node) actions)
               result_types | ATTuple ts <- t = ts
                            | otherwise = [t]
               results | ATuple { ae_elems = elems } <- e = elems
@@ -823,7 +1025,7 @@ aPathsPreSched errh flags apkg = do
               -- (this method's Enable could contribute to methcall argument
               -- muxes, so use "mkEdgesWithMux")
               else [edge | (resId, e') <- zip (methodOutputIds iface) results,
-                    edge <- (mkEdgesWithMux en_node (PNTopMethodRes m resId) e' env)]) ++
+                    edge <- (mkEdgesWithMux en_node (PNTopMethodRes m resId) e' env def_mux_map)]) ++
                -- connect the rules
               concatMap mkMRuleEdges rs
 
@@ -841,7 +1043,7 @@ aPathsPreSched errh flags apkg = do
           -- add edge from pred to can_fire
           (mkEdges (PNCanFire ri) rpred env) ++
           -- add edges from will_fire to ENs of actions
-          (concatMap (mkActionEdges env (PNWillFire ri)) actions)
+          (concatMap (mkActionEdges env def_mux_map (PNWillFire ri)) actions)
 
       rule_edges = concatMap mkRuleEdges ors
 
@@ -894,13 +1096,34 @@ aPathsPreSched errh flags apkg = do
                 e <- mkStateArgEdge inst_id arg_pair
           ]
 
-  -- Connect the control mux for a method to the arguments of that method
+  -- Connect the control mux for a method to the arguments of that method.
+  -- An action method always has this edge, even with a single caller.
+  -- The method executes when its caller fires, so a result that depends
+  -- on the arguments (BypassWire wset -> wget, say) is only valid after
+  -- the caller's WILL_FIRE.  The edge follows that execution order, which
+  -- Bluesim relies on, and can be stricter than the Verilog wiring.
+  -- A value method has no effect to order, so it has the edge only when
+  -- AState.mkEmux can build a mux for it (see isMuxedValMeth).
+  -- The mux of a multi-ported value method is connected to the calls that
+  -- go through it (see mux_calls) and, here, to the outputs of the
+  -- submodule that depend on the arguments of the method, other than the
+  -- method's own results.
   let state_mux_edges =
          [ (PNStateMethodArgMux inst_id meth_id,
             PNStateMethodArg inst_id meth_id arg_num port_num) |
                (inst_id, _, _, methods) <- state_instances,
-               (meth_id, args, _, _, _) <- methods,
-               (_, arg_num, port_num) <- args ]
+               (meth_id, args, maybe_EN, _, _) <- methods,
+               not (null args),
+               (inst_id, meth_id) `M.notMember` mux_calls,
+               isJust maybe_EN || isMuxedValMeth inst_id meth_id,
+               (_, arg_num, port_num) <- args ] ++
+         [ (PNStateMethodArgMux inst_id meth_id, pn2) |
+               (PNStateMethodArg inst_id meth_id _ _, pn2) <- state_internal_edges,
+               (inst_id, meth_id) `M.member` mux_calls,
+               not (isResultOf inst_id meth_id pn2) ]
+      isResultOf inst_id meth_id (PNStateMethodRes i m _) =
+          i == inst_id && m == meth_id
+      isResultOf _ _ _ = False
 
   -- Combine all the submodule edges
   let state_edges =
@@ -932,16 +1155,20 @@ aPathsPreSched errh flags apkg = do
 
   -- --------------------
 
+  -- the nodes for the argument muxes of defs are only known at this point
+  let pathnodes = pathnodes_no_def_mux ++ def_mux_nodes
+
   when trace_apaths $ do
     traceM ("pathnodes = " ++ ppReadable pathnodes)
     traceM ("def_edges = " ++ ppReadable def_edges)
+    traceM ("def_mux_edges = " ++ ppReadable def_mux_edges)
     traceM ("method_edges = " ++ ppReadable method_edges)
     traceM ("rule_edges = " ++ ppReadable rule_edges)
     traceM ("state_edges = " ++ ppReadable state_edges)
     traceM ("sched_edges = " ++ ppReadable sched_edges)
 
-  let pathedges = def_edges ++ method_edges ++ rule_edges ++ state_edges ++
-                  sched_edges
+  let pathedges = def_edges ++ def_mux_edges ++ method_edges ++ rule_edges ++
+                  state_edges ++ sched_edges
 
   let pathnodeset = S.fromList pathnodes
 
@@ -1197,7 +1424,7 @@ aPathsPostSched flags pps apkg pathGraphInfo (ASchedule scheds _) = do
 --   * environment
 mkEdges :: PathNode -> AExpr -> PathEnv -> [(PathNode, PathNode)]
 mkEdges pn e env =
-    let (is, edges, _) = findEdges env e
+    let (is, edges, _) = findEdges env M.empty e
     in  edges ++ (connectEdge pn is)
 
 -- Same as mkEdges, but used for expressions inside actions,
@@ -1208,10 +1435,11 @@ mkEdges pn e env =
 --   * output node
 --   * expression
 --   * environment
-mkEdgesWithMux :: PathNode -> PathNode -> AExpr -> PathEnv ->
+--   * map from local def nodes to the nodes for their argument muxes
+mkEdgesWithMux :: PathNode -> PathNode -> AExpr -> PathEnv -> DefMuxMap ->
                   [(PathNode, PathNode)]
-mkEdgesWithMux en pn e env =
-    let (is, edges, mux_nodes) = findEdges env e
+mkEdgesWithMux en pn e env defMuxMap =
+    let (is, edges, mux_nodes) = findEdges env defMuxMap e
     in  edges ++ (connectEdge pn is) ++ (connectEdgeR en mux_nodes)
 
 -- Make an edge from all nodes in the list to the input node
@@ -1223,9 +1451,9 @@ connectEdgeR :: PathNode -> [PathNode] -> [(PathNode, PathNode)]
 connectEdgeR pn pns = map (\x -> (pn, x)) pns
 
 
-mkActionEdges :: PathEnv -> PathNode -> AAction ->
+mkActionEdges :: PathEnv -> DefMuxMap -> PathNode -> AAction ->
                  [(PathNode, PathNode)]
-mkActionEdges env en (ACall state_id qual_meth_id (cond:srcArgs)) =
+mkActionEdges env defMuxMap en (ACall state_id qual_meth_id (cond:srcArgs)) =
     let meth_id = unQualId qual_meth_id
         meth_en = PNStateMethodEnable state_id meth_id
         meth_arg_mux = PNStateMethodArgMux state_id meth_id
@@ -1234,6 +1462,7 @@ mkActionEdges env en (ACall state_id qual_meth_id (cond:srcArgs)) =
             | (argN, srcArg) <- zip [1..] srcArgs
             , (portM, e)     <- zip [1..] (argInputPorts srcArg) ]
         hasArgPorts = not (null argPortPairs)
+        (cond_is, cond_edges, cond_mux_nodes) = findEdges env defMuxMap cond
     in
       -- if the method has arguments, connect the enable signal of the
       -- action to the control mux for the arguments
@@ -1241,17 +1470,30 @@ mkActionEdges env en (ACall state_id qual_meth_id (cond:srcArgs)) =
       -- connect the enable of the action to the enable of the method
       [(en, meth_en)] ++
       -- connect the arg expressions to the arguments
-      concatMap (\(pn, e) -> mkEdgesWithMux en pn e env) argPortPairs ++
-      -- connect non-split condition of the call to the enable of the method
-      mkEdgesWithMux en meth_en cond env
+      concatMap (\(pn, e) -> mkEdgesWithMux en pn e env defMuxMap) argPortPairs ++
+      -- connect the condition of the call to the enable of the method and
+      -- (when the method has arguments) to the argument control mux.
+      -- With several callers, AState.mkEmux selects the argument with
+      -- presel && cond.  With one caller the Verilog has no mux, but the
+      -- call still executes only when the condition holds, so a result
+      -- that depends on the arguments is ordered after the condition, as
+      -- it is after the caller's WILL_FIRE (see state_mux_edges).
+      cond_edges ++
+      connectEdge meth_en cond_is ++
+      (if hasArgPorts then connectEdge meth_arg_mux cond_is else []) ++
+      connectEdgeR en cond_mux_nodes
 
-mkActionEdges env en (AFCall { aact_args = es }) =
-    -- XXX right now, we don't track cycles through function calls
-    concatMap (snd3 . findEdges env) es
-mkActionEdges env en (ATaskAction { aact_args = es }) =
-    -- XXX right now, we don't track cycles through task calls
-    concatMap (snd3 . findEdges env) es
-mkActionEdges env en action =
+mkActionEdges env defMuxMap en (AFCall { aact_args = es }) =
+    -- XXX right now, we don't track cycles through function calls,
+    -- but method calls inside their arguments still drive argument muxes
+    concatMap (\e -> let (_, edges, mux_nodes) = findEdges env defMuxMap e
+                     in  edges ++ connectEdgeR en mux_nodes) es
+mkActionEdges env defMuxMap en (ATaskAction { aact_args = es }) =
+    -- XXX right now, we don't track cycles through task calls,
+    -- but method calls inside their arguments still drive argument muxes
+    concatMap (\e -> let (_, edges, mux_nodes) = findEdges env defMuxMap e
+                     in  edges ++ connectEdgeR en mux_nodes) es
+mkActionEdges _ _ en action =
     internalError ("APaths.mkActionEdges: " ++ show (en, action))
 
 
@@ -1265,97 +1507,103 @@ mkActionEdges env en action =
 -- Inputs:
 --   * environment mapping Ids of local defs and module inputs
 --     to their PathNode
+--   * map from local def nodes to the nodes for their argument muxes
 --   * expression to be analyzed
 --
-findEdges :: PathEnv -> AExpr ->
+findEdges :: PathEnv -> DefMuxMap -> AExpr ->
              ([PathNode], [(PathNode, PathNode)], [PathNode])
-findEdges env (APrim i t op es) =
+findEdges env defMuxMap (APrim i t op es) =
     -- make edge between inputs and output
-    concatUnzip3 (map (findEdges env) es)
-findEdges env (AMethCall t i qmi args) =
-    -- make edges between exprs and meth input
-    -- return the output connection
-    let mi = unQualId qmi
-        argPortPairs =
-            [ (PNStateMethodArg i mi argN portM, e)
-            | (argN, srcArg) <- zip [1..] args
-            , (portM, e)     <- zip [1..] (argInputPorts srcArg) ]
-        f (pn, e) = let (is, edges, muxes) = findEdges env e
-                        es' = edges ++ connectEdge pn is
-                    in  (es', muxes)
-        (edges, ms) = concatUnzip (map f argPortPairs)
-        meth_arg_mux = PNStateMethodArgMux i mi
-        muxes = if null argPortPairs then ms else meth_arg_mux:ms
-    in  ([PNStateMethodRes i mi 1], edges, muxes)
-findEdges env (AMethValue t i qmi) =
+    concatUnzip3 (map (findEdges env defMuxMap) es)
+findEdges env defMuxMap (AMethCall t i qmi args) =
+    findMethCallEdges env defMuxMap i qmi args 1
+findEdges env _ (AMethValue t i qmi) =
     ([PNStateMethodRes i (unQualId qmi) 1], [], [])
-findEdges env (ATupleSel _ (AMethCall t i qmi args) oi) =
-    -- make edges between exprs and meth input
-    -- return the output connection
-    let mi = unQualId qmi
-        argPortPairs =
-            [ (PNStateMethodArg i mi argN portM, e)
-            | (argN, srcArg) <- zip [1..] args
-            , (portM, e)     <- zip [1..] (argInputPorts srcArg) ]
-        f (pn, e) = let (is, edges, muxes) = findEdges env e
-                        es' = edges ++ connectEdge pn is
-                    in  (es', muxes)
-        (edges, ms) = concatUnzip (map f argPortPairs)
-        meth_arg_mux = PNStateMethodArgMux i mi
-        muxes = if null argPortPairs then ms else meth_arg_mux:ms
-    in  ([PNStateMethodRes i mi oi], edges, muxes)
-findEdges env (ATupleSel _ (AMethValue t i qmi) oi) =
+findEdges env defMuxMap (ATupleSel _ (AMethCall t i qmi args) oi) =
+    findMethCallEdges env defMuxMap i qmi args oi
+findEdges env _ (ATupleSel _ (AMethValue t i qmi) oi) =
     ([PNStateMethodRes i (unQualId qmi) oi], [], [])
 -- selecting an element of a tuple-binding def reads just that element's node,
 -- not the whole def -- this is what keeps the per-element signals distinct
-findEdges env (ATupleSel _ (ASDef _ d) oi)
-    | Just pns <- M.lookup d env, oi >= 1, oi <= genericLength pns =
-    ([pns `genericIndex` (oi - 1)], [], [])
+findEdges env defMuxMap (ATupleSel _ (ASDef _ d) oi)
+    | Just pns <- M.lookup d (pe_nodes env), oi >= 1, oi <= genericLength pns =
+    let pn = pns `genericIndex` (oi - 1)
+        muxes = M.findWithDefault [] pn defMuxMap
+    in  ([pn], [], muxes)
 -- selecting an element of a literal tuple reads just that element
-findEdges env (ATupleSel _ (ATuple _ es) oi)
-    | oi >= 1, oi <= genericLength es = findEdges env (es `genericIndex` (oi - 1))
-findEdges env (ATupleSel _ e _) = findEdges env e
+findEdges env defMuxMap (ATupleSel _ (ATuple _ es) oi)
+    | oi >= 1, oi <= genericLength es = findEdges env defMuxMap (es `genericIndex` (oi - 1))
+findEdges env defMuxMap (ATupleSel _ e _) = findEdges env defMuxMap e
 
-findEdges env (ATuple _ es) =
+findEdges env defMuxMap (ATuple _ es) =
     -- return any connections found in the element expressions
-    concatUnzip3 (map (findEdges env) es)
-findEdges env (ANoInlineFunCall { ae_args = es }) =
+    concatUnzip3 (map (findEdges env defMuxMap) es)
+findEdges env defMuxMap (ANoInlineFunCall { ae_args = es }) =
     -- return the function call inputs
     -- and return any connections found in the argument expressions
-    concatUnzip3 (map (findEdges env) es)
-findEdges env (AFunCall { ae_args = es }) =
+    concatUnzip3 (map (findEdges env defMuxMap) es)
+findEdges env defMuxMap (AFunCall { ae_args = es }) =
     -- return the function call inputs
     -- and return any connections found in the argument expressions
-    concatUnzip3 (map (findEdges env) es)
-findEdges env (ATaskValue { }) = ([],[],[])
+    concatUnzip3 (map (findEdges env defMuxMap) es)
+findEdges _ _ (ATaskValue { }) = ([],[],[])
 -- module port reference
-findEdges env (ASPort t i) =
-    case (M.lookup i env) of
+findEdges env _ (ASPort t i) =
+    case (M.lookup i (pe_nodes env)) of
         Nothing -> internalError ("findEdges: unknown ASPort: " ++ ppReadable i)
         Just pns -> (pns,[],[])
 -- module parameter reference
-findEdges env (ASParam t i) =
-    case (M.lookup i env) of
+findEdges env _ (ASParam t i) =
+    case (M.lookup i (pe_nodes env)) of
         Nothing -> internalError ("findEdges: unknown ASParam: " ++ ppReadable i)
         Just pns -> (pns,[],[])
 -- ref to local def (a tuple-binding def contributes all its element nodes)
-findEdges env (ASDef t i) =
-    case (M.lookup i env) of
+findEdges env defMuxMap (ASDef t i) =
+    case (M.lookup i (pe_nodes env)) of
         Nothing -> internalError ("findEdges: unknown ASDef: " ++ ppReadable i)
-        Just pns -> (pns,[],[])
-findEdges env (ASInt _ _ _) = ([],[],[])
-findEdges env (ASReal _ _ _) = ([],[],[])
-findEdges env (ASStr _ _ _) = ([],[],[])
+        Just pns ->
+            let muxes = concat [ M.findWithDefault [] pn defMuxMap | pn <- pns ]
+            in  (pns, [], muxes)
+findEdges _ _ (ASInt _ _ _) = ([],[],[])
+findEdges _ _ (ASReal _ _ _) = ([],[],[])
+findEdges _ _ (ASStr _ _ _) = ([],[],[])
 -- if we know what the ASAny will turn into,
 -- the combinational paths will exist in the output hardware
-findEdges env (ASAny _ (Just e)) = findEdges env e
-findEdges env (ASAny _ Nothing) = ([],[],[])
+findEdges env defMuxMap (ASAny _ (Just e)) = findEdges env defMuxMap e
+findEdges _ _ (ASAny _ Nothing) = ([],[],[])
 -- clock and reset edges should be irrelevant
-findEdges env (ASClock _ _) = ([],[],[]) -- XXX recurse into the osc and gate?
-findEdges env (ASReset _ _) = ([],[],[]) -- XXX recurse into the rst?
-findEdges env (ASInout _ _) = ([],[],[])
+findEdges _ _ (ASClock _ _) = ([],[],[]) -- XXX recurse into the osc and gate?
+findEdges _ _ (ASReset _ _) = ([],[],[]) -- XXX recurse into the rst?
+findEdges _ _ (ASInout _ _) = ([],[],[])
 -- output osc, gate, and reset
-findEdges env (AMGate _ i c) = ([PNStateClkGate i c], [], [])
+findEdges _ _ (AMGate _ i c) = ([PNStateClkGate i c], [], [])
+
+-- A call of a submodule value method: make edges between the argument
+-- exprs and the method inputs, and return result number "oi"
+findMethCallEdges :: PathEnv -> DefMuxMap -> AId -> AId -> [AExpr] -> Integer ->
+                     ([PathNode], [(PathNode, PathNode)], [PathNode])
+findMethCallEdges env defMuxMap i qmi args oi =
+    let mi = unQualId qmi
+        argPortPairs =
+            [ (PNStateMethodArg i mi argN portM, e)
+            | (argN, srcArg) <- zip [1..] args
+            , (portM, e)     <- zip [1..] (argInputPorts srcArg) ]
+        f (pn, e) = let (is, edges, muxes) = findEdges env defMuxMap e
+                        es' = edges ++ connectEdge pn is
+                    in  (es', muxes)
+        (edges, ms) = concatUnzip (map f argPortPairs)
+        meth_arg_mux = PNStateMethodArgMux i mi
+        res = PNStateMethodRes i mi oi
+    in  case M.lookup (i, mi) (pe_muxCalls env) of
+          Nothing ->
+              ([res], edges, if null argPortPairs then ms else meth_arg_mux:ms)
+          -- a multi-ported value method: only a call that can share a port
+          -- goes through the mux, and then its result depends on the mux
+          Just (calls, self_res)
+              | args `S.member` calls ->
+                  (res : [ meth_arg_mux | oi `S.member` self_res ],
+                   edges, meth_arg_mux:ms)
+              | otherwise -> ([res], edges, ms)
 
 -- ====================================
 

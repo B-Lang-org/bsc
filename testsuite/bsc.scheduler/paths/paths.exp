@@ -236,16 +236,15 @@ find_regexp_fail mkAVSubmodInPath.v {-> upd_p2}
 
 # An ActionValue method whose split input port indexes a single-ported
 # combinational submodule read, with a rule using the same read port (so the
-# index is muxed by EN_upd).  The data path upd_1_p1 -> upd_p1 is reported;
-# the analysis does NOT add a spurious EN_upd -> upd_p1 edge, and the
-# registered field upd_p2 has no path.  Exercises split AV input through a
-# submodule's declared combinational result with an enable-muxed argument.
+# index is muxed by EN_upd).  Both upd_1_p1 and EN_upd drive the combinational
+# output upd_p1, and the registered field upd_p2 has no path.  Exercises split
+# AV input through a submodule's declared combinational result with an
+# enable-muxed argument.
 compile_verilog_pass AVEnArgMuxPath.bs
 find_regexp mkAVEnArgMuxPath.v {
 // Combinational paths from inputs to outputs:
-//   upd_1_p1 -> upd_p1
+//   \(upd_1_p1\, EN_upd\) -> upd_p1
 }
-find_regexp_fail mkAVEnArgMuxPath.v {EN_upd ->}
 find_regexp_fail mkAVEnArgMuxPath.v {-> upd_p2}
 
 
@@ -719,4 +718,109 @@ find_regexp_fail LoopConfinedArg2.bs.bsc-vcomp-out {Argument 1 port 1 of method 
 find_regexp_fail LoopConfinedArg2.bs.bsc-vcomp-out {Argument 1 port 2 of method `op'}
 find_regexp_fail LoopConfinedArg2.bs.bsc-vcomp-out {Return value 2 of method `op'}
 
+# --------------------------------------------------
+# Tests for argument-mux selector paths from non-split ACall conditions,
+# value-method RDY signals, and AMethCalls lifted into local ADefs.
+
+compile_verilog_fail_error CondActionArgMuxLoop.bsv G0030
+find_regexp mkCondActionArgMuxLoop_Sub.v {
+// Combinational paths from inputs to outputs:
+//   \(setCond_c\, EN_setCond\) -> out
+}
+
+compile_verilog_fail_error ValMethodRdyArgMuxPath.bsv G0030
+find_regexp mkValMethodRdyArgMux_Sub.v {
+// Combinational paths from inputs to outputs:
+//   \(setSel_s\, EN_setSel\) -> getA
+//   \(setSel_s\, EN_setSel\) -> getB
+//   \(setSel_s\, EN_setSel\) -> RDY_getB
+}
+
+compile_verilog_fail_error DefLiftedArgMuxLoop.bsv G0030
+find_regexp mkDefLiftedArgMux_Sub.v {
+// Combinational paths from inputs to outputs:
+//   \(setSel_s\, EN_setSel\) -> out
+}
+
+# A call that is used only as an argument of a system task or in the
+# condition of an action, and a call whose result is split into ports
+compile_verilog_fail_error SysTaskArgMuxLoop.bsv G0030
+compile_verilog_fail_error ActionValueTaskArgMuxLoop.bsv G0030
+compile_verilog_fail_error CondExprArgMuxLoop.bsv G0030
+compile_verilog_fail_error SplitResultArgMuxLoop.bsv G0030
+
+# A value method has an argument mux only when two calls that can share a
+# port have different arguments
+compile_verilog_pass ValMethodNoArgMux.bsv
+
+# A call in a rule predicate, a method predicate or an instantiation
+# argument has a port of its own and takes no part in an argument mux
+compile_verilog_pass MultiPortPredBody.bsv
+compile_verilog_pass MultiPortValMethodGuard.bsv
+compile_verilog_pass MultiPortActionMethodGuard.bsv
+compile_verilog_pass MultiPortInstArg.bsv
+compile_verilog_pass MultiPortPredSharedBody.bsv
+compile_verilog_pass MultiPortOwnPortBody.bsv
+compile_verilog_pass_warning MultiPortPredUrgency.bsv G0010
+find_regexp MultiPortPredUrgency.bsv.bsc-vcomp-out {Rule "r1" was treated as more urgent than "r2"}
+# The scheduler reports the missing port; there is no path through a mux
+compile_verilog_fail_error SinglePortPredBody.bsv G0002
+
+# Calls in the bodies of mutually exclusive rules share a port of a
+# multi-ported method
+compile_verilog_fail_error MultiPortSharedBodyLoop.bsv G0030
+find_regexp MultiPortSharedBodyLoop.bsv.bsc-vcomp-out {Control mux for arguments of method `f' of submodule `s'}
+# and the mux reaches every output that depends on the argument
+compile_verilog_fail_error MultiPortOtherOutputLoop.bsv G0030
+find_regexp MultiPortOtherOutputLoop.bsv.bsc-vcomp-out {Control mux for arguments of method `f' of submodule `s'}
+
+# A false path: the two rules can fire together, so each call gets a port
+# and there is no mux.  The path analysis runs before the schedule is known
+# and assumes that the calls share a port.  If the analysis is made exact,
+# this design should compile.
+compile_verilog_fail_error MultiPortSeparateBodyReads.bsv G0030
+
+# The path in the message does not depend on an unrelated identifier
+compile_verilog_fail_error ArgMuxPathOrder.bsv G0030
+find_regexp ArgMuxPathOrder.bsv.bsc-vcomp-out {Control mux for arguments of method `f' of submodule `subB'}
+compile_verilog_fail_error ArgMuxPathOrder2.bsv G0030
+find_regexp ArgMuxPathOrder2.bsv.bsc-vcomp-out {Control mux for arguments of method `f' of submodule `subB'}
+
+# The rules that call setCond are made more urgent than the rule that reads
+# the result, without a warning.  This design is simulated with Bluesim
+# only: Verilog from a compiler that does not track the path oscillates,
+# and its simulation does not end.
+compile_verilog_pass_no_warning CondActionArgMuxUrgency.bsv
+find_regexp mkCondActionArgMux_Sub.v {
+// Combinational paths from inputs to outputs:
+//   \(setCond_c\, EN_setCond\) -> out
+}
+
+# The same for a mux that is selected by the ready signal of a value method
+# and for a mux that is reached through a local definition
+compile_verilog_pass_no_warning ValMethodRdyArgMuxUrgency.bsv
+compile_verilog_pass_no_warning DefLiftedArgMuxUrgency.bsv
+
+}
+
+test_c_only_bsv_modules CondActionArgMuxUrgency {mkCondActionArgMux_Sub}
+test_c_veri_bsv_modules ValMethodRdyArgMuxUrgency \
+    {mkValMethodRdyArgMuxUrgency_Sub mkValMethodRdyArgMuxUrgency_Pass}
+test_c_veri_bsv_modules DefLiftedArgMuxUrgency \
+    {mkDefLiftedArgMuxUrgency_Sub mkDefLiftedArgMuxUrgency_Pass}
+
+# One value written under opposite conditions: the Verilog has no mux and
+# no combinational loop, with or without the path, so both back ends are
+# simulated
+test_c_veri_bsv_modules CondActionSharedValue {mkCondActionSharedValue_Sub}
+test_c_veri_bsv_modules CondRuleSharedValue {mkCondRuleSharedValue_Sub}
+
+if {$ctest == 1} {
+    compile_object_fail_error CondActionArgMuxLoop.bsv G0030
+    compile_object_fail_error ValMethodRdyArgMuxPath.bsv G0030
+    compile_object_fail_error DefLiftedArgMuxLoop.bsv G0030
+    compile_object_fail_error SysTaskArgMuxLoop.bsv G0030
+    compile_object_fail_error ActionValueTaskArgMuxLoop.bsv G0030
+    compile_object_fail_error CondExprArgMuxLoop.bsv G0030
+    compile_object_fail_error SplitResultArgMuxLoop.bsv G0030
 }
