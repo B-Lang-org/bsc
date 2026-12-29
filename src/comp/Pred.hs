@@ -137,8 +137,11 @@ instance PVPrint Pred where
 
 instance Types Pred where
     apSub s p = fromMaybe p (apSubM s p)
-    -- Preds are synonym-expanded at construction, so only a component the
-    -- substitution rewrote can carry an unexpanded synonym.
+    -- Preds built for the solver are synonym-expanded at construction
+    -- (mkVPred*, inst, mkInst), so only a component the substitution
+    -- rewrote can carry an unexpanded synonym.  Preds that hold types as
+    -- written do not rely on this: inst expands those of a Scheme, and
+    -- the provisos of expandTCons are expanded where they are printed.
     apSubM s (IsIn c ts) =
         let mts = map (apSubM s) ts
             expandIfChanged t Nothing   = t
@@ -245,17 +248,19 @@ instance NFData Inst where
 mkInst :: CExpr -> Qual Pred -> Maybe Id -> Inst
 -- The instance HEAD is synonym-expanded at construction: instance
 -- matching is structural, so a synonym in the head would never match
--- an expanded solver predicate.  (Previously this was masked by apSub
--- incidentally re-expanding every pred it touched.)  Context preds
--- need no expansion here -- subgoals are minted through mkVPred*,
--- which normalizes.
+-- an expanded solver predicate.  The CONTEXT preds are expanded too:
+-- byInst compares them with the goal to find an instance that needs
+-- its own dictionary.  (Previously both were masked by apSub
+-- incidentally re-expanding every pred it touched.)
 -- The quantified variables are those of the instance as written.  The
 -- dictionary expression is built from them (doInst in MakeSymTab), and
 -- a synonym that ignores a parameter drops that variable from the
 -- expanded head.  newInst must still give it a fresh variable, or a
 -- type variable of the same name at the use site captures it.
-mkInst e i pkg = Inst e (tv i) (ps :=> expandSynPred p) pkg
+mkInst e i pkg = Inst e (tv i) (map expandSynCtx ps :=> expandSynPred p) pkg
   where (ps :=> p) = i
+        expandSynCtx q = mkPredWithPositions (getPredPositions q)
+                             (expandSynPred (removePredPositions q))
 
 expandSynPred :: Pred -> Pred
 expandSynPred (IsIn c ts) = IsIn c (map expandSyn ts)

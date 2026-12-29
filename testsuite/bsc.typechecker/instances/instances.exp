@@ -84,6 +84,12 @@ compile_pass_no_warning SelfRecursiveInstance.bsv
 # where instance overlap prevents resolution of the use.  (Bug 1882)
 compile_fail_error SelfRecursiveInstance_NoProviso.bsv T0030
 
+# A self-recursive instance whose context is written with a type synonym:
+# context reduction passes the instance its own dictionary
+compile_pass SelfRecSynonymCtx.bs {-trace-tc-reducepred -KILLctxreduce}
+find_n_strings SelfRecSynonymCtx.bs.bsc-out {isRecursive: True} 3
+find_n_strings SelfRecSynonymCtx.bs.bsc-out {isRecursive: False} 0
+
 # ----------
 
 # Mutually recursive instances are supported
