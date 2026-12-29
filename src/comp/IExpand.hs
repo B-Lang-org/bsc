@@ -3595,16 +3595,18 @@ conAp' _ (ICPrim _ PrimChr) o [T sz, T to, E e] = evalStaticOp e to handleChr
 -- valueOf, fast case for ITNum
 conAp' i (ICPrim _ PrimValueOf) _ [T (ITNum n), _] =
     return $ pExpr $ iMkLitAt (getPosition i) itInteger n
--- valueOf, for non-expanded type operators
--- errors here because we handle it in evalAp'
-conAp' i (ICPrim _ PrimValueOf) _ [T t, _] = internalError ("PrimValueOf unsimplified: " ++ ppReadable t)
+-- valueOf of a type that has no value, such as TSub 3 5 or TDiv 1 0
+-- (evalAp' has handled the type operators that reduce)
+conAp' i (ICPrim _ PrimValueOf) _ [T t, _] =
+    errG (getPosition i, ETypeArgNoValue "valueOf" (ppString t))
 
 -- stringOf, fast case for ITStr
 conAp' i (ICPrim _ PrimStringOf) _ [T (ITStr s), _] =
     return $ pExpr $ iMkStringAt (getPosition i) $ getFString s
--- stringOf, for non-expanded type operators
--- errors here because we handle it in evalAp'
-conAp' i (ICPrim _ PrimStringOf) _ [T t, _] = internalError ("PrimStringOf unsimplified: " ++ ppReadable t)
+-- stringOf of a type that has no value, such as TNumToStr (TSub 0 1)
+-- (evalAp' has handled the type operators that reduce)
+conAp' i (ICPrim _ PrimStringOf) _ [T t, _] =
+    errG (getPosition i, ETypeArgNoValue "stringOf" (ppString t))
 
 -- typeOf needs to expand type operators like SizeOf that are implemented via
 -- synonym-expansion - no other synonyms should survive in the evaluator

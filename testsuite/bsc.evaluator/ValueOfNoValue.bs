@@ -1,0 +1,9 @@
+package ValueOfNoValue where
+
+-- valueOf of a numeric type that has no value
+{-# verilog sysValueOfNoValue #-}
+sysValueOfNoValue :: Module Empty
+sysValueOfNoValue = module
+    r :: Reg (Bit 8) <- mkReg 0
+    rules
+        "r": when True ==> r := fromInteger (valueOf (TDiv 1 0))

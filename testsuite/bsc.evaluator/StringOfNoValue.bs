@@ -1,0 +1,8 @@
+package StringOfNoValue where
+
+-- stringOf of a string type that has no value
+{-# verilog sysStringOfNoValue #-}
+sysStringOfNoValue :: Module Empty
+sysStringOfNoValue = module
+    rules
+        "r": when True ==> $display (stringOf (TNumToStr (TSub 0 1)))
