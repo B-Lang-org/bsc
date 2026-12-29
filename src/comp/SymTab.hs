@@ -226,10 +226,12 @@ addTypes mkQuals (S v c t f cl) its =
           -- are these needed?
           (TIabstract, TIabstract) -> it1
           (TIabstract, _)          -> it2
-          -- abstract typeclasses have hidden methods, but might still
-          -- have superclasses (so the list is not necessarily null)
+          -- The same class can be imported with and without its methods;
+          -- keep the entry with the methods.  An entry without methods
+          -- still lists the superclasses, so the list is not necessarily
+          -- null.  A local class always shadows an imported class.
           (TIstruct SClass fs1, TIstruct SClass fs2)
-            | length fs2 > length fs1 -> it2
+            | isJust (ti_pkg it1) && length fs2 > length fs1 -> it2
           _ -> it1
 
 -- mkQuals applied to identifier returns a list of forms of that identifier

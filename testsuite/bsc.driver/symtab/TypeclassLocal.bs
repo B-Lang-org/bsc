@@ -1,0 +1,12 @@
+package TypeclassLocal where
+
+import TypeclassLocal_Leaf
+
+class K a where
+  local1 :: a -> Bool
+
+instance K Bool where
+  local1 x = x
+
+fn :: Bool -> Bool
+fn x = local1 x && leafFn x
