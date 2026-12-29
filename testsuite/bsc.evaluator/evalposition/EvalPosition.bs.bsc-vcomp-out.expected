@@ -1,0 +1,26 @@
+checking package dependencies
+compiling EvalPosition.bs
+code generation for sysEvalPosition starts
+Compilation message: tuple: "EvalPosition.bs", line 23, column 36
+
+Compilation message: struct: "EvalPosition.bs", line 24, column 47
+
+Compilation message: case: "EvalPosition.bs", line 25, column 34
+
+Compilation message: register: "EvalPosition.bs", line 20, column 4
+
+Compilation message: register read: "EvalPosition.bs", line 20, column 4
+
+Compilation message: bit select: "EvalPosition.bs", line 20, column 4
+
+Compilation message: register write: "EvalPosition.bs", line 20, column 4
+
+Compilation message: wildcard function: "EvalPosition.bs", line 33, column 55
+
+Compilation message: literal: "EvalPosition.bs", line 34, column 37
+
+Compilation message: unit: Unknown position
+
+Verilog file created: sysEvalPosition.v
+Elaborated module file created: sysEvalPosition.ba
+All packages are up to date.

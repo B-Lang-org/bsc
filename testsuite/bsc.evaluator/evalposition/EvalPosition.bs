@@ -1,0 +1,35 @@
+package EvalPosition where
+
+-- Prints the position that the evaluator reports (getEvalPosition) for
+-- several expression forms.  The rule is: the first useful position,
+-- else the first position that is not empty.  A library position is
+-- not useful.
+
+struct Pair =
+  a :: Bit 4
+  b :: Bit 4
+ deriving (Eq, Bits)
+
+sayp :: String -> Position__ -> Module Empty
+sayp lbl p = message (lbl +++ ": " +++ printPosition p) (module { })
+
+{-# verilog sysEvalPosition #-}
+sysEvalPosition :: Module Empty
+sysEvalPosition =
+  module
+    r :: Reg (Bit 8) <- mkReg 0
+    c :: Reg Bool <- mkReg False
+    -- the head of the application has no position: an argument gives it
+    sayp "tuple" (getEvalPosition ((r, c) :: (Bit 8, Bool)))
+    sayp "struct" (getEvalPosition (Pair { a = truncate r; b = 3 }))
+    sayp "case" (getEvalPosition (case r of { 0 -> c; _ -> not c }))
+    -- a library position comes first: a later useful position wins
+    sayp "register" (getEvalPosition r)
+    sayp "register read" (getEvalPosition (r._read))
+    sayp "bit select" (getEvalPosition (r[3:0]))
+    -- a function whose binder is in a library: the body gives the position
+    sayp "register write" (getEvalPosition (r := 5))
+    -- a function whose binder has no position: the body gives the position
+    sayp "wildcard function" (getEvalPosition ((\ _ -> r) :: Bit 8 -> Bit 8))
+    sayp "literal" (getEvalPosition (5 :: Bit 8))
+    sayp "unit" (getEvalPosition ())

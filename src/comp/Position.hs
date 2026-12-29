@@ -75,20 +75,38 @@ instance HasPosition Position where
 
 -- The first useful position, else the first one that is not noPosition,
 -- else noPosition.  This stops at the first useful position: the list is
--- often built lazily from a walk over an expression (getIExprPosition),
+-- often built lazily from a walk over an expression (getIExprPositionCross),
 -- and looking further would walk the rest of the expression.
+-- NOTE: firstPosWith below, and posIdThenExpr and the one-stamp case of
+-- getIExprPosition in ISyntax, write the same rule out without a list.
+-- A change to the rule belongs in all of them.
 firstPos :: [Position] -> Position
 firstPos [] = noPosition
-firstPos (p:ps)
-    | p == noPosition    = firstPos ps
-    | isUsefulPosition p = p
-    | otherwise          = go ps
+firstPos (p:ps) = firstPosWith id p ps
+
+-- firstPosWith f p xs == firstPos (p : map f xs), building no lists
+-- and stopping at the first useful non-empty position.
+{-# INLINE firstPosWith #-}
+firstPosWith :: (a -> Position) -> Position -> [a] -> Position
+firstPosWith f p0 xs0 = start p0 xs0
   where
-    -- Keep the first library position as the fallback throughout the scan.
-    go [] = p
-    go (q:qs)
-        | q /= noPosition && isUsefulPosition q = q
-        | otherwise = go qs
+    start !p xs | isNoPosition p     = none xs
+                | isUsefulPosition p = p
+                | otherwise          = notUseful p xs
+    none []     = noPosition
+    none (x:xs) = start (f x) xs
+    notUseful q []     = q
+    notUseful q (x:xs) = case f x of
+                           !p | not (isNoPosition p) && isUsefulPosition p -> p
+                              | otherwise -> notUseful q xs
+
+-- p == noPosition.  Eq Position does not compare pos_is_stdlib, so this
+-- also holds for noPosition with the library flag.
+-- Out of line so liberate-case does not duplicate an inlining caller's
+-- recursive group.
+{-# NOINLINE isNoPosition #-}
+isNoPosition :: Position -> Bool
+isNoPosition p = p == noPosition
 
 -- #############################################################################
 -- #
