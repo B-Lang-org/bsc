@@ -1,0 +1,16 @@
+package EForeignPortRepeated(vall, vin, vout, vtwo) where
+
+-- The port list of a foreign function that is bound to a module names
+-- the ports of one module instance, so no name can be used twice.
+
+-- one name for both arguments and the result
+foreign vall :: Bit 8 -> Bit 8 -> Bit 8 = "Mod",("a" "a","a")
+
+-- one name for both arguments
+foreign vin :: Bit 8 -> Bit 8 -> Bit 8 = "Mod",("a" "a","o")
+
+-- one name for an argument and the result
+foreign vout :: Bit 8 -> Bit 8 -> Bit 8 = "Mod",("a" "o","o")
+
+-- two names that are each used twice
+foreign vtwo :: Bit 8 -> Bit 8 -> Bit 8 -> Bit 8 = "Mod",("b" "a" "b","a")

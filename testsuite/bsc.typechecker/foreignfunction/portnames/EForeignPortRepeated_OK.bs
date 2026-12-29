@@ -1,0 +1,19 @@
+package EForeignPortRepeated_OK(sysEForeignPortRepeated_OK, Ifc) where
+
+-- Two functions can use the same port names: each call is a module
+-- instance of its own.
+foreign vadd :: Bit 8 -> Bit 8 -> Bit 8 = "Add8",("a" "b","o")
+
+foreign vneg :: Bit 8 -> Bit 8 = "Neg8",("a","o")
+
+interface Ifc =
+  getAdd :: Bit 8
+  getNeg :: Bit 8
+
+{-# verilog sysEForeignPortRepeated_OK #-}
+sysEForeignPortRepeated_OK :: Module Ifc
+sysEForeignPortRepeated_OK =
+  module
+    interface
+      getAdd = vadd 3 4
+      getNeg = vneg 5

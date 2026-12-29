@@ -703,6 +703,15 @@ chkTopDef r mi src_pkg isDep (Cforeign i qt on ops ni) = do
         isGoodType t = let (args, res) = getArrows t
                        in  (all isGoodArg args) && (isGoodResult res)
 
+    -- The names of the port list are the ports of one module instance,
+    -- so no name can be used twice.
+    case ops of
+      Just (ips, outs)
+        | repeated@(_:_) <- [ p | (p:_:_) <- group (sort (ips ++ outs)) ] ->
+            throwError (getPosition i,
+                        EForeignPortRepeated (pfpString i) repeated)
+      _ -> return ()
+
     let i' = qual mi i
     -- This check is skipped for noinline-created foreign functions, since their type is
     -- determined by the WrapField type class, and a bad foreign type will raise an error in typecheck.

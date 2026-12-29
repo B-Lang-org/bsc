@@ -728,6 +728,7 @@ data ErrMsg =
 
         | EForeignNotBit String String
         | EPartialTypeApp String Integer Integer -- synonym (# expected) (# given)
+        | EForeignPortRepeated String [String] -- function, port names
         | ENotStructId String
         | ENotStructUpd String
         | ENotStruct String String
@@ -3014,6 +3015,15 @@ getErrorText (WTransitiveIncoherentMatch pred root_pred root_inst) =
      s2par ("Proviso " ++ pred ++ " is satisfied by a dictionary that transitively " ++
             "depends on an incoherent match of " ++ root_pred ++
             " against instance " ++ root_inst))
+
+getErrorText (EForeignPortRepeated i ps) =
+    (Type 183, empty,
+     s2par ("Foreign function " ++ ishow i ++ " is bound to a module, and" ++
+            " its port list names the " ++ ports ++ " more than once. Each" ++
+            " argument and the result must have a port of its own."))
+  where ports = case ps of
+                  [p] -> "port " ++ quote p
+                  _ -> "ports " ++ unwordsAnd (map quote ps)
 
 -- Generation Errors
 
