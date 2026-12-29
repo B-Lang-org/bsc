@@ -11,6 +11,9 @@ test_c_veri_bsv TwoLevelUpdateList
 test_c_veri_bsv DynamicSelectUpdateArray
 test_c_veri_bsv DynamicSelectUpdateList
 
+# A selection from an array with no element is legal (its value is unspecified)
+test_c_veri_bsv EmptyArrayDynSel
+
 compile_verilog_pass PermuteVector.bsv
 compile_verilog_pass PermuteListN.bsv
 
