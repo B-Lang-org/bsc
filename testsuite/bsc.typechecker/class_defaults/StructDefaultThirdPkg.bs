@@ -1,0 +1,9 @@
+package StructDefaultThirdPkg(V(..)) where
+
+-- Used only by the default of field "w".
+import StructDefaultThirdPkgHelper
+
+struct V =
+    v :: Bool
+    w :: Integer
+    w = helper 1

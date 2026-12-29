@@ -1,0 +1,15 @@
+package ImportStructDefaultThirdPkg where
+
+-- The package of the value that the default of field "w" uses is not
+-- imported here.
+import StructDefaultThirdPkg
+
+{-# verilog sysImportStructDefaultThirdPkg #-}
+sysImportStructDefaultThirdPkg :: Module Empty
+sysImportStructDefaultThirdPkg = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            $display "%0d" ((V { v = True }).w)
+            done := True
+            $finish 0

@@ -1,0 +1,11 @@
+package StructDefaultHiddenValue(V(..)) where
+
+-- Not exported.
+hidden :: Integer -> Integer
+hidden x = x + 100
+
+-- The default of field "w" uses a value that the package does not export.
+struct V =
+    v :: Bool
+    w :: Integer
+    w = hidden 1

@@ -1,0 +1,21 @@
+package ImportStructDefaultHiddenConstr where
+
+import StructDefaultHiddenConstr
+
+-- A constructor of this package with the name that the imported default
+-- uses.  The default must not pick it up.
+data Other = Lo | Hi
+
+instance ToI Other where
+    toI Lo = 500
+    toI Hi = 501
+
+{-# verilog sysImportStructDefaultHiddenConstr #-}
+sysImportStructDefaultHiddenConstr :: Module Empty
+sysImportStructDefaultHiddenConstr = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            $display "%0d" ((K { v = True }).w)
+            done := True
+            $finish 0
