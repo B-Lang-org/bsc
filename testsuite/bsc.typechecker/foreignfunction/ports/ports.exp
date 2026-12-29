@@ -19,3 +19,16 @@ find_regexp sysEForeignPortCount_OK.v {Sub8 instance_vsub_[0-9]+\(\.a\(8'd7\), \
 find_regexp sysEForeignPortCount_OK.v {Const8 instance_vconst_[0-9]+\(\.o\(}
 find_regexp sysEForeignPortCount_OK.v {assign getFn = fn\(8'd5, 8'd6\)}
 }
+
+# A port name must not occur twice in the port list.  A compiler without
+# this check accepts the file, so first remove any .bo file that it left.
+erase EForeignPortRepeated.bo
+compile_fail_error EForeignPortRepeated.bs T0183 4
+compare_file EForeignPortRepeated.bs.bsc-out
+
+# Two functions can use the same port names
+compile_verilog_pass EForeignPortRepeated_OK.bs
+if { $vtest == 1 } {
+find_regexp sysEForeignPortRepeated_OK.v {Add8 instance_vadd_[0-9]+\(\.a\(8'd3\), \.b\(8'd4\), \.o\(}
+find_regexp sysEForeignPortRepeated_OK.v {Neg8 instance_vneg_[0-9]+\(\.a\(8'd5\), \.o\(}
+}

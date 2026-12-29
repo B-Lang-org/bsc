@@ -1,0 +1,18 @@
+checking package dependencies
+compiling EForeignPortRepeated.bs
+Error: "EForeignPortRepeated.bs", line 7, column 8: (T0183)
+  Foreign function `vall' is bound to a module, and its port list names the
+  port `a' more than once. Each argument and the result must have a port of
+  its own.
+Error: "EForeignPortRepeated.bs", line 10, column 8: (T0183)
+  Foreign function `vin' is bound to a module, and its port list names the
+  port `a' more than once. Each argument and the result must have a port of
+  its own.
+Error: "EForeignPortRepeated.bs", line 13, column 8: (T0183)
+  Foreign function `vout' is bound to a module, and its port list names the
+  port `o' more than once. Each argument and the result must have a port of
+  its own.
+Error: "EForeignPortRepeated.bs", line 16, column 8: (T0183)
+  Foreign function `vtwo' is bound to a module, and its port list names the
+  ports `a' and `b' more than once. Each argument and the result must have a
+  port of its own.

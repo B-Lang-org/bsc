@@ -708,7 +708,8 @@ chkTopDef r mi src_pkg isDep (Cforeign i qt on ops ni) = do
 
     -- A function that is bound to a module connects each argument to the
     -- input port in the same position and its result to the output port,
-    -- so the port list must name exactly these.
+    -- so the port list must name exactly these.  They are the ports of one
+    -- module instance, so no name can be used twice.
     case ops of
       Just (ips, outs)
         | not ni,
@@ -719,6 +720,9 @@ chkTopDef r mi src_pkg isDep (Cforeign i qt on ops ni) = do
                         EForeignPortCount (pfpString i)
                             (toInteger (length args))
                             (toInteger (length ips)) (toInteger (length outs)))
+        | repeated@(_:_) <- [ p | (p:_:_) <- group (sort (ips ++ outs)) ] ->
+            throwError (getPosition i,
+                        EForeignPortRepeated (pfpString i) repeated)
       _ -> return ()
 
     let i' = qual mi i
