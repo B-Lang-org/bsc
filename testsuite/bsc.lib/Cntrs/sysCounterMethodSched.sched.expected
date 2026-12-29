@@ -1,0 +1,59 @@
+=== Generated schedule for sysCounterMethodSched ===
+
+Method schedule
+---------------
+Method: inc
+Ready signal: True
+Conflict-free: dec, down
+Sequenced before (restricted): setF, clear
+Sequenced after: value, setC
+Conflicts: inc, up
+ 
+Method: dec
+Ready signal: True
+Conflict-free: inc, up
+Sequenced before (restricted): setF, clear
+Sequenced after: value, setC
+Conflicts: dec, down
+ 
+Method: up
+Ready signal: True
+Conflict-free: dec, down
+Sequenced before (restricted): setF, clear
+Sequenced after: value, setC
+Conflicts: inc, up
+ 
+Method: down
+Ready signal: True
+Conflict-free: inc, up
+Sequenced before (restricted): setF, clear
+Sequenced after: value, setC
+Conflicts: dec, down
+ 
+Method: value
+Ready signal: True
+Conflict-free: value
+Sequenced before: inc, dec, up, down, setC, setF, clear
+ 
+Method: setC
+Ready signal: True
+Sequenced before: inc, dec, up, down
+Sequenced before (restricted): setF, clear
+Sequenced after: value
+Conflicts: setC
+ 
+Method: setF
+Ready signal: True
+Sequenced before (restricted): setF, clear
+Sequenced after: value
+Sequenced after (restricted): inc, dec, up, down, setC
+ 
+Method: clear
+Ready signal: True
+Sequenced before (restricted): clear
+Sequenced after: value
+Sequenced after (restricted): inc, dec, up, down, setC, setF
+ 
+Logical execution order: value, setC, inc, dec, up, down, setF, clear
+
+=====================================================
