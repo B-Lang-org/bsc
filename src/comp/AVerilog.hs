@@ -23,7 +23,7 @@ import ListMap(lookupWithDefault)
 import Util
 import FileNameUtil(hasSuf)
 import PFPrint
-import Error(internalError, ErrorHandle)
+import Error(internalError, ErrorHandle, ErrMsg(..), bsWarning)
 import Flags(Flags, removeInoutConnect, removeUnusedMods,
              useDPI, verilogDeclareAllFirst)
 import Id
@@ -37,6 +37,7 @@ import InlineReg
 import BackendNamingConventions(isInlinedRegInst, isInoutConnect)
 import ForeignFunctions(ForeignFuncMap, mkDPIDeclarations, getForeignFunctions)
 import qualified GraphWrapper as G
+import SizeSolver(findDefaultSizeParams)
 
 --import Debug.Trace
 --import Util(traces)
@@ -56,9 +57,29 @@ import qualified GraphWrapper as G
 -- Flags are the compiler flags
 -- [PProp] are the Pragmas
 -- XXX this function is too big
-aVerilog :: ErrorHandle -> Flags -> [PProp] -> ASPackage -> ForeignFuncMap ->
+aVerilog :: ErrorHandle -> Flags -> [PProp] -> [SizeConstraint] -> ASPackage -> ForeignFuncMap ->
             IO VProgram
-aVerilog errh flags pps aspack ffmap =
+aVerilog errh flags pps sizeConstraints aspack ffmap = do
+    -- sizeConstraints: what the size parameters have to satisfy (the numeric
+    -- provisos of the module and a width of at least 1 for each signal).
+    -- That they can be satisfied was checked before the back ends.
+    defaultSizeMap <-
+        case aspkg_size_params aspack of
+          [] -> return M.empty
+          sps -> do
+              res <- findDefaultSizeParams flags sps sizeConstraints
+              case res of
+                Just m  -> return m
+                Nothing -> do
+                    bsWarning errh
+                        [(getIdPosition (aspkg_name aspack),
+                          WSizeDefaultNotFound (getIdBaseString (aspkg_name aspack)))]
+                    return (M.fromList [ (p, 1) | p <- sps ])
+    aVerilog' errh flags pps aspack ffmap defaultSizeMap
+
+aVerilog' :: ErrorHandle -> Flags -> [PProp] -> ASPackage -> ForeignFuncMap ->
+             M.Map Id Integer -> IO VProgram
+aVerilog' errh flags pps aspack ffmap defaultSizeMap =
        return (VProgram (map renameInoutPorts mods) dpi_decls comments)
   where
         vco = (flagsToVco flags)
@@ -324,11 +345,21 @@ aVerilog errh flags pps aspack ffmap =
     -- ----------
     -- Compute the port list of the module
 
-        -- XXX parameters are always given the default value of 0.
+        -- The default value of a size parameter is the one that the
+        -- default search found (see aVerilog).  Value parameters have
+        -- the default value 0.
         -- XXX might be good to allow the user to specify a default
 
+        sizeDefault :: AId -> Integer
+        sizeDefault i =
+            case M.lookup i defaultSizeMap of
+              Just n  -> n
+              Nothing -> internalError ("AVerilog: no default for size parameter " ++
+                                        ppReadable i)
+
         args :: [VArg]
-        args =  [ VAParameter (vId i) (Just (VEConst 63, VEConst 0)) (VEConst 1)
+        args =  [ VAParameter (vId i) (Just (VEConst 63, VEConst 0))
+                              (sizeToVExpr (SizeConst (sizeDefault i)))
                      | i <- aspkg_size_params aspack ] ++
                 [ VAParameter (vId i) r v
                      | (i, t) <- ps,

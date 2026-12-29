@@ -365,8 +365,8 @@ test-asize: GHCMAKEFLAGS = --make tests/ASizeTest.hs -j$(GHCJOBS)
 test-asize: $(SOURCES) tests/ASizeTest.hs
 	$(PREBUILDCOMMAND)
 	$(BUILDCOMMAND) -main-is Main_asizetest -o $(BUILDDIR)/asizetest \
-		$(BUILDFLAGS) $(RTSFLAGS)
-	$(BUILDDIR)/asizetest
+		$(BUILDFLAGS) $(RTSFLAGS) $(STP_LIB_FLAGS) $(YICES_LIB_FLAGS)
+	LD_LIBRARY_PATH="../vendor/stp/lib:../vendor/yices/lib:$${LD_LIBRARY_PATH}" DYLD_LIBRARY_PATH="../vendor/stp/lib:../vendor/yices/lib:$${DYLD_LIBRARY_PATH}" $(BUILDDIR)/asizetest
 	$(POSTBUILDCOMMAND)
 
 .PHONY: test-ccsyntax

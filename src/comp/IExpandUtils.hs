@@ -57,6 +57,8 @@ module IExpandUtils(
         isNoInlinedFunc, isAggressive, setAggressive,
         getPragmas, setPragmas,
         getSizeParams, setSizeParams, getSizeReqs, addSizeReq,
+        getSizeConstraints, setSizeConstraints,
+        lookupSizeCmp, addSizeCmp,
         cleanupFinalRules,
         heapCellToHExpr,
         canLiftCond,
@@ -99,6 +101,7 @@ import CType(TISort(..), StructSubType(..))
 import VModInfo
 import ISyntax
 import ISyntaxUtil
+import SizeSolver(SizeConstraint)
 import Prim
 import Wires
 import IWireSet
@@ -616,7 +619,14 @@ data GState = GState {
         g_size_params :: [Id],
         -- size requirements (lhs >= rhs) that the elaboration of the module
         -- relied on, most recent first
-        g_size_reqs :: [(IType, IType)]
+        g_size_reqs :: [(IType, IType)],
+
+        -- numeric proviso constraints for the module being elaborated
+        g_size_constraints :: [SizeConstraint],
+
+        -- answers of the size solver for comparisons of symbolic sizes
+        -- under g_size_constraints (Nothing: not decided)
+        g_size_cmp_cache :: M.Map (PrimOp, IType, IType) (Maybe Bool)
         }
 
 initGState :: ErrorHandle -> Flags ->
@@ -678,7 +688,9 @@ initGState errh flags symt alldefs atf_cache defId is_noinlined_func pps =
                       aggressive_cond = aggImpConds flags,
                       atfCache = atf_cache,
                       g_size_params = [],
-                      g_size_reqs = []
+                      g_size_reqs = [],
+                      g_size_constraints = [],
+                      g_size_cmp_cache = M.empty
  }
     in  gs
 
@@ -697,6 +709,20 @@ addSizeReq r =
     modify (\s -> if r `elem` g_size_reqs s then s
                   else s { g_size_reqs = r : g_size_reqs s })
 
+getSizeConstraints :: G [SizeConstraint]
+getSizeConstraints = gets g_size_constraints
+
+setSizeConstraints :: [SizeConstraint] -> G ()
+setSizeConstraints cs =
+    modify (\s -> s { g_size_constraints = cs, g_size_cmp_cache = M.empty })
+
+lookupSizeCmp :: (PrimOp, IType, IType) -> G (Maybe (Maybe Bool))
+lookupSizeCmp k = gets (M.lookup k . g_size_cmp_cache)
+
+addSizeCmp :: (PrimOp, IType, IType) -> Maybe Bool -> G ()
+addSizeCmp k res =
+    modify (\s -> s { g_size_cmp_cache = M.insert k res (g_size_cmp_cache s) })
+
 data GOutput a = GOutput { go_clock_domains :: [(ClockDomain, [HClock])],
                            go_resets   :: [HReset],
                            go_state_vars :: [(Id, HStateVar)],
@@ -712,6 +738,7 @@ data GOutput a = GOutput { go_clock_domains :: [(ClockDomain, [HClock])],
                            go_ffcallNo :: Int,
                            go_atfCache :: IATFCache,
                            go_size_reqs :: [(IType, IType)],
+                           go_size_constraints :: [SizeConstraint],
                            goutput :: a }
 
 runG :: ErrorHandle -> Flags ->
@@ -770,6 +797,7 @@ runG errh flags symt alldefs atf_cache defId is_noinlined_func pps gFn =
                      go_ffcallNo = ffcallNo gs',
                      go_atfCache = atfCache gs',
                      go_size_reqs = reverse (g_size_reqs gs'),
+                     go_size_constraints = g_size_constraints gs',
                      goutput = retval
                     })
 
@@ -2204,7 +2232,18 @@ chkIfcPortNames errh size_params args ifcs (ClockInfo ci co _ _) (ResetInfo ri r
                               p argStr (getIdBaseString m) (getPosition m))
               in map mkErr arg_ifc_dups
 
-    emsgs = emsgs0 ++ emsgs1 ++ emsgs2 ++ emsgs3
+    -- ---------------
+    -- check that no size parameter has the name of another module argument
+    -- (for a module with numeric provisos, the parameters are known only
+    -- here; otherwise the wrapper generation has reported it)
+    other_arg_map = M.fromList [ (n, a) | (n, a, False) <- arg_names ]
+    emsgs4 = [ (getPosition a,
+                EPortsSameName
+                    [(n, getPosition a, getIdBaseString a),
+                     (n, getPosition sp, getIdBaseString sp ++ " (size parameter)")])
+             | (n, sp, True) <- arg_names, Just a <- [M.lookup n other_arg_map] ]
+
+    emsgs = emsgs0 ++ emsgs1 ++ emsgs2 ++ emsgs3 ++ emsgs4
 
 -- ---------------
 

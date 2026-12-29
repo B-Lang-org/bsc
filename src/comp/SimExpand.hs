@@ -2667,7 +2667,16 @@ instantiateTemplates errh topname hiermap instmap filemap modinfos_used_by_name
                     let (param_errs, vals) = partitionEithers (map evalOneParam ps)
                     unless (null (param_errs ++ extra_errs ++ order_errs)) (Left (param_errs ++ extra_errs ++ order_errs))
                     let binds = zip (map getIdBaseString ps) vals
-                        spec_name = child_name ++ "_s_" ++ intercalate "_" (map show vals)
+                        size_env = M.fromList (concat [ [(p, v), (unQualId p, v)] | (p, v) <- zip ps vals ])
+                    -- The elaborated child is valid only for parameter values
+                    -- that satisfy its numeric provisos.  The typechecker has
+                    -- checked the instance against the provisos that the
+                    -- child had when the parent was compiled.
+                    unless (null (violatedConstraints size_env (abmi_size_constraints child_abi))) $
+                        Left [misErr "size parameter values do not satisfy the numeric provisos of the module (stale .ba file?)"
+                                     ("The numeric provisos of module `" ++ child_name ++ "' do not hold for " ++
+                                      intercalate ", " [ pn ++ " = " ++ show v | (pn, v) <- binds ] ++ ".")]
+                    let spec_name = child_name ++ "_s_" ++ intercalate "_" (map show vals)
                         origin = (child_name, binds)
                         clash why = Left [(instPos, ESizeSpecNameClash spec_name child_name why)]
                     case M.lookup spec_name orig_map of
@@ -2844,7 +2853,8 @@ specializeABinModInfo spec_name ps vals abi =
         apkg' = specializeAPackageWith spec_name fixedUnspec ps vals (abmi_apkg abi)
     -- The method and rule use maps of the schedule are read only when a module is
     -- compiled.  They keep the expressions of the template.
-    in  abi { abmi_apkg = pruneDeadSpecDefs apkg' }
+    in  abi { abmi_apkg = pruneDeadSpecDefs apkg'
+            , abmi_size_constraints = [] }
 
 pruneDeadSpecDefs :: APackage -> APackage
 pruneDeadSpecDefs apkg =

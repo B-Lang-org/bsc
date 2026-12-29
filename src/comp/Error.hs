@@ -1006,6 +1006,8 @@ data ErrMsg =
         | ESizePolyUnsupported String [String] String
         | ESizeParamMismatch String String String
         | ESizeSpecNameClash String String String
+        | ESizeProvisoUnsat String [String]
+        | WSizeDefaultNotFound String
         | WMethodNeverReady String
         | WNoScheduleDump String [String]
 
@@ -4032,6 +4034,19 @@ getErrorText (ESizeSpecNameClash spec_name tmpl_name existing_desc) =
      text "" $+$
      s2par ("Rename either module to avoid the generated " ++
             "`<module>_s_<params>' specialization name."))
+
+getErrorText (ESizeProvisoUnsat mod_name details) =
+    (Generate 132, empty,
+     s2par ("Numeric size constraints for synthesized module " ++ quote mod_name ++
+            " cannot be satisfied:") $+$
+     nest 2 (vcat (map s2par details)))
+
+getErrorText (WSizeDefaultNotFound mod_name) =
+    (Generate 133, empty,
+     s2par ("No default values that satisfy the numeric size constraints of " ++
+            "synthesized module " ++ quote mod_name ++ " were found for its " ++
+            "size parameters.  Each parameter has the default value 1 in the " ++
+            "generated Verilog, so an instance has to give all of them."))
 
 
 ---------------------------------------------------------------------------

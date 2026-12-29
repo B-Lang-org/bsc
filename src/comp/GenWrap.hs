@@ -11,7 +11,7 @@ import Prelude hiding ((<>))
 #endif
 
 import Data.Char(isDigit)
-import Data.List(nub, (\\), find, intersperse, partition)
+import Data.List(nub, (\\), find, intercalate, intersperse, partition)
 import Control.Monad(when, foldM, filterM, zipWithM)
 import Control.Monad.Except(ExceptT, runExceptT, throwError)
 import Control.Monad.State(StateT, runStateT, lift, gets, get, put)
@@ -431,22 +431,35 @@ procDef (def@(CDef _ t _), _, _, pps) =
        return res
 procDef _ = internalError "genWrapE::procDef not CDef"
 
--- check that the type being generated is legal (uses the def to get a position)
+-- Check that the type of a synthesized module is legal.
+-- Non-numeric type variables (k /= KNum) and non-numeric typeclass provisos
+-- are rejected, while numeric kind variables (KNum) constrained by standard
+-- numeric provisos (Add, Mul, Div, Log, Max, Min, NumEq) are permitted so
+-- that size-polymorphic modules can be synthesized into parameterized
+-- Verilog modules (and Bluesim APackage templates).
 chkType :: CDef -> CQType -> GWMonad [CType]
 chkType def ty =
  do
    let defId = getDName def
        err msg = bad (getPosition def, EBadIfcType (Just $ pfpString defId) msg)
+       isNumericPred pp = case removePredPositions pp of
+         IsIn cls _ -> any (qualEq (typeclassId (Pred.name cls)))
+                           [idAdd, idMul, idDiv, idLog, idMax, idMin, idNumEq]
    symt <- getSymTab
    case convCQType symt ty of
      Left msg -> bad msg
-     Right ((_:_) :=> _) ->
-        let ctx = if isClassic() then "context" else "proviso"
-        in  err ("It has a " ++ ctx ++ ".")
-     Right ([]    :=> t) ->
+     Right (ps :=> t) ->
       do
-        let (_, non_num_tvs) = partition ((== KNum) . tv_kind) (tv t)
-        if not (null non_num_tvs)
+        let bad_ps = filter (not . isNumericPred) ps
+            (num_tvs, non_num_tvs) = partition ((== KNum) . tv_kind) (tv (ps :=> t))
+        if not (null bad_ps)
+          then let ctx = if isClassic() then "context" else "proviso"
+               in  err $ if not (null num_tvs) && null non_num_tvs
+                         then "It has a " ++ ctx ++
+                              " that is not supported for synthesized size-parameterized modules: " ++
+                              intercalate ", " (map pfpString bad_ps) ++ "."
+                         else "It has a " ++ ctx ++ "."
+        else if not (null non_num_tvs)
           then err "Its interface is polymorphic."
           else
            do
@@ -490,13 +503,16 @@ checkGenWrapPostDerive errh flgs symt wis = do
     when (not (null errs)) $ bsError errh errs
   where
     checkOne wi = case convCQType symt (orig_cqt wi) of
-      Right (_ :=> t) | (args, TAp (TCon (TyCon tm _ _)) tr) <- getArrows t, tm == idModule -> do
+      Right (ps :=> t) | (args, TAp (TCon (TyCon tm _ _)) tr) <- getArrows t, tm == idModule -> do
         pvs <- findPhantomNumVars args tr
+        -- A variable of a proviso can be determined by the provisos.  The
+        -- elaboration of the module reports it when it is not.
+        let proviso_vars = S.fromList (knumVarIds ps)
         return [ (getPosition (mod_nm wi),
                   EBadIfcType (Just $ pfpString (mod_nm wi))
                       ("Its numeric type parameter " ++ quote (pfpString pv) ++
                        " does not determine any port or interface width."))
-               | pv <- pvs ]
+               | pv <- pvs, S.notMember pv proviso_vars ]
       _ -> return []
 
 -- Find any KNum type variable occurring ONLY in module argument types that
@@ -617,11 +633,11 @@ getDef generating ds (i, pps) =
    symt <- getSymTab
    let defs = [ d | d@(CValueSign (CDef i' _ _)) <- ds, unQualId i == unQualId i' ]
    case defs of
-     [d] -> do                  -- single element list of the module definition
+     [d@(CValueSign (CDef _ orig_cqt_raw _))] -> do -- single element list of the module definition
         let red = cCtxReduceDef flgs symt d
         case red of
           Left msgs -> bads msgs
-          Right (CValueSign (CDef defid cqt@(CQType ctx t) e)) ->
+          Right (CValueSign (CDef defid (CQType ctx t) e)) ->
             do
               t_ext <- expandSynSym t
               let ext = (CQType ctx t_ext)
@@ -634,7 +650,7 @@ getDef generating ds (i, pps) =
               if (generating && (PPverilog `elem` pps'))
                 then do newtyp <- fixupPolyModType ext
                         return [(CDef defid newtyp e,
-                                 cqt, vtis, pps')]
+                                 orig_cqt_raw, vtis, pps')]
                 else return []
           Right _ -> internalError ("genWrapE::getDef unexpected CtxReduce def" ++ show d )
      _ -> bad (getIdPosition i, EUnboundVar (pfpString i))
@@ -660,22 +676,30 @@ getDef generating ds (i, pps) =
      return (v_orig, vt_orig, info)
 
 
--- force IsModule to be Module when we are generating
+-- force IsModule to be Module when we are generating (preserving any remaining
+-- provisos on the original CQType)
 fixupPolyModType :: CQType -> GWMonad CQType
-fixupPolyModType ty =
+fixupPolyModType ty@(CQType orig_ps _) =
  do
    symt <- getSymTab
    case convCQType symt ty of
-     Left msg -> return ty -- let other processing handle the error
-     -- note that any other provisos will be an error while generating anyway
-     Right ([pp] :=> t) ->
-       case (removePredPositions pp) of
-         (IsIn cls [TVar tv1, TVar tv2]) | (typeclassId (Pred.name cls) == idIsModule)
-           -> do
-                let modSubst = mkSubst [(tv1, tModule), (tv2, tId)]
-                return (CQType [] (apSub modSubst t))
-         _ -> return ty
-     _ -> return ty
+     Left _ -> return ty -- let other processing handle the error
+     Right (pps :=> t) | length pps == length orig_ps ->
+       let isModPred (pp, _) =
+             case removePredPositions pp of
+               IsIn cls [TVar tv1, TVar tv2]
+                 | qualEq (typeclassId (Pred.name cls)) idIsModule -> Just (tv1, tv2)
+               _ -> Nothing
+       in  case partition (isJust . isModPred) (zip pps orig_ps) of
+             ([m], rest) | Just (tv1, tv2) <- isModPred m ->
+               let modSubst = mkSubst [(tv1, tModule), (tv2, tId)]
+                   rest_ps  = map (apSub modSubst . snd) rest
+               in  return (CQType rest_ps (apSub modSubst t))
+             _ -> return ty
+     -- the provisos are paired by position above
+     Right (pps :=> _) ->
+       internalError ("GenWrap.fixupPolyModType: " ++
+                      ppReadable (length pps, length orig_ps))
 
 
 -- --------------------
@@ -1399,7 +1423,7 @@ getFInfsBitsTypes fts0 = unions <$> mapM meth fts0
 -- the values before applying the module def to them.
 
 mkNewModDef :: M.Map Id GeneratedIfc -> ModDefInfo -> GWMonad CDefn
-mkNewModDef genIfcMap (def@(CDef i (CQType _ t) dcls), cqt, vtis, vps) =
+mkNewModDef genIfcMap (def@(CDef i (CQType orig_preds t) dcls), cqt, vtis, vps) =
  do
    --traceM ("mkNewModDef: " ++ ppReadable def)
    -- XXX This could have been stored in the moduledef info
@@ -1429,7 +1453,10 @@ mkNewModDef genIfcMap (def@(CDef i (CQType _ t) dcls), cqt, vtis, vps) =
    ftps <- mapM collectIfcInfo (reverse cfields)
    -- get back the arg port to type mapping, for recording
    flgs <- getFlags
-   let size_param_ids = knumVarIds t
+   -- With numeric provisos, some of the numeric type variables are determined
+   -- by others and are not parameters of the generated module.  The names of
+   -- the parameters that remain are checked at elaboration (chkIfcPortNames).
+   let size_param_ids = if null orig_preds then knumVarIds t else []
    arg_pts <- convEM $ checkModulePortNames flgs (getPosition i) vps size_param_ids vtis ftps
    let arg_infos = thd $ unzip3 vtis
        (vs, ts) = unzip $ concatMap extractVTPairs arg_infos
@@ -1464,7 +1491,7 @@ mkNewModDef genIfcMap (def@(CDef i (CQType _ t) dcls), cqt, vtis, vps) =
        cls = CClause (map CPVar vs) [] lte
 
    -- produce the context and new base-type for the new def
-   let used_ids = map getTyVarId (tv t)
+   let used_ids = map getTyVarId (tv (orig_preds, t))
        free_tmp_ids = [ v | v <- tmpTyVarIds, v `notElem` used_ids ]
        tvs = [ TVar (TyVar v n KNum)
              | (v, n) <- zip (take (length ts) free_tmp_ids) [1..] ]
@@ -1476,7 +1503,7 @@ mkNewModDef genIfcMap (def@(CDef i (CQType _ t) dcls), cqt, vtis, vps) =
    --traceM (" mkNewModDef: dcls: " ++ ppReadable dcls)
    --traceM (" mkNewModDef: exprs: " ++ ppReadable exprs)
    --traceM ( "mkNewModDef: cls:" ++  ppReadable cls )
-   let result =  (CValueSign (CDef (modIdRename vps i) (CQType ctx ty') [cls]))
+   let result =  (CValueSign (CDef (modIdRename vps i) (CQType (orig_preds ++ ctx) ty') [cls]))
    --traceM( "mkNewModDef tyId: " ++ ppReadable tyId )
    --traceM( "mkNewModDef vs: " ++ ppReadable vs )
    --traceM( "mkNewModDef res: " ++ ppReadable result )

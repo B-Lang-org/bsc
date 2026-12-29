@@ -2,6 +2,18 @@
 # Tests for unconstrained KNum size-parameterized Verilog & Bluesim synthesis
 #
 
+# The runs with the STP solver are skipped when the STP library of the
+# compiler is a stub: the compiler then reports S0081 for -sat-stp.
+set sat_flags [list "-sat-yices"]
+bsc_compile ZeroWidthAllowedBSV.bsv -sat-stp
+if { [grep ZeroWidthAllowedBSV.bsv.bsc-out stp_probe.log S0081] == 0 } {
+    note "STP is NOT available"
+} else {
+    note "STP is available"
+    lappend sat_flags "-sat-stp"
+}
+erase ZeroWidthAllowedBSV.bo
+
 # ----------
 # End-to-end Verilog and Bluesim compilation and simulation
 
@@ -50,9 +62,11 @@ if { $vtest == 1 } {
     find_regexp mkParamBH.v {parameter \[63 : 0\] n = 1;}
 }
 
-# 6. Symbolic-width rule guards under both Yices and STP SAT backends
-test_c_veri_bsv_modules_options SatGuardsBSV {mkSatGuard} "-sat-yices"
-test_c_veri_bsv_modules_options SatGuardsBSV {mkSatGuard} "-sat-stp"
+# 6. Symbolic-width rule guards under each available SAT backend
+foreach sat_flag $sat_flags {
+    erase SatGuardsBSV.bo
+    test_c_veri_bsv_modules_options SatGuardsBSV {mkSatGuard} $sat_flag
+}
 
 # 7. Zero-valued size parameter when all hardware widths remain >= 1
 test_c_veri_bsv_modules ZeroWidthAllowedBSV {mkZeroOk}
@@ -185,6 +199,105 @@ if { $ctest == 1 && [file exists "$showrules"] } {
 #     also a name in the C++ of the specialized module
 test_c_veri_bsv_modules NegNameBSV {mkNegName}
 
+# 10. Numeric provisos (Add#, Mul#, Div#, Log#, Max#, Min#, NumEq#, struct args)
+#     in Verilog and Bluesim under each available SAT backend.  (The Verilog
+#     of a Log# proviso has $clog2, a system function of Verilog-2005.)
+#     The compiles with the two solvers write the same Verilog files, so the
+#     files are checked after each compile.
+foreach sat_flag $sat_flags {
+    erase NumericProvisosBSV.bo
+    test_c_veri_bsv_modules_options NumericProvisosBSV {mkAddSplit mkAddReg mkLogMod mkDivMulMod mkMaxMinEqMod mkPktArg} $sat_flag
+    if { $vtest == 1 } {
+        find_regexp mkAddSplit.v {parameter \[63 : 0\] lo_w = 2;}
+        find_regexp mkAddReg.v {parameter \[63 : 0\] w = 5;}
+        find_regexp mkLogMod.v {parameter \[63 : 0\] w = 2;}
+        find_regexp mkLogMod.v {\$clog2\(w\)}
+        find_n_strings mkLogMod.v "parameter " 1
+        find_n_strings mkDivMulMod.v "parameter " 2
+        find_regexp mkDivMulMod.v {parameter \[63 : 0\] n = 1;}
+        find_regexp mkDivMulMod.v {parameter \[63 : 0\] d = 1;}
+        find_n_strings mkMaxMinEqMod.v "parameter " 2
+        find_regexp mkMaxMinEqMod.v {parameter \[63 : 0\] a2 = 1;}
+        find_regexp mkMaxMinEqMod.v {parameter \[63 : 0\] b = 1;}
+    }
+}
+
+# 11. Classic BH numeric provisos
+test_c_veri_multi NumericProvisosBH sysNumericProvisosBH {mkProvisoBH}
+if { $vtest == 1 } {
+    find_regexp mkProvisoBH.v {parameter \[63 : 0\] k = 1;}
+    find_n_strings mkProvisoBH.v "parameter " 1
+}
+
+# 12. Size comparisons that have one answer for every value of the size
+#     parameter that the provisos allow, with values beyond 32 bits
+foreach sat_flag $sat_flags {
+    erase SolverRangeBSV.bo
+    test_c_veri_bsv_modules_options SolverRangeBSV {mkRangeExp mkRangeBig mkRangeMul mkRangeLog mkRangeSubLo mkRangeSubHi mkRangeWide} $sat_flag
+}
+
+# 13. Widths that are equal only by the provisos, a size parameter that a
+#     proviso fixes or forces to zero, and numeric type variables that are
+#     not in the width of a port
+foreach sat_flag $sat_flags {
+    erase ProvisoWidthsBSV.bo
+    test_c_veri_bsv_modules_options ProvisoWidthsBSV {mkEqNorm mkEqSum mkFixSum mkZeroOnly mkStructOnly mkArgVar mkInstWidth} $sat_flag
+    if { $vtest == 1 } {
+        find_n_strings mkEqSum.v "parameter " 3
+        find_n_strings mkFixSum.v "parameter " 1
+        find_regexp mkZeroOnly.v {parameter \[63 : 0\] w = 0;}
+        find_regexp mkArgVar.v {parameter \[63 : 0\] n = 1;}
+        find_regexp mkInstWidth.v {parameter \[63 : 0\] w = 2;}
+    }
+}
+
+# 14. A variable that a Mul# proviso gives by a division, when a proviso
+#     states that the divisor is not zero (also when that proviso is not the
+#     first one that gives the variable)
+test_c_veri_bsv_modules MulDivisorOkBSV {mkMulDivisorOk mkMulDivisorSecond}
+
+#     and a width that is equal to another only through such a proviso:
+#     the two halves of Mul#(k, 2, w) together have the width w
+test_c_veri_bsv_modules ProvisoQuotientBSV {mkHalves mkTwice}
+
+# 15. Default values of the size parameters: beyond 32 bits, found by a
+#     search, and with a width of at least 1 for each parameter argument
+compile_verilog_pass SolverDefaultsBSV.bsv
+if { $vtest == 1 } {
+    find_regexp mkDefExp.v {parameter \[63 : 0\] e = 32;}
+    find_regexp mkDefSquare.v {parameter \[63 : 0\] w = 65536;}
+    find_regexp mkDefBig.v {parameter \[63 : 0\] w = 64'h00000000B2D05E01;}
+    find_regexp mkDefLower.v {parameter \[63 : 0\] w = 1073741824;}
+    find_regexp mkDefProduct.v {parameter \[63 : 0\] a = 1;}
+    find_regexp mkDefProduct.v {parameter \[63 : 0\] b = 2000000000;}
+    find_regexp mkDefLogArg.v {parameter \[63 : 0\] w = 2;}
+    find_regexp mkDefSubArg.v {parameter \[63 : 0\] w = 5;}
+}
+compile_object_pass SolverDefaultsBSV.bsv
+
+# 16. A module argument with the name of a numeric type variable that is
+#     not a parameter of the Verilog module
+compile_verilog_pass PortNameOkBSV.bsv
+compile_object_pass PortNameOkBSV.bsv
+
+# 17. Callers of modules with numeric provisos: a size-parameterized parent
+#     without and with a proviso of its own, a proviso that is only a lower
+#     bound of the width, and NumEq# between the parameters of an interface
+#     (in mkEqTwice the proviso gives b from a and c)
+foreach sat_flag $sat_flags {
+    erase ProvisoCallersBSV.bo
+    test_c_veri_bsv_modules_options ProvisoCallersBSV {mkCatChild mkCatParent mkCatParent2 mkNarrow mkSame mkPlusTwo mkEqTwice} $sat_flag
+    if { $vtest == 1 } {
+        find_n_strings mkEqTwice.v "parameter " 2
+        find_regexp mkEqTwice.v {parameter \[63 : 0\] a = 1;}
+        find_regexp mkEqTwice.v {parameter \[63 : 0\] c = 1;}
+    }
+}
+
+# A chain of 40 provisos in which each size is twice the one before it
+test_c_veri_bsv_modules DoublingChainBSV {mkDoublingChain}
+
+
 # ----------
 # Negative tests (clean user-facing errors, no internal errors)
 
@@ -272,8 +385,72 @@ compile_object_fail_error BadSizeSubBSV.bsv G0146
 compile_object_pass BadWideSpecBSV.bsv
 link_objects_fail_error {sysBadWideSpecBSV.ba mkWideSpec.ba} sysBadWideSpecBSV G0130
 
-# Numeric provisos are not supported yet
-compile_verilog_fail_error BadProvisoBSV.bsv T0043
+
+# Bluesim stale-.ba detection of a child whose numeric provisos no longer
+# allow the size that the parent gives
+if { $ctest == 1 } {
+    copy StaleBaProvisoChildV1.bsv.keep StaleBaProvisoChild.bsv
+    compile_object_pass StaleBaProvisoChild.bsv
+    compile_object_pass StaleBaProvisoParent.bsv
+    erase StaleBaProvisoChild.bo
+    erase mkStaleProvisoChild.ba
+    copy StaleBaProvisoChildV2.bsv.keep StaleBaProvisoChild.bsv
+    compile_object_pass StaleBaProvisoChild.bsv
+    link_objects_fail_error {sysStaleBaProvisoParent.ba mkStaleProvisoChild.ba} sysStaleBaProvisoParent G0130
+    erase StaleBaProvisoChild.bsv
+}
+
+# Non-numeric typeclass provisos on KNum modules are rejected
+compile_verilog_fail_error BadClassProvisoBSV.bsv T0043
+
+# Underdetermined auxiliary proviso variables are rejected
+compile_verilog_fail_error BadUnderdetProvisoBSV.bsv T0079
+
+# A proviso variable that the provisos do not give from the interface
+# parameters is rejected when the module is elaborated
+compile_verilog_fail_error BadUnderdetVarBSV.bsv T0043
+compile_object_fail_error BadUnderdetVarBSV.bsv T0043
+if { $vtest == 1 } {
+    find_regexp [make_bsc_vcomp_output_name BadUnderdetVarBSV.bsv] {cannot be uniquely determined}
+}
+
+# Unsatisfiable numeric provisos and impossible positive hardware widths are rejected
+compile_verilog_fail_error BadUnsatProvisoBSV.bsv G0132
+compile_verilog_fail_error BadUnsatWidthBSV.bsv G0132
+compile_object_fail_error BadUnsatProvisoBSV.bsv G0132
+compile_object_fail_error BadUnsatWidthBSV.bsv G0132
+
+# An instance whose sizes do not satisfy the proviso of an imported module
+compile_verilog_fail_error BadProvisoInstBSV.bsv T0031
+compile_object_fail_error BadProvisoInstBSV.bsv T0031
+
+# A comparison whose answer depends on the value of the size parameter is
+# not evaluated
+compile_verilog_fail_error BadUndecidedCmpBSV.bsv G0013
+compile_object_fail_error BadUndecidedCmpBSV.bsv G0013
+
+# A Mul# proviso gives a variable by a division only when the provisos
+# exclude a divisor of zero
+compile_verilog_fail_error BadMulDivisorBSV.bsv T0043
+if { $vtest == 1 } {
+    find_regexp [make_bsc_vcomp_output_name BadMulDivisorBSV.bsv] {is not zero, which does not follow from the provisos}
+}
+
+# A width that the provisos do not give by sums of the size parameters
+compile_verilog_fail_error BadUndetWidthBSV.bsv T0043
+if { $vtest == 1 } {
+    find_regexp [make_bsc_vcomp_output_name BadUndetWidthBSV.bsv] {interface method is not determined by the numeric type parameters}
+}
+
+# The messages give the provisos in the syntax of the source file
+compile_verilog_fail_error BadUnderdetProvisoBH.bs T0043
+compile_verilog_fail_error BadUnsatProvisoBH.bs G0132
+if { $vtest == 1 } {
+    find_regexp_fail [make_bsc_vcomp_output_name BadUnderdetProvisoBH.bs] {Add#}
+    find_regexp [make_bsc_vcomp_output_name BadUnsatProvisoBH.bs] {module: Add w 1 w\.}
+}
+
+
 
 # Type-kind (a :: *) polymorphism is not supported
 compile_verilog_fail_error BadPolyTypeBSV.bsv T0043
@@ -286,6 +463,10 @@ compile_verilog_fail_error BadBluesimBSV.bsv G0129 1 "" "-synthesize"
 
 # Size parameter name clashing with method/port name
 compile_verilog_fail_error BadPortClashBSV.bsv G0107
+
+# Size parameter name clashing with the name of a module argument
+compile_verilog_fail_error BadPortNameParamBSV.bsv P0183
+compile_object_fail_error BadPortNameParamBSV.bsv P0183
 
 # Symbolic-length Vector of subinterfaces is not supported
 compile_verilog_fail_error BadSymVecIfcBSV.bsv T0043

@@ -100,7 +100,9 @@ import GenBin(genBinFile)
 import GenWrap(genWrap, checkGenWrapPostDerive, WrapInfo(..))
 import GenFuncWrap(genFuncWrap, addFuncWrap)
 import GenForeign(genForeign)
-import IExpand(iExpandWithSizeReqs, sizeGeKnown)
+import IExpand(iExpandWithConstraints, sizeGeKnown)
+import SizeSolver(SizeConstraint(..), SizeCheckResult(..),
+                  checkSizeProvisos, collectPosHardwareWidths)
 import IExpandUtils(HeapData)
 import ITransform(iTransform)
 import IInline(iInline)
@@ -716,7 +718,7 @@ genModule
             case convCQType symt (orig_cqt wi) of
               Right (_ :=> orig_t) -> [ v | TyVar v _ KNum <- tv orig_t ]
               Left _               -> []
-    (imod0, elab_size_reqs) <- iExpandWithSizeReqs errh flags symt alldefs atf_cache fwrapper pps orig_size_order def
+    (imod0, elab_size_reqs, size_constraints) <- iExpandWithConstraints errh flags symt alldefs atf_cache fwrapper pps orig_size_order def
     iMCheck flags symt imod0 "expanded"
     t <- dump errh flags t DFexpanded dumpnames imod0
     when (showIESyntax flags) (putStrLnF (show imod0))
@@ -938,6 +940,27 @@ genModule
     -- the amod doesn't change beyond this point
     let amod_final = amod_no_undet
 
+    -- Every port and signal of a module with size parameters has a width of
+    -- at least 1.  Together with the numeric provisos, these widths are what
+    -- the size parameters of an instance have to satisfy.  A module that no
+    -- values of the parameters satisfy is rejected here, for both back ends.
+    let has_size_params = not (null (apkg_size_params amod_final))
+        size_width_cs = if has_size_params
+                        then ([ SCGe (aSizeToIType w) (ITNum 1)
+                              | w <- collectPosHardwareWidths amod_final ] ++
+                              [ SCGe lhs rhs | (lhs, rhs) <- elab_size_reqs ])
+                        else []
+        size_cs_final = size_constraints ++ size_width_cs
+    when (has_size_params && not (null size_width_cs)) $ do
+        size_sat <- checkSizeProvisos flags size_cs_final
+        when (size_sat == SCUnsat) $
+            bsError errh
+                [(getPosition (apkg_name amod_final),
+                  ESizeProvisoUnsat modstr
+                      ["No values of the size parameters satisfy the numeric " ++
+                       "provisos of the module and give each of its ports and " ++
+                       "signals a width of at least 1."])]
+
     -- save wireinfo (prepending synthesized size parameters for the wrapper's CmoduleVerilog)
     let raw_wireinfo = apkg_external_wires amod_final
         size_param_wargs = [ SizeParam (VName (getIdBaseString p)) | p <- apkg_size_params amod_final ]
@@ -971,7 +994,7 @@ genModule
                        <- genModuleVerilog
                              errh pps flags dumpnames t prefix modstr
                              blurb methodConflictBlurb methodConflictBVI
-                             vPathInfo sched_info'' amod_final
+                             vPathInfo size_cs_final sched_info'' amod_final
                    return (t', ips, Just v)
            else return (t, [], Nothing)
 
@@ -979,7 +1002,7 @@ genModule
          then writeABin errh pps flags dumpnames t prefix
                   modstr srcName (orig_cqt wi)
                   sched_info'' methodConflict vPathInfo
-                  amod_final vprog
+                  amod_final vprog size_constraints
          else return t
 
     -- Wrapper generation
@@ -1011,9 +1034,9 @@ genModule
 writeABin :: ErrorHandle -> [PProp] -> Flags -> DumpNames -> TimeInfo ->
              String -> String -> String -> CQType ->
              AScheduleInfo -> MethodDumpInfo -> VPathInfo ->
-             APackage -> Maybe VProgram -> IO (TimeInfo)
+             APackage -> Maybe VProgram -> [SizeConstraint] -> IO (TimeInfo)
 writeABin errh pps flags dumpnames t prefix modstr srcName oqt
-          sched_info methodConflict vPathInfo amod vprog =
+          sched_info methodConflict vPathInfo amod vprog size_constraints =
     do
        start flags DFwriteABin
 
@@ -1045,7 +1068,8 @@ writeABin errh pps flags dumpnames t prefix modstr srcName oqt
                           abmi_pathinfo = vPathInfo,
                           abmi_flags       = flags,
                           abmi_vprogram    = if (genABinVerilog flags)
-                                             then vprog else Nothing
+                                             then vprog else Nothing,
+                          abmi_size_constraints = size_constraints
                      }
            abin = ABinMod modinfo (bscVersionStr True)
        genABinFile errh afilename abin
@@ -1094,14 +1118,15 @@ genModuleVerilog :: ErrorHandle
                  -> [String] -- method conflict blurb lines
                  -> [String] -- method bvi format blurb lines
                  -> VPathInfo -- used to create path info blurb lines
+                 -> [SizeConstraint]
                  -> AScheduleInfo
                  -> APackage
                  -> IO (TimeInfo,
                         [VPort],   -- port properties for the import-BVI
                         VProgram)  -- generated Verilog
 genModuleVerilog errh pprops flags dumpnames time0 prefix moduleName
-                 blurb methodConflictBlurb methodConflictBVI vPathInfo scheduleInfo
-                 atsPackage =
+                 blurb methodConflictBlurb methodConflictBVI vPathInfo
+                 sizeConstraints scheduleInfo atsPackage =
     do
        -- Read in foreign function info from .ba files for
        -- all foreign functions used in the design, and build a
@@ -1204,7 +1229,7 @@ genModuleVerilog errh pprops flags dumpnames time0 prefix moduleName
        -- Generate Verilog
        start flags DFverilog
        -- This is monadic because it can report an error
-       vprog0 <- aVerilog errh flags pprops aumod ff_map
+       vprog0 <- aVerilog errh flags pprops sizeConstraints aumod ff_map
        t <- dump errh flags t DFverilog dumpnames vprog0
 
        -- Remove dollar signs from Verilog identifiers
