@@ -1,0 +1,17 @@
+checking package dependencies
+compiling BindMessageOrder.bs
+code generation for sysBindMessageOrder starts
+Compilation message: "BindMessageOrder.bs", line 9, column 51: rule: action
+Compilation message: "BindMessageOrder.bs", line 8, column 41: rule: value
+Compilation message: "BindMessageOrder.bs", line 9, column 51: ruleE: action
+Compilation message: "BindMessageOrder.bs", line 8, column 41: ruleE: value
+Compilation message: "BindMessageOrder.bs", line 9, column 51: act: action
+Compilation message: "BindMessageOrder.bs", line 8, column 41: act: value
+Compilation message: "BindMessageOrder.bs", line 9, column 51: get: action
+Compilation message: "BindMessageOrder.bs", line 8, column 41: get: value
+Compilation message: "BindMessageOrder.bs", line 9, column 51: actE: action
+Compilation message: "BindMessageOrder.bs", line 8, column 41: actE: value
+Compilation message: "BindMessageOrder.bs", line 9, column 51: getE: action
+Compilation message: "BindMessageOrder.bs", line 8, column 41: getE: value
+Verilog file created: sysBindMessageOrder.v
+All packages are up to date.

@@ -1,0 +1,47 @@
+package BindMessageOrder where
+
+-- A statement whose action part and value part each print a message when
+-- the evaluator reaches them.  ActionValue bind evaluates the action part
+-- of a statement before its value part, in a rule and in a method, whether
+-- or not the action part is empty.
+stmt :: String -> Action -> ActionValue Integer
+stmt tag a = fmap (\ _ -> message (tag + ": value") 0)
+                  ((fromPrimAction (message (tag + ": action") (toPrimAction a)))
+                   :: ActionValue ())
+
+interface Ifc =
+  act  :: Action
+  get  :: ActionValue (Bit 8)
+  actE :: Action
+  getE :: ActionValue (Bit 8)
+
+{-# verilog sysBindMessageOrder #-}
+sysBindMessageOrder :: Module Ifc
+sysBindMessageOrder = module
+  ra :: Reg (Bit 8) <- mkReg 0
+  rb :: Reg (Bit 8) <- mkReg 0
+  rc :: Reg (Bit 8) <- mkReg 0
+  rd :: Reg (Bit 8) <- mkReg 0
+  re :: Reg (Bit 8) <- mkReg 0
+  rf :: Reg (Bit 8) <- mkReg 0
+  rules
+    "rule": when True ==> do
+       _ <- stmt "rule" (ra := 1)
+       noAction
+    "ruleE": when True ==> do
+       _ <- stmt "ruleE" noAction
+       rb := 1
+  interface
+    act = do
+       _ <- stmt "act" (rc := 1)
+       noAction
+    get = do
+       _ <- stmt "get" (rd := 1)
+       return rd
+    actE = do
+       _ <- stmt "actE" noAction
+       re := 1
+    getE = do
+       _ <- stmt "getE" noAction
+       rf := 1
+       return rf
