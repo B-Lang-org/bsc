@@ -607,6 +607,10 @@ convAExpr2YExpr mty (ATupleSel ty@(ATBit width) (AMethValue _ modId methId) selI
     smap <- gets stateMap
     let e = AMethValue ty modId (getMethodOutputPortAt smap modId methId selIdx)
     addUnknownExpr mty e width
+-- A port selected from any other tuple (such as the result of a noinline
+-- function with several output ports) is an unknown value of its own.
+convAExpr2YExpr mty e@(ATupleSel (ATBit width) _ _) =
+    addUnknownExpr mty e width
 
 convAExpr2YExpr mty e@(AMGate (ATBit 1) _ _) =
     -- Gates are used as Bool, so the current context should be YBool,

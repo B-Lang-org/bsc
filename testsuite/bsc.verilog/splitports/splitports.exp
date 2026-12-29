@@ -178,6 +178,13 @@ if { $vtest == 1 } {
     find_regexp_fail sysNoinlineSplitTuple3.v {\]\[}
 }
 
+# One output port of a noinline function is used in rule conditions that the
+# scheduler tests for exclusivity
+test_c_veri_bsv NoinlineSplitPred
+if { $vtest == 1 } {
+    compile_verilog_pass_no_warning NoinlineSplitPred.bsv
+}
+
 # An ordinary submodule (NOT a noinline function) whose Action method takes a
 # shallow-split struct argument and writes each element to its own register.
 # The struct's fields are leaves, so each split input port is wired straight to
