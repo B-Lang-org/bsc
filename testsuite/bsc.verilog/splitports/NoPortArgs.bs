@@ -1,0 +1,90 @@
+package NoPortArgs where
+
+import SplitPorts
+
+-- A method argument that has no bits has no port.  Test that the other
+-- arguments of a submodule's method are connected to the right ports,
+-- wherever the argument without a port is in the argument list.
+
+struct Pair =
+  x :: Bit 8
+  y :: Bit 4
+ deriving (Bits)
+
+-- a struct with a field that has no bits
+struct Gap =
+  p :: Bit 4
+  g :: Bit 0
+  q :: Bit 8
+ deriving (Bits)
+
+interface Sub =
+  -- the first argument has no port, the last one has two
+  put  :: Bit 0 -> Bit 8 -> ShallowSplit Pair -> Action
+  -- the middle argument has no port, and neither does one field of the last
+  calc :: Bit 8 -> Bit 0 -> ShallowSplit Gap -> Bit 8
+  -- the first two arguments have no ports
+  swap :: Bit 0 -> UInt 0 -> Bit 8 -> ActionValue (Bit 8)
+  -- the last argument has no port
+  add  :: Bit 8 -> Bit 0 -> Action
+  -- no argument has a port
+  tick :: Bit 0 -> Action
+  get  :: Bit 8
+
+{-# synthesize mkNoPortArgsSub #-}
+mkNoPortArgsSub :: Module Sub
+mkNoPortArgsSub =
+  module
+    -- one register for each Action method, so that the methods do not conflict
+    ra :: Reg (Bit 8) <- mkReg 0
+    rb :: Reg (Bit 8) <- mkReg 0
+    rc :: Reg (Bit 8) <- mkReg 0
+    rd :: Reg (Bit 8) <- mkReg 0
+    interface
+      put _ a (ShallowSplit t) = ra := a + (t.x << 1) + zeroExtend t.y
+      calc a _ (ShallowSplit t) = (a << 2) + (t.q << 1) + zeroExtend t.p + ra
+      swap _ _ d = do
+        rb := d
+        return rb
+      add d _ = rc := rc + d
+      tick _ = rd := rd + 1
+      get = ra + rb + rc + rd
+
+{-# synthesize sysNoPortArgs #-}
+sysNoPortArgs :: Module Empty
+sysNoPortArgs =
+  module
+    s :: Sub <- mkNoPortArgsSub
+    cnt :: Reg (Bit 8) <- mkReg 0
+    rules
+      -- two rules call the same method, so each of its ports gets a mux
+      "put_even": when cnt == 0 || cnt == 2 ==> do
+        s.put 0 (cnt + 10) (ShallowSplit (Pair { x = cnt + 40; y = 1 }))
+        $display "%0d put %0d" cnt s.get
+        cnt := cnt + 1
+
+      -- the result of one method is an argument of another
+      "put_odd": when cnt == 1 || cnt == 3 ==> do
+        s.put 0 (s.calc cnt 0 (ShallowSplit (Gap { p = 3; g = 0; q = cnt + 20 })))
+              (ShallowSplit (Pair { x = cnt; y = 2 }))
+        $display "%0d put %0d" cnt s.get
+        cnt := cnt + 1
+
+      "swap": when cnt == 4 || cnt == 5 ==> do
+        v <- s.swap 0 0 (cnt + 60)
+        $display "%0d swap %0d %0d" cnt v s.get
+        cnt := cnt + 1
+
+      "add": when cnt == 6 ==> do
+        s.add (cnt + 30) 0
+        $display "%0d add %0d" cnt s.get
+        cnt := cnt + 1
+
+      "tick": when cnt == 7 ==> do
+        s.tick 0
+        $display "%0d tick %0d" cnt s.get
+        cnt := cnt + 1
+
+      "done": when cnt == 8 ==> do
+        $display "%0d done %0d" cnt s.get
+        $finish

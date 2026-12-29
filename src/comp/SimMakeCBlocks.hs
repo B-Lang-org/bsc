@@ -526,7 +526,7 @@ cvtIFace :: Id -> [PProp] ->
             AIFace -> Maybe SimCCFn
 cvtIFace modId pps def_map meth_map method_order_map reset_list m =
   do let name    = aif_name m
-         inputs  = aIfaceArgs m
+         inputs  = [ (i,t) | (i,t) <- aIfaceArgs m, aSize t > 0 ]
          args    = [ (t,i) | (i,t) <- inputs ]
          -- always_enabled methods need to forcibly check their ready signal
          -- for situations like gated clocks because we've disabled
@@ -1214,7 +1214,7 @@ mkActionMethodExecStmts top_ifc top_vmeth_set top_ameth_set inst_map full_dmap
       method = headOrErr ("method not in interface: " ++ (ppReadable mid))
                          [ m | m <- top_ifc, aif_name m == mid ]
       args = [ ASPort t (i `inlineIdFrom` top_blk_name)
-             | (i,t) <- aIfaceArgs method ]
+             | (i,t) <- aIfaceArgs method, aSize t > 0 ]
       cond_stmt = SFSCond (ASDef (ATBit 1) wf)
                           [SFSMethodCall blk_id mid args]
                           []

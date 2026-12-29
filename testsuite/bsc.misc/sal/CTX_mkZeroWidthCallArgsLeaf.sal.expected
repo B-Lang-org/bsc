@@ -1,0 +1,46 @@
+=== dumpSAL (ZeroWidthCallArgs mkZeroWidthCallArgsLeaf):
+CTX_mkZeroWidthCallArgsLeaf : CONTEXT =
+BEGIN
+  
+  STATE : TYPE =
+    [# inst_a : CTX_RegN{8}!STATE
+     , inst_b : CTX_RegN{8}!STATE
+     #] ;
+  
+  ctor : STATE =
+    (# inst_a := CTX_RegN{8}!ctor(Bit{8}!mkConst(0))
+     , inst_b := CTX_RegN{8}!ctor(Bit{8}!mkConst(0))
+     #) ;
+  
+  meth_putZeroFirst (arg_putZeroFirst_z : Bit{0}!T,
+		     arg_putZeroFirst_x : Bit{8}!T,
+		     state0 : STATE) : [ STATE, Unit!T ] =
+    LET act1 : [ CTX_RegN{8}!STATE, Unit!T ] = CTX_RegN{8}!meth_write(arg_putZeroFirst_x, state0.inst_a)
+    IN LET state1 : STATE = state0 WITH .inst_a := act1.1
+    IN ( state1, Unit!unit ) ;
+  
+  meth_RDY_putZeroFirst (state0 : STATE) : BOOLEAN = TRUE ;
+  
+  meth_putSplit (arg_putSplit_req_addr : Bit{0}!T,
+		 arg_putSplit_req_data : Bit{8}!T,
+		 state0 : STATE) : [ STATE, Unit!T ] =
+    LET act1 : [ CTX_RegN{8}!STATE, Unit!T ] =
+	  CTX_RegN{8}!meth_write(arg_putSplit_req_data, state0.inst_b)
+    IN LET state1 : STATE = state0 WITH .inst_b := act1.1
+    IN ( state1, Unit!unit ) ;
+  
+  meth_RDY_putSplit (state0 : STATE) : BOOLEAN = TRUE ;
+  
+  meth_addAllZero (arg_addAllZero_az_z1, arg_addAllZero_az_z2 : Bit{0}!T,
+		   arg_addAllZero_x : Bit{8}!T,
+		   state0 : STATE) : Bit{8}!T =
+    LET def_a___d1 : Bit{8}!T = CTX_RegN{8}!meth_read(state0.inst_a)
+    IN LET def_b___d2 : Bit{8}!T = CTX_RegN{8}!meth_read(state0.inst_b)
+    IN LET def_a_PLUS_b___d3 : Bit{8}!T = Prim1{8}!primAdd(def_a___d1, def_b___d2)
+    IN Prim1{8}!primAdd(def_a_PLUS_b___d3, arg_addAllZero_x) ;
+  
+  meth_RDY_addAllZero (state0 : STATE) : BOOLEAN = TRUE ;
+  
+END
+
+-----

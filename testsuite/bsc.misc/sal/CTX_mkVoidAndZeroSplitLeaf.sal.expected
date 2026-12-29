@@ -1,0 +1,45 @@
+=== dumpSAL (VoidAndZeroSplit mkVoidAndZeroSplitLeaf):
+CTX_mkVoidAndZeroSplitLeaf : CONTEXT =
+BEGIN
+  
+  STATE : TYPE = [# inst_c : CTX_RegN{4}!STATE #] ;
+  
+  ctor : STATE = (# inst_c := CTX_RegN{4}!ctor(Bit{4}!mkConst(0)) #) ;
+  
+  meth_poke (state0 : STATE) : [ STATE, Unit!T ] =
+    LET def_c___d1 : Bit{4}!T = CTX_RegN{4}!meth_read(state0.inst_c)
+    IN LET def_c_PLUS_1___d2 : Bit{4}!T = Prim1{4}!primAdd(def_c___d1, Bit{4}!mkConst(1))
+    IN LET act1 : [ CTX_RegN{4}!STATE, Unit!T ] =
+	     CTX_RegN{4}!meth_write(def_c_PLUS_1___d2, state0.inst_c)
+    IN LET state1 : STATE = state0 WITH .inst_c := act1.1
+    IN ( state1, Unit!unit ) ;
+  
+  meth_RDY_poke (state0 : STATE) : BOOLEAN = TRUE ;
+  
+  meth_get (state0 : STATE) : Bit{4}!T = CTX_RegN{4}!meth_read(state0.inst_c) ;
+  
+  meth_RDY_get (state0 : STATE) : BOOLEAN = TRUE ;
+  
+  meth_take (state0 : STATE) : [ STATE, Bit{4}!T ] =
+    LET def_c___d1 : Bit{4}!T = CTX_RegN{4}!meth_read(state0.inst_c)
+    IN LET def_c_PLUS_1___d2 : Bit{4}!T = Prim1{4}!primAdd(def_c___d1, Bit{4}!mkConst(1))
+    IN LET act1 : [ CTX_RegN{4}!STATE, Unit!T ] =
+	     CTX_RegN{4}!meth_write(def_c_PLUS_1___d2, state0.inst_c)
+    IN LET state1 : STATE = state0 WITH .inst_c := act1.1
+    IN ( state1, def_c___d1 ) ;
+  
+  meth_RDY_take (state0 : STATE) : BOOLEAN = TRUE ;
+  
+  meth_takeUnused (state0 : STATE) : [ STATE, Bit{4}!T ] =
+    LET def_c___d1 : Bit{4}!T = CTX_RegN{4}!meth_read(state0.inst_c)
+    IN LET def_c_PLUS_2___d3 : Bit{4}!T = Prim1{4}!primAdd(def_c___d1, Bit{4}!mkConst(2))
+    IN LET act1 : [ CTX_RegN{4}!STATE, Unit!T ] =
+	     CTX_RegN{4}!meth_write(def_c_PLUS_2___d3, state0.inst_c)
+    IN LET state1 : STATE = state0 WITH .inst_c := act1.1
+    IN ( state1, def_c___d1 ) ;
+  
+  meth_RDY_takeUnused (state0 : STATE) : BOOLEAN = TRUE ;
+  
+END
+
+-----

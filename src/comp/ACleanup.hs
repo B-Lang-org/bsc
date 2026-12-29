@@ -1,6 +1,7 @@
 module ACleanup(aCleanup) where
 import ASyntax
 import ASyntaxUtil
+import IntLit(ilDec)
 import Prim
 import DisjointTest(DisjointTestState, initDisjointTestState,
                     addADefToDisjointTestState, checkDisjointExprWithCtx)
@@ -148,7 +149,10 @@ cleanupActions flags pred as =
                         -- merge per element, selecting from a non-literal
                         -- side with ATupleSel -- the form AState already
                         -- emits and AVerilog lowers.
-                        let mergeOne arg arg' = do
+                        let mergeOne arg arg'
+                              | aType arg == ATBit 0 =
+                                return (ASInt defaultAId (ATBit 0) (ilDec 0))
+                              | otherwise = do
                                 argid <- newName
                                 let argtyp = (aType arg)
                                 addDef (ADef argid argtyp

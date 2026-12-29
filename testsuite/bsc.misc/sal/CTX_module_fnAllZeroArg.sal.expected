@@ -1,0 +1,11 @@
+=== dumpSAL (ZeroWidthCallArgs module_fnAllZeroArg):
+CTX_module_fnAllZeroArg : CONTEXT =
+BEGIN
+  
+  fn (arg_fnAllZeroArg_az_z1, arg_fnAllZeroArg_az_z2 : Bit{0}!T,
+      arg_fnAllZeroArg_x : Bit{8}!T) : Bit{8}!T =
+    Prim1{8}!primAdd(arg_fnAllZeroArg_x, Bit{8}!mkConst(1)) ;
+  
+END
+
+-----

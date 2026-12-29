@@ -1,0 +1,70 @@
+=== dumpLambdaCalculus (ZeroWidthCallArgs mkZeroWidthCallArgsLeaf):
+data MOD_mkZeroWidthCallArgsLeaf =
+    MOD_mkZeroWidthCallArgsLeaf
+	{ inst_a__mkZeroWidthCallArgsLeaf :: MOD_RegN #8
+	, inst_b__mkZeroWidthCallArgsLeaf :: MOD_RegN #8
+	};
+
+ctor_mkZeroWidthCallArgsLeaf :: MOD_mkZeroWidthCallArgsLeaf;
+ctor_mkZeroWidthCallArgsLeaf =
+    MOD_mkZeroWidthCallArgsLeaf
+	{ inst_a__mkZeroWidthCallArgsLeaf = ctor_RegN (8 :: Bit #32) (0 :: Bit #8)
+	, inst_b__mkZeroWidthCallArgsLeaf = ctor_RegN (8 :: Bit #32) (0 :: Bit #8)
+	};
+
+dim_mkZeroWidthCallArgsLeaf :: MOD_mkZeroWidthCallArgsLeaf -> MOD_mkZeroWidthCallArgsLeaf -> Bool;
+dim_mkZeroWidthCallArgsLeaf =
+    (\ (mod1 :: MOD_mkZeroWidthCallArgsLeaf) ->
+     (\ (mod2 :: MOD_mkZeroWidthCallArgsLeaf) ->
+      (dim_RegN (inst_a__mkZeroWidthCallArgsLeaf mod1) (inst_a__mkZeroWidthCallArgsLeaf mod2))
+      && (dim_RegN (inst_b__mkZeroWidthCallArgsLeaf mod1) (inst_b__mkZeroWidthCallArgsLeaf mod2))));
+
+meth_putZeroFirst_mkZeroWidthCallArgsLeaf :: Bit #0 -> Bit #8 -> MOD_mkZeroWidthCallArgsLeaf -> (Bool, MOD_mkZeroWidthCallArgsLeaf, ());
+meth_putZeroFirst_mkZeroWidthCallArgsLeaf =
+    (\ (arg_putZeroFirst_z :: Bit #0) ->
+     (\ (arg_putZeroFirst_x :: Bit #8) ->
+      (\ (state0 :: MOD_mkZeroWidthCallArgsLeaf) ->
+       let { (act1 :: (Bool, MOD_RegN #8, ())) =
+		 meth_write_RegN arg_putZeroFirst_x (inst_a__mkZeroWidthCallArgsLeaf state0)
+	   ; (guard1 :: Bool) = fst3 act1
+	   ; (state1 :: MOD_mkZeroWidthCallArgsLeaf) = state0 { inst_a__mkZeroWidthCallArgsLeaf = snd3 act1 }
+	   }
+       in mktuple guard1 state1 ())));
+
+meth_RDY_putZeroFirst_mkZeroWidthCallArgsLeaf :: MOD_mkZeroWidthCallArgsLeaf -> Bool;
+meth_RDY_putZeroFirst_mkZeroWidthCallArgsLeaf =
+    (\ (state0 :: MOD_mkZeroWidthCallArgsLeaf) -> True);
+
+meth_putSplit_mkZeroWidthCallArgsLeaf :: Bit #0 -> Bit #8 -> MOD_mkZeroWidthCallArgsLeaf -> (Bool, MOD_mkZeroWidthCallArgsLeaf, ());
+meth_putSplit_mkZeroWidthCallArgsLeaf =
+    (\ (arg_putSplit_req_addr :: Bit #0) ->
+     (\ (arg_putSplit_req_data :: Bit #8) ->
+      (\ (state0 :: MOD_mkZeroWidthCallArgsLeaf) ->
+       let { (act1 :: (Bool, MOD_RegN #8, ())) =
+		 meth_write_RegN arg_putSplit_req_data (inst_b__mkZeroWidthCallArgsLeaf state0)
+	   ; (guard1 :: Bool) = fst3 act1
+	   ; (state1 :: MOD_mkZeroWidthCallArgsLeaf) = state0 { inst_b__mkZeroWidthCallArgsLeaf = snd3 act1 }
+	   }
+       in mktuple guard1 state1 ())));
+
+meth_RDY_putSplit_mkZeroWidthCallArgsLeaf :: MOD_mkZeroWidthCallArgsLeaf -> Bool;
+meth_RDY_putSplit_mkZeroWidthCallArgsLeaf =
+    (\ (state0 :: MOD_mkZeroWidthCallArgsLeaf) -> True);
+
+meth_addAllZero_mkZeroWidthCallArgsLeaf :: Bit #0 -> Bit #0 -> Bit #8 -> MOD_mkZeroWidthCallArgsLeaf -> Bit #8;
+meth_addAllZero_mkZeroWidthCallArgsLeaf =
+    (\ (arg_addAllZero_az_z1 :: Bit #0) ->
+     (\ (arg_addAllZero_az_z2 :: Bit #0) ->
+      (\ (arg_addAllZero_x :: Bit #8) ->
+       (\ (state0 :: MOD_mkZeroWidthCallArgsLeaf) ->
+	let { (def_a___d1 :: Bit #8) = meth_read_RegN (inst_a__mkZeroWidthCallArgsLeaf state0)
+	    ; (def_b___d2 :: Bit #8) = meth_read_RegN (inst_b__mkZeroWidthCallArgsLeaf state0)
+	    ; (def_a_PLUS_b___d3 :: Bit #8) = primAdd def_a___d1 def_b___d2
+	    }
+	in primAdd def_a_PLUS_b___d3 arg_addAllZero_x))));
+
+meth_RDY_addAllZero_mkZeroWidthCallArgsLeaf :: MOD_mkZeroWidthCallArgsLeaf -> Bool;
+meth_RDY_addAllZero_mkZeroWidthCallArgsLeaf =
+    (\ (state0 :: MOD_mkZeroWidthCallArgsLeaf) -> True);
+
+-----

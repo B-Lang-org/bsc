@@ -13,6 +13,15 @@ bsc_compile ZeroSize.bsv {-verilog -elab}
 bluetcl_run_compare_pass zero_size.tcl
 
 # ---------------
+# Test that no port type is saved for a method port of zero size, whether
+# it is a whole argument or result or the last part of a split one, and
+# that the live ports beside them keep their types
+
+bsc_compile ZeroSizeTypes.bs {-verilog -elab -dATSexpand=%m.atsexpand}
+find_n_strings sysZeroSizeTypes.atsexpand {Prelude.Bit 4} 4
+find_n_strings sysZeroSizeTypes.atsexpand {Prelude.Bit 0} 0
+
+# ---------------
 # Test the port types and ifc mapping for primitives
 
 bsc_compile Prims.bsv {-verilog -elab}

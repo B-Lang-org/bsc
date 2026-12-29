@@ -4271,8 +4271,9 @@ getErrorText (ESystemCWrapperInvalidMethods methods) =
     (System 64, empty,
      s2par ("Generation of a SystemC model restricts the top-level " ++
             "interface to only Action methods and value methods with no " ++
-            "arguments.  SystemC model generation is not supported for " ++
-            "the following methods:") $+$
+            "arguments and at most one output port (multi-port SplitPorts " ++
+            "results are not supported).  SystemC model generation is not " ++
+            "supported for the following methods:") $+$
      nest 2 (sepList (map text methods) comma))
 
 getErrorText (EABinNameMismatch lookup_name filename filemodname) =

@@ -1,0 +1,35 @@
+package SplitOutputZeroFieldPath where
+
+import SplitPorts
+
+-- A field of size zero in a split method result has no port.  The path
+-- from the method argument is reported for the port of the other field,
+-- whether the field of size zero is first (Head) or last (Tail).
+
+struct Head =
+  z :: Bit 0
+  p :: Bit 8
+ deriving (Bits)
+
+struct Tail =
+  p :: Bit 8
+  z :: Bit 0
+ deriving (Bits)
+
+interface Ifc =
+  getH :: Bit 8 -> ShallowSplit Head
+    {-# arg_names = ["a"] #-}
+  getT :: Bit 8 -> ShallowSplit Tail
+    {-# arg_names = ["a"] #-}
+  -- An ActionValue method, for the AIActionValue arm of the path edges.
+  updH :: Bit 8 -> ActionValue (ShallowSplit Head)
+    {-# arg_names = ["a"] #-}
+
+{-# synthesize mkSplitOutputZeroFieldPath #-}
+mkSplitOutputZeroFieldPath :: Module Ifc
+mkSplitOutputZeroFieldPath =
+  module
+    interface
+      getH a = ShallowSplit (Head { z = 0; p = a })
+      getT a = ShallowSplit (Tail { p = a; z = 0 })
+      updH a = return (ShallowSplit (Head { z = 0; p = a }))

@@ -107,7 +107,7 @@ import ErrorMonad(ErrorMonad(..), convErrorMonadToIO)
 import PFPrint
 import Flags(Flags)
 import ASyntax
-import ASyntaxUtil(argInputPorts)
+import ASyntaxUtil(argInputPorts, isNonZeroSizedAType)
 import Error(internalError, EMsg, ErrMsg(..), ErrorHandle)
 import VModInfo(vPath, vFields, vArgs,
                 VPathInfo(..), VName(..), VFieldInfo(..),
@@ -587,16 +587,37 @@ aPathsPreSched errh flags apkg = do
 
   -- ----------
 
+  -- A zero-size method argument has no port and the evaluator replaces
+  -- every use of it with a constant, so it is not a node of the path graph.
+  -- (Its name is also free to be reused by a real port.)
+  let methodArgIds :: AIFace -> [AId]
+      methodArgIds iface =
+          [ arg | (arg, t) <- aIfaceArgs iface, isNonZeroSizedAType t ]
+
   let method_inputs =
           [(arg, PNTopMethodArg m arg) | iface@(AIDef { aif_name = m }) <- ifc,
-                                         (arg,_) <- aIfaceArgs iface] ++
+                                         arg <- methodArgIds iface] ++
           [(arg, PNTopMethodArg m arg) | iface@(AIAction { aif_name = m }) <- ifc,
-                                         (arg,_) <- aIfaceArgs iface] ++
+                                         arg <- methodArgIds iface] ++
           [(arg, PNTopMethodArg m arg) | iface@(AIActionValue { aif_name = m }) <- ifc,
-                                         (arg,_) <- aIfaceArgs iface]
+                                         arg <- methodArgIds iface]
 
-      -- Per-port output names for a method (one Id per hardware output port).
-      methodOutputIds iface = mkNamedOutputs (aif_fieldinfo iface)
+      -- Per-port output names for a method (one Id per hardware output port),
+      -- each with its type.
+      methodOutputs :: AIFace -> [(AId, AType)]
+      methodOutputs iface = zip (mkNamedOutputs (aif_fieldinfo iface)) ts
+        where ts = case aIfaceResType iface of
+                     ATTuple elem_ts -> elem_ts
+                     t -> [t]
+
+      -- A zero-size result has no port, so it is not a node of the path
+      -- graph.  (The name of a method with no other result is then free to
+      -- be reused by a real argument port.)
+      isOutputNode :: (AId, AType) -> Bool
+      isOutputNode (_, t) = isNonZeroSizedAType t
+
+      methodOutputIds :: AIFace -> [AId]
+      methodOutputIds iface = map fst (filter isOutputNode (methodOutputs iface))
 
       method_outputs =
           [(m, PNTopMethodRes m o) | iface@(AIDef { aif_name = m }) <- ifc,
@@ -738,14 +759,15 @@ aPathsPreSched errh flags apkg = do
           (mkEdges (PNTopMethodReady mid) rdy env) ++
           -- make faux connections from the rdy to the arguments, so that
           -- dependencies in the other direction are caught as loops
-          [(PNTopMethodReady mid, PNTopMethodArg mid arg) | (arg,_) <- aIfaceArgs iface] ++
+          [(PNTopMethodReady mid, PNTopMethodArg mid arg) | arg <- methodArgIds iface] ++
           if length result_types /= length results
           then internalError
                  ("APaths.aPathsPreSched: unexpected method results: " ++ ppReadable def)
           -- connect the definition to the method result
           -- (this method has no enable, so it cannot contribute to any
           -- methcall argument muxes, so just use "mkEdges")
-          else [edge | (resId, e') <- zip (methodOutputIds iface) results,
+          else [edge | (out@(resId, _), e') <- zip (methodOutputs iface) results,
+                       isOutputNode out,
                        edge <- mkEdges (PNTopMethodRes mid resId) e' env]
           where result_types | ATTuple ts <- t = ts
                              | otherwise = [t]
@@ -779,7 +801,7 @@ aPathsPreSched errh flags apkg = do
               -- as loops
               [(rdy_node, en_node)] ++
               [(rdy_node, PNTopMethodArg m arg)
-                   | (arg,_) <- aIfaceArgs iface] ++
+                   | arg <- methodArgIds iface] ++
               -- connect the rules
               concatMap mkMRuleEdges rs
 
@@ -815,14 +837,15 @@ aPathsPreSched errh flags apkg = do
               -- as loops
               [(rdy_node, en_node)] ++
               [(rdy_node, PNTopMethodArg m arg)
-                   | (arg,_) <- aIfaceArgs iface] ++
+                   | arg <- methodArgIds iface] ++
              (if length result_types /= length results
               then internalError
                  ("APaths.aPathsPreSched: unexpected method results: " ++ ppReadable def)
               -- connect the definitions to the method results
               -- (this method's Enable could contribute to methcall argument
               -- muxes, so use "mkEdgesWithMux")
-              else [edge | (resId, e') <- zip (methodOutputIds iface) results,
+              else [edge | (out@(resId, _), e') <- zip (methodOutputs iface) results,
+                    isOutputNode out,
                     edge <- (mkEdgesWithMux en_node (PNTopMethodRes m resId) e' env)]) ++
                -- connect the rules
               concatMap mkMRuleEdges rs

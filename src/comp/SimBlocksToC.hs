@@ -558,9 +558,11 @@ mkLiteralDecls lits = [comment "Literal declarations" (blankLines 0)]
   where mkLitDecl (sz,val) =
            let name = mkLiteralName sz val
                arr_name = name ++ "_arr";
-               arr_words = [ mkUInt32 ((val `div` (2^n))
-                                            `mod` (2^(32::Integer)))
-                           | n <- [0,32..(sz-1)] ]
+               arr_words = if sz == 0
+                           then [ mkUInt32 0 ]
+                           else [ mkUInt32 ((val `div` (2^n))
+                                                `mod` (2^(32::Integer)))
+                                | n <- [0,32..(sz-1)] ]
                initializer = mkInitBraces arr_words
                arr_decl = constant . array . unsigned . int $
                             (mkVar arr_name) `assign` initializer

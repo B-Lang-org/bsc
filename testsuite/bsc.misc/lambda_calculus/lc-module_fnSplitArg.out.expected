@@ -1,0 +1,7 @@
+=== dumpLambdaCalculus (ZeroWidthCallArgs module_fnSplitArg):
+noinline_fnSplitArg :: Bit #0 -> Bit #8 -> Bit #8;
+noinline_fnSplitArg =
+    (\ (arg_fnSplitArg_req_addr :: Bit #0) ->
+     (\ (arg_fnSplitArg_req_data :: Bit #8) -> primAdd arg_fnSplitArg_req_data (16 :: Bit #8)));
+
+-----

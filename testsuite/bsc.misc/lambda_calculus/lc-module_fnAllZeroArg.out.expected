@@ -1,0 +1,8 @@
+=== dumpLambdaCalculus (ZeroWidthCallArgs module_fnAllZeroArg):
+noinline_fnAllZeroArg :: Bit #0 -> Bit #0 -> Bit #8 -> Bit #8;
+noinline_fnAllZeroArg =
+    (\ (arg_fnAllZeroArg_az_z1 :: Bit #0) ->
+     (\ (arg_fnAllZeroArg_az_z2 :: Bit #0) ->
+      (\ (arg_fnAllZeroArg_x :: Bit #8) -> primAdd arg_fnAllZeroArg_x (1 :: Bit #8))));
+
+-----

@@ -1,0 +1,74 @@
+=== dumpLambdaCalculus (VoidAndZeroSplit mkVoidAndZeroSplitLeaf):
+data MOD_mkVoidAndZeroSplitLeaf =
+    MOD_mkVoidAndZeroSplitLeaf
+	{ inst_c__mkVoidAndZeroSplitLeaf :: MOD_RegN #4 };
+
+ctor_mkVoidAndZeroSplitLeaf :: MOD_mkVoidAndZeroSplitLeaf;
+ctor_mkVoidAndZeroSplitLeaf =
+    MOD_mkVoidAndZeroSplitLeaf
+	{ inst_c__mkVoidAndZeroSplitLeaf = ctor_RegN (4 :: Bit #32) (0 :: Bit #4) };
+
+dim_mkVoidAndZeroSplitLeaf :: MOD_mkVoidAndZeroSplitLeaf -> MOD_mkVoidAndZeroSplitLeaf -> Bool;
+dim_mkVoidAndZeroSplitLeaf =
+    (\ (mod1 :: MOD_mkVoidAndZeroSplitLeaf) ->
+     (\ (mod2 :: MOD_mkVoidAndZeroSplitLeaf) ->
+      dim_RegN (inst_c__mkVoidAndZeroSplitLeaf mod1) (inst_c__mkVoidAndZeroSplitLeaf mod2)));
+
+meth_poke_mkVoidAndZeroSplitLeaf :: MOD_mkVoidAndZeroSplitLeaf -> (Bool, MOD_mkVoidAndZeroSplitLeaf, ());
+meth_poke_mkVoidAndZeroSplitLeaf =
+    (\ (state0 :: MOD_mkVoidAndZeroSplitLeaf) ->
+     let { (def_c___d1 :: Bit #4) = meth_read_RegN (inst_c__mkVoidAndZeroSplitLeaf state0)
+	 ; (def_c_PLUS_1___d2 :: Bit #4) = primAdd def_c___d1 (1 :: Bit #4)
+	 ; (act1 :: (Bool, MOD_RegN #4, ())) =
+	       meth_write_RegN def_c_PLUS_1___d2 (inst_c__mkVoidAndZeroSplitLeaf state0)
+	 ; (guard1 :: Bool) = fst3 act1
+	 ; (state1 :: MOD_mkVoidAndZeroSplitLeaf) = state0 { inst_c__mkVoidAndZeroSplitLeaf = snd3 act1 }
+	 }
+     in mktuple guard1 state1 ());
+
+meth_RDY_poke_mkVoidAndZeroSplitLeaf :: MOD_mkVoidAndZeroSplitLeaf -> Bool;
+meth_RDY_poke_mkVoidAndZeroSplitLeaf =
+    (\ (state0 :: MOD_mkVoidAndZeroSplitLeaf) -> True);
+
+meth_get_mkVoidAndZeroSplitLeaf :: MOD_mkVoidAndZeroSplitLeaf -> Bit #4;
+meth_get_mkVoidAndZeroSplitLeaf =
+    (\ (state0 :: MOD_mkVoidAndZeroSplitLeaf) ->
+     meth_read_RegN (inst_c__mkVoidAndZeroSplitLeaf state0));
+
+meth_RDY_get_mkVoidAndZeroSplitLeaf :: MOD_mkVoidAndZeroSplitLeaf -> Bool;
+meth_RDY_get_mkVoidAndZeroSplitLeaf =
+    (\ (state0 :: MOD_mkVoidAndZeroSplitLeaf) -> True);
+
+meth_take_mkVoidAndZeroSplitLeaf :: MOD_mkVoidAndZeroSplitLeaf -> (Bool, MOD_mkVoidAndZeroSplitLeaf, Bit #4);
+meth_take_mkVoidAndZeroSplitLeaf =
+    (\ (state0 :: MOD_mkVoidAndZeroSplitLeaf) ->
+     let { (def_c___d1 :: Bit #4) = meth_read_RegN (inst_c__mkVoidAndZeroSplitLeaf state0)
+	 ; (def_c_PLUS_1___d2 :: Bit #4) = primAdd def_c___d1 (1 :: Bit #4)
+	 ; (act1 :: (Bool, MOD_RegN #4, ())) =
+	       meth_write_RegN def_c_PLUS_1___d2 (inst_c__mkVoidAndZeroSplitLeaf state0)
+	 ; (guard1 :: Bool) = fst3 act1
+	 ; (state1 :: MOD_mkVoidAndZeroSplitLeaf) = state0 { inst_c__mkVoidAndZeroSplitLeaf = snd3 act1 }
+	 }
+     in mktuple guard1 state1 def_c___d1);
+
+meth_RDY_take_mkVoidAndZeroSplitLeaf :: MOD_mkVoidAndZeroSplitLeaf -> Bool;
+meth_RDY_take_mkVoidAndZeroSplitLeaf =
+    (\ (state0 :: MOD_mkVoidAndZeroSplitLeaf) -> True);
+
+meth_takeUnused_mkVoidAndZeroSplitLeaf :: MOD_mkVoidAndZeroSplitLeaf -> (Bool, MOD_mkVoidAndZeroSplitLeaf, Bit #4);
+meth_takeUnused_mkVoidAndZeroSplitLeaf =
+    (\ (state0 :: MOD_mkVoidAndZeroSplitLeaf) ->
+     let { (def_c___d1 :: Bit #4) = meth_read_RegN (inst_c__mkVoidAndZeroSplitLeaf state0)
+	 ; (def_c_PLUS_2___d3 :: Bit #4) = primAdd def_c___d1 (2 :: Bit #4)
+	 ; (act1 :: (Bool, MOD_RegN #4, ())) =
+	       meth_write_RegN def_c_PLUS_2___d3 (inst_c__mkVoidAndZeroSplitLeaf state0)
+	 ; (guard1 :: Bool) = fst3 act1
+	 ; (state1 :: MOD_mkVoidAndZeroSplitLeaf) = state0 { inst_c__mkVoidAndZeroSplitLeaf = snd3 act1 }
+	 }
+     in mktuple guard1 state1 def_c___d1);
+
+meth_RDY_takeUnused_mkVoidAndZeroSplitLeaf :: MOD_mkVoidAndZeroSplitLeaf -> Bool;
+meth_RDY_takeUnused_mkVoidAndZeroSplitLeaf =
+    (\ (state0 :: MOD_mkVoidAndZeroSplitLeaf) -> True);
+
+-----
