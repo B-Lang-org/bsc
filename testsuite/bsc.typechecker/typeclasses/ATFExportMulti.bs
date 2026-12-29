@@ -1,0 +1,14 @@
+package ATFExportMulti (Container, Holder(..), unbox, rebox) where
+
+class Container f e | f -> e where
+  type Elem f = e
+  extract :: f -> e
+
+class Holder h where
+  held :: h f -> Elem f
+
+unbox :: (Container f e) => f -> Elem f
+unbox x = extract x
+
+rebox :: (Container f e) => f -> Elem f
+rebox x = extract x

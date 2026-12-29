@@ -1,0 +1,8 @@
+package ATFExportStruct (Container, Entry(..)) where
+
+class Container f e | f -> e where
+  type Elem f = e
+  extract :: f -> e
+
+struct Entry f =
+  item :: Elem f

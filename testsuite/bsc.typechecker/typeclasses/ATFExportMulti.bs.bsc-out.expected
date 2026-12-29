@@ -1,0 +1,7 @@
+checking package dependencies
+compiling ATFExportMulti.bs
+Error: "ATFExportMulti.bs", line 4, column 7: (T0010)
+  Missing export for type `Elem'
+  used in the definition of `Holder' at "ATFExportMulti.bs", line 7, column 6
+  used in the definition of `unbox' at "ATFExportMulti.bs", line 10, column 0
+  used in the definition of `rebox' at "ATFExportMulti.bs", line 13, column 0

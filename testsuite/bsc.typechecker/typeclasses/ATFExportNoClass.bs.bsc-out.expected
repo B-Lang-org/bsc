@@ -1,0 +1,5 @@
+checking package dependencies
+compiling ATFExportNoClass.bs
+Error: "ATFExportNoClass.bs", line 3, column 6: (T0010)
+  Missing export for type `Container'
+  used in the definition of `Elem' at "ATFExportNoClass.bs", line 4, column 7

@@ -1,0 +1,6 @@
+checking package dependencies
+compiling ATFExportTwoNamed.bs
+Error: "ATFExportTwoNamed.bs", line 4, column 6: (T0010)
+  Missing export for type `Entry'
+  used in the definition of `Key' at "ATFExportTwoNamed.bs", line 5, column 7
+  used in the definition of `Val' at "ATFExportTwoNamed.bs", line 6, column 7

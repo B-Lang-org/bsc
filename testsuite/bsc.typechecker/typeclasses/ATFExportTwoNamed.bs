@@ -1,0 +1,20 @@
+package ATFExportTwoNamed (Key, Val, Box(..), getKey, getVal) where
+
+-- Both ATFs are named in the export list, but their class is not.
+class Entry f k v | f -> k v where
+  type Key f = k
+  type Val f = v
+  entryKey :: f -> k
+  entryVal :: f -> v
+
+data Box a b = Box a b
+
+instance Entry (Box a b) a b where
+  entryKey (Box x _) = x
+  entryVal (Box _ y) = y
+
+getKey :: Box Integer Bool -> Key (Box Integer Bool)
+getKey x = entryKey x
+
+getVal :: Box Integer Bool -> Val (Box Integer Bool)
+getVal x = entryVal x
