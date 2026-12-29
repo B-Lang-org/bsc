@@ -17,3 +17,19 @@ compare_file UninitializedStruct.bs.bsc-vcomp-out
 
 # We can still piecewise-define members of a higher-rank member of a struct
 test_c_veri_bsv UninitializedStructBSV
+
+# Dynamic selection and conditional distribution over a constrained
+# higher-rank struct field
+test_c_veri HigherRankDynSel
+
+# A polymorphic method of a dynamically selected interface
+test_c_veri HigherRankMethod
+
+# The selector pushed through a conditional whose arms cannot be merged
+test_c_veri HigherRankResidualIf
+
+# A field whose result type contains a numeric type function
+test_c_veri HigherRankNormalize
+
+# A field with several quantified variables and several constraints
+test_c_veri HigherRankMultiQuant

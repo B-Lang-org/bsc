@@ -3340,10 +3340,11 @@ conAp' c (ICOut { iConType = outty, conTagInfo = cti }) o as = do
       E e : as' -> do
           let tys = takeT as
           outty' <- instFunType outty tys
+          norm <- getTypeNormalizer
           let ty = case outty' of
-                     (ITAp _ t) -> t
+                     (ITAp (ITAp arr _) t) | arr == itArrow -> t
                      _ -> internalError "IExpand.conAp' ICOut: ty"
-              resType = dropArrows (length as') ty
+              resType = dropArgs norm as' ty
 {-        -- XXX do we need to heap the args, to avoid duplication?
           let toHeapArg (E e) = toHeapInferName "out-arg" e >>= return . E
               toHeapArg a = return a
@@ -3356,10 +3357,11 @@ conAp' c (ICSel { iConType = selty, selNo = n }) sel as = do
       E e : as' -> do
           let tys = takeT as
           selty' <- instFunType selty tys
+          norm <- getTypeNormalizer
           let ty = case selty' of
-                     (ITAp _ t) -> t
+                     (ITAp (ITAp arr _) t) | arr == itArrow -> t
                      _ -> internalError "IExpand.conAp' ICSel: ty"
-              resType = dropArrows (length as') ty
+              resType = dropArgs norm as' ty
 {-        -- XXX do we need to heap the args, to avoid duplication?
           let toHeapArg (E e) = toHeapInferName "sel-arg" e >>= return . E
               toHeapArg a = return a
@@ -4066,14 +4068,14 @@ conAp' i ic@(ICPrim _ PrimGenModuleName) p [] = do
 conAp' i ic@(ICPrim _ PrimIf) p (T ty : E c : E t : E e : as@(_:_)) = do
  --       traceM ("as: " ++ (show as))
  --       traceM ("ty: " ++ (show ty))
-        let argTys = takeArgTypes (length as) ty
+        norm <- getTypeNormalizer
+        let (argTys, ty') = splitArgTypes norm as ty
             -- avoid duplicating arguments to if
-            toHeapArg at (E e) = toHeap "if-arg" at e Nothing >>= return . E
-            toHeapArg _  a     = return a
+            toHeapArg (Just at) (E e) = toHeap "if-arg" at e Nothing >>= return . E
+            toHeapArg _         a     = return a
         as' <- zipWithM toHeapArg argTys as
         when doDebug $ traceM ("if " ++ ppReadable (zip as' as))
         conAp i ic p [T ty', E c, E (mkAp t as'), E (mkAp e as')]
-  where ty' = dropArrows (length as) ty
 
 conAp' i ic@(ICPrim _ PrimIf) f as@[T ty, E c, E t, E e] = doIf f as
 
@@ -5153,6 +5155,28 @@ dropT as = as
 takeT :: [Arg] -> [IType]
 takeT (T t : as) = t : takeT as
 takeT _ = []
+
+-- Compute the result type after applying a mixed list of T and E args:
+-- T args instantiate foralls (via itInst then normalize, since the
+-- instantiation may expose type functions), E args peel one arrow each.
+-- Unlike dropArrows, this handles higher-rank types where T and E args
+-- are interleaved (e.g. a struct field of type forall a. C a => a -> a).
+dropArgs :: (IType -> IType) -> [Arg] -> IType -> IType
+dropArgs norm as t = snd (splitArgTypes norm as t)
+
+-- The type each argument of an application is passed at (Nothing for a
+-- type argument) and the type of the result: a type argument instantiates
+-- a quantifier and a value argument consumes an arrow.
+splitArgTypes :: (IType -> IType) -> [Arg] -> IType -> ([Maybe IType], IType)
+splitArgTypes _    [] t = ([], t)
+splitArgTypes norm (T ty : as) t =
+    let (ats, res) = splitArgTypes norm as (itInstNorm norm t [ty])
+    in  (Nothing : ats, res)
+splitArgTypes norm (E _ : as) (ITAp (ITAp arr at) t) | arr == itArrow =
+    let (ats, res) = splitArgTypes norm as t
+    in  (Just at : ats, res)
+splitArgTypes _    as t =
+    internalError ("IExpand.splitArgTypes: " ++ ppReadable (as, t))
 
 firstE :: String -> [Arg] -> HExpr
 firstE err ((E e):_)  = e

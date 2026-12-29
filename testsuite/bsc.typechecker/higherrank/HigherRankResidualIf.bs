@@ -1,0 +1,39 @@
+package HigherRankResidualIf where
+
+import Vector
+
+-- A constrained higher-rank struct field selected through a conditional
+-- whose arms cannot be merged (one arm is a dynamic selection), so the
+-- selector is pushed through the conditional itself.
+
+struct S =
+    f :: (Arith a) => a -> a
+
+sAdd :: S
+sAdd = S { f = \ x -> x + 1 }
+
+sSub :: S
+sSub = S { f = \ x -> x - 1 }
+
+sDbl :: S
+sDbl = S { f = \ x -> x + x }
+
+{-# verilog sysHigherRankResidualIf #-}
+sysHigherRankResidualIf :: Module Empty
+sysHigherRankResidualIf =
+  module
+    idx :: Reg (UInt 2) <- mkReg 0
+    c :: Reg Bool <- mkReg False
+
+    let vec :: Vector 3 S
+        vec = sAdd :> sSub :> sDbl :> nil
+
+    rules
+      "step": when True ==> do
+        let s = if c then select vec idx else sDbl
+        let v1 :: Bit 8 = s.f 10
+        let v2 :: UInt 16 = s.f 100
+        $display "c=%0d idx=%0d v1=%0d v2=%0d" c idx v1 v2
+        if idx == 2
+          then if c then $finish 0 else do { c := True; idx := 0 }
+          else idx := idx + 1

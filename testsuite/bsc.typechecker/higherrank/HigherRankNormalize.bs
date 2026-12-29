@@ -1,0 +1,39 @@
+package HigherRankNormalize where
+
+import Vector
+
+-- A higher-rank struct field whose result type contains a numeric type
+-- function of the quantified variable.
+
+struct N =
+    g :: (Bits a sa) => a -> Bit (TAdd sa sa)
+
+nDup :: N
+nDup = N { g = \ x -> pack x ++ pack x }
+
+nZero :: N
+nZero = N { g = \ x -> 0 ++ pack x }
+
+nInv :: N
+nInv = N { g = \ x -> invert (pack x) ++ pack x }
+
+{-# verilog sysHigherRankNormalize #-}
+sysHigherRankNormalize :: Module Empty
+sysHigherRankNormalize =
+  module
+    idx :: Reg (UInt 2) <- mkReg 0
+
+    let vec :: Vector 3 N
+        vec = nDup :> nZero :> nInv :> nil
+
+    rules
+      "step": when True ==> do
+        let selN = select vec idx
+        let ifN = if idx == 0 then nDup else nInv
+        let v1 :: Bit 16 = selN.g (0x5a :: Bit 8)
+        let v2 :: Bit 8 = selN.g (3 :: UInt 4)
+        let v3 :: Bit 16 = ifN.g (0xc3 :: Bit 8)
+        $display "idx=%0d v1=%h v2=%h v3=%h" idx v1 v2 v3
+        if idx == 2
+          then $finish 0
+          else idx := idx + 1
