@@ -1,0 +1,27 @@
+# Tests of the evaluator's counters: unfolding steps and rule suffixes.
+
+# With -trace-profile every unfolding step updates the profile in the
+# evaluator state.  The step limit must be reported within a small stack:
+# 100000 pending updates need more than the 1 MB allowed here.
+compile_fail_error ProfileSteps.bs G0024 1 {-verilog -trace-profile -steps 100000 +RTS -K1m -RTS}
+compile_fail_error ProfileSteps.bs G0024 1 {-sim -trace-profile -steps 100000 +RTS -K1m -RTS}
+
+# Each warning before the limit is followed by the profile so far.
+compile_fail_error ProfileSteps.bs G0024 1 {-verilog -trace-profile -steps-warn-interval 20000 -steps-max-intervals 3}
+find_n_warning ProfileSteps.bs.bsc-out G0024 2
+find_n_strings ProfileSteps.bs.bsc-out {ProfileSteps.f -> } 2
+find_n_strings ProfileSteps.bs.bsc-out {ProfileSteps.g -> } 2
+
+# Without the rule-name check the rules of a module get a running suffix,
+# and a join of two rule sets takes one.  Each synthesized module is
+# elaborated by its own run of the evaluator, so both modules number
+# their rules from zero, and each run reports its step and heap totals.
+compile_verilog_pass RuleSuffix.bsv {} {-no-rule-name-check -keep-fires -trace-eval-steps -trace-heap-size}
+find_n_strings RuleSuffix.bsv.bsc-vcomp-out {expansion steps: } 2
+find_n_strings RuleSuffix.bsv.bsc-vcomp-out {heap size: } 2
+foreach mod {sysRuleSuffixA sysRuleSuffixB} {
+    find_n_strings $mod.v {// rule RL_tick_} 5
+    foreach suffix {0 1 2 4 5} {
+        find_n_strings $mod.v "// rule RL_tick_$suffix" 1
+    }
+}

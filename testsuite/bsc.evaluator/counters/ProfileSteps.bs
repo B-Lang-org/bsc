@@ -1,0 +1,18 @@
+package ProfileSteps where
+
+-- A pure mutual recursion: the evaluator takes unfolding steps without
+-- allocating a heap cell or selecting a field, so nothing but the step
+-- counter looks at the evaluator state.
+
+f :: Bool -> Bool
+f x = g x
+
+g :: Bool -> Bool
+g x = f x
+
+{-# synthesize sysProfileSteps #-}
+sysProfileSteps :: Module Empty
+sysProfileSteps =
+  module
+    rules
+      "show": when f True ==> action { $display "done"; $finish 0 }
