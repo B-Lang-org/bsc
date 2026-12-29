@@ -66,6 +66,13 @@ compile_fail_error ExtraDepParam.bsv T0136
 compile_fail_error EmptyDepParam.bsv T0137 2
 
 # --------------------------------------------------
+# Test that a proviso of a function is found as the evidence for a
+# constraint through any one dependency of its class, also when other
+# provisos come before it
+
+compile_pass ProvisoSearch.bs
+
+# --------------------------------------------------
 
 # testcase for checking that if we learn about one tvar
 # from two different fundeps the resulting knowledge is unified
