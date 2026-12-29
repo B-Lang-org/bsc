@@ -1,0 +1,10 @@
+checking package dependencies
+compiling ModuleVerilogSchedOps.bs
+Error: "ModuleVerilogSchedOps.bs", line 19, column 21: (T0171)
+  The scheduling annotation `full >< get' contradicts the annotation `get <>
+  full' at "ModuleVerilogSchedOps.bs", line 19, column 8. A pair of methods
+  can have only one scheduling relation.
+Error: "ModuleVerilogSchedOps.bs", line 20, column 20: (T0171)
+  The scheduling annotation `clr << set' contradicts the annotation `set <<
+  clr' at "ModuleVerilogSchedOps.bs", line 20, column 8. A pair of methods can
+  have only one scheduling relation.

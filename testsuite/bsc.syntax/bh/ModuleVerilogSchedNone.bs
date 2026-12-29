@@ -1,0 +1,14 @@
+package ModuleVerilogSchedNone where
+
+interface Counter =
+    up     :: PrimAction
+    preset :: Bit 4 -> PrimAction
+    value  :: Bit 4
+
+-- no scheduling annotations at all
+vCount :: Module Counter
+vCount = module verilog "count4" "clk" {
+    up     = "enable";
+    preset = "inp" "set";
+    value  = "outp";
+}
