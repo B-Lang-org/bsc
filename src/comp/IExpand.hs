@@ -1220,7 +1220,7 @@ iExpandMethod' implicitCond curClk (i, bi, outs, e0) p0 = do
                           | isActionType methType
                           -> let pos = getIdPosition i
                                  vt = getAV_Type methType
-                                 v = icUndetAt pos vt UNotUsed
+                                 v = undetResult pos vt
                              in  (IAps f ts [v, icNoActions], ws)
                         _ -> internalError "iExpandMethod: fixupActionWireSet"
               else (e', ws)
@@ -1254,6 +1254,13 @@ iExpandMethod' implicitCond curClk (i, bi, outs, e0) p0 = do
                           vf_clock = methClock, vf_reset = methReset,
                           vf_mult = 1, vf_inputs = [],
                           vf_outputs = [rdyPort], vf_enable = Nothing }))
+
+-- An unused value for a method result: one undetermined value per output
+-- port, so that a result with several ports is still a tuple of them.
+undetResult :: Position -> IType -> HExpr
+undetResult pos (ITAp (ITAp (ITCon ip _ _) t1) t2) | ip == idPrimPair =
+    iMkPairAt pos t1 t2 (undetResult pos t1) (undetResult pos t2)
+undetResult pos t = icUndetAt pos t UNotUsed
 
 -- deduce clock name for VFieldInfo
 -- type required to control ancestry-checking with action methods

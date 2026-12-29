@@ -31,6 +31,13 @@ find_n_strings [make_bsc_vcomp_output_name FixupMethod_NoDefaultClock.bsv] \
 compile_object_pass FixupMethod_NoDefaultClock.bsv
 link_objects_pass {} sysFixupMethod_NoDefaultClock
 
+# Test the same for a method whose result has more than one output port
+compile_verilog_pass FixupMethod_NoDefaultClock_Split.bsv {} {-dexpanded}
+find_n_strings [make_bsc_vcomp_output_name FixupMethod_NoDefaultClock_Split.bsv] \
+    {method ((m_f1, []), (m_f2, []))m enable ((EN_m, [])) clocked_by (no_clock) reset_by (no_reset);} 1
+compile_object_pass FixupMethod_NoDefaultClock_Split.bsv
+link_objects_pass {} sysFixupMethod_NoDefaultClock_Split
+
 # The NoClock situation isn't possible for methods
 
 # -----
