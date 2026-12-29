@@ -18,18 +18,24 @@ trace_simp_dicts = "-trace-simp-dicts" `elem` progArgs
 -- This enables ISimplify to inline them efficiently
 
 
--- Also returns the map the ICDef nodes of the output are wired to
--- (the simplified bodies before fixUp), from which ISimplify builds
--- the second half of its self-reference memo.
+-- Also returns the simplified bodies (before fixUp) of the defs that
+-- simpDict can change, from which ISimplify builds the sets of its
+-- self-reference memo.  The body of any other def is left as it was,
+-- so its references are those of the body fixupDefs wired.
 iSimpDicts :: IPackage a -> (IPackage a, M.Map Id (IExpr a))
-iSimpDicts pkg@(IPackage { ipkg_defs = ds }) = (pkg { ipkg_defs = ds'' }, m)
+iSimpDicts pkg@(IPackage { ipkg_defs = ds }) = (pkg { ipkg_defs = ds'' }, md)
   where ds' = map simpDict ds
         m = M.fromList [ (i, e') | IDef i _ e' _ <- ds' ]
+        md = M.fromList [ (i, e') | IDef i t e' _ <- ds', isSimpDictDef i t ]
         ds'' = iDefsMap (fixUp m) ds'
+
+-- the defs that simpDict rewrites
+isSimpDictDef :: Id -> IType -> Bool
+isSimpDictDef i t = isLiftedDict i || itIsDictType t
 
 simpDict :: IDef a -> IDef a
 simpDict (IDef i t e ps)
-  | isLiftedDict i || itIsDictType t = IDef i t e'' ps
+  | isSimpDictDef i t = IDef i t e'' ps
       where e' = simpExpr e
             isTuple = case e' of
                         ICon _ (ICTuple { }) -> True

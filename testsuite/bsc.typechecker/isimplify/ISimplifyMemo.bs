@@ -36,7 +36,7 @@ sysISimplifyMemo = module
     cnt :: Reg (UInt 8) <- mkReg 0
     pair :: Reg (UInt 8, UInt 8) <- mkReg (0, 0)
     rules
-      "go": when True ==>
+      "go": when cnt < 9 ==>
         action
           cnt := step 3 cnt
           pair := step 2 pair

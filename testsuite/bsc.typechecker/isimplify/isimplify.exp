@@ -1,74 +1,217 @@
-# Tests for the self-reference guard memo of ISimplify (selectTuple and
-# selectDictMethod).  A method selection from a statically known
-# dictionary is resolved to the selected field unless the dictionary is
-# reachable from that field through the ICDef nodes; the guard used to
-# walk the field's whole closure at every site and now answers from
-# per-def reachability sets.  -check-isimplify-memo also runs the
-# original walk at every site and raises an internal error when the two
-# disagree; -hack-no-isimplify-memo keeps the original walk.  The
-# counters show the guard ran (isimplify_query), met the self-referential
-# dictionary (isimplify_self_ref) and answered from the sets
-# (isimplify_memo_fill, isimplify_memo_ref; zero under the hack), and
-# the .bo, the generated Verilog and the intern table must be identical
-# across the three compiles.
+# Tests for the self-reference guard of ISimplify (selectTuple and
+# selectDictMethod).  A selection from a statically known struct or
+# dictionary is resolved to the selected field unless the definition is
+# reachable from that field through the ICDef nodes.  The guard used to
+# walk the field's whole closure at every site.  It now asks a map of
+# the reference cycles and, for a dictionary on a cycle, a set of the
+# definitions that its simplified body reaches; where these cannot say
+# it falls back to the walk.  -check-isimplify-memo also runs the walk
+# at every site and raises an internal error when the two answers
+# differ; -hack-no-isimplify-memo keeps the walk alone.
+#
+# Every source is compiled three times (checked, default, walk only).
+# The .bo, the generated Verilog and the intern table must be the same
+# bytes in all three.  The counters of -trace-ctype-stats show how the
+# guard answered:
+#   isimplify.query      guards evaluated
+#   isimplify.self_ref   of them answered self-referential
+#   isimplify.off_cycle  direct references that are not on one cycle
+#                        with the selected definition
+#   isimplify.memo_ref   direct references that are, answered without
+#                        the walk
+#   isimplify.memo_fill  sets computed
+#   isimplify.memo_walk  sites answered by the walk
 
-erase ISimplifyMemo.bo
-compile_backend_pass ISimplifyMemo.bs {-check-isimplify-memo -trace-ctype-stats -trace-intern-table}
-find_regexp ISimplifyMemo.bs.bsc-out {CTYPE-STAT isimplify_query [1-9]}
-find_regexp ISimplifyMemo.bs.bsc-out {CTYPE-STAT isimplify_self_ref [1-9]}
-find_regexp ISimplifyMemo.bs.bsc-out {CTYPE-STAT isimplify_memo_ref [1-9]}
-find_regexp ISimplifyMemo.bs.bsc-out {CTYPE-STAT isimplify_memo_fill [1-9]}
-move ISimplifyMemo.bo ISimplifyMemo.checked.bo
-move sysISimplifyMemo.v sysISimplifyMemo.checked.v
-move ISimplifyMemo.intern.json ISimplifyMemo.checked.intern.json
+# -trace-intern-table writes to the file that BSC_INTERN_DUMP names, if
+# it is set, and not beside the .bo.
+if { [info exists ::env(BSC_INTERN_DUMP)] } {
+    set isimp_intern_dump $::env(BSC_INTERN_DUMP)
+    unset ::env(BSC_INTERN_DUMP)
+}
 
-erase ISimplifyMemo.bo
-compile_backend_pass ISimplifyMemo.bs {-trace-ctype-stats -trace-intern-table}
-find_regexp ISimplifyMemo.bs.bsc-out {CTYPE-STAT isimplify_memo_fill [1-9]}
-compare_file ISimplifyMemo.bo ISimplifyMemo.checked.bo
-compare_file sysISimplifyMemo.v sysISimplifyMemo.checked.v
-compare_file ISimplifyMemo.intern.json ISimplifyMemo.checked.intern.json
+proc isimp_outputs { pkg } {
+    return [list $pkg.bo sys$pkg.v $pkg.intern.json]
+}
 
-erase ISimplifyMemo.bo
-compile_backend_pass ISimplifyMemo.bs {-hack-no-isimplify-memo -trace-ctype-stats -trace-intern-table}
-find_regexp ISimplifyMemo.bs.bsc-out {CTYPE-STAT isimplify_query [1-9]}
-find_regexp ISimplifyMemo.bs.bsc-out {CTYPE-STAT isimplify_self_ref [1-9]}
-find_n_strings ISimplifyMemo.bs.bsc-out {CTYPE-STAT isimplify_memo_ref 0} 1
-find_n_strings ISimplifyMemo.bs.bsc-out {CTYPE-STAT isimplify_memo_fill 0} 1
-find_n_strings ISimplifyMemo.bs.bsc-out {CTYPE-STAT isimplify_memo_walk 0} 1
-compare_file ISimplifyMemo.bo ISimplifyMemo.checked.bo
-compare_file sysISimplifyMemo.v sysISimplifyMemo.checked.v
-compare_file ISimplifyMemo.intern.json ISimplifyMemo.checked.intern.json
+# the name under which an output of the checked compile is kept
+proc isimp_kept { filename } {
+    regsub {\.} $filename {.checked.} kept
+    return $kept
+}
 
-# The second package has a selected field whose direct references
-# include a lifted dictionary built from an instance context no method
-# uses: iSimpDicts' beta-reduction drops that argument, so the def's two
-# bodies differ in whether they reach the selected dictionary, the sets
-# cannot answer the site and the guard falls back to the original walk
-# (isimplify_memo_walk).  The outputs must again be identical across the
-# three compiles.
+# Compile one source to Verilog.  Every output is erased first, so a
+# file found afterwards was written by this compile.
+proc isimp_compile { pkg options } {
+    foreach f [isimp_outputs $pkg] { erase $f }
+    compile_backend_pass $pkg.bs "$options -trace-ctype-stats -trace-intern-table"
+    files_exist [isimp_outputs $pkg]
+}
 
-erase ISimplifyMemoMask.bo
-compile_backend_pass ISimplifyMemoMask.bs {-check-isimplify-memo -trace-ctype-stats -trace-intern-table}
-find_regexp ISimplifyMemoMask.bs.bsc-out {CTYPE-STAT isimplify_query [1-9]}
-find_regexp ISimplifyMemoMask.bs.bsc-out {CTYPE-STAT isimplify_memo_ref [1-9]}
-find_regexp ISimplifyMemoMask.bs.bsc-out {CTYPE-STAT isimplify_memo_walk [1-9]}
-move ISimplifyMemoMask.bo ISimplifyMemoMask.checked.bo
-move sysISimplifyMemoMask.v sysISimplifyMemoMask.checked.v
-move ISimplifyMemoMask.intern.json ISimplifyMemoMask.checked.intern.json
+proc isimp_bytes { path } {
+    set h [open $path r]
+    fconfigure $h -translation binary
+    set bytes [read $h]
+    close $h
+    return $bytes
+}
 
-erase ISimplifyMemoMask.bo
-compile_backend_pass ISimplifyMemoMask.bs {-trace-ctype-stats -trace-intern-table}
-find_regexp ISimplifyMemoMask.bs.bsc-out {CTYPE-STAT isimplify_memo_walk [1-9]}
-compare_file ISimplifyMemoMask.bo ISimplifyMemoMask.checked.bo
-compare_file sysISimplifyMemoMask.v sysISimplifyMemoMask.checked.v
-compare_file ISimplifyMemoMask.intern.json ISimplifyMemoMask.checked.intern.json
+# Compare the outputs of the last compile with the kept ones byte for
+# byte (compare_file ignores changes in white space, and a .bo is not
+# text).
+proc isimp_same { pkg } {
+    global srcdir
+    global subdir
 
-erase ISimplifyMemoMask.bo
-compile_backend_pass ISimplifyMemoMask.bs {-hack-no-isimplify-memo -trace-ctype-stats -trace-intern-table}
-find_regexp ISimplifyMemoMask.bs.bsc-out {CTYPE-STAT isimplify_query [1-9]}
-find_n_strings ISimplifyMemoMask.bs.bsc-out {CTYPE-STAT isimplify_memo_ref 0} 1
-find_n_strings ISimplifyMemoMask.bs.bsc-out {CTYPE-STAT isimplify_memo_walk 0} 1
-compare_file ISimplifyMemoMask.bo ISimplifyMemoMask.checked.bo
-compare_file sysISimplifyMemoMask.v sysISimplifyMemoMask.checked.v
-compare_file ISimplifyMemoMask.intern.json ISimplifyMemoMask.checked.intern.json
+    set dir [file join [absolute $srcdir] $subdir]
+    foreach f [isimp_outputs $pkg] {
+        incr_stat "isimp_same"
+        set kept [isimp_kept $f]
+        set p1 [file join $dir $f]
+        set p2 [file join $dir $kept]
+        if { ![file exists $p1] || ![file exists $p2] } {
+            fail "`$f' and `$kept' both exist"
+        } elseif { [string equal [isimp_bytes $p1] [isimp_bytes $p2]] } {
+            pass "`$f' has the bytes of `$kept'"
+        } else {
+            fail "`$f' differs from `$kept'"
+        }
+    }
+}
+
+# the compile that also runs the walk at every site; its outputs are kept
+proc isimp_checked { pkg {options ""} } {
+    isimp_compile $pkg "$options -check-isimplify-memo"
+    foreach f [isimp_outputs $pkg] { move $f [isimp_kept $f] }
+}
+
+proc isimp_default { pkg {options ""} } {
+    isimp_compile $pkg $options
+    isimp_same $pkg
+}
+
+# the walk alone: no counter of the cycle map or the sets moves
+proc isimp_walk_only { pkg {options ""} } {
+    isimp_compile $pkg "$options -hack-no-isimplify-memo"
+    find_regexp $pkg.bs.bsc-out {CTYPE-STAT isimplify\.query [1-9]}
+    foreach c {off_cycle memo_ref memo_fill memo_walk} {
+        find_n_strings $pkg.bs.bsc-out "CTYPE-STAT isimplify.$c 0" 1
+    }
+    isimp_same $pkg
+}
+
+# ISimplifyMemo: method selections at known instances, and one instance
+# whose method calls itself at its own type.  That dictionary references
+# itself directly and no other definition is on a cycle, so no set is
+# computed.
+
+isimp_checked ISimplifyMemo
+find_regexp ISimplifyMemo.bs.bsc-out {CTYPE-STAT isimplify\.query [1-9]}
+find_regexp ISimplifyMemo.bs.bsc-out {CTYPE-STAT isimplify\.self_ref [1-9]}
+find_regexp ISimplifyMemo.bs.bsc-out {CTYPE-STAT isimplify\.off_cycle [1-9]}
+find_n_strings ISimplifyMemo.bs.bsc-out {CTYPE-STAT isimplify.memo_fill 0} 1
+find_n_strings ISimplifyMemo.bs.bsc-out {CTYPE-STAT isimplify.memo_walk 0} 1
+isimp_default ISimplifyMemo
+find_n_strings ISimplifyMemo.bs.bsc-out {CTYPE-STAT isimplify.memo_fill 0} 1
+isimp_walk_only ISimplifyMemo
+find_regexp ISimplifyMemo.bs.bsc-out {CTYPE-STAT isimplify\.self_ref [1-9]}
+test_c_veri ISimplifyMemo
+
+# The same source with the pack and unpack selections of every width
+# resolved (selectDictMethod at more sites).
+
+isimp_checked ISimplifyMemo {-hack-eager-pack-unpack}
+isimp_default ISimplifyMemo {-hack-eager-pack-unpack}
+isimp_walk_only ISimplifyMemo {-hack-eager-pack-unpack}
+
+# ISimplifyMemoMask: a selected field whose direct references include a
+# lifted dictionary built from an instance context that no method uses.
+# iSimpDicts' beta-reduction drops that argument, so the dictionary's
+# simplified body no longer reaches the selected dictionary while its
+# wired body does.  The set says so (isimplify.memo_fill) and the site
+# falls back to the walk (isimplify.memo_walk).
+
+isimp_checked ISimplifyMemoMask
+find_regexp ISimplifyMemoMask.bs.bsc-out {CTYPE-STAT isimplify\.query [1-9]}
+find_regexp ISimplifyMemoMask.bs.bsc-out {CTYPE-STAT isimplify\.memo_ref [1-9]}
+find_regexp ISimplifyMemoMask.bs.bsc-out {CTYPE-STAT isimplify\.memo_fill [1-9]}
+find_regexp ISimplifyMemoMask.bs.bsc-out {CTYPE-STAT isimplify\.memo_walk [1-9]}
+isimp_default ISimplifyMemoMask
+find_regexp ISimplifyMemoMask.bs.bsc-out {CTYPE-STAT isimplify\.memo_walk [1-9]}
+isimp_walk_only ISimplifyMemoMask
+test_c_veri ISimplifyMemoMask
+
+# ISimplifySeed: as above, and the lifted dictionary also lies on a
+# cycle of its own.  A set that is not started with its own definition
+# visited answers the site differently from the walk.
+
+isimp_checked ISimplifySeed
+find_regexp ISimplifySeed.bs.bsc-out {CTYPE-STAT isimplify\.memo_walk [1-9]}
+isimp_default ISimplifySeed
+isimp_walk_only ISimplifySeed
+test_c_veri ISimplifySeed
+
+# ISimplifyPack: the pack site (selectDictMethod).  The Bits dictionary
+# reaches itself, so the pack selections from it stay unresolved.
+
+isimp_checked ISimplifyPack {-disimplify=ISimplifyPack.isimp-out}
+find_regexp ISimplifyPack.bs.bsc-out {CTYPE-STAT isimplify\.self_ref [1-9]}
+find_n_strings ISimplifyPack.isimp-out {PrimPack} 3
+isimp_default ISimplifyPack
+isimp_walk_only ISimplifyPack
+
+# ISimplifyChain: a chain of struct constants and no cycle.  Every
+# selection is resolved, without a walk and without a set.
+
+isimp_checked ISimplifyChain
+find_regexp ISimplifyChain.bs.bsc-out {CTYPE-STAT isimplify\.off_cycle [1-9]}
+foreach c {self_ref memo_ref memo_fill memo_walk} {
+    find_n_strings ISimplifyChain.bs.bsc-out "CTYPE-STAT isimplify.$c 0" 1
+}
+isimp_default ISimplifyChain
+isimp_walk_only ISimplifyChain
+test_c_veri ISimplifyChain
+
+# ISimplifyRings: two cycles of struct constants.  A selection whose
+# field leads to the other cycle is resolved; one whose field leads
+# back to its own definition is left alone.  No set is computed: the
+# definitions are no dictionaries.
+
+isimp_checked ISimplifyRings {-disimplify=ISimplifyRings.isimp-out}
+find_regexp ISimplifyRings.bs.bsc-out {CTYPE-STAT isimplify\.self_ref [1-9]}
+find_regexp ISimplifyRings.bs.bsc-out {CTYPE-STAT isimplify\.off_cycle [1-9]}
+find_regexp ISimplifyRings.bs.bsc-out {CTYPE-STAT isimplify\.memo_ref [1-9]}
+find_n_strings ISimplifyRings.bs.bsc-out {CTYPE-STAT isimplify.memo_fill 0} 1
+find_n_strings ISimplifyRings.bs.bsc-out {CTYPE-STAT isimplify.memo_walk 0} 1
+find_n_strings ISimplifyRings.isimp-out {.ISimplifyRings.next ISimplifyRings.a1=} 1
+find_n_strings ISimplifyRings.isimp-out {.ISimplifyRings.width ISimplifyRings.a1=} 0
+isimp_default ISimplifyRings
+isimp_walk_only ISimplifyRings
+test_c_veri ISimplifyRings
+
+# ISimplifyMutual: two dictionaries that reach each other.  Their sets
+# hold the other dictionary, so the sites are answered without the walk.
+
+isimp_checked ISimplifyMutual
+find_regexp ISimplifyMutual.bs.bsc-out {CTYPE-STAT isimplify\.self_ref [1-9]}
+find_regexp ISimplifyMutual.bs.bsc-out {CTYPE-STAT isimplify\.memo_ref [1-9]}
+find_regexp ISimplifyMutual.bs.bsc-out {CTYPE-STAT isimplify\.memo_fill [1-9]}
+find_n_strings ISimplifyMutual.bs.bsc-out {CTYPE-STAT isimplify.memo_walk 0} 1
+isimp_default ISimplifyMutual
+isimp_walk_only ISimplifyMutual
+test_c_veri ISimplifyMutual
+
+# ISimplifyImport: the same two dictionaries, imported.  The cycle lies
+# in imported bodies, for which there are no sets.
+
+isimp_checked ISimplifyImport
+find_regexp ISimplifyImport.bs.bsc-out {CTYPE-STAT isimplify\.self_ref [1-9]}
+find_regexp ISimplifyImport.bs.bsc-out {CTYPE-STAT isimplify\.memo_ref [1-9]}
+find_n_strings ISimplifyImport.bs.bsc-out {CTYPE-STAT isimplify.memo_fill 0} 1
+find_n_strings ISimplifyImport.bs.bsc-out {CTYPE-STAT isimplify.memo_walk 0} 1
+isimp_default ISimplifyImport
+isimp_walk_only ISimplifyImport
+test_c_veri ISimplifyImport
+
+if { [info exists isimp_intern_dump] } {
+    set ::env(BSC_INTERN_DUMP) $isimp_intern_dump
+}

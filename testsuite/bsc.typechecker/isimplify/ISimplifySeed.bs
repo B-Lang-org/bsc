@@ -1,0 +1,44 @@
+package ISimplifySeed where
+
+-- Source for the ISimplify self-reference guard tests (isimplify.exp):
+-- a method selection (foo at UInt 8) whose selected field references a
+-- lifted dictionary (Bar at a pair) that is built from an instance
+-- context no method uses, and that also lies on a reference cycle of
+-- its own: its method bar refers to the constant kx, and kx uses the
+-- other method (baz) of the same dictionary.  A set for that dictionary
+-- that is not started with the dictionary itself visited answers the
+-- site differently from the walk.  No value depends on itself: kx is 4.
+
+class Foo a where
+    foo :: a -> Bit 8
+
+class Bar a where
+    bar :: a -> Bit 8
+    baz :: a -> Bit 8
+
+helper :: (Bar a) => a -> Bit 8
+helper p = bar p
+
+helper2 :: (Bar a) => a -> Bit 8
+helper2 p = baz p
+
+kx :: Bit 8
+kx = helper2 ((0 :: UInt 8), (0 :: UInt 8)) + 1
+
+instance Foo (UInt 8) where
+    foo x = helper (x, x)
+
+-- the context Foo a is used by no method
+instance (Foo a) => Bar (a, b) where
+    bar _ = kx
+    baz _ = 3
+
+{-# verilog sysISimplifySeed #-}
+sysISimplifySeed :: Module Empty
+sysISimplifySeed = module
+    cnt :: Reg (UInt 8) <- mkReg 0
+    rules
+      "go": when cnt < 9 ==> action
+          cnt := cnt + 1
+          $display "%0d" (foo cnt)
+      "done": when cnt == 9 ==> $finish 0
