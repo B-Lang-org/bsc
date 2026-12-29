@@ -42,6 +42,9 @@ compare_file GCD.bs.bsc-vcomp-out
 }
 compile_verilog_pass IfLifting.bs sysIfLifting
 
+# a constructor with a function field, chosen at run time
+test_c_veri ConFuncFieldDynamic
+
 if {$vtest == 1} {
 # test that (x + c1 == c2) transforms to (x == c3)
 bsc_compile_verilog ITransformConstantAcrossEquals.bs sysITransformConstantAcrossEquals "-dATSexpand=%m.atsexpand -KILLATSexpand"
