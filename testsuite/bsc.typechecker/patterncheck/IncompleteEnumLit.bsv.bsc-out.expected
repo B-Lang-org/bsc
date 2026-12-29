@@ -1,0 +1,20 @@
+checking package dependencies
+compiling IncompleteEnumLit.bsv
+Warning: "IncompleteEnumLit.bsv", line 10, column 12: (T0165)
+  Pattern matching in this case expression is not exhaustive. The following
+  pattern is not covered:
+    C
+Warning: "IncompleteEnumLit.bsv", line 18, column 12: (T0165)
+  Pattern matching in this case expression is not exhaustive. The following
+  patterns are not covered:
+    2
+    3
+Warning: "IncompleteEnumLit.bsv", line 26, column 12: (T0165)
+  Pattern matching in this case expression is not exhaustive. The following
+  pattern is not covered:
+    S { a: False }
+Warning: "IncompleteEnumLit.bsv", line 33, column 12: (T0165)
+  Pattern matching in this case expression is not exhaustive. The following
+  pattern is not covered:
+    C
+All packages are up to date.

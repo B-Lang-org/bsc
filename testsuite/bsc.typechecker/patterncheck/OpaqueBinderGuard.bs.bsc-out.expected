@@ -1,0 +1,10 @@
+checking package dependencies
+compiling OpaqueBinderGuard.bs
+Warning: "OpaqueBinderGuard.bs", line 21, column 9: (P0102)
+  Declaration of `b' shadows previous declaration at "OpaqueBinderGuard.bs",
+  line 18, column 4
+Warning: "OpaqueBinderGuard.bs", line 29, column 4: (T0165)
+  Pattern matching in the clauses for `two' is not exhaustive. The following
+  pattern is not covered:
+    True _
+All packages are up to date.

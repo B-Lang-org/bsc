@@ -1,0 +1,7 @@
+checking package dependencies
+compiling ScrutineeGuard.bsv
+Warning: "ScrutineeGuard.bsv", line 12, column 12: (T0165)
+  Pattern matching in this case expression is not exhaustive. The following
+  pattern is not covered:
+    True
+All packages are up to date.

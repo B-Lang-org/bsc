@@ -1,0 +1,11 @@
+checking package dependencies
+compiling SizedLiteralInt.bsv
+Warning: "SizedLiteralInt.bsv", line 7, column 15: (T0166)
+  This pattern in this case expression can never match, because the preceding
+  patterns cover all of its cases:
+    8'hFF
+Warning: "SizedLiteralInt.bsv", line 24, column 12: (T0165)
+  Pattern matching in this case expression is not exhaustive. The following
+  pattern is not covered:
+    -1
+All packages are up to date.

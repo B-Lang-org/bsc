@@ -1,0 +1,7 @@
+checking package dependencies
+compiling InterfaceMethod.bs
+Warning: "InterfaceMethod.bs", line 13, column 11: (T0165)
+  Pattern matching in the clauses for `put' is not exhaustive. The following
+  pattern is not covered:
+    Invalid
+All packages are up to date.

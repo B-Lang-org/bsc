@@ -1,0 +1,9 @@
+checking package dependencies
+compiling CatchAllReachable.bsv
+code generation for sysCatchAllReachable starts
+Compilation message: "CatchAllReachable.bsv", line 44, column 40: colorArm(spare tag) = 3
+Compilation message: "CatchAllReachable.bsv", line 45, column 32: maybeArm(?) = 2
+Compilation message: "CatchAllReachable.bsv", line 46, column 37: pairArm(?, True) = 3
+Compilation message: "CatchAllReachable.bsv", line 47, column 38: pairArm(?, False) = 4
+Verilog file created: sysCatchAllReachable.v
+All packages are up to date.
