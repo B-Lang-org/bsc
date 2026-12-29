@@ -1,0 +1,18 @@
+package StructDefaultHiddenConstr(K(..), ToI(..)) where
+
+class ToI a where
+    toI :: a -> Integer
+
+-- Not exported.
+data Sel = Lo | Hi
+
+instance ToI Sel where
+    toI Lo = 0
+    toI Hi = 1
+
+-- The default of field "w" uses a constructor that the package does not
+-- export.
+struct K =
+    v :: Bool
+    w :: Integer
+    w = toI Hi

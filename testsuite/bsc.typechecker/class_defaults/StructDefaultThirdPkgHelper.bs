@@ -1,0 +1,4 @@
+package StructDefaultThirdPkgHelper(helper) where
+
+helper :: Integer -> Integer
+helper x = x + 200

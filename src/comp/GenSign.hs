@@ -73,6 +73,7 @@ genSign errh exportAll symt
     let
         -- in the absence of typeclass defaults that are typechecked,
         -- at least record the scope by qualifying identifiers
+        -- (and likewise for the defaults of struct and interface fields)
         -- XXX see comment in tiOneDef for Cclass
         ds = qualifyClassDefaults errh symt ds0
 
@@ -735,10 +736,23 @@ classToIClass i k (Class { csig=tvs, super=ps, funDeps2=bss2,
 -- of the item itself, not types within its definition.
 getPackagesUsedByExports :: Id -> CSignature -> S.Set Id
 getPackagesUsedByExports currentPkg (CSignature _ _ _ defns) =
-    let allPkgs = mapMaybe getPackageFromDefn defns
+    let allPkgs = mapMaybe getPackageFromDefn defns ++
+                  concatMap getPackagesFromDefaults defns
         externalPkgs = filter (/= currentPkg) allPkgs
     in  S.fromList externalPkgs
   where
+    -- The default of a visible field of a struct of this package is
+    -- expanded in the importing package, under the names recorded by
+    -- qualifyClassDefaults, so the import that provides such a name is used.
+    getPackagesFromDefaults :: CDefn -> [Id]
+    getPackagesFromDefaults (Cstruct True _ ik _ fs _)
+        | getIdPackage (iKName ik) == Just currentPkg =
+            let cls = concatMap cf_default fs
+                (csets, vsets) = unzip (map getFVC cls)
+                names = S.unions (map getFTCC cls ++ csets ++ vsets)
+            in  mapMaybe getIdPackage (S.toList names)
+    getPackagesFromDefaults _ = []
+
     -- Get the package qualifier from a qualified Id
     getIdPackage :: Id -> Maybe Id
     getIdPackage i =

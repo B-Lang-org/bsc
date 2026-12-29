@@ -111,3 +111,25 @@ compile_pass ImportedInfixInDefault.bs
 test_veri_only ImportedInfixInDefaultImported
 
 # ----------
+
+# Test that the default of a struct field records the scope of its names,
+# as a class default does.  The default is expanded where the struct is
+# built, which can be in another package.
+
+# A value or constructor that the declaring package does not export is
+# reported, and a definition of the same name in the importing package is
+# not picked up in its place.
+compile_fail_error ImportStructDefaultHiddenValue.bs T0004
+find_regexp [make_bsc_output_name ImportStructDefaultHiddenValue.bs] \
+    {Unbound variable `StructDefaultHiddenValue\.hidden'}
+compile_fail_error ImportStructDefaultHiddenConstr.bs T0003
+find_regexp [make_bsc_output_name ImportStructDefaultHiddenConstr.bs] \
+    {Unbound constructor `StructDefaultHiddenConstr\.Hi'}
+
+# A value that the declaring package imports from a third package is found
+# without an import of that package where the struct is built, and the
+# import in the declaring package is not reported as unused.
+compile_pass_no_warning StructDefaultThirdPkg.bs
+test_c_veri ImportStructDefaultThirdPkg
+
+# ----------

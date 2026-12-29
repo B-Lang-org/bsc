@@ -6,7 +6,7 @@ module TypeCheck(cTypeCheck,
                 ) where
 
 import Data.List
-import Data.Maybe(catMaybes)
+import Data.Maybe(catMaybes, mapMaybe)
 import Control.Monad(when)
 import qualified Data.Map as M
 import qualified Data.Set as S
@@ -184,6 +184,39 @@ qualifyClassDefaults errh symt ds =
               Just (VarInfo _ (qv :>: _) _ _) -> (v, CVar qv)
               Nothing -> internalError ("qualifyClassDefaults: " ++
                                         "var not found: " ++ ppReadable v)
+        -- A default of a struct or interface field is expanded where it is
+        -- used, also in another package, so its names are recorded the same
+        -- way.  The clauses are not checked where they are declared: a name
+        -- that this package does not know, or cannot tell apart, stays as
+        -- it is written.  A recorded name keeps the position of the written
+        -- one, which is where a message about the default points.
+        atUse i qi = setIdPosition (getIdPosition i) qi
+        mkCQualS c =
+            case (findCon symt c) of
+              Just [ConInfo { ci_assump = (qc :>: _) }] -> Just (c, atUse c qc)
+              Just _ -> Nothing
+              Nothing -> case (findType symt c) of
+                           Just (TypeInfo (Just qc) _ _ _ _) -> Just (c, atUse c qc)
+                           _ -> Nothing
+        mkTQualS t =
+            case (findType symt t) of
+              Just (TypeInfo (Just qt) _ _ _ _) -> Just (t, atUse t qt)
+              _ -> Nothing
+        mkVQualS v =
+            case (findVar symt v) of
+              Just (VarInfo _ (qv :>: _) _ _) -> Just (v, CVar (atUse v qv))
+              Nothing -> Nothing
+        qualStructField f@(CField { cf_default = fdefaults })
+            | null fdefaults = f
+            | otherwise =
+                let (csets, vsets) = unzip $ map getFVC fdefaults
+                    tset = S.unions (map getFTCC fdefaults)
+                    cmap = M.fromList (mapMaybe mkCQualS (S.toList (S.unions csets)))
+                    vmap = M.fromList (mapMaybe mkVQualS (S.toList (S.unions vsets)))
+                    tmap = M.fromList (mapMaybe mkTQualS (S.toList tset))
+                in  f { cf_default = cSubstN (tmap,cmap,vmap,M.empty) fdefaults }
+        qualDef (Cstruct vis ss ik vs fs ds) =
+            Cstruct vis ss ik vs (map qualStructField fs) ds
         qualDef (Cclass incoh cps ik is deps ats fs) =
             let qualField (CField fi fps fqt fdefaults foqt) =
                     let (csets, vsets) = unzip $ map getFVC fdefaults

@@ -1,0 +1,18 @@
+package ImportStructDefaultHiddenValue where
+
+import StructDefaultHiddenValue
+
+-- A value of this package with the name that the imported default uses.
+-- The default must not pick it up.
+hidden :: Integer -> Integer
+hidden x = x + 500
+
+{-# verilog sysImportStructDefaultHiddenValue #-}
+sysImportStructDefaultHiddenValue :: Module Empty
+sysImportStructDefaultHiddenValue = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            $display "%0d" ((V { v = True }).w)
+            done := True
+            $finish 0
