@@ -538,7 +538,13 @@ void WideData::clear(unsigned int from, unsigned int to)
 
 void WideData::set(unsigned int from)
 {
-  set(from, (nWords * WORD_SIZE) - 1);
+  // Stop at the width and clear any unused bits in the top word (which
+  // may hold stale bits from a recycled buffer, and which whole-word
+  // comparisons inspect).
+  if (from < nBits)
+    set(from, nBits - 1);
+  if (nBits < nWords * WORD_SIZE)
+    clear(nBits);
 }
 
 void WideData::set(unsigned int from, unsigned int to)
