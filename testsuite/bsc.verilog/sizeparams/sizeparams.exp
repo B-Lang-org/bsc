@@ -329,6 +329,78 @@ if { $vtest == 1 } {
     compare_file mkSymTermOrder.v mkSymTermOrder_first.v
 }
 
+# 14. Symbolic-width dynamic Vector select and update on fixed-length vectors
+#     (Reg/FIFO/value vectors, wide >64-bit, TLog index, disjoint i != j writes,
+#     and OOB unspecified reads) under both Yices and STP
+test_c_veri_bsv_modules_options SymVecIndexBSV {mkSymRegVec mkSymValVec mkSymOneVec mkSymFifoVec mkSymTLogIdx mkWrNeRegs mkOobReadUndet} "-sat-yices"
+if { $vtest == 1 } {
+    find_n_strings SymVecIndexBSV.bsv.bsc-vcomp-out "G0010" 0
+    find_n_strings SymVecIndexBSV.bsv.bsc-vcomp-out "G0004" 0
+    find_n_strings SymVecIndexBSV.bsv.bsc-vcomp-out "G0036" 0
+    find_n_strings SymVecIndexBSV.bsv.bsc-vcomp-out "G0117" 0
+    find_n_strings mkOobReadUndet.v "default: sel = 8'b10101010" 1
+}
+# Erase the compiled package first: with it in place bsc -u finds everything
+# up to date, and the STP run would compile nothing
+erase SymVecIndexBSV.bo
+test_c_veri_bsv_modules_options SymVecIndexBSV {mkSymRegVec mkSymValVec mkSymOneVec mkSymFifoVec mkSymTLogIdx mkWrNeRegs mkOobReadUndet} "-sat-stp"
+if { $vtest == 1 } {
+    find_n_strings SymVecIndexBSV.bsv.bsc-vcomp-out "G0010" 0
+    find_n_strings SymVecIndexBSV.bsv.bsc-vcomp-out "G0004" 0
+    find_n_strings SymVecIndexBSV.bsv.bsc-vcomp-out "G0036" 0
+    find_n_strings SymVecIndexBSV.bsv.bsc-vcomp-out "G0117" 0
+}
+
+# 15. Dynamic array indexing edge cases (OOB Action forwarding, variable-length
+#     conditional Array, M=12 chained updates, narrow negative Bit#(1) index,
+#     guarded symbolic index, 2D row updates, and ragged Array#(Array#(Action)))
+#     under both Yices and STP
+test_c_veri_bsv_modules_options SymVecIndexEdgeBSV {mkOobActionFwd mkVarLenArrUpd mkVarLenArr34 mkChain12Upd mkNegBit1Idx mkGuardedSymIdx mkDynRowUpd mkTableRowMixedUpd mkRaggedAct} "-sat-yices"
+erase SymVecIndexEdgeBSV.bo
+test_c_veri_bsv_modules_options SymVecIndexEdgeBSV {mkOobActionFwd mkVarLenArrUpd mkVarLenArr34 mkChain12Upd mkNegBit1Idx mkGuardedSymIdx mkDynRowUpd mkTableRowMixedUpd mkRaggedAct} "-sat-stp"
+
+# 16. Classic BH symbolic-width dynamic Vector select and update
+test_c_veri_multi SymVecIndexBH sysSymVecIndexBH {mkSymVecBH}
+
+# 17. Corner cases of the symbolic-width select and update: rows of different
+#     lengths with a constant column index, a row with no element, an index
+#     with an implicit condition under an overwritten update (the method stays
+#     always ready), an array with no element, and a literal index through an
+#     index type that is never static
+test_c_veri_bsv_modules SymVecIndexCornerBSV {mkRaggedStatic mkEmptyRow mkDeadUpd mkEmptyArr mkLitIdx}
+if { $vtest == 1 } {
+    find_n_strings mkDeadUpd.v "assign RDY_overwritten = 1'd1 ;" 1
+}
+
+# 18. What each solver concludes about values of symbolic width: two
+#     unspecified values are independent (no G0021), one value keeps its
+#     clamp (G0021), and writes at two indexes are disjoint only with the
+#     test that the indexes differ (G0117 for two rules, G0004 for one
+#     action).  Each line erases the compiled package first, so that every
+#     line compiles under its own flags.
+foreach sat $sat_flags {
+    erase SymVecIndexSatBSV.bo
+    compile_verilog_pass_no_warning SymVecIndexSatBSV.bsv mkTwoUnspec $sat
+    erase SymVecIndexSatBSV.bo
+    compile_verilog_pass_no_warning SymVecIndexSatBSV.bsv mkTwoUnspec "$sat -opt-undetermined-vals"
+    erase SymVecIndexSatBSV.bo
+    compile_verilog_pass_warning SymVecIndexSatBSV.bsv G0021 1 mkOneValue $sat
+    erase SymVecIndexSatBSV.bo
+    compile_verilog_pass_warning SymVecIndexSatBSV.bsv G0117 1 mkWrMaybeEq $sat
+    erase SymVecIndexSatBSV.bo
+    compile_verilog_pass_no_warning SymVecIndexSatBSV.bsv mkWrNotEq $sat
+    erase SymVecIndexSatBSV.bo
+    compile_verilog_fail_error SymVecIndexSatBSV.bsv G0004 4 mkWrOneAction $sat
+}
+
+# 19. Select and update functions and a size-parameterized module that come
+#     from another package
+test_c_veri_bsv_modules SymVecIndexImportBSV {mkImpVec mkPkgVec}
+
+# 20. A literal index that wraps at the width of each instance, and an update
+#     of one element of a matrix whose row index has symbolic width
+test_c_veri_bsv_modules SymVecIndexWrapBSV {mkLitWrap mkNestedUpd}
+
 
 # ----------
 # Negative tests (clean user-facing errors, no internal errors)
@@ -503,8 +575,25 @@ compile_object_fail_error BadPortNameParamBSV.bsv P0183
 # Symbolic-length Vector of subinterfaces is not supported
 compile_verilog_fail_error BadSymVecIfcBSV.bsv T0043
 
-# Dynamic array select/update with symbolic-width index is not supported yet
-compile_verilog_fail_error BadDynArrayBSV.bsv G0129
+# Dynamic indexing into symbolic-length Vectors and static loops inside
+# fixed-length Vectors report the limit on loops that depend on a size
+# parameter (G0129).  Each line elaborates the module it names; the method
+# named in the message shows which module failed.
+compile_verilog_fail_error BadSymVecIdxBSV.bsv G0129 1 mkMisattr
+if { $vtest == 1 } {
+    find_n_strings BadSymVecIdxBSV.bsv.bsc-vcomp-out "interface method `sel'" 1
+}
+compile_verilog_fail_error BadSymVecIdxBSV.bsv G0129 1 mkBadSymLenIdx
+if { $vtest == 1 } {
+    find_n_strings BadSymVecIdxBSV.bsv.bsc-vcomp-out "interface method `rd'" 1
+}
+compile_verilog_fail_error BadSymVecIdxBSV.bsv G0129 1 mkBadSymLenUpd
+if { $vtest == 1 } {
+    find_n_strings BadSymVecIdxBSV.bsv.bsc-vcomp-out "interface method `upd'" 1
+}
+compile_object_fail_error BadSymVecIdxBSV.bsv G0129 1 mkMisattr
+compile_object_fail_error BadSymVecIdxBSV.bsv G0129 1 mkBadSymLenIdx
+compile_object_fail_error BadSymVecIdxBSV.bsv G0129 1 mkBadSymLenUpd
 
 # Provably-zero symbolic divisor is rejected at compile time (G0059)
 compile_verilog_fail_error BadCompileDivZeroBSV.bsv G0059
