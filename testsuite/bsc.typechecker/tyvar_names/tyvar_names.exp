@@ -1,0 +1,30 @@
+# A type variable that the typechecker draws is named only where its name
+# is used (CType.TyVarG), so few of the names _tctyvar<n> enter the table
+# of interned strings.  TyVarNames.bs has 200 local definitions without
+# type signatures.  -trace-intern-table writes the table when bsc exits:
+# about a hundred of those names are in it (they come with the .bo files
+# of the libraries), and several thousand when every drawn variable is
+# named.
+
+erase TyVarNames.bo
+compile_pass TyVarNames.bs {-trace-intern-table}
+
+set dump [file join [absolute $srcdir] $subdir TyVarNames.intern.json]
+set names -1
+if { [file exists $dump] } {
+    set f [open $dump r]
+    set names [regexp -all {"_tctyvar[0-9]+"} [read $f]]
+    close $f
+}
+verbose "TyVarNames.bs: $names names of generated type variables" 2
+if { $names >= 0 && $names < 1000 } {
+    pass "`TyVarNames.bs' interns few names of generated type variables"
+} else {
+    fail "`TyVarNames.bs' interns few names of generated type variables"
+}
+
+# The typechecked package of TyVarPolyField.bs holds type variables that
+# the typechecker drew.  -check-bin-roundtrip writes the package, reads
+# it back (the reader rebuilds each such variable from its number:
+# CType.loadedTyVar) and compares the two.
+compile_pass TyVarPolyField.bs {-check-bin-roundtrip}
