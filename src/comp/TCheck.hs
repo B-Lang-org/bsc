@@ -3401,6 +3401,7 @@ findFieldDefault td c c' qf = do
         -- make the type for the Defl (if possible)
         -- (this is like what "convInst" does)
         td' <- expandFullType td
+        bvs <- getBoundTVs
         let mqt = case (leftCon td') of
                     Nothing -> Nothing
                     Just tc ->
@@ -3409,7 +3410,14 @@ findFieldDefault td c c' qf = do
                           -- relying on the struct arguments being
                           -- the first vars
                           ks' = drop (length structTVs) ks
-                          extraTVs = zipWith cTVarKind tmpVarIds ks'
+                          -- The default is checked where the struct value is
+                          -- built.  Its own type variables must not take the
+                          -- name of a type variable that is bound there: the
+                          -- own type variables of an instance method come
+                          -- from the same list.
+                          boundIds = map getTyVarId bvs
+                          freeTmpIds = [ i | i <- tmpVarIds, i `notElem` boundIds ]
+                          extraTVs = zipWith cTVarKind freeTmpIds ks'
                           ts = structTVs ++ extraTVs
                       in
                           -- drop the struct arguments

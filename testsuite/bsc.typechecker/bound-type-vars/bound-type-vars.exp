@@ -22,3 +22,18 @@ find_n_error [make_bsc_output_name BoundVarSubstitution.bsv] T0029 0
 
 # --------------------
 
+# Test that the type variable of a struct field default does not take the
+# name of a type variable that is bound where the struct is built
+# (here the type variable of an instance method)
+
+test_c_veri FieldDefaultInInstanceMethod
+
+# The same when the user has written the bound type variable with the
+# spelling of a compiler name: for the type variable of a field default,
+# and for the type variable of an instance method under such an instance head
+
+test_c_veri FieldDefaultUnderCompilerName
+test_c_veri InstanceMethodUnderCompilerName
+
+# --------------------
+

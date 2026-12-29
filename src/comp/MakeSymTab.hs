@@ -481,7 +481,13 @@ convInst errh mi r di@(Cinstance qt@(CQType _ t) ds) =
         clsMethType i = case schemes of
                          -- relying on the class arguments being the first variables in the scheme
                          [(Forall ks qt)] -> let ks' = drop (length instanceArgs) ks
-                                                 extraTypeVars = zipWith cTVarKind tmpVarIds ks'
+                                                 -- The method's own type variables must not take
+                                                 -- the name of a type variable of the instance
+                                                 -- head (a user can write a type variable with
+                                                 -- the spelling of a compiler name)
+                                                 headIds = [ getTyVarId v | a <- instanceArgs, v <- tv a ]
+                                                 freeTmpIds = [ i | i <- tmpVarIds, i `notElem` headIds ]
+                                                 extraTypeVars = zipWith cTVarKind freeTmpIds ks'
                                                  ts = instanceArgs ++ extraTypeVars
                                               in
                                                 -- drop first argument because it is the dictionary
