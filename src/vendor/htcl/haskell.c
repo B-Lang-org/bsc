@@ -13,7 +13,9 @@ htcl_initHaskellRTS(int *argc, char **argv[])
   RtsConfig conf = defaultRtsConfig;
 
   conf.rts_opts_enabled = RtsOptsAll;
-  conf.rts_opts = "-H256m -K10m -i1";
+  // Keep these in step with RTSFLAGS in src/comp/Makefile: the profiled
+  // RTS gets the profiling build's larger stack cap
+  conf.rts_opts = rts_isProfiled() ? "-H256m -K256m -i1" : "-H256m -K10m -i1";
   hs_init_ghc(argc, argv, conf);
 
   // register haskell exit function, finish
