@@ -100,3 +100,34 @@ if {$ctest == 1} {
     # Test that there were no warnings during C++ compilation
     compare_file [make_bsc_ccomp_output_name sysNestedIfBraces]
 }
+
+# Test Boolean literal simplification in Bluesim C++ code generation
+test_c_veri_bsv BoolFalseOr
+
+if { [llength [info procs bluehs_run_pass]] > 0 } {
+    bluehs_run_pass CCSyntaxBool.hs
+} else {
+    set here [absolute $srcdir]
+    set testdir [file join $here $subdir]
+    set compdir [file normalize [file join $testdir ../../../src/comp]]
+    set runghc [auto_execok runghc]
+    if { [file exists "$compdir/CCSyntax.hs"] && [file exists "$compdir/BuildVersion.hs"] && $runghc ne "" } {
+        cd $testdir
+        set output "CCSyntaxBool.hs.runghc-out"
+        set cmd [list $runghc "-i$compdir" "-i$compdir/Libs" "-i$compdir/GHC/posix" "-i$compdir/../Parsec" CCSyntaxBool.hs >& $output]
+        set status [exec_with_log "runghc" $cmd 2]
+        if { $status != 0 && [file exists $output] } {
+            set fd [open $output r]
+            verbose -log [read $fd] 1
+            close $fd
+        }
+        cd $here
+        if { $status == 0 } {
+            pass "runghc CCSyntaxBool.hs"
+        } else {
+            fail "runghc CCSyntaxBool.hs (exit status $status)"
+        }
+    } else {
+        untested "CCSyntaxBool.hs (bluehs/runghc unavailable)"
+    }
+}
