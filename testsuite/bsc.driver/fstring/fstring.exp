@@ -1,0 +1,7 @@
+# Programs against the bsc library, run with bluehs.  Untested without
+# bluehs.
+
+# A spelling's UTF-8 bytes, and interning from UTF-8 bytes (Utf8Bytes.hs);
+# spellings written to a container and read back (StringTable.hs).
+bluehs_run_pass Utf8Bytes.hs
+bluehs_run_pass StringTable.hs
