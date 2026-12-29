@@ -1,0 +1,66 @@
+# evalStaticOp' memoizes its walk per heap cell: within one walk, a cell
+# of an if-DAG is visited once, however many of the 2^n root-to-leaf
+# paths lead to it.  The generated Verilog is compared, so that a change
+# in how results are shared shows as a change in what the backend sees.
+
+compile_verilog_pass StaticOpMemoMaybe.bs
+compare_verilog sysStaticOpMemoMaybe.v
+
+compile_verilog_pass StaticOpMemoIsValid.bs
+compare_verilog sysStaticOpMemoIsValid.v
+
+compile_verilog_pass StaticOpMemoUnpack.bs
+compare_verilog sysStaticOpMemoUnpack.v
+
+compile_verilog_pass StaticOpMemoDynSel.bs
+compare_verilog sysStaticOpMemoDynSel.v
+
+compile_verilog_pass StaticOpMemoIfFold.bs
+compare_verilog sysStaticOpMemoIfFold.v
+
+compile_verilog_pass StaticOpMemoDynSelFold.bs
+compare_verilog sysStaticOpMemoDynSelFold.v
+
+compile_verilog_pass StaticOpMemoImpCond.bs
+compare_verilog sysStaticOpMemoImpCond.v
+
+compile_verilog_pass StaticOpMemoIntAdd.bs
+compare_verilog sysStaticOpMemoIntAdd.v
+
+compile_verilog_pass StaticOpMemoStrCat.bs
+compare_verilog sysStaticOpMemoStrCat.v
+
+compile_verilog_pass StaticOpMemoTupleBool.bs
+compare_verilog sysStaticOpMemoTupleBool.v
+
+compile_verilog_pass StaticOpMemoNested.bs
+compare_verilog sysStaticOpMemoNested.v
+
+# The designs below are also simulated, with Bluesim and with Verilog.
+
+# the shared leaf is an array of functions whose selected element is
+# applied
+test_c_veri_bsv StaticOpMemoApplied
+
+# the result at a shared leaf has a constructor argument that is not
+# evaluated yet
+test_c_veri_bsv StaticOpMemoLazyArg
+
+# the shared leaf performs a foreign ActionValue call, and each path
+# that performs it needs its own call
+test_c_veri_bsv StaticOpMemoForeign
+
+# two nested static operators: the outer walk finds out that a cell is
+# reached again only after it has walked the cell
+test_c_veri StaticOpMemoLateShare
+
+# an ActionValue method with an implicit condition, called on an
+# interface that is selected through the DAG
+test_c_veri_bsv StaticOpMemoMethod
+
+# with -keep-method-conds every method result is wrapped in
+# primSetSelPosition, which is a static operator whose walk does not look
+# inside another primSetSelPosition (doBK = False)
+erase StaticOpMemoUnpack.bo
+compile_verilog_pass StaticOpMemoUnpack.bs {} {-keep-method-conds}
+compare_verilog sysStaticOpMemoUnpack.v
