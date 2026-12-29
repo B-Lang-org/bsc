@@ -30,6 +30,25 @@ compare_file BRAMBE4Test.bsv.bsc-ccomp-out
 test_veri_only_bsv BRAMLoadTest sysBRAMLoadTest.v.out.expected
 test_c_only_bsv BRAMLoadTest sysBRAMLoadTest.c.out.expected
 
+# BRAM_Compat BVI schedules: put / a_put / b_put conflict with themselves
+test_c_veri_bsv BRAMCompatSchedule
+if { $vtest == 1 } {
+find_n_warning [make_bsc_vcomp_output_name BRAMCompatSchedule.bsv] G0010 4
+} elseif { $ctest == 1 } {
+find_n_warning [make_bsc_ccomp_output_name BRAMCompatSchedule.bsv] G0010 4
+}
+
+# The method schedules of the six BVI imports of BRAM_Compat.bsv
+if { $vtest == 1 } {
+compile_verilog_schedule_pass BRAMCompatMethodSched.bsv
+compare_file sysCompatBRAM1.sched
+compare_file sysCompatBRAM1Load.sched
+compare_file sysCompatBRAM1BE.sched
+compare_file sysCompatBRAM1BELoad.sched
+compare_file sysCompatBRAM2.sched
+compare_file sysCompatBRAM2Load.sched
+}
+
 test_c_veri_bsv SizedBRAMFIFOTest
 
 test_c_veri_bsv GrayCounterTest

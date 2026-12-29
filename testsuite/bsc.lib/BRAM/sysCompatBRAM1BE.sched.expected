@@ -1,0 +1,16 @@
+=== Generated schedule for sysCompatBRAM1BE ===
+
+Method schedule
+---------------
+Method: put
+Ready signal: True
+Conflict-free: read
+Conflicts: put
+ 
+Method: read
+Ready signal: True
+Conflict-free: put, read
+ 
+Logical execution order: put, read
+
+================================================
