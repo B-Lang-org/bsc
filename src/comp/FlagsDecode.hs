@@ -434,7 +434,9 @@ describeFlags showHidden =
 
 traceflags :: [String]
 traceflags = [
+          "check-isimplify-memo",
           "debug-eval-free-vars",
+          "hack-no-isimplify-memo",
           "no-use-layout",
           "trace-aopt",
           "trace-apaths",
