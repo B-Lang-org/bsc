@@ -1,0 +1,32 @@
+package HigherRankMethod where
+
+import Vector
+
+-- A polymorphic interface method called on a dynamically selected
+-- interface.
+
+interface Acc =
+    apply :: (Arith a) => (a -> a -> a) -> a -> a
+
+mkAcc :: Integer -> Module Acc
+mkAcc k =
+  module
+    interface
+      apply op z = op z (fromInteger k)
+
+{-# verilog sysHigherRankMethod #-}
+sysHigherRankMethod :: Module Empty
+sysHigherRankMethod =
+  module
+    accs :: Vector 3 Acc <- mapM mkAcc (1 :> 2 :> 3 :> nil)
+    idx :: Reg (UInt 2) <- mkReg 0
+
+    rules
+      "step": when True ==> do
+        let a = select accs idx
+        let v1 :: Bit 8 = a.apply (+) 10
+        let v2 :: UInt 16 = a.apply (*) 100
+        $display "idx=%0d v1=%0d v2=%0d" idx v1 v2
+        if idx == 2
+          then $finish 0
+          else idx := idx + 1

@@ -1,0 +1,39 @@
+package HigherRankMultiQuant where
+
+import Vector
+
+-- A higher-rank struct field with several quantified variables and
+-- several constraints.
+
+struct M =
+    h :: (Arith a, Bits a sa, Bits b sb, Add sa sb sc) => a -> b -> Bit sc
+
+mA :: M
+mA = M { h = \ x y -> pack (x + 1) ++ pack y }
+
+mB :: M
+mB = M { h = \ x y -> pack (x - 1) ++ pack y }
+
+mC :: M
+mC = M { h = \ x y -> pack (x + x) ++ invert (pack y) }
+
+{-# verilog sysHigherRankMultiQuant #-}
+sysHigherRankMultiQuant :: Module Empty
+sysHigherRankMultiQuant =
+  module
+    idx :: Reg (UInt 2) <- mkReg 0
+
+    let vec :: Vector 3 M
+        vec = mA :> mB :> mC :> nil
+
+    rules
+      "step": when True ==> do
+        let selM = select vec idx
+        let ifM = if idx == 1 then mA else mC
+        let v1 :: Bit 12 = selM.h (5 :: Bit 8) (3 :: UInt 4)
+        let v2 :: Bit 9 = selM.h (7 :: UInt 8) True
+        let v3 :: Bit 12 = ifM.h (5 :: Bit 8) (3 :: UInt 4)
+        $display "idx=%0d v1=%h v2=%h v3=%h" idx v1 v2 v3
+        if idx == 2
+          then $finish 0
+          else idx := idx + 1
