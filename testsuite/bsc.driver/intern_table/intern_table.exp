@@ -68,6 +68,18 @@ compile_pass InternTableEscapes.bs {-trace-intern-table}
 find_regexp InternTableEscapes.intern.json {^\[[0-9]+,"m\\u007f\\u0001\\t\\"\\\\\\u00e9\\ud83d\\ude00\\u000e"\],?$}
 find_regexp InternTableEscapes.intern.json {^\[[0-9]+,"q\\ud800z"\],?$}
 
+# a string spelled like a generated name shares the entry of that name,
+# and a near miss (leading zero, 16 digits, no digits) keeps its spelling
+compile_pass InternTableGenNames.bs {-trace-intern-table}
+intern_table_dense InternTableGenNames.intern.json
+find_n_regexp InternTableGenNames.intern.json {^\[[0-9]+,"_tcdict1001"\],?$} 1
+find_n_regexp InternTableGenNames.intern.json {^\[[0-9]+,"_tctyvar0"\],?$} 1
+find_n_regexp InternTableGenNames.intern.json {^\[[0-9]+,"_tctemp999999999999999"\],?$} 1
+find_n_regexp InternTableGenNames.intern.json {^\[[0-9]+,"_tctemp1000000000000000"\],?$} 1
+find_n_regexp InternTableGenNames.intern.json {^\[[0-9]+,"_tcdict007"\],?$} 1
+find_n_regexp InternTableGenNames.intern.json {^\[[0-9]+,"_tctyvar"\],?$} 1
+find_n_regexp InternTableGenNames.intern.json {^\[[0-9]+,"_tcdict12x"\],?$} 1
+
 erase InternTable.bo
 erase InternTable.env.intern.json
 set ::env(BSC_INTERN_DUMP) "InternTable.env.intern.json"
