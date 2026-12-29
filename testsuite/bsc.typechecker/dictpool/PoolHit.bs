@@ -1,0 +1,25 @@
+package PoolHit where
+
+-- A closed predicate that was solved once in a definition is found in
+-- the solved-dictionary pool by the later uses in that definition.
+
+class Plain a where
+  plain :: a -> Bit 8
+
+instance Plain Bool where
+  plain b = if b then 1 else 0
+
+class UnderGiven a where
+  underGiven :: a -> Bit 8
+
+instance UnderGiven Bool where
+  underGiven b = if b then 2 else 0
+
+usePlain :: Bit 8
+usePlain = plain True + plain False
+
+-- The given holds only the type variable of the signature, which is
+-- fixed in this definition, so it can never stand for the closed
+-- predicate UnderGiven Bool.
+useUnderGiven :: (UnderGiven a) => a -> Bit 8
+useUnderGiven x = underGiven x + underGiven True + underGiven False

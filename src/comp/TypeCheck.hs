@@ -141,12 +141,15 @@ checkTopPreds mid a ps = do
 -- returning any unsatisfied preds
 topExpr :: CType -> CExpr -> TI ([VPred], CExpr)
 topExpr td e = do
+  -- dictionaries pooled during checking (see propagateFunDeps) are
+  -- emitted with this expression's letseq
+  pool_frame <- pushSolvedPool True
   (ps, e') <- tiExpr [] td e
   (ps', sbs0) <- satisfy [] ps
-  sbs <- warnTransitiveIncoherent sbs0
+  pool_sbs <- popSolvedPool pool_frame
+  sbs <- warnTransitiveIncoherent (pool_sbs <++ sbs0)
   s <- getSubst
-  let rec_defls    = getRecursiveDefls sbs
-      nonrec_defls = getNonRecursiveDefls sbs
+  let (rec_defls, nonrec_defls) = getDefls sbs
   -- Generate code: nonrec outside (letseq), rec inside (letrec)
   return (apSub s (ps', cLetSeq nonrec_defls $ cLetRec rec_defls e'))
 

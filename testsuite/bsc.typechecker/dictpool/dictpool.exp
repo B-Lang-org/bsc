@@ -1,0 +1,29 @@
+# Tests for the solved-dictionary pool's scoping and given-independence
+# invariants.
+
+compile_verilog_pass FrameScope.bsv
+compile_verilog_pass GivenIndependence.bsv
+compile_verilog_pass ATFSharedSubgoal.bs
+
+# A committed dictionary whose instance context is still open is not
+# reused for an equal predicate: that predicate is its own subgoal.
+compile_pass CommittedDictRefinement.bs
+compile_pass CommittedDictRefinement2.bs
+
+# A dictionary solved earlier in a pass does not fix the open positions
+# of a later predicate.
+compile_pass SolvedDictOutputs.bs
+
+# A definition with givens of its own does not reuse the dictionaries of
+# the enclosing definition.
+test_c_veri_bs_modules NestedGivenPool {}
+
+# The pool is used: a closed predicate that was solved once in a
+# definition is found again, also when a given of the definition is in
+# scope.
+compile_pass PoolHit.bs {-trace-tc-satisfy}
+find_regexp PoolHit.bs.bsc-out {sat in pool: .*PoolHit[.]Plain Prelude[.]Bool}
+find_regexp PoolHit.bs.bsc-out {sat in pool: .*PoolHit[.]UnderGiven Prelude[.]Bool}
+
+# The implicit condition of a method does not use the pool.
+compile_verilog_pass QualifierPool.bs

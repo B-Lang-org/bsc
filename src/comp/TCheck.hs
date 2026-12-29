@@ -2223,13 +2223,26 @@ tiQuals as ps r (q:quals) = do
     (rs, as',q') <- tiQual as q
     tiQuals (as' ++ as) (rs++ps) (q':r) quals
 
+-- The implicit condition of a definition is emitted outside the
+-- enclosing group's dictionary letseq (IConv evaluates it in the scope
+-- where the definition is bound), so its predicates must defer upward
+-- rather than being solved into the current pool frame -- and they
+-- must not consult the pool either: a predicate discharged against a
+-- pool entry would reference a dictionary bound inside the group's
+-- letseq from code emitted outside it.  Rule conditions and clause
+-- guards are emitted inside the body and would not need this; the pool
+-- is hidden for every qualifier all the same, which is safe and only
+-- gives up reuse there.
 tiQual :: [Assump] -> CQual -> TI ([VPred], [Assump], CQual)
-tiQual as (CQGen _ p e) = do
+tiQual as q = withoutSolvedPool (tiQual' as q)
+
+tiQual' :: [Assump] -> CQual -> TI ([VPred], [Assump], CQual)
+tiQual' as (CQGen _ p e) = do
     t             <- newTVar "tiQual" KStar p
     (qs, e')      <- tiExpr as t e
     (ps, as', p') <- tiPat t p
     return (ps++qs, as', CQGen t p' e')
-tiQual as (CQFilter e) = do
+tiQual' as (CQFilter e) = do
     (ps, e') <- tiExpr as tBool e
     return (ps, [], CQFilter e')
 
@@ -2396,6 +2409,15 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
 
     etrace ("tiExpl: " ++ ppReadable (i, getIdPosition i, length as0, sc)) $
         return ()
+
+    -- Dictionaries pooled while checking this definition's body (see
+    -- propagateFunDeps) are emitted with this definition's letseq;
+    -- open their frame.  (Error paths need no cleanup: thrown errors
+    -- restore the monad state at the recovery point.)  The entries of
+    -- enclosing frames are inherited only if this definition brings
+    -- no givens of its own (see pushSolvedPool).
+    own_givens <- getTopExplPreds
+    pool_frame <- pushSolvedPool (null own_givens)
 
     -- Typecheck the implicit condition (only for interfaces)
     -- mps = introduced predicates (VPred)
@@ -2635,6 +2657,11 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
                             then return ([], emptySBs)
                             else satisfy eqs uds
 
+    -- Close the pool frame: the dictionaries deposited while checking
+    -- this definition join its letseq.  (The ground-context solve above
+    -- only reads the pool; its bindings are in "sbs_uds".)
+    pool_sbs <- popSolvedPool pool_frame
+
     -- Escape check: a type variable quantified at this definition
     -- must not leak into the type of anything bound outside it.
     -- The unifier never substitutes such a variable, but an outer
@@ -2678,7 +2705,9 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     -- new dict bindings (the earlier bindings may refer to "sbs_uds").
     -- If a context is left unsatisfied, an error is reported below and
     -- the bindings of the final solve are not needed, so not built.
-    let sbs_new = if null uds_unsat then sbs_uds <++ sbs1 else sbs1
+    let sbs_new = if null uds_unsat
+                  then pool_sbs <++ sbs_uds <++ sbs1
+                  else pool_sbs <++ sbs1
     asbs <- warnTransitiveIncoherent (apSub s sbs_new)
 
     -- Determine the generic variables and produce the inferred type scheme
@@ -2792,8 +2821,7 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
            -- XXX More comments and review needed beyond this point
            let
                 -- Convert SolvedBinds to CDefls, preserving categorization
-                rec_defls = getRecursiveDefls asbs
-                nonrec_defls = getNonRecursiveDefls asbs
+                (rec_defls, nonrec_defls) = getDefls asbs
 
                 -- Inline simple bindings in both categories
                 (vmap_rec, rem_rec) = simplifyDictBindings rec_defls
@@ -2954,6 +2982,11 @@ tiImpls recursive as ibs = do
         as_initial | recursive = zipWith (:>:) is scs ++ as
                    | otherwise = as
 
+    -- Dictionaries pooled while checking this group's bodies (see
+    -- propagateFunDeps) are emitted with this group's letseq; open
+    -- their frame.
+    pool_frame <- pushSolvedPool True
+
     -- typecheck all the defs
     pscs <- sequence (zipWith (tiImpl as_initial) ts ibs)
 
@@ -2996,7 +3029,7 @@ tiImpls recursive as ibs = do
     -- be resolved).  so we do that reduction here.
 
     let eqs = []
-    SolveResult ps'' sbs2 s_agg <- reducePredsAggressive Nothing eqs ps'
+    SolveResult ps'' sbs2 s_agg _ <- reducePredsAggressive Nothing eqs ps'
 
     when (not . null $ ps') $ do
       if (not . null $ ps'') then
@@ -3038,9 +3071,16 @@ tiImpls recursive as ibs = do
         let pos = getPosition (fst (headOrErr "tiImpls: pos" ibs))
         in  handleAmbiguousContext pos amb_vars rs2
 
+    -- Close the pool frame: the dictionaries deposited while checking
+    -- this group join its letseq.
+    pool_sbs <- popSolvedPool pool_frame
+
     -- update the info we computed above
     s <- getSubst
-    sbs_final <- warnTransitiveIncoherent (apSub s (sbs3 <++ sbs2 <++ sbs1))
+    sbs_final <- warnTransitiveIncoherent (apSub s (pool_sbs <++ sbs3 <++ sbs2 <++ sbs1))
+    -- Convert SolvedBinds to CDefls, preserving categorization (once
+    -- for the whole group)
+    let (rec_defls, nonrec_defls) = getDefls sbs_final
     let ts_final = apSub s ts'
         fs_final = tv (apSub s as) `union` bvs
         vss_final = map tv ts_final
@@ -3140,10 +3180,6 @@ tiImpls recursive as ibs = do
                             in  map getVPredId rs_final
 
               let
-                  -- Convert SolvedBinds to CDefls, preserving categorization
-                  rec_defls = getRecursiveDefls sbs_final
-                  nonrec_defls = getNonRecursiveDefls sbs_final
-
                   -- Inline simple dictionary bindings in both categories
                   (vmap_rec, rem_rec) = simplifyDictBindings rec_defls
                   (vmap_nonrec, rem_nonrec) = simplifyDictBindings nonrec_defls

@@ -1,0 +1,23 @@
+package ATFSharedSubgoal where
+
+-- Regression test for propagateFunDeps pooling when two predicates in
+-- the same pass resolve to the same closed dictionary while only one
+-- of the original predicates is eligible to leave the flow (the other
+-- mentions an associated type function and stays until ATF expansion).
+
+class TagOut tag val | tag -> val where
+  type Out tag = val
+  tagOut :: tag -> val
+
+instance TagOut Bool (UInt 8) where
+  tagOut _ = 0
+
+packBoth :: (TagOut tag val, Bits val 8, Bits (Out tag) 8) =>
+            tag -> UInt 8 -> Out tag -> Bit 16
+packBoth _ x y = pack x ++ pack y
+
+{-# synthesize mkATFSharedSubgoal #-}
+mkATFSharedSubgoal :: Module Empty
+mkATFSharedSubgoal = module
+  rules
+    "r": when True ==> $display (packBoth True 5 9)
