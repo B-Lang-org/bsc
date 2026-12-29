@@ -1,0 +1,42 @@
+# The timing wrapper must not change the result of the command it wraps.
+# A time binary that rejects the options time_cmd passes fails every command
+# it wraps, which the harness would report as a failure of the command under
+# test.  Put such a binary first on PATH (time_cmd/gtime, which leaves
+# gtime-tried.out when it is run) and check that a succeeding and a failing
+# command still report their own status (GitHub #1073).
+
+# Make time_cmd choose its time binary afresh.
+proc time_cmd_forget {} {
+    global bsc_timer auto_execs
+    array unset auto_execs gtime
+    array unset auto_execs time
+    set bsc_timer [find_timer]
+}
+
+set here [absolute $srcdir]
+cd [file join $here $subdir]
+
+file delete gtime-tried.out
+set saved_path $env(PATH)
+set env(PATH) "[file join [pwd] time_cmd]:$saved_path"
+time_cmd_forget
+
+set ok [exec_with_log "time_cmd" "true"]
+set bad [exec_with_log "time_cmd" "false"]
+set tried [file exists gtime-tried.out]
+file delete gtime-tried.out
+
+set env(PATH) $saved_path
+time_cmd_forget
+cd $here
+
+if { $tried } {
+    pass "the rejecting gtime is tried"
+} else {
+    fail "the rejecting gtime is tried"
+}
+if { $ok == 0 && $bad != 0 } {
+    pass "wrapped commands keep their status"
+} else {
+    fail "wrapped commands keep their status"
+}
