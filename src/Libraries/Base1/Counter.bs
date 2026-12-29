@@ -28,7 +28,11 @@ vMkUnsafeCounter v =
         setC = "DATA_C" "SETC";
         setF = "DATA_F"{reg} "SETF";
     } [ value <> value,
-        [addA,addB,setC] <> [addA,addB,setC],
+        addA >< addA,
+        addB >< addB,
+        setC >< setC,
+        addA <> addB,
+        setC < [addA, addB],
         value <> [addA,addB],  -- a lie!
         [value, addA, addB, setC] < setF,
         value < setC,
@@ -69,7 +73,11 @@ vMkCounter v =
         setC = "DATA_C" "SETC";
         setF = "DATA_F"{reg} "SETF";
     } [ value <> value,
-        [addA,addB,setC] <> [addA,addB,setC],
+        addA >< addA,
+        addB >< addB,
+        setC >< setC,
+        addA <> addB,
+        setC < [addA, addB],
         value < [addA,addB,setC],
         value < setF,
         setF << setF,

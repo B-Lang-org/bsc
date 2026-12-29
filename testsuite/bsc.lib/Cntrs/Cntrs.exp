@@ -10,3 +10,19 @@ test_c_veri_bsv Cntrs0
 
 
 compile_verilog_fail CntrsLimits.bsv
+
+# Classic Counter.bs schedule: addA/addB/setC self-conflict, setC < addA/addB, addA <> addB
+test_c_veri_bsv CounterSchedule
+# Two rule pairs of the test are left without an urgency: (up1, up2), (dn1, dn2)
+if { $vtest == 1 } {
+find_n_warning [make_bsc_vcomp_output_name CounterSchedule.bsv] G0010 2
+} elseif { $ctest == 1 } {
+find_n_warning [make_bsc_ccomp_output_name CounterSchedule.bsv] G0010 2
+}
+
+# The method schedules of mkCounter and mkUnsafeCounter
+if { $vtest == 1 } {
+compile_verilog_schedule_pass CounterMethodSched.bsv
+compare_file sysCounterMethodSched.sched
+compare_file sysUnsafeCounterMethodSched.sched
+}
