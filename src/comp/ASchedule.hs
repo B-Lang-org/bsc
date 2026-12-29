@@ -784,33 +784,34 @@ aSchedule_step1 errh flags prefix pps amod = do
 
   -- An Action or ActionValue method should be considered to conflict
   -- with itself if it has an argument that is used in the return value
-  -- or in the condition of any of the actions.
+  -- or in the condition of any of the actions, or if it calls a foreign
+  -- function or system task.
 
   let
       -- XXX create new conflict types for these?
-      cfConflictEdgesMethodArg =
-          tr "let cfConflictEdgesMethodArg" $
+      cfConflictEdgesMethodSelf =
+          tr "let cfConflictEdgesMethodSelf" $
           let ds = apkg_local_defs amod
-          in  extractMethodArgEdges scConflictMap0 ds ifs
-      scConflictEdgesMethodArg =
-          tr "let scConflictEdgesMethodArg" $
+          in  extractMethodSelfEdges scConflictMap0 ds ifs
+      scConflictEdgesMethodSelf =
+          tr "let scConflictEdgesMethodSelf" $
           -- these are the same edges
-          cfConflictEdgesMethodArg
-      pcConflictEdgesMethodArg =
-          tr "let pcConflictEdgesMethodArg" $
+          cfConflictEdgesMethodSelf
+      pcConflictEdgesMethodSelf =
+          tr "let pcConflictEdgesMethodSelf" $
           -- these are the same edges
-          cfConflictEdgesMethodArg
+          cfConflictEdgesMethodSelf
 
   -- Now add the edges to the maps
   let
       cfConflictMap1 = tr "let cfConflictMap1" $
-          foldl addConflictEdge cfConflictMap0 cfConflictEdgesMethodArg
+          foldl' addConflictEdge cfConflictMap0 cfConflictEdgesMethodSelf
 
       pcConflictMap1 = tr "let pcConflictMap1" $
-          foldl addConflictEdge pcConflictMap0 pcConflictEdgesMethodArg
+          foldl' addConflictEdge pcConflictMap0 pcConflictEdgesMethodSelf
 
       scConflictMap1 = tr "let scConflictMap1" $
-          foldl addConflictEdge scConflictMap0 scConflictEdgesMethodArg
+          foldl' addConflictEdge scConflictMap0 scConflictEdgesMethodSelf
 
   -- ====================
 
@@ -1545,6 +1546,8 @@ aSchedule_step3 errh flags prefix pps amod ( scConflictMap0
   -- execution order.  since these could be as simple as using $display
   -- in two rules, they are not used to constrain schedinfo (the user
   -- already gets a warning for uses of $display in methods)
+  -- (the conflict of such a method with itself is not an execution
+  -- order edge; it comes from extractMethodSelfEdges)
   -- we use cf_or_disjoint here even though conflict-free rules have an order
   -- because their order will be enforced by the ME and CF arbitrary edges below
   -- XXX we might miss some ordering warnings this way
@@ -1614,7 +1617,10 @@ aSchedule_step3 errh flags prefix pps amod ( scConflictMap0
 
   -- make a version of the map without the ffunc edges,
   -- for computing the schedinfo (but without the ffunc edges,
-  -- because $display shouldn't restrict method use)
+  -- because the execution order of $display calls shouldn't restrict
+  -- how methods are used together; the one restriction is that a
+  -- method with a foreign call conflicts with itself, which
+  -- extractMethodSelfEdges adds)
 
   -- we also need to make updated versions of the cf/sc/pc conflict maps
 
@@ -1684,6 +1690,9 @@ aSchedule_step3 errh flags prefix pps amod ( scConflictMap0
   --   (the edges for these conflicts are passed in as arguments)
   --   XXX note that method-before-rule edges are not passed in,
   --   XXX but that flag is not expected to be used
+  --   XXX the edges that make a method conflict with itself
+  --   XXX (extractMethodSelfEdges) are not passed in either, so the
+  --   XXX relation of a method with itself does not show them
   -- - the choice of rule_disjoint is deliberate: user conflict_free rules
   --   should show up as CF, possibly with a note, but that is future work
   --
@@ -2683,12 +2692,13 @@ errReflexiveUserUrgency es =
 
 -- ========================================================================
 -- Compute conflict edges for action methods with themselves
--- when use of an argument (in conditions or return values)
--- limits the method to conflict with itself (not be SC)
+-- when use of an argument (in conditions or return values) or a foreign
+-- function/task action call limits the method to conflict with itself
+-- (not be CF or SBR)
 
-extractMethodArgEdges :: ConflictMap -> [ADef] -> [AIFace] ->
-                         [(ARuleId,ARuleId,[Conflicts])]
-extractMethodArgEdges scConflictMap0 ds ifs =
+extractMethodSelfEdges :: ConflictMap -> [ADef] -> [AIFace] ->
+                          [(ARuleId,ARuleId,[Conflicts])]
+extractMethodSelfEdges scConflictMap0 ds ifs =
   let
       -- Construct (lazily and recursively) a map from each def to the
       -- set of module ports that it uses.
@@ -2725,35 +2735,54 @@ extractMethodArgEdges scConflictMap0 ds ifs =
               findRulePortUses = S.unions . map findActionPortUses . arule_actions
           in  S.unions $ map findRulePortUses rs
 
+      -- Action/ActionValue methods that call a foreign function or system
+      -- task must conflict with themselves: a synthesized method has a single
+      -- enable wire, so two same-cycle callers would drop one call in Verilog.
+      -- Reading the simulation time is exempt: it has no side effect, and
+      -- callers that share one call get the same value.
+      findForeignActionUses :: [ARule] -> [AId]
+      findForeignActionUses rs =
+          stableOrdNub
+              [ aact_objid act
+              | r <- rs
+              , act <- arule_actions r
+              , isForeignAction act ]
+        where isForeignAction (AFCall {}) = True
+              isForeignAction (ATaskAction { ataskact_fun = f }) =
+                  f `notElem` ["$time", "$stime"]
+              isForeignAction _ = False
+
       -- Given an interface field, determine if a conflict edge is needed
-      findAIFaceUses iface@(AIActionValue { aif_name = mid,
-                                            aif_value = d,
-                                            aif_body = rs }) =
-          -- If the edge already exists, don't bother
-          if G.member (mid, mid) scConflictMap0
-          then S.empty
-          else let argset = S.fromList (map fst (aIfaceArgs iface))
-                   condset = findACondUses rs
-                   valset = findAVValueUses d
-               in  S.intersection argset (S.union condset valset)
-      findAIFaceUses iface@(AIAction { aif_name = mid,
-                                       aif_body = rs }) =
-          -- If the edge already exists, don't bother
-          if G.member (mid, mid) scConflictMap0
-          then S.empty
-          else let argset = S.fromList (map fst (aIfaceArgs iface))
-                   condset = findACondUses rs
-               in  S.intersection argset condset
-      findAIFaceUses _ = S.empty
+      findAIFaceUses iface@(AIActionValue { aif_value = d }) =
+          findSelfUses iface (findAVValueUses d)
+      findAIFaceUses iface@(AIAction {}) =
+          findSelfUses iface S.empty
+      findAIFaceUses _ = []
+
+      -- valset is the set of ports that the return value uses
+      findSelfUses iface valset =
+          let mid = aif_name iface
+              rs = aIfaceRules iface
+          in  -- If the edge already exists, don't bother
+              if G.member (mid, mid) scConflictMap0
+              then []
+              else let argset = S.fromList (map fst (aIfaceArgs iface))
+                       condset = findACondUses rs
+                       arg_uses = S.toList $ S.intersection argset (S.union condset valset)
+                   in  if not (null arg_uses) then arg_uses else findForeignActionUses rs
 
   in
      [ (mid, mid, [CUse uses])
      | ifc <- ifs,
        let mid = aif_name ifc,
-       let arg_uses = findAIFaceUses ifc,
-       not (S.null arg_uses),
+       -- The rules of a split method are not scheduled under the name of
+       -- the method.  fixMethodConflictInfo makes such a method conflict
+       -- with itself.
+       aIfaceSchedNames ifc == [mid],
+       let self_uses = findAIFaceUses ifc,
+       not (null self_uses),
        let mkUse a = (MethodId emptyId a, MethodId emptyId a),
-       let uses = map mkUse (S.toList arg_uses) ]
+       let uses = map mkUse self_uses ]
 
 
 -- ========================================================================

@@ -1,0 +1,5 @@
+log 1
+ping
+log 2
+ping
+cycles: log=1,2 ping=1,2

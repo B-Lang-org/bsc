@@ -73,3 +73,62 @@ compare_file_filter_ids SplitIfMeth.bsv.bsc-sched-out
 # Introduction of synthesis boundary can affect conflict scheduling
 test_c_veri_bsv_multi_options_separately Boundary sysBoundary {mkBoundary_Sub}
 
+# An action method calling a foreign task ($display) conflicts with itself
+# so two rules cannot share its single enable wire and drop a call in Verilog,
+# while distinct methods (log vs ping) remain CF and fire together.
+# The two warnings are for the parent without an urgency attribute.  The
+# order of displays within a cycle is not specified, so the output is sorted.
+compile_verilog_pass_warning MethodForeignSelfConflict.bsv G0010 2
+test_c_veri_bsv_modules MethodForeignSelfConflict {mkForeignSelfSub} "" "" "" 1
+
+# The relation of a method with itself for each kind of foreign call:
+# a system task in an ActionValue method, a task that returns a value,
+# a task that only reads the simulation time (no conflict), no call at all
+if {$vtest == 1} {
+compile_verilog_pass MethodForeignSelfConflictKinds.bsv {} {-show-method-conf}
+find_regexp mkForeignSelfKinds.v {
+// Method: show
+// Conflict-free: open, stamp, plain
+// Conflicts: show
+//
+// Method: open
+// Conflict-free: show, stamp, plain
+// Conflicts: open
+//
+// Method: stamp
+// Conflict-free: show, open, stamp, plain
+//
+// Method: plain
+// Conflict-free: show, open, stamp, plain
+//
+}
+# a method that forwards to such a method inherits the conflict
+find_regexp mkForeignSelfForward.v {
+// Method: show
+// Conflicts: show
+//
+}
+# a split method conflicts with itself in any case
+find_regexp mkForeignSelfSplit.v {
+// Method: m
+// Sequenced before: flip
+// Conflicts: m
+//
+}
+# a $stime method whose return value uses an argument still conflicts with itself
+find_regexp mkForeignSelfStampArg.v {
+// Method: stampArg
+// Conflicts: stampArg
+//
+}
+}
+
+# One rule cannot call such a method twice
+compile_verilog_fail_error MethodForeignSelfConflictTwice.bsv G0004
+
+# Callers that are mutually exclusive need no urgency
+compile_verilog_pass MethodForeignSelfConflictExclusive.bsv
+if {$vtest == 1} {
+find_n_warning [make_bsc_vcomp_output_name MethodForeignSelfConflictExclusive.bsv] G0010 0
+}
+

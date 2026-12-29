@@ -2345,6 +2345,15 @@ occur for methods  which are annotated as non-conflicting, for
 example,  register writes.  Otherwise the Action methods will
 conflict. This flag is on by default.
 
+An Action or ActionValue method of a synthesized module that calls a
+system task or an imported C function conflicts with itself, even when
+its state updates do not: the module executes the call once in a
+cycle, however many rules call the method.  Two rules that call such a
+method therefore do not execute in the same cycle.  The less urgent
+rule is blocked, and the compiler warns when it has to choose the
+urgency.  The tasks \te{\$time} and \te{\$stime} do not cause this
+conflict.
+
 The {\bf\tt -suppress-warnings, -promote-warnings,} and {\bf\tt -demote-errors} flags provide control over which
 warnings and errors are displayed.  The flags take a list of specific  warnings
 or errors  (separated by :) or  the option
