@@ -1,0 +1,51 @@
+$timescale 1 ns $end
+$scope module main $end
+$var reg 4 ! sig $end
+$var reg 1 " k $end
+$var reg 8 # seq $end
+$upscope $end
+$enddefinitions $end
+#0
+$dumpvars
+b0 !
+0"
+b0 #
+$end
+#10
+b101 !
+b1 #
+#20
+$dumpall
+b101 !
+0"
+b100010 #
+$end
+#25
+$dumpall
+b101 !
+0"
+b100010 #
+$end
+#30
+b1100111 #
+#40
+b10001100 #
+#45
+$dumpoff
+bx !
+x"
+bx #
+$end
+#50
+$dumpbogus
+b1 !
+$end
+#60
+$dumpon
+b111 !
+0"
+b10001100 #
+$end
+#70
+b1 !
+#80

@@ -13,3 +13,46 @@ vcdcheck_fail gcd_bsim.vcd {-c "main.top.CLK becomes 1 @4755"}
 vcdcheck_fail gcd_bsim.vcd {-c "main.top.CLK toggles @4756"}
 vcdcheck_fail gcd_bsim.vcd {-c "main.top.gcd.the_y equals 0 @455"}
 vcdcheck_fail gcd_vlog.vcd {-c "main.top.gcd.the_y\$EN toggles"}
+
+# A check at a time between two time stamps reads the values in effect
+# after the earlier one: the_x changes from 9 to 7 at 300, and the next
+# time stamp is 305.
+vcdcheck_pass gcd_bsim.vcd {-c "main.top.gcd.the_x equals 7 @301" \
+                            -c "main.top.gcd.the_x remains 7 @302" \
+                            -c "main.top.gcd.the_x stable @303"}
+vcdcheck_fail gcd_bsim.vcd {-c "main.top.gcd.the_x equals 9 @301"}
+vcdcheck_fail gcd_bsim.vcd {-c "main.top.gcd.the_x stable @300"}
+
+# Dump blocks.  A $dumpall or $dumpon block gives values, and an entry
+# that repeats a value is not a change.  The x values of a $dumpoff block
+# are read by a check of a value, but they are not changes.  A block with
+# another name is not read.
+# (the input is kept as a .keep file, because "make clean" removes *.vcd)
+copy dumpblocks.vcd.keep dumpblocks.vcd
+vcdcheck_pass dumpblocks.vcd {-c "main.seq equals 34 @20" \
+                              -c "CRC main.seq 1 @10 3" \
+                              -c "main.sig stable @25" \
+                              -c "main.k stable @45" \
+                              -c "main.sig equals x @50" \
+                              -c "main.sig becomes 7 @60" \
+                              -c "main.k remains 0 @60"}
+vcdcheck_fail dumpblocks.vcd {-c "main.k toggles"}
+vcdcheck_fail dumpblocks.vcd {-c "main.sig toggles @25"}
+vcdcheck_fail dumpblocks.vcd {-c "main.sig equals 5 @50"}
+
+if [do_internal_checks] {
+    # --limit bounds the messages that are shown and --quiet shows none;
+    # the exit status stays that of a failed check
+    exit_status "$vcdcheck -l 1 -c {main.top.NO_SUCH_SIGNAL exists} \
+                 -c {main.top.NO_OTHER_SIGNAL exists} gcd_vlog.vcd" 2 limit.out
+    find_n_strings limit.out "not found" 1
+    find_n_strings limit.out "(more messages not shown)" 1
+    exit_status "$vcdcheck -q -c {main.top.NO_SUCH_SIGNAL exists} gcd_vlog.vcd" 2 quiet.out
+    find_n_strings quiet.out "not found" 0
+    exit_status "$vcdcheck -q -c {main.top.the_tbresult exists} gcd_vlog.vcd" 0 quiet_pass.out
+
+    # a check form that is not implemented is an error of the command line
+    # (exit status 1), not a failed check (exit status 2)
+    exit_status "$vcdcheck -c {main.top.CLK stable sometime} gcd_bsim.vcd" 1 notimpl.out
+    find_n_strings notimpl.out "(not implemented)" 1
+}
