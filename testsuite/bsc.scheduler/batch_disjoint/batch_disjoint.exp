@@ -1,0 +1,148 @@
+# Batched rule-pair disjointness checks (Yices backend).  The pairs that the
+# pragmas and the proof memo leave open are converted first and decided
+# together, each pair of conditions once.  The -trace-smt-witness line shows
+# what the batch did: the number of distinct pairs of conditions, the number
+# of conditions, whether a witness was found, that is a model in which all
+# conditions hold at once ("-" when none was looked for), and the number of
+# pair checks.
+
+if {$vtest == 1} {
+
+# Which solvers the compiler has, found as in ../sat/sat.exp.  The batch
+# belongs to the Yices backend: its tests select that backend, and are
+# skipped where the compiler has none.
+foreach solver {yices stp} {
+    bsc_compile BatchLaterQuery.bsv -sat-$solver
+    set has_$solver \
+        [expr {[grep BatchLaterQuery.bsv.bsc-out test.log S0081] != 0}]
+    erase BatchLaterQuery.bo
+}
+if {!$has_yices} {
+    note "Yices is NOT available: the batch tests are skipped"
+}
+
+# Some compiles below must end in bounded time or stack.  One that does not
+# can fail to end instead of reporting it, so they get a time limit where the
+# timeout command exists.
+set bsc_plain $bsc
+if {[auto_execok timeout] ne ""} {
+    set bsc_limited "timeout -k 10 300 $bsc"
+} else {
+    set bsc_limited $bsc
+}
+
+if {$has_yices} {
+
+set witness "-sat-yices -trace-smt-witness"
+
+# All 66 rule conditions can hold at once: the model of one of the first 8
+# pairs is a witness, and no other pair is checked.  The two rules that
+# write one register must still be reported.
+compile_verilog_pass_warning BatchAllSat.bsv G0036 1 mkBatchAllSat $witness
+find_n_warning [make_bsc_vcomp_output_name BatchAllSat.bsv] G0117 1
+find_regexp [make_bsc_vcomp_output_name BatchAllSat.bsv] \
+    {decideRulePairs: pairs 2145, conditions 66, all at once True, pair checks 8$}
+# The results of the batch are kept: the later query for the two conflicting
+# rules, whose pair the solver never checked, is answered from the batch.
+find_regexp [make_bsc_vcomp_output_name BatchAllSat.bsv] \
+    {^checkDisjointExpr: result kept by decideRulePairs: \(cnt_ULT_41___d[0-9]+, cnt_ULT_42___d[0-9]+\)$}
+
+# One exclusive pair among compatible rules: there is no witness, and the
+# pair must still be proven exclusive.
+compile_verilog_pass_no_warning BatchOnePairDisjoint.bsv mkBatchOnePairDisjoint $witness
+find_regexp mkBatchOnePairDisjoint.v {shared_r\$D_IN = WILL_FIRE_RL_xa \? 16'd1 : 16'd2 ;}
+find_regexp [make_bsc_vcomp_output_name BatchOnePairDisjoint.bsv] \
+    {decideRulePairs: pairs 2145, conditions 66, all at once False, pair checks 2145$}
+
+# Every pair of conditions can hold, but not all conditions together: there
+# is no witness, every pair is checked, and none is exclusive.  The two rules
+# that write one register must be reported.
+compile_verilog_pass_warning BatchJointUnsat.bsv G0036 1 mkBatchJointUnsat $witness
+find_n_warning [make_bsc_vcomp_output_name BatchJointUnsat.bsv] G0117 1
+find_regexp [make_bsc_vcomp_output_name BatchJointUnsat.bsv] \
+    {decideRulePairs: pairs 2145, conditions 66, all at once False, pair checks 2145$}
+
+# The first pair is already disjoint: no witness is looked for, and all 2145
+# pairs must be proven exclusive.
+compile_verilog_pass_no_warning BatchEarlyDisjoint.bsv mkBatchEarlyDisjoint $witness
+find_regexp [make_bsc_vcomp_output_name BatchEarlyDisjoint.bsv] \
+    {decideRulePairs: pairs 2145, conditions 66, all at once -, pair checks 2145$}
+
+# 276 rule pairs over two conditions: three pairs of conditions to decide.
+compile_verilog_pass_no_warning BatchSharedConds.bsv mkBatchSharedConds $witness
+find_regexp mkBatchSharedConds.v {MUX_rs_0\$write_1__VAL_1 = rs_0 \+ 16'd1 ;}
+find_regexp [make_bsc_vcomp_output_name BatchSharedConds.bsv] \
+    {decideRulePairs: pairs 3, conditions 2, all at once -, pair checks 3$}
+
+# A later query with the conditions of a rule pair that the batch found
+# exclusive is answered from the batch: the two writes of the rules without
+# a condition do not conflict, so there is no warning.  -trace-smt-test shows
+# the result for each pair of conditions of the batch, once.
+compile_verilog_pass_no_warning BatchLaterQuery.bsv mkBatchLaterQuery \
+    "$witness -trace-smt-test"
+find_regexp [make_bsc_vcomp_output_name BatchLaterQuery.bsv] \
+    {decideRulePairs: pairs 1, conditions 2, all at once -, pair checks 1$}
+find_regexp [make_bsc_vcomp_output_name BatchLaterQuery.bsv] \
+    {^checkDisjointExpr: result kept by decideRulePairs: \(cnt_EQ_0_AND_flag___d[0-9]+, cnt_EQ_0_AND_NOT_flag___d[0-9]+\)$}
+find_n_regexp [make_bsc_vcomp_output_name BatchLaterQuery.bsv] \
+    {^result for exprs: } 1
+find_regexp [make_bsc_vcomp_output_name BatchLaterQuery.bsv] \
+    {^result for exprs: .*: Just \(True\)$}
+
+# Different expressions that convert to one solver term are different
+# conditions: six conditions and seven pairs.  Their results are shown in
+# the order in which the pairs were first met.
+compile_verilog_pass_no_warning BatchSameTerms.bsv mkBatchSameTerms \
+    "$witness -trace-smt-test"
+find_regexp [make_bsc_vcomp_output_name BatchSameTerms.bsv] \
+    {decideRulePairs: pairs 7, conditions 6, all at once -, pair checks 7$}
+find_n_regexp [make_bsc_vcomp_output_name BatchSameTerms.bsv] \
+    {^result for exprs: } 7
+find_regexp [make_bsc_vcomp_output_name BatchSameTerms.bsv] \
+    {^result for exprs: \(a_AND_b___d[0-9]+, b_AND_a___d[0-9]+\): Just \(False\)\nresult for exprs: \(x_EQ_y___d[0-9]+, y_EQ_x___d[0-9]+\): Just \(False\)$}
+find_regexp [make_bsc_vcomp_output_name BatchSameTerms.bsv] \
+    {^result for exprs: \(x_EQ_y___d[0-9]+, NOT_x_EQ_y___d[0-9]+\): Just \(True\)$}
+
+# The threshold of 32 pairs per condition: 2016 pairs for 64 conditions are
+# below it, 2080 pairs for 65 conditions reach it.
+compile_verilog_pass BatchThreshold.bsv "" $witness
+find_regexp [make_bsc_vcomp_output_name BatchThreshold.bsv] \
+    {decideRulePairs: pairs 2016, conditions 64, all at once -, pair checks 2016$}
+find_regexp [make_bsc_vcomp_output_name BatchThreshold.bsv] \
+    {decideRulePairs: pairs 2080, conditions 65, all at once True, pair checks 8$}
+
+set bsc $bsc_limited
+
+# Conditions that can hold two by two but not all together, in a way that is
+# costly for a solver to establish: the batch does not ask it.
+compile_verilog_pass_no_warning BatchPairwiseOnly.bsv mkBatchPairwiseOnly $witness
+find_regexp [make_bsc_vcomp_output_name BatchPairwiseOnly.bsv] \
+    {decideRulePairs: pairs 9180, conditions 136, all at once False, pair checks 9180$}
+
+# 179,700 open pairs under a 2 MB stack: the loop over the pairs must run in
+# constant stack.
+compile_verilog_pass BatchManyPairs.bsv mkBatchManyPairs \
+    "-sat-yices +RTS -K2m -RTS"
+
+# 79,800 exclusive pairs under a 1 MB stack: the result must be built as the
+# pairs are decided.
+compile_verilog_pass_no_warning BatchManyExclusive.bsv mkBatchManyExclusive \
+    "$witness +RTS -K1m -RTS"
+find_regexp [make_bsc_vcomp_output_name BatchManyExclusive.bsv] \
+    {decideRulePairs: pairs 79800, conditions 400, all at once -, pair checks 79800$}
+
+set bsc $bsc_plain
+
+}
+
+# The other backend checks each pair when it meets it, and must build the
+# result in the same way.  (The .bo file is erased so that -u recompiles.)
+if {$has_stp} {
+    erase BatchManyExclusive.bo
+    set bsc $bsc_limited
+    compile_verilog_pass_no_warning BatchManyExclusive.bsv mkBatchManyExclusive \
+        "-sat-stp +RTS -K1m -RTS"
+    set bsc $bsc_plain
+}
+
+}

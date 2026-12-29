@@ -11,7 +11,7 @@ module DisjointTest(
 import qualified Data.Set as S
 import qualified Data.Map as M
 import Control.Monad(foldM {- , when -})
-import Data.List (genericIndex)
+import Data.List (genericIndex, foldl')
 
 import Util(ordPair)
 
@@ -33,7 +33,8 @@ import qualified AExpr2STP as STP
           checkDisjointRulePair, checkDisjointExpr)
 import qualified AExpr2Yices as Yices
          (YState, initYState, addADefToYState,
-          checkDisjointRulePair, checkDisjointExpr)
+          convertRulePair, decideRulePairs, rulePairVerdict, YTerm,
+          checkDisjointExpr)
 
 -- -------------------------
 
@@ -121,17 +122,28 @@ genDisjointSet dt_state rulePairs pragmas = do
       addResult rset (r1,r2) (Just True) = S.insert (r1,r2) (S.insert (r2,r1) rset)
       addResult rset _ _                 = rset
 
-      foldFn (rset, st) p =
+      foldFn (rset, pend, st) p =
           case (checkMERulePair me_state p) of
             res@(Just _) -> let rset' = addResult rset p res
-                            in  return (rset', st)
-            _            -> do (res, st') <- checkDisjointRulePairTop st p
-                               let rset' = addResult rset p res
-                               return (rset', st')
+                            in  rset' `seq` return (rset', pend, st)
+            _ -> do
+                  (res, st') <- convertRulePairTop st p
+                  case res of
+                    Left r -> let rset' = addResult rset p r
+                              in  rset' `seq` return (rset', pend, st')
+                    Right ts -> return (rset, (p, ts):pend, st')
 
-  (res, dt_state') <- foldM foldFn (S.empty, dt_state) rulePairs
+  (res0, pending, dt_state1) <- foldM foldFn (S.empty, [], dt_state) rulePairs
 
-  return (res, dt_state')
+  case dt_state1 of
+    DTS_Yices m ys | not (null pending) -> do
+        ys' <- Yices.decideRulePairs ys
+        let res = foldl' (\ rset (p, ts) ->
+                              addResult rset p (Yices.rulePairVerdict ys' ts))
+                         res0 pending
+        -- forced here, so that the result does not keep the list of pairs
+        res `seq` return (res, DTS_Yices m ys')
+    _ -> return (res0, dt_state1)
 
 
 supportIntersects :: DSupportMap -> (ARuleId, ARuleId) -> Bool
@@ -140,30 +152,22 @@ supportIntersects m (r1, r2) = S.null $ S.intersection s1 s2
           s2 = lookupSupport m r2
 
 
-checkDisjointRulePairTop :: DisjointTestState -> (ARuleId, ARuleId) ->
-                         IO (Maybe Bool, DisjointTestState)
-checkDisjointRulePairTop s p = do
-  let dis = supportIntersects (getSupportMap s) p
-  if (dis) then return (Just False,s)
-    else do checkDisjointRulePair s p
-  -- Self check code.....
-  -- (res, s') <-checkDisjointRulePair s p
-  -- when (dis && (res /= Just False)) $ do
-  --   putStrLn $ "DIS " ++ ppReadable p ++ " --> " ++ ppReadable (res, dis)
-  --   putStrLn $ "XXXXXX " ++ ppReadable (getSupportMap s)
-  --   putStrLn $ "XXXXXX " ++ ppReadable res
-  --   fail "bad disjoint map"
-  -- return (res, s')
-
-
-checkDisjointRulePair :: DisjointTestState -> (ARuleId, ARuleId) ->
-                         IO (Maybe Bool, DisjointTestState)
-checkDisjointRulePair s@(DTS_Yices m yices_state) p = do
-    (res, yices_state') <- Yices.checkDisjointRulePair yices_state p
+-- The result of a rule pair (Left) or, with the Yices backend, its
+-- converted conditions, which decideRulePairs decides with those of the
+-- other pairs (Right).
+convertRulePairTop :: DisjointTestState -> (ARuleId, ARuleId) ->
+                      IO (Either (Maybe Bool) (Yices.YTerm, Yices.YTerm),
+                          DisjointTestState)
+convertRulePairTop s p
+  -- supportIntersects holds when the two conditions share no variable, and
+  -- then the pair is not disjoint
+  | supportIntersects (getSupportMap s) p = return (Left (Just False), s)
+convertRulePairTop (DTS_Yices m yices_state) p = do
+    (res, yices_state') <- Yices.convertRulePair yices_state p
     return (res, DTS_Yices m yices_state')
-checkDisjointRulePair s@(DTS_STP m stp_state) p = do
+convertRulePairTop (DTS_STP m stp_state) p = do
     (res, stp_state') <- STP.checkDisjointRulePair stp_state p
-    return (res, DTS_STP m stp_state')
+    return (Left res, DTS_STP m stp_state')
 
 -- -------------------------
 
