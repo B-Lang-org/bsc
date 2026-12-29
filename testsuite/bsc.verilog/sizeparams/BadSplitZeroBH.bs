@@ -1,0 +1,31 @@
+package BadSplitZeroBH(SplitPair(..), SplitZeroIfc(..), mkSplitZero, sysBadSplitZeroBH) where
+
+-- A method result with split ports.  At n = 0 one of its ports is zero bits wide.
+
+import SplitPorts
+
+struct SplitPair n =
+  lo :: Bit n
+  hi :: Bit 8
+ deriving (Bits)
+
+interface SplitZeroIfc n =
+    getPair :: ShallowSplit (SplitPair n)
+
+{-# verilog mkSplitZero #-}
+mkSplitZero :: Module (SplitZeroIfc n)
+mkSplitZero =
+  module
+    interface
+      getPair = ShallowSplit (SplitPair { lo = 0; hi = 8'h5a; })
+
+{-# verilog sysBadSplitZeroBH #-}
+sysBadSplitZeroBH :: Module Empty
+sysBadSplitZeroBH =
+  module
+    p0 :: SplitZeroIfc 0 <- mkSplitZero
+    rules
+      "r": when True ==> action
+        let a = case p0.getPair of { ShallowSplit p -> p }
+        $display "%h" a.hi
+        $finish 0

@@ -1,0 +1,26 @@
+package StaleBaReq;
+
+// The form that the top module is compiled with.
+
+interface StaleReqLeafIfc#(numeric type n);
+   method Bit#(n) get;
+endinterface
+
+interface StaleReqIfc#(numeric type w);
+   method Bit#(w) get(Bit#(w) x);
+   method Bit#(8) low(Bit#(w) x);
+endinterface
+
+(* synthesize *)
+module mkStaleReqLeaf(StaleReqLeafIfc#(n));
+   method get = 1;
+endmodule
+
+(* synthesize *)
+module mkStaleReq(StaleReqIfc#(w));
+   StaleReqLeafIfc#(TAdd#(w,8)) leaf <- mkStaleReqLeaf;
+   method get(x) = x;
+   method low(x) = 8'h11;
+endmodule
+
+endpackage

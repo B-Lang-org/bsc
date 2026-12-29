@@ -11,7 +11,7 @@ import System.FilePath(takeDirectory)
 import System.IO(hFlush, stdout, hPutStr, stderr, hGetContents, hClose, hSetBuffering, BufferMode(LineBuffering))
 import System.IO(hSetEncoding, utf8)
 import System.Posix.Files(fileMode,  unionFileModes, ownerExecuteMode, groupExecuteMode, setFileMode, getFileStatus, fileAccess)
-import System.Directory(getDirectoryContents, doesFileExist, getCurrentDirectory)
+import System.Directory(getDirectoryContents, doesFileExist, getCurrentDirectory, removeFile)
 import System.Time(getClockTime, ClockTime(TOD)) -- XXX: from old-time package
 import Data.Char(isSpace, toLower, ord)
 import Data.List(intersect, nub, partition, intersperse, sort,
@@ -1353,6 +1353,15 @@ genModuleC errh flags dumpnames time0 toplevel abis =
              let full_name = getFullFilePath encoded_name
                  rel_name = getRelativeFilePath encoded_name
              writeFileCatch errh full_name ((commentC blurb) ++ file)
+             -- Remove the object of a rewritten .cxx file, so that a later link
+             -- cannot reuse it when the C++ compile fails or is interrupted.
+             -- A .h file has no object of its own: imported_BDPI_functions.h
+             -- can sit beside a user object with the same base name.
+             when (hasDotSuf cxxSuffix full_name) $ do
+               let o_name = dropSuf full_name ++ "." ++ objSuffix
+                   ignoreIO :: CE.IOException -> IO ()
+                   ignoreIO _ = return ()
+               CE.catch (removeFile o_name) ignoreIO
              _<- dumpStr errh flags t_start DFwriteC dumpnames name
              return rel_name
 
@@ -2310,7 +2319,7 @@ chkSizesHaveValue apkg =
 chkSizeParamSupport :: Flags -> [PProp] -> APackage -> [EMsg]
 chkSizeParamSupport flags pps apkg
     | null ps   = []
-    | otherwise = bluesimErrs ++ v95Errs ++ dpiErrs ++ bitBlastErrs ++ synthErrs ++ lcErrs ++ salErrs
+    | otherwise = v95Errs ++ dpiErrs ++ bitBlastErrs ++ synthErrs ++ lcErrs ++ salErrs
   where
     ps = apkg_size_params apkg
     pnames = map getIdBaseString ps
@@ -2318,11 +2327,6 @@ chkSizeParamSupport flags pps apkg
     attrWord = if isClassic () then "the `{-# verilog #-}' pragma" else "the synthesize attribute"
     mkErr pos what hint = (pos, ESizePolyUnsupported what pnames hint)
     isSymType = any (not . isConcreteSize) . aTypeSizes
-    bluesimErrs =
-        [ mkErr modPos "Bluesim code generation"
-                ("Compile with `-verilog', or remove " ++ attrWord ++
-                 " so the module is specialized per call site.")
-        | backend flags == Just Bluesim ]
     -- the parameter declarations and their expressions need Verilog-2001
     v95Errs =
         [ mkErr modPos "Verilog-95 output (`-v95')"
