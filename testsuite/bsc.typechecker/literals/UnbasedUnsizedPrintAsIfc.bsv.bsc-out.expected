@@ -1,0 +1,12 @@
+checking package dependencies
+compiling UnbasedUnsizedPrintAsIfc.bsv
+Error: "UnbasedUnsizedPrintAsIfc.bsv", line 5, column 16: (T0020)
+  Type error at:
+    '0
+
+  Expected type:
+    Bool
+
+  Inferred type:
+    Bit#(a__)
+

@@ -61,7 +61,8 @@ import Id
 import IdPrint
 import PreStrings (fsAcute)
 import PreIds(idPrimUnit, idPrimPair, idIsModule,
-              idAction, idActionValue, idPrimSelectFn, id_read)
+              idAction, idActionValue, idPrimSelectFn, id_read,
+              unbasedUnsizedLit)
 import CType
 import VModInfo
 import SchedInfo
@@ -565,6 +566,8 @@ instance PVPrint CExpr where
                  else if (p==1) then t"begin" <+> ppCase d e arms $+$ t"end"
                  else ppCase d e arms
     pvPrint d p (CAny {}) = text "?"
+    -- '0 and '1 are printed as they were written, not as their desugaring
+    pvPrint d p (CVar i) | Just lit <- unbasedUnsizedLit i = text lit
     pvPrint d p (CVar i) = pvpId d i
     pvPrint d p (CStruct _ tyc []) | tyc == idPrimUnit = text "()"
     pvPrint d p (CStruct mb tyc ies) =
