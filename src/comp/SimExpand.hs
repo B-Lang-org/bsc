@@ -2139,7 +2139,8 @@ simExpandParams errh apkg =
         dmap = M.fromList [ (i, aSubst dmap e) | ADef i _ e _ <- defs ]
         port_ids = [ i | AAI_Port (i,_) <- apkg_inputs apkg ]
 
-        inlineArg (Param {}, expr) = aSubst dmap expr
+        inlineArg (Param {}, expr)     = aSubst dmap expr
+        inlineArg (SizeParam {}, expr) = aSubst dmap expr
         inlineArg (Port {},  expr) = aSubst dmap expr
         inlineArg (_,        expr) = expr
 

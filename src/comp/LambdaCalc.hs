@@ -638,6 +638,8 @@ makeModStructDecl modId inps avis =
             Just $ (portFieldId modId i, convAType t)
         mkInputField (AAI_Port (i, t), Param {}) =
             Just $ (paramFieldId modId i, convAType t)
+        mkInputField (AAI_Port (i, t), SizeParam {}) =
+            Just $ (paramFieldId modId i, convAType t)
         mkInputField _ = Nothing
 
         inp_fs = mapMaybe mkInputField inps
@@ -663,6 +665,8 @@ makeModCtor defmap modId inps avis =
         getInputInfo (AAI_Port (i, t), Port {}) =
             Just (modArgId i, convAType t, portFieldId modId i)
         getInputInfo (AAI_Port (i, t), Param {}) =
+            Just (modArgId i, convAType t, paramFieldId modId i)
+        getInputInfo (AAI_Port (i, t), SizeParam {}) =
             Just (modArgId i, convAType t, paramFieldId modId i)
         getInputInfo _ = Nothing
 

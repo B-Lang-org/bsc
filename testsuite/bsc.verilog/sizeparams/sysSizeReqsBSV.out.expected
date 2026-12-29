@@ -1,0 +1,108 @@
+c=0 inc: w0=1 w3=1 width: w0=0 w3=3
+  pick: w1=3 w2=3 w4=3
+  shift at w=1: shl=0 shr=128
+  shl: w2=0 w4=0 shr: w2=32 w4=32
+  mid: same1=0 same5=0 top1=0 top5=0
+  sel: neg4=13 neg9=509 low4=0 low9=0 bit4=0 bit9=0
+c=1 inc: w0=0 w3=2 width: w0=0 w3=3
+  pick: w1=1 w2=1 w4=1
+  shift at w=1: shl=1 shr=129
+  shl: w2=4 w4=4 shr: w2=32 w4=32
+  mid: same1=0 same5=0 top1=1 top5=0
+  sel: neg4=14 neg9=510 low4=1 low9=1 bit4=0 bit9=0
+c=2 inc: w0=1 w3=3 width: w0=0 w3=3
+  pick: w1=3 w2=3 w4=3
+  shift at w=1: shl=2 shr=130
+  shl: w2=8 w4=8 shr: w2=32 w4=32
+  mid: same1=0 same5=0 top1=0 top5=0
+  sel: neg4=15 neg9=511 low4=2 low9=2 bit4=0 bit9=0
+c=3 inc: w0=0 w3=4 width: w0=0 w3=3
+  pick: w1=1 w2=2 w4=3
+  shift at w=1: shl=3 shr=131
+  shl: w2=12 w4=12 shr: w2=32 w4=32
+  mid: same1=1 same5=1 top1=1 top5=0
+  sel: neg4=0 neg9=0 low4=3 low9=3 bit4=0 bit9=0
+c=4 inc: w0=1 w3=5 width: w0=0 w3=3
+  pick: w1=3 w2=3 w4=3
+  shift at w=1: shl=4 shr=132
+  shl: w2=16 w4=16 shr: w2=33 w4=33
+  mid: same1=0 same5=0 top1=0 top5=0
+  sel: neg4=1 neg9=1 low4=4 low9=4 bit4=0 bit9=0
+c=5 inc: w0=0 w3=6 width: w0=0 w3=3
+  pick: w1=1 w2=1 w4=3
+  shift at w=1: shl=5 shr=133
+  shl: w2=20 w4=20 shr: w2=33 w4=33
+  mid: same1=0 same5=0 top1=1 top5=0
+  sel: neg4=2 neg9=2 low4=5 low9=5 bit4=0 bit9=0
+c=6 inc: w0=1 w3=7 width: w0=0 w3=3
+  pick: w1=3 w2=3 w4=3
+  shift at w=1: shl=6 shr=134
+  shl: w2=24 w4=24 shr: w2=33 w4=33
+  mid: same1=0 same5=0 top1=0 top5=0
+  sel: neg4=3 neg9=3 low4=6 low9=6 bit4=0 bit9=0
+c=7 inc: w0=0 w3=8 width: w0=0 w3=3
+  pick: w1=1 w2=2 w4=3
+  shift at w=1: shl=7 shr=135
+  shl: w2=28 w4=28 shr: w2=33 w4=33
+  mid: same1=0 same5=0 top1=1 top5=0
+  sel: neg4=4 neg9=4 low4=7 low9=7 bit4=0 bit9=0
+c=8 inc: w0=1 w3=9 width: w0=0 w3=3
+  pick: w1=3 w2=3 w4=3
+  shift at w=1: shl=8 shr=136
+  shl: w2=32 w4=32 shr: w2=34 w4=34
+  mid: same1=0 same5=0 top1=0 top5=0
+  sel: neg4=5 neg9=5 low4=8 low9=8 bit4=1 bit9=1
+c=9 inc: w0=0 w3=10 width: w0=0 w3=3
+  pick: w1=1 w2=1 w4=3
+  shift at w=1: shl=9 shr=137
+  shl: w2=36 w4=36 shr: w2=34 w4=34
+  mid: same1=0 same5=0 top1=1 top5=0
+  sel: neg4=6 neg9=6 low4=9 low9=9 bit4=1 bit9=1
+c=10 inc: w0=1 w3=11 width: w0=0 w3=3
+  pick: w1=3 w2=3 w4=3
+  shift at w=1: shl=10 shr=138
+  shl: w2=40 w4=40 shr: w2=34 w4=34
+  mid: same1=0 same5=0 top1=0 top5=0
+  sel: neg4=7 neg9=7 low4=10 low9=10 bit4=1 bit9=1
+c=11 inc: w0=0 w3=12 width: w0=0 w3=3
+  pick: w1=1 w2=2 w4=3
+  shift at w=1: shl=11 shr=139
+  shl: w2=44 w4=44 shr: w2=34 w4=34
+  mid: same1=0 same5=0 top1=1 top5=0
+  sel: neg4=8 neg9=8 low4=11 low9=11 bit4=1 bit9=1
+c=12 inc: w0=1 w3=13 width: w0=0 w3=3
+  pick: w1=3 w2=3 w4=3
+  shift at w=1: shl=12 shr=140
+  shl: w2=48 w4=48 shr: w2=35 w4=35
+  mid: same1=0 same5=0 top1=0 top5=0
+  sel: neg4=9 neg9=9 low4=12 low9=12 bit4=1 bit9=1
+c=13 inc: w0=0 w3=14 width: w0=0 w3=3
+  pick: w1=1 w2=1 w4=3
+  shift at w=1: shl=13 shr=141
+  shl: w2=52 w4=52 shr: w2=35 w4=35
+  mid: same1=0 same5=0 top1=1 top5=0
+  sel: neg4=10 neg9=10 low4=13 low9=13 bit4=1 bit9=1
+c=14 inc: w0=1 w3=15 width: w0=0 w3=3
+  pick: w1=3 w2=3 w4=3
+  shift at w=1: shl=14 shr=142
+  shl: w2=56 w4=56 shr: w2=35 w4=35
+  mid: same1=0 same5=0 top1=0 top5=0
+  sel: neg4=11 neg9=11 low4=14 low9=14 bit4=1 bit9=1
+c=15 inc: w0=0 w3=0 width: w0=0 w3=3
+  pick: w1=1 w2=2 w4=2
+  shift at w=1: shl=15 shr=143
+  shl: w2=60 w4=60 shr: w2=35 w4=35
+  mid: same1=0 same5=0 top1=1 top5=0
+  sel: neg4=12 neg9=12 low4=15 low9=15 bit4=1 bit9=1
+c=16 inc: w0=1 w3=1 width: w0=0 w3=3
+  pick: w1=3 w2=3 w4=3
+  shift at w=1: shl=16 shr=144
+  shl: w2=64 w4=64 shr: w2=36 w4=36
+  mid: same1=0 same5=0 top1=0 top5=1
+  sel: neg4=13 neg9=13 low4=0 low9=0 bit4=0 bit9=0
+c=17 inc: w0=0 w3=2 width: w0=0 w3=3
+  pick: w1=1 w2=1 w4=1
+  shift at w=1: shl=17 shr=145
+  shl: w2=68 w4=68 shr: w2=36 w4=36
+  mid: same1=0 same5=0 top1=1 top5=1
+  sel: neg4=14 neg9=14 low4=1 low9=1 bit4=0 bit9=0

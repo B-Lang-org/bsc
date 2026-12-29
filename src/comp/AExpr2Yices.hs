@@ -25,7 +25,7 @@ import Id(getIdBaseString, dummy_id)
 import Prim
 import IntLit
 import ASyntax
-import ASyntaxUtil(aAnds, aSizeC)
+import ASyntaxUtil(aAnds, aSize, aSizeC)
 import VModInfo(VModInfo)
 import PFPrint
 import Util(itos, map_insertMany, makePairs)
@@ -241,6 +241,8 @@ checkNotEq :: YState -> AExpr -> AExpr -> IO (Maybe Bool, YState)
 checkNotEq s e1 e2 = runStateT (checkNotEqM e1 e2) s
 
 checkEqM :: AExpr -> AExpr -> YM (Maybe Bool)
+checkEqM e1 e2 | not (isConcreteSize (aSize e1)) || not (isConcreteSize (aSize e2)) =
+  return (if e1 == e2 then Just True else Nothing)
 checkEqM e1 e2 = withTraceTest $ do
 
   when traceTest $ traceM("checking eq: " ++ ppString (e1,e2))
@@ -269,6 +271,8 @@ checkEqM e1 e2 = withTraceTest $ do
               Nothing    -> Nothing
 
 checkNotEqM :: AExpr -> AExpr -> YM (Maybe Bool)
+checkNotEqM e1 e2 | not (isConcreteSize (aSize e1)) || not (isConcreteSize (aSize e2)) =
+  return (if e1 == e2 then Just False else Nothing)
 checkNotEqM e1 e2 = withTraceTest $ do
 
   when traceTest $ traceM("checking not eq: " ++ ppString (e1,e2))
@@ -576,6 +580,9 @@ convAExpr2YExpr mty (ASAny (ATBitC width) _) = do
     str <- getAnyName
     makeDeclAndVar mty str width
 
+convAExpr2YExpr mty orig@(APrim i (ATBitC width) p args)
+    | any (not . isConcreteSize . aSize) args =
+    addUnknownExpr mty orig width
 convAExpr2YExpr mty (APrim i (ATBitC width) p args) = do
     when traceConv $ traceM("conv prim " ++ ppString p)
     convPrim2YExpr mty p i width args

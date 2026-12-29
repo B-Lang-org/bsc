@@ -4,7 +4,7 @@ module TCMisc(
         reducePred, reducePredsAggressive, expTFun, expTConPred,
         findAssump, mkQualType, closeFD, niceTypes,
         unifyFnFrom, unifyFnTo, unifyFnFromTo,
-        mkSchemeNoBVs, rmPatLit, rmQualLit, expandSynN, normT, expandFullType,
+        mkSchemeNoBVs, rmPatLit, rmQualLit, expandSynN, expandSymNumType, normT, expandFullType,
         unify, unifyNoEq,
         mkVPred, mkVPredNoNewPos, mkVPredFromPred, toPredWithPositions, toPred,
         defaultClasses,
@@ -931,6 +931,27 @@ expandSynN flags s t =
                    normT t
    of  Left msg -> internalError ("expandSynN " ++ ppReadable msg)
        Right t  -> t
+
+-- Reduce symbolic associated type functions (such as SizeOf#(Pkt#(w)))
+-- whose expansion solves fresh existential variables via functional
+-- dependencies (e.g. Bits#(Pkt#(w), _n) -> Add#(w, 8, _n) -> TAdd#(w, 8)).
+-- Leaves the type unchanged if reduction fails or leaves unsatisfied preds.
+expandSymNumType :: Flags -> SymTab -> Type -> Type
+expandSymNumType flags s t =
+   let boundTVs = tv t
+   in  case tiResult $ runTI flags False s $
+                do addBoundTVs boundTVs
+                   let t' = expandSyn t
+                   (ps, t'') <- expTFun t'
+                   if null ps
+                     then return t''
+                     else do (ps', _) <- satisfyFV boundTVs [] ps
+                             if null ps'
+                               then do sub <- getSubst
+                                       return (expandSyn (apSub sub t''))
+                               else return t'
+       of Left _   -> t
+          Right t1 -> t1
 
 normT :: Type -> TI Type
 normT t = do

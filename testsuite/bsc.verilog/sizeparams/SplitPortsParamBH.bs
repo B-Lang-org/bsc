@@ -1,0 +1,63 @@
+package SplitPortsParamBH(Pair(..), SplitParamIfc(..), mkSplitParam, sysSplitPortsParamBH) where
+
+import SplitPorts
+
+struct Pair n =
+  lo :: Bit n
+  hi :: Bit (TAdd n 1)
+ deriving (Bits)
+
+interface SplitParamIfc n =
+    put  :: ShallowSplit (Pair n) -> Action
+    get  :: ShallowSplit (Pair n)
+    swap :: ShallowSplit (Pair n) -> ActionValue (ShallowSplit (Pair n))
+
+{-# verilog mkSplitParam #-}
+mkSplitParam :: Module (SplitParamIfc n)
+mkSplitParam =
+  module
+    r   :: Reg (Pair n) <- mkReg (Pair { lo = 0; hi = 0; })
+    acc :: Reg (Bit n)  <- mkReg 0
+    interface
+      put (ShallowSplit p) = r := p
+      get = ShallowSplit r
+      swap (ShallowSplit p) = do
+        acc := acc + p.lo
+        return $ ShallowSplit $ Pair { lo = r.lo + p.lo + acc; hi = r.hi ^ p.hi; }
+
+{-# verilog sysSplitPortsParamBH #-}
+sysSplitPortsParamBH :: Module Empty
+sysSplitPortsParamBH =
+  module
+    u1  :: SplitParamIfc 1  <- mkSplitParam
+    u8  :: SplitParamIfc 8  <- mkSplitParam
+    u33 :: SplitParamIfc 33 <- mkSplitParam
+    step :: Reg (Bit 3) <- mkReg 0
+    rules
+      "count": when True ==> step := step + 1
+      "put": when step == 0 ==> action
+        u1.put  $ ShallowSplit $ Pair { lo = 1; hi = 2; }
+        u8.put  $ ShallowSplit $ Pair { lo = 8'hA5; hi = 9'h1C3; }
+        u33.put $ ShallowSplit $ Pair { lo = 33'h1_2345_6789; hi = 34'h2_89AB_CDEF; }
+      "get": when step == 1 ==> action
+        let g1 = case u1.get of { ShallowSplit p -> p }
+        let g8 = case u8.get of { ShallowSplit p -> p }
+        let g33 = case u33.get of { ShallowSplit p -> p }
+        $display "get: %h %h | %h %h | %h %h" g1.lo g1.hi g8.lo g8.hi g33.lo g33.hi
+      "swap": when step == 2 ==> action
+        s1  <- u1.swap  $ ShallowSplit $ Pair { lo = 1; hi = 1; }
+        s8  <- u8.swap  $ ShallowSplit $ Pair { lo = 8'h5B; hi = 9'h03C; }
+        s33 <- u33.swap $ ShallowSplit $ Pair { lo = 33'h0_FFFF_FFFF; hi = 34'h1_0000_0001; }
+        let p1 = case s1 of { ShallowSplit p -> p }
+        let p8 = case s8 of { ShallowSplit p -> p }
+        let p33 = case s33 of { ShallowSplit p -> p }
+        $display "swap: %h %h | %h %h | %h %h" p1.lo p1.hi p8.lo p8.hi p33.lo p33.hi
+      "swap2": when step == 3 ==> action
+        s1  <- u1.swap  $ ShallowSplit $ Pair { lo = 0; hi = 2; }
+        s8  <- u8.swap  $ ShallowSplit $ Pair { lo = 8'h01; hi = 9'h100; }
+        s33 <- u33.swap $ ShallowSplit $ Pair { lo = 33'h1_0000_0000; hi = 34'h0; }
+        let p1 = case s1 of { ShallowSplit p -> p }
+        let p8 = case s8 of { ShallowSplit p -> p }
+        let p33 = case s33 of { ShallowSplit p -> p }
+        $display "swap2: %h %h | %h %h | %h %h" p1.lo p1.hi p8.lo p8.hi p33.lo p33.hi
+      "done": when step == 4 ==> $finish 0

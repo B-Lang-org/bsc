@@ -75,7 +75,7 @@ module ISyntax(
         getInoutClock,
         getInoutReset,
         getWireInfo,
-        isIConInt, isIConReal, isIConParam,
+        isIConInt, isIConReal, isIConParam, isIConSize,
         IATFCache, mergeIATFCaches
         ) where
 
@@ -190,7 +190,7 @@ data IAbstractInput =
         -- clock osc and maybe gate
         IAI_Clock Id (Maybe Id) |
         IAI_Reset Id |
-        IAI_Inout Id Integer
+        IAI_Inout Id IType
         -- room to add other types here, like:
         --   IAI_Struct [(Id, IType)]
     deriving (Eq, Show, Generic.Data, Generic.Typeable)
@@ -855,6 +855,10 @@ data IConInfo a =
         | ICPosition { iConType :: IType, iPosition :: [Position] }
         | ICType { iConType :: IType, iType :: IType }
         | ICPred { iConType :: IType, iPred :: Pred a }
+        -- symbolic integer expression over numeric type parameters
+        -- (created by PrimValueOf and symbolic integer ops in IExpand;
+        -- never serialized to .bo files)
+        | ICSize { iConType :: IType, iSizeVal :: !IType }
         deriving (Show, Generic.Data, Generic.Typeable)
 
 ordC :: IConInfo a -> Int
@@ -893,6 +897,7 @@ ordC (ICPosition { }) = 29
 ordC (ICType { }) = 30
 ordC (ICPred { }) = 31
 ordC (ICMethod { }) = 32
+ordC (ICSize { }) = 33
 
 instance Eq (IConInfo a) where
     x == y  =  cmpC x y == EQ
@@ -910,7 +915,7 @@ cmpC c1 c2 =
         case c1 of
         ICDef { } -> EQ
         ICPrim { } -> EQ
-        ICForeign { } -> compare (fcallNo c1) (fcallNo c2)
+        ICForeign { iConType = t1 } -> compare (fcallNo c1, t1) (fcallNo c2, iConType c2)
         -- XXX ICCon should check conNo and numCon instead of relying
         -- on the identifier equality from ICon
         ICCon { iConType = t1 } -> compare t1 (iConType c2)
@@ -933,7 +938,7 @@ cmpC c1 c2 =
         ICValue { } -> EQ
         ICMethArg { } -> EQ
         ICModPort { } -> EQ
-        ICModParam { } -> EQ
+        ICModParam { iConType = t1 } -> compare t1 (iConType c2)
         ICIFace { ifcTyId = ti1, ifcIds = is1 } -> compare (ti1, is1) (ifcTyId c2, ifcIds c2)
         ICRuleAssert { iAsserts = asserts } -> compare asserts (iAsserts c2)
         ICSchedPragmas { iPragmas = pragmas } -> compare pragmas (iPragmas c2)
@@ -954,8 +959,9 @@ cmpC c1 c2 =
         ICPosition { iPosition = p1 } -> compare p1 (iPosition c2)
         ICType {iType = t1 } -> compare t1 (iType c2)
         ICPred {iPred = p1 } -> compare p1 (iPred c2)
+        ICSize {iConType = t1, iSizeVal = s1} -> compare (t1, s1) (iConType c2, iSizeVal c2)
 
-isIConInt, isIConReal, isIConParam :: IExpr a -> Bool
+isIConInt, isIConReal, isIConParam, isIConSize :: IExpr a -> Bool
 isIConInt (ICon _ (ICInt { })) = True
 isIConInt _ = False
 
@@ -964,6 +970,9 @@ isIConReal _ = False
 
 isIConParam (ICon _ (ICModParam { })) = True
 isIConParam _ = False
+
+isIConSize (ICon _ (ICSize { })) = True
+isIConSize _ = False
 
 -- ============================================================
 -- value/type substitution, free value/type variables
@@ -1200,6 +1209,8 @@ instance PPrint (IExpr a) where
     pPrint d p (ICon _ (ICChar _ c)) = text (show c)
     pPrint d@PDDebug p (ICon _ (ICInt { iConType = t, iVal = i })) = pPrint d p i <> text "::" <> pPrint d maxPrec t
     pPrint d p (ICon _ (ICInt { iConType = t, iVal = i })) = pPrint d p i
+    pPrint d@PDDebug p (ICon _ (ICSize { iConType = t, iSizeVal = s })) = pPrint d p s <> text "::" <> pPrint d maxPrec t
+    pPrint d p (ICon _ (ICSize { iSizeVal = s })) = pPrint d p s
     pPrint d p (ICon _ (ICReal { iConType = t, iReal = r })) = pPrint d p r
     pPrint d@PDDebug p (ICon i ict) = ppId d i <> text "::" <> pPrint d maxPrec (iConType ict)
     pPrint d p ict@(ICon i (ICForeign {fcallNo = (Just n)})) = ppId d i <> text ("#" ++ show n)
@@ -1273,6 +1284,7 @@ instance NFData (IConInfo a) where
     rnf (ICPosition x1 x2) = rnf2 x1 x2
     rnf (ICType x1 x2) = rnf2 x1 x2
     rnf (ICPred x1 x2) = rnf2 x1 x2
+    rnf (ICSize x1 x2) = rnf2 x1 x2
 
 instance NFData (IStateVar a) where
     rnf x = (x==x) `seq` ()                -- XXX (does not evaluate IStateVar components)
@@ -1495,6 +1507,7 @@ showTypelessCI (ICLazyArray {iConType = t, iArray = arr}) = "(ICLazyArray _ " ++
 showTypelessCI (ICPosition {iConType = t, iPosition = pos}) = "(ICPosition _ " ++ (show pos) ++ ")"
 showTypelessCI (ICType {iType = t}) = "(ICType _ " ++ (show t) ++ ")"
 showTypelessCI (ICPred {iPred = p}) = "(ICPred _ " ++ (show p) ++ ")"
+showTypelessCI (ICSize {iSizeVal = s}) = "(ICSize _ " ++ (show s) ++ ")"
 
 showTypelessStateVar :: IStateVar a -> String
 showTypelessStateVar (IStateVar b ui i v es ts mts ncs nrs l) =

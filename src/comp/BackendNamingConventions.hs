@@ -5,9 +5,10 @@ module BackendNamingConventions
      xLateIdUsingFStringMap,
      xLateFStringUsingFStringMap,
 
-     isRegInst, isClockCrossingRegInst,
+     isRegInst, isClockCrossingRegInst, isInlinedRegInst,
      isRegN, isRegUN, isRegA, isRegAligned,
      getRegClock, getRegReset, getRegInit, getRegWidth,
+     getInstDataWidth,
      mkDIN, mkEN, mkQOUT,
      regReadResId, regWriteEnId, regWriteArgId,
 
@@ -40,6 +41,7 @@ import Flags(Flags, removeReg, removeCross)
 import Position(Position, getPosition, noPosition)
 
 import ASyntax
+import ASyntaxUtil(aExprToSizeExpr)
 import VModInfo
 import SchedInfo(SchedInfo(..), MethodConflictInfo(..))
 
@@ -195,6 +197,16 @@ isRegInst avi = (isRegN avi) || (isRegUN avi) || (isRegA avi)
 isClockCrossingRegInst :: AVInst -> Bool
 isClockCrossingRegInst avi = isRegInst avi && (length(getAVInputClocks avi) > 1)
 
+-- Whether the Verilog backend inlines this register instance as a Verilog reg
+-- in the parent module (InlineReg) instead of instantiating a Reg* module:
+-- -inline-reg, except that clock-crossing registers also need -inline-cross.
+-- AVerilog (which instances to inline), AVeriQuirks (whose parameters become
+-- expressions in the module body) and the name map below must agree on this.
+isInlinedRegInst :: Flags -> AVInst -> Bool
+isInlinedRegInst flags avi =
+    removeReg flags && isRegInst avi &&
+    (not (isClockCrossingRegInst avi) || removeCross flags)
+
 -- ---------------
 -- Names of ports and parameters on primtive registers
 
@@ -234,7 +246,11 @@ findParam :: VName -> AVInst -> AExpr
 findParam lookupname (AVInst { avi_vmi = vi, avi_iargs = es }) =
     let pairs :: [(VArgInfo, AExpr)]
         pairs = zip (vArgs vi) es
-        exprs = [ e | (Param name, e) <- pairs,
+        exprs = [ e | (ai, e) <- pairs,
+                      name <- case ai of
+                                Param n     -> [n]
+                                SizeParam n -> [n]
+                                _           -> [],
                       name == lookupname ]
     in  case (exprs) of
           [e] -> e
@@ -265,6 +281,25 @@ widthParamName = VName widthParamStr
 getRegInit ,getRegWidth :: AVInst -> AExpr
 getRegInit = findParam initParamName
 getRegWidth = findParam widthParamName
+
+-- Extract the exact symbolic/concrete data bit-width of an inlined primitive
+-- instance (RegN/UN/A, CRegN5/UN5/A5, RWire, BypassWire) from its method port
+-- types rather than decoding its lowered Verilog parameter expression.
+getInstDataWidth :: AVInst -> Maybe ASize
+getInstDataWidth avi =
+    let dataPorts = [VName "Q_OUT", VName "Q_OUT_0", VName "WGET"]
+        fromMeths =
+            [ sz
+            | (Method _ _ _ _ _ [(vn, _)] _, (_, _, [ATBit sz]))
+                  <- zip (vFields (avi_vmi avi)) (avi_meth_types avi)
+            , vn `elem` dataPorts ]
+    in  case fromMeths of
+          (sz : _) -> Just sz
+          [] -> case avi_type avi of
+                  ATAbstract _ [sz] -> Just sz
+                  _ -> case avi_iargs avi of
+                         (e : _) -> aExprToSizeExpr e
+                         []      -> Nothing
 
 -- ----------
 -- method ports
@@ -459,7 +494,7 @@ createVerilogNameMapForAVInst flags avi@(AVInst { avi_vname = inst_id,
         -- create a special map for register instance (without $Q_OUT)
         reg_map = updateVerilogNameMapForReg avi default_map
         -- choose which to return
-        result = if ((removeReg flags) && (isRegInst avi) && ((not (isClockCrossingRegInst avi)) || (removeCross flags)))
+        result = if isInlinedRegInst flags avi
                  then reg_map
                  else default_map
     in  -- trace("result =" ++ (ppReadable result)) $

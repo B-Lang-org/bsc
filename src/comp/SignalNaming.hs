@@ -94,7 +94,11 @@ signalNameFromAExpr' (expr@ASParam { }) =
 signalNameFromAExpr' (expr@ASDef { }) =
     dropGeneratedSuffixes (ppString (ae_objid expr))
 signalNameFromAExpr' (expr@ASInt { }) =
-    dropGeneratedSuffixes (ppString (ae_ival expr))
+    -- a literal of symbolic width can be negative, and a name cannot have '-'
+    let s = case ppString (ae_ival expr) of
+              ('-':cs) -> "NEG_" ++ cs
+              cs       -> cs
+    in  dropGeneratedSuffixes s
 signalNameFromAExpr' (expr@ASReal { }) =
     -- replace decimal point with 'd'
     -- replace negative sign with 'neg' (for example in "1e-2")
