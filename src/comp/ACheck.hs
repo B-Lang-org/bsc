@@ -165,24 +165,15 @@ chkAExpr e@(APrim _ t PrimMul es) =
                 t
             else
                 internalError ("chkAExpr * : " ++ ppReadable e)
+-- the quotient has the size of the dividend, the remainder that of the divisor
 chkAExpr e@(APrim _ t PrimQuot es) =
-        let ts = map chkAExpr es
-            getBit (ATBit n) = n
-            getBit _ = internalError("ACheck checkAExpr.getBit" ++ (show e))
-        in  if all isBit ts && isBit t && eqASize (getBit t) (getBit (ts!!0))
-            then
-                t
-            else
-                internalError ("chkAExpr * : " ++ ppReadable e)
+        case (t, map chkAExpr es) of
+          (ATBit n, [ATBit n1, ATBit _]) | eqASize n n1 -> t
+          _ -> internalError ("chkAExpr quot : " ++ ppReadable e)
 chkAExpr e@(APrim _ t PrimRem es) =
-        let ts = map chkAExpr es
-            getBit (ATBit n) = n
-            getBit _ = internalError("ACheck checkAExpr.getBit" ++ (show e))
-        in  if all isBit ts && isBit t && eqASize (getBit t) (getBit (ts!!1))
-            then
-                t
-            else
-                internalError ("chkAExpr * : " ++ ppReadable e)
+        case (t, map chkAExpr es) of
+          (ATBit n, [ATBit _, ATBit n2]) | eqASize n n2 -> t
+          _ -> internalError ("chkAExpr rem : " ++ ppReadable e)
 chkAExpr e@(APrim _ t PrimConcat es) =
         let ts = map chkAExpr es
             getBit (ATBit n) = n
