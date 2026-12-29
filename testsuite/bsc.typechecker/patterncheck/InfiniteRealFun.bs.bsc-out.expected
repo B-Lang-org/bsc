@@ -1,0 +1,16 @@
+checking package dependencies
+compiling InfiniteRealFun.bs
+Warning: "InfiniteRealFun.bs", line 7, column 9: (T0165)
+  Pattern matching in the clauses for `infinite' is not exhaustive. The
+  following patterns are not covered:
+    v when v is not one of {1.0e309, -1.0e309} _
+    (-1.0e309) False
+Warning: "InfiniteRealFun.bs", line 8, column 9: (T0166)
+  This pattern in the clauses for `infinite' can never match, because the
+  preceding patterns cover all of its cases:
+    1.0e309 _
+Warning: "InfiniteRealFun.bs", line 10, column 10: (T0166)
+  This pattern in the clauses for `infinite' can never match, because the
+  preceding patterns cover all of its cases:
+    (-1.0e309) True
+All packages are up to date.

@@ -1,0 +1,13 @@
+package RealLiteral where
+
+-- Real literals are printed as real literals that are read back, in a
+-- pattern as in an expression.  One that overflows is infinite; no other
+-- literal has that value, so it is printed as a literal that overflows.
+arm :: Real -> Integer
+arm 0.01 = 0
+arm 12345678.9 = 1
+arm 1e309 = 2
+arm _ = 3
+
+big :: Real
+big = 1e309

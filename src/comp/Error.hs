@@ -463,7 +463,6 @@ data ErrMsg =
         | EStringEOF                    -- ^ end of file inside string
         | ESyntax !String ![String]     -- ^ found token, expected tokens
         | EUnsupportedBitVector         -- ^ bit vectors [N:0] only
-        | EUnsupportedNumReal String    -- ^ real numbers not supported
         | EUnsupportedNumUndetermined String -- ^ number with x's and z's
         | EUnsupportedPatAll1 String    -- ^ '1 not supported as pattern
         | EMixedLitInNonPatCase String  -- ^ ? not allowed in non-pattern case
@@ -1511,8 +1510,7 @@ getErrorText (EBadSymbol op) =
     (Parse 94, empty, s2par ("Unknown symbol: " ++ quote op))
 getErrorText (EForbiddenTuple) =
     (Parse 95, empty, s2par "Tuple not allowed here, or wrong length")
-getErrorText (EUnsupportedNumReal num) =
-    (Parse 96, empty, s2par ("Fractional numeric literals not supported: " ++ quote num))
+-- Removed Parse 96 (EUnsupportedNumReal), now that a BSV pattern can be a real literal
 getErrorText (EUnsupportedNumUndetermined num) =
     (Parse 97, empty, s2par ("Numeric literals with X or Z not supported: " ++ quote num))
 getErrorText (EUnsupportedPatAll1 num) =

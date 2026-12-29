@@ -54,8 +54,19 @@ compile_ppp_pass TypedefStructPolymorphic.bsv
 # the library package PopCount
 compile_ppp_pass PopCount0.bsv
 
+# an infinite real literal in a pattern
+compile_ppp_pass InfiniteRealPattern.bsv
+
+# real literal patterns
+compile_ppp_pass RealLiteralPattern.bsv
+
 # Map (function arguments)
 compile_ppp_pass Map.bsv
+
+# real literals, also infinite ones
+compile_ppp_pass RealLiteral.bsv
+find_n_strings RealLiteral.bsv-pretty-out.bsv {big = 1.0e309;} 1
+find_n_strings RealLiteral.bsv-pretty-out.bsv {negBig = -1.0e309;} 1
 
 # typeclass with associated type function
 compile_ppp_pass TypeclassATF.bsv
