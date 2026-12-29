@@ -348,6 +348,19 @@ output ports). \\
 {\bf module} {\bf porttypes} {\em modname}& Returns a list of  the types of the ports in
 the module. \\
 \hline
+{\bf module} {\bf wiretypecandidates} {\em modname}& Returns a list of pairs
+of a signal name and a list of types.  The list has the names of
+\te{module wiretypemap} and the names of internal signals for which a
+source type was seen.  The types of a name are its declared types and the
+source types that the compiler saw where the value was packed or unpacked;
+they are in the order of their text.  \te{module wiretypemap} gives one
+type for a name: it shows a source type for a name that is declared as
+\te{Bit} only when exactly one source type of that width was seen.  The
+compiler sees a source type only where it evaluates a \te{pack} or
+\te{unpack} of a value that has a signal of its own, so a name can lack a
+type that the source gives it, and a struct with one field can be listed
+with the type of the field. \\
+\hline
 {\bf module} {\bf list}& Returns a list of all loaded modules.\\
 \hline
 \hline

@@ -6,6 +6,12 @@ bsc_compile TestSchedErr.bsv {-verilog -elab}
 bsc_compile TaggedUnionPoly.bsv
 bsc_compile WireTypes.bsv {-verilog -elab}
 bsc_compile WireTypeMapCases.bsv {-verilog -elab}
+bsc_compile CoercionTypes.bsv {-verilog -elab}
+bsc_compile AliasCoercionTypes.bsv {-verilog -elab}
+bsc_compile CoercionMethodConds.bsv {-verilog -elab -keep-method-conds}
+bsc_compile CoercionOrder.bsv {-verilog -elab}
+bsc_compile CoercionSameName.bsv {-sim -elab}
+bsc_compile DeadCoercion.bsv {-verilog -elab}
 bsc_compile SplitPortsTest.bs {-verilog -elab}
 bsc_compile ClockTest.bsv {-verilog -elab}
 
@@ -53,6 +59,26 @@ bluetcl_run_compare_pass module.tcl
 bluetcl_run_compare_pass wiretypemap.tcl
 bluetcl_run_compare_pass wiretypemap_order.tcl
 bluetcl_run_compare_pass wiretypemap_cases.tcl
+
+# Evaluated pack/unpack source types survive .ba serialization. Multiple
+# interpretations from CSE/repack are explicit in wiretypecandidates; the
+# existing wiretypemap only refines unambiguous interpretations.
+bluetcl_run_compare_pass coerciontypes.tcl
+bluetcl_run_compare_pass aliascoerciontypes.tcl
+# The order of the candidates does not depend on what the session loaded
+bluetcl_run_compare_pass coercionorder.tcl
+# Two wires of one name and different sizes keep separate rows
+bluetcl_run_compare_pass coercionsamename.tcl
+
+# An observation must not keep or copy logic that the module drops: the
+# shared logic of the rule that never fires would be written as a tree
+# (about 18 MB instead of 3 kB).
+set dead_ba [file join [absolute $srcdir] $subdir mkDeadCoercion.ba]
+if {[file exists $dead_ba] && [file size $dead_ba] < 100000} {
+    pass "`mkDeadCoercion.ba' holds no dropped logic"
+} else {
+    fail "`mkDeadCoercion.ba' should hold no dropped logic"
+}
 
 # Coverage: SplitPorts sub-interface with collapsed method arg
 bluetcl_run_compare_pass splitports.tcl
