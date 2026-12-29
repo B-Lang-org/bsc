@@ -62,5 +62,25 @@ compile_verilog_pass AlwaysReady_OnModule_FullInterface.bsv
 compile_verilog_pass AlwaysReady_OnModule_OneMethod.bsv
 compile_verilog_pass AlwaysReady_OnSubinterface.bsv
 
+# Several always_ready and always_enabled attributes on one module: every
+# attribute is consulted, a subinterface method is matched by its flattened
+# name, and always_enabled implies always_ready
+compile_verilog_pass AlwaysReady_SeveralAttributes.bsv
+if { $vtest == 1 } {
+string_does_not_occur mkSeveralLists.v {EN_a}
+string_does_not_occur mkSeveralLists.v {RDY_a}
+string_occurs mkSeveralLists.v {EN_b}
+string_does_not_occur mkSeveralLists.v {RDY_b}
+string_does_not_occur mkSeveralLists.v {RDY_s_get}
+string_occurs mkSeveralLists.v {RDY_c}
+string_occurs mkSeveralLists.v {RDY_s_put}
+string_does_not_occur mkSeveralListWhole.v {RDY_}
+string_does_not_occur mkSeveralListWhole.v {EN_a}
+string_occurs mkSeveralListWhole.v {EN_b}
+string_does_not_occur mkSeveralWholeList.v {RDY_}
+string_does_not_occur mkSeveralWholeList.v {EN_a}
+string_occurs mkSeveralWholeList.v {EN_b}
+}
+
 # ===============
 

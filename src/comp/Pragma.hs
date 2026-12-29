@@ -636,7 +636,9 @@ isAlwaysEn (pp:pps) i = isAlwaysEn pps i
 -- NOTE: always_enabled implies always_ready
 -- Applied to the pragmas alone, this builds each listed pragma's RDY ids
 -- once, as a lazy list shared by every call of the result, so callers
--- testing many ids should bind (isAlwaysRdy pps).  Each id is still made
+-- testing many ids should bind (isAlwaysRdy pps).  A call that passes both
+-- arguments builds the lists again, unless the optimizer floats the
+-- application out of the caller's loop.  Each id is still made
 -- by the first call that reaches it, so names are interned in the same order.
 isAlwaysRdy :: [PProp] -> Id -> Bool
 isAlwaysRdy pps = \i -> check i rdyLists

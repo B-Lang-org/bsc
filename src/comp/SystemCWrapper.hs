@@ -128,13 +128,14 @@ wrapSystemC flags sim_system = do
 
         -- module ports
         method_info = mapMaybe (getPortInfo pps) (sp_interface top_pkg)
+        isAR = isAlwaysRdy pps
         mk_port_map_entry (mid, (en, ins, ri, act, _)) =
             let en_list  = maybe [] (\vn -> [(1,vName_to_id vn,True,False)]) en
                 in_list  = [ (aSize t,i,True,False) | (t,i,_) <- ins ]
                 ret_list = maybe [] (\(t,vn) -> [(aSize t,vName_to_id vn,False,act)]) ri
                 ports = filter (\(n,_,_,_) -> n>0)
                                (en_list ++ in_list ++ ret_list)
-                always_rdy = (isRdyId mid) && (isAlwaysRdy pps mid)
+                always_rdy = (isRdyId mid) && (isAR mid)
             in if ((null ports) || always_rdy) then Nothing else Just (mid, ports)
         port_entries = mapMaybe mk_port_map_entry method_info
         port_map = M.fromList port_entries

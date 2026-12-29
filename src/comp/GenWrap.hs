@@ -849,7 +849,8 @@ genIfc trec args knd =
        -- lookup interface pragmas from symt and pass them in.
        iprags <- getInterfacePrags rootId
        let prefix = noPrefixes { ifcp_pragmas = iprags }
-       fieldprops <- mapM (genIfcField' trec rootId prefix ) fts
+       let isAR = isAlwaysRdy (rec_pprops trec)
+       fieldprops <- mapM (genIfcField' isAR trec rootId prefix ) fts
        let (fields,ppropss) = unzip fieldprops
        let newprops = concat ppropss
        --
@@ -863,8 +864,8 @@ genIfc trec args knd =
 -- Generate the ifc fields
 -- And any new AR AE pragmas from the methods
 -- Note: The FInf are assumed to have unqualified field names.
-genIfcField :: IfcTRec -> Id -> IfcPrefixes -> FInf -> GWMonad ([CField], [PProp] )
-genIfcField trec ifcIdIn prefixes (FInf fieldIdQ argtypes rettype _) =
+genIfcField :: (Id -> Bool) -> IfcTRec -> Id -> IfcPrefixes -> FInf -> GWMonad ([CField], [PProp] )
+genIfcField isAR trec ifcIdIn prefixes (FInf fieldIdQ argtypes rettype _) =
     do
        -- get relevant pragmas for this interface and field
        --traceM( "prefixes for: " ++ ppReadable fieldId ++ " = " ++ ppReadable prefixes )
@@ -882,7 +883,7 @@ genIfcField trec ifcIdIn prefixes (FInf fieldIdQ argtypes rettype _) =
                 --
                 -- if the field is an interface, use its interface Id to
                 -- recurse and look up field information
-                fieldsprops <- mapM (genIfcField trec ifcId newPrefixes ) fts
+                fieldsprops <- mapM (genIfcField isAR trec ifcId newPrefixes ) fts
                 let (fields,props) = unzip fieldsprops
                 return ((concat fields), (concat props))
            _ ->               -- leaf function
@@ -899,7 +900,7 @@ genIfcField trec ifcIdIn prefixes (FInf fieldIdQ argtypes rettype _) =
                        --traceM ("tVec:" ++ (show tVec))
                        let nums = map mkNumId [0..(n-1)]
                        newPrefixes <- extendPrefixes prefixes ciPrags rettype fieldId
-                       let recurse num = genIfcField trec ifcIdIn newPrefixes  (FInf num [] tVec [])
+                       let recurse num = genIfcField isAR trec ifcIdIn newPrefixes  (FInf num [] tVec [])
                        fieldsprops <- mapM recurse nums
                        let (fields,props) = unzip fieldsprops
                        return (concat fields, concat props)
@@ -925,18 +926,17 @@ genIfcField trec ifcIdIn prefixes (FInf fieldIdQ argtypes rettype _) =
                       --
                       -- the ready field
                       let rdy_field = if (isClock || isReset || isIot) then []
-                                      else mkReadyField trec ifcPragmas ifcIdIn fieldId fi
+                                      else mkReadyField isAR ifcPragmas ifcIdIn fieldId fi
                       --
                       --traceM( "ifc_fields is: " ++ ppReadable ifc_field)
                       return ((ifc_field : rdy_field), mprops )
 
 
 -- create a RDY field, if requested
-mkReadyField :: IfcTRec -> [IfcPragma] -> Id -> Id -> Id -> [CField]
-mkReadyField trec ifcprags rootIfcId fieldId pathFieldId = if makingReady then [cfield] else []
-    where  pps = rec_pprops trec
-           readyId = mkRdyId pathFieldId -- why mkRdyId only to compare it later?
-           makingReady = not ((isAlwaysRdy pps readyId) || (isAlwaysReadyIfc ifcprags) )
+mkReadyField :: (Id -> Bool) -> [IfcPragma] -> Id -> Id -> Id -> [CField]
+mkReadyField isAR ifcprags rootIfcId fieldId pathFieldId = if makingReady then [cfield] else []
+    where  readyId = mkRdyId pathFieldId -- why mkRdyId only to compare it later?
+           makingReady = not ((isAR readyId) || (isAlwaysReadyIfc ifcprags) )
            --
            renamed = mkRdyId pathFieldId
            cfield = CField { cf_name = renamed,
@@ -948,8 +948,8 @@ mkReadyField trec ifcprags rootIfcId fieldId pathFieldId = if makingReady then [
 
 -- The same (as genIfcField) but for foreign modules.
 -- Note: The FInf are assumed to have unqualified field names.
-genIfcFieldFN :: IfcTRec -> Id  -> IfcPrefixes -> FInf -> GWMonad ( [CField], [PProp])
-genIfcFieldFN trec rootId  prefixes (FInf fieldIdQ argtypes r _) =
+genIfcFieldFN :: (Id -> Bool) -> IfcTRec -> Id  -> IfcPrefixes -> FInf -> GWMonad ( [CField], [PProp])
+genIfcFieldFN isAR trec rootId  prefixes (FInf fieldIdQ argtypes r _) =
  do
    let typeMap = rec_typemap trec
    -- looking up the pragmas requires the qualified name
@@ -963,7 +963,7 @@ genIfcFieldFN trec rootId  prefixes (FInf fieldIdQ argtypes r _) =
              newPrefixes <- extendPrefixes prefixes ciPrags r fieldId
              --
              -- if the field is an interface, use its interface Id to recurse and look up field information
-             fieldsprops <- mapM (genIfcFieldFN trec ifcId newPrefixes ) fts
+             fieldsprops <- mapM (genIfcFieldFN isAR trec ifcId newPrefixes ) fts
              let (fields,props) = unzip fieldsprops
              return ((concat fields), (concat props))
 
@@ -1025,7 +1025,7 @@ genIfcFieldFN trec rootId  prefixes (FInf fieldIdQ argtypes r _) =
                                  cf_orig_type = Just $ foldr arrow r argtypes,
                                  cf_default = []
                                }
-        let rdy_field = mkReadyField trec ifcPragmas rootId fieldId fi
+        let rdy_field = mkReadyField isAR ifcPragmas rootId fieldId fi
 
         ----traceM (pfpReadable ((fieldId, t), (argtypes, r), ctx))
         return ((ifc_field : rdy_field),
@@ -1159,6 +1159,7 @@ genFrom pps ty var =
        fieldBlobs <- mapM (meth prefixes ti) fts
        return $ blobsToIfc ti fts fieldBlobs
  where
+   isAR = isAlwaysRdy pps
    blobsToIfc ti fts fieldBlobs =
        let meths = [ CLValue (setInternal f) [CClause [] [] e] gs
                          | (f, e, gs) <- fieldBlobs ]
@@ -1203,7 +1204,7 @@ genFrom pps ty var =
               let binf = binId prefixes f
               let wbinf = mkRdyId binf
               let sel = CSelect var
-              let hasNoRdy = isAlwaysRdy pps wbinf ||
+              let hasNoRdy = isAR wbinf ||
                              isAlwaysReadyIfc (ifcp_pragmas prefixes ++ ciPrags)
               let meth_guard = CApply eUnpack [sel wbinf]
               let qs = if (hasNoRdy || isClock || isReset || isIot)
@@ -1513,9 +1514,10 @@ mkDef iprags pps (CDef i (CQType _ qt) _) cqt = do
       -- make the arg port-types, for saving in the module
       arg_pts = mkArgPortTypes wire_info arg_ts
   let
-      isRdyToRemove = isRdyToRemoveField (iprags ++ pps)
+      allPrags = iprags ++ pps
+      isRdyToRemove = isRdyToRemoveField allPrags
       fields' = filter (not . isRdyToRemove) fields
-      veriFields = (map (fixupVeriField (iprags ++ pps) ips) fields')
+      veriFields = (map (fixupVeriField allPrags ips) fields')
       vexp = xWrapperModuleVerilog
              fmod
              pps
