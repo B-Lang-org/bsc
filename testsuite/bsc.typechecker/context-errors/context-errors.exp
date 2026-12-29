@@ -242,4 +242,34 @@ find_regexp ECtxRedIsModuleActionValue_ModBindInAVBlock.bsv.bsc-out \
 # a module expression in an AV block results in a normal type error
 
 # --------------------
+# Tests for joins of duplicate needed contexts (TCMisc.joinNeededCtxs).
+# The messages list the locations of the joined contexts in join order.
+
+# three equal contexts in each of two classes
+compile_fail_error JoinCtxs_BatchOrder.bsv T0030
+compare_file JoinCtxs_BatchOrder.bsv.bsc-out
+
+# a join with a substitution makes contexts of two other classes equal
+compile_fail_error JoinCtxs_LaterGroups.bsv T0030
+compare_file JoinCtxs_LaterGroups.bsv.bsc-out
+
+# a class with three dependencies: equal contexts mixed with contexts
+# that join with a substitution
+compile_fail_error JoinCtxs_MultiRow.bsv T0030
+compare_file JoinCtxs_MultiRow.bsv.bsc-out
+
+# contexts of one group that cannot join (bound type variables) between
+# contexts that can
+compile_fail_error JoinCtxs_BoundTyVars.bsv T0030
+compare_file JoinCtxs_BoundTyVars.bsv.bsc-out
+
+# Add contexts that first join with a substitution and are equal after it
+compile_fail_error JoinCtxs_AddChain.bsv T0065
+compare_file JoinCtxs_AddChain.bsv.bsc-out
+
+# two contexts that unify only up to a deferred numeric equality stay apart
+compile_fail_error JoinCtxs_DeferredEquality.bsv T0030
+compare_file JoinCtxs_DeferredEquality.bsv.bsc-out
+
+# --------------------
 

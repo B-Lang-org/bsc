@@ -1,0 +1,17 @@
+checking package dependencies
+compiling JoinCtxs_BatchOrder.bsv
+Error: "JoinCtxs_BatchOrder.bsv", line 5, column 15: (T0030)
+  The provisos for this expression are too general.
+  Given type:
+    function Bool f(a x1, a x2, a x3)
+  The following provisos are needed:
+    Arith#(a)
+      Introduced at the following locations:
+	"JoinCtxs_BatchOrder.bsv", line 6, column 12
+	"JoinCtxs_BatchOrder.bsv", line 6, column 16
+	"JoinCtxs_BatchOrder.bsv", line 6, column 20
+    Eq#(a)
+      Introduced at the following locations:
+	"JoinCtxs_BatchOrder.bsv", line 7, column 38
+	"JoinCtxs_BatchOrder.bsv", line 7, column 26
+	"JoinCtxs_BatchOrder.bsv", line 7, column 14
