@@ -1,0 +1,9 @@
+package RebuildZinc where
+
+import qualified List
+
+{-# synthesize mkRebuildZinc #-}
+mkRebuildZinc :: Module Empty
+mkRebuildZinc = module
+  rules
+    "done": when True ==> $finish 0

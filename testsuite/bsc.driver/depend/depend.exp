@@ -76,6 +76,13 @@ find_regexp [make_bsc_ccomp_output_name CrossElab.bsv] \
 # and the Bluesim link succeeds
 link_objects_pass {} sysCrossElab
 
+# The two siblings both need a new .ba. Report their warnings in import
+# order even when an unrelated package has interned their names first.
+compile_verilog_pass RebuildOrder.bs {} {-elab}
+compile_object_pass RebuildOrder.bs
+find_regexp [make_bsc_ccomp_output_name RebuildOrder.bs] \
+    {(?s)Warning: "[^"]*RebuildZinc\.bs"[^\n]*\(T0157\).*Warning: "[^"]*RebuildAmber\.bs"[^\n]*\(T0157\)}
+
 }
 
 # -----

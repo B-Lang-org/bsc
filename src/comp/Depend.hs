@@ -14,6 +14,7 @@ import GHC.IO.Exception(IOErrorType(..))
 import Data.Time.Clock.POSIX(utcTimeToPOSIXSeconds)
 import qualified Control.Exception as CE
 import qualified Data.Map as DM
+import qualified Data.Set as S
 
 import TmpNam(tmpNam, localTmpNam)
 import SCC(tsort)
@@ -34,7 +35,7 @@ import FileNameUtil(hasDotSuf, dropSuf, baseName, dirName,
 import FileIOUtil(readFilesPath, readBinFilePath, readFileCatch, writeFileCatch,
                   removeFileCatch)
 import ABinUtil(isStaleABinFile)
-import Util(stableOrdNub)
+import Util(map_lookupOrErr, stableOrdNub)
 import Id
 import PreIds(idPrelude, idPreludeBSV)
 import Parser.Classic(pPackage, errSyntax, classicWarnings)
@@ -88,26 +89,22 @@ chkDeps errh flags name = do
         let gflags = [ mkId noPosition (mkFString s) | s <- genName flags ]
         (pkg, _, warns) <- parseFile errh flags False name
         pi <- getInfo errh flags gflags name pkg warns
-        let initMap = DM.singleton (pkgName pi) pi
-        (errs, piMap) <- transClose errh flags ([], initMap) (imports pi)
+        (errs, pkgs) <- transClose errh flags pi
         when (not $ null errs) $ bsError errh errs
 
-        let pis = DM.elems piMap
-        case tsort [ (n, is) | PkgInfo { pkgName = n, imports = is } <- pis ] of
-            Left cycle@(firstImport:_) ->
-                bsError errh [(getPosition firstImport,
-                               ECircularImports (map ppReadable cycle))]
+        -- Independent packages can emit diagnostics. Break topological
+        -- ties by first import, even if a name was interned elsewhere.
+        let numbered = zip [0 :: Int ..] (reverse pkgs)
+            byName = DM.fromList [(pkgName p, entry) | entry@(_, p) <- numbered]
+            lookupPkg n = map_lookupOrErr "Depend.chkDeps: lookupPkg" n byName
+            tag n = (fst (lookupPkg n), n)
+            graph = [ ((i, pkgName p), map tag (imports p)) | (i, p) <- numbered ]
+        case tsort graph of
+            Left cycles@(firstImport:_) ->
+                bsError errh [(getPosition (map snd firstImport),
+                               ECircularImports (map (ppReadable . map snd) cycles))]
             Right ns -> do
-                let lookupPkg n = case DM.lookup n piMap of
-                                    Just pi -> pi
-                                    Nothing -> internalError "Depend.chkDeps: lookupPkg"
-                    -- the pkginfo of all depended modules, in dependency order
-                    pis' = map lookupPkg ns
-                    -- names of files resulting from codegen, if we want
-                    -- to return them, for a linking stage to use
-                    --genfs = concatMap (getGenFs flags) pis'
-                -- the pkginfos with "recompile" marked for any files whose
-                -- source is newer than any of its related files
+                let pis' = [snd (lookupPkg n) | (_, n) <- ns]
                 pis'' <- chkUpd flags DM.empty [] pis'
                 -- extract the files to recompile with their parsed packages and warnings, in dependency order
                 return (reverse [ (fileName pi, pkg, warns) | pi@(PkgInfo { compileStatus = Recompile pkg warns }) <- pis'' ])
@@ -203,21 +200,20 @@ getInfo errh flags gflags fname pkg@(CPackage i _ imps _ _ defs incs) warns = do
                                        (PPforeignImport i) <- pps ],
                       compileStatus = status }
 
--- Compute the transitive closure of all imports.
--- The `done' arg are the already visited packages,
--- and the `ns' arg are the names of the remaining ones.
-transClose :: ErrorHandle -> Flags -> ([EMsg], DM.Map PkgName PkgInfo) -> [PkgName] ->
-              IO ([EMsg], DM.Map PkgName PkgInfo)
-transClose errh flags done [] = return done
-transClose errh flags (errs,done) (n:ns) = do
-        --putStr (ppReadable n)
-        case DM.lookup n done of
-             Just _ -> transClose errh flags (errs,done) ns
-             Nothing -> do
-                epi <- getPkgInfo errh flags n
-                case epi of
-                  Left  em -> transClose errh flags (em:errs,done) (ns)
-                  Right pi -> transClose errh flags (errs, DM.insert n pi done) (ns ++ imports pi)
+-- Return packages in reverse discovery order, as expected by the
+-- Bluetcl dependency commands. The visited set never determines order.
+transClose :: ErrorHandle -> Flags -> PkgInfo -> IO ([EMsg], [PkgInfo])
+transClose errh flags root =
+    go (S.singleton (pkgName root)) [] [root] (imports root)
+  where
+    go _ errs done [] = return (errs, done)
+    go seen errs done (n:ns)
+        | n `S.member` seen = go seen errs done ns
+        | otherwise = do
+            epi <- getPkgInfo errh flags n
+            case epi of
+                Left em -> go seen (em:errs) done ns
+                Right pi -> go (S.insert n seen) errs (pi:done) (ns ++ imports pi)
 
 -- This tries to return a list of all files that will be generated from
 -- this file after codegen.
@@ -435,8 +431,7 @@ findPackages errh flags name = do
   let gflags = [ mkId noPosition (mkFString s) | s <- genName flags ]
   (pkg, _, warns) <- parseFile errh flags True name
   pi <- getInfo errh flags gflags name pkg warns
-  (errs, piMap) <- transClose errh flags ([], DM.singleton (pkgName pi) pi) (imports pi)
-  return (errs, DM.elems piMap)
+  transClose errh flags pi
 
 -- generate the file name dependencies for filename
 -- A package depends on its own source file name
