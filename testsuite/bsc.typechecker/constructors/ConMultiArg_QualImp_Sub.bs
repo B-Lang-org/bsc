@@ -1,0 +1,5 @@
+package ConMultiArg_QualImp_Sub(Pr(..), Shape(..)) where
+
+data Pr = MkPr (UInt 8) Bool
+
+data Shape = Dot | Line (UInt 8) | Box (UInt 8) (UInt 8)

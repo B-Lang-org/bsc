@@ -194,6 +194,13 @@ tiExpr as td exp@(CCon c es) = do
             _ -> 1
         numGiven = genericLength es
         numRemaining = numConExpected - numGiven
+        -- The field names of the constructor's struct as the symbol table
+        -- has them (qualified): a qualified import of the constructor
+        -- brings no unqualified field name with it.
+        conFields =
+          case fst $ getArrows t of
+            [argTy] | Just (TyCon _ _ (TIstruct (SDataCon _ False) fs)) <- leftTyCon argTy -> fs
+            _ -> tupleIds
     -- traceM ("CCon: " ++ ppReadable c ++ " " ++ show t ++ " " ++ show numExpected ++ " " ++ show numGiven)
     if numGiven > numConExpected
       -- XXX Errors about consturctor argument mismatches should contain the type of
@@ -210,7 +217,7 @@ tiExpr as td exp@(CCon c es) = do
                              in CApply (CCon0 Nothing c) [CStruct (Just True) unit []]
                       [e] -> CApply (CCon0 Nothing c) [e]
                       es  ->
-                        let ies = zipWith (\ i e -> (setIdPosition (getPosition e) i, e)) tupleIds es
+                        let ies = zipWith (\ i e -> (setIdPosition (getPosition e) i, e)) conFields es
                         in  CApply (CCon0 Nothing c) [CStruct (Just True) (mkTCId ti c) ies]
               tiExpr as td $ foldr CLam res $ map Right extraArgs
 

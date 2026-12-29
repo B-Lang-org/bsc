@@ -115,11 +115,17 @@ tiPCon td c args = do
     let con_pos = getIdPosition c
         unit = setIdPosition con_pos idPrimUnit
         mkField i p = (setIdPosition (getPosition p) i, p)
+        -- the field names as the symbol table has them (qualified), so
+        -- that a constructor from a qualified import can be matched
+        conFields =
+          case fst (getArrows t) of
+            [argTy] | Just (TyCon _ _ (TIstruct (SDataCon _ False) fs)) <- leftTyCon argTy -> fs
+            _ -> tupleIds
         pat = case args of
           Left (p,_) -> p
           Right []   -> CPstruct (Just True) unit []
           Right [p]  -> p
-          Right ps   -> CPstruct (Just True) (mkTCId ti c) $ zipWith mkField tupleIds ps
+          Right ps   -> CPstruct (Just True) (mkTCId ti c) $ zipWith mkField conFields ps
 
     (tp,eq_ps) <- unifyFnFrom pat (CPCon c [pat]) t td
     (ps,as,pat')   <- tiPat' tp pat
