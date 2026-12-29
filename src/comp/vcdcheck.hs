@@ -15,7 +15,7 @@ import System.IO
 import System.Exit
 import Control.Exception(bracket)
 import Control.Monad(when, msum)
-import Data.List(intercalate, partition, isPrefixOf)
+import Data.List(intercalate, partition, isPrefixOf, genericSplitAt)
 import Data.Maybe(fromMaybe, isJust, isNothing, fromJust)
 import Data.Bits(shiftL, xor, (.|.), shiftR)
 
@@ -260,7 +260,12 @@ parseInteger s = case (readDec s) of
                    _        -> Nothing
 
 parseCheckCmd :: Options -> String -> [Either String CheckCmd]
-parseCheckCmd opts s = parse (words s)
+parseCheckCmd opts s =
+    let cmds = parse (words s)
+        implemented = either (const True) (not . null . cmdToCheckers)
+    in if (all implemented cmds)
+       then cmds
+       else [Left (s ++ " (not implemented)")]
   where parse :: [String] -> [Either String CheckCmd]
         parse [sig,"exists"]  =
             [ Right (Exists sig f) | f <- getFNums opts ]
@@ -380,7 +385,7 @@ cmdToCheckers cmd@(Value sig val fnum (At t)) =
         mkMsg_aux cs = sig ++ " not found in " ++ (getFile cs fnum)
         mkMsg cs = sig ++ " != " ++ (show val) ++ " at " ++ (show t) ++ " in " ++ (getFile cs fnum)
         setup_checkers (code,_) =
-            [ \cs  -> Wait t (check_value code fnum t val (mkMsg cs)) ]
+            [ \cs  -> Wait t (check_now (\v -> vcd_to_integer v == Just val) code fnum (mkMsg cs)) ]
     in [ \_  -> OnDef fnum sig setup_checkers
        , \_  -> OnDef fnum sig (const [set_prop prop_aux])
        , \cs -> EndDef fnum (require_prop prop_aux (mkMsg_aux cs))
@@ -390,7 +395,7 @@ cmdToCheckers cmd@(IsX sig fnum (At t)) =
         mkMsg_aux cs = sig ++ " not found in " ++ (getFile cs fnum)
         mkMsg cs = sig ++ " != X at " ++ (show t) ++ " in " ++ (getFile cs fnum)
         setup_checkers (code,_) =
-            [ \cs  -> Wait t (check_X code fnum t (mkMsg cs)) ]
+            [ \cs  -> Wait t (check_now vcd_is_x code fnum (mkMsg cs)) ]
     in [ \_  -> OnDef fnum sig setup_checkers
        , \_  -> OnDef fnum sig (const [set_prop prop_aux])
        , \cs -> EndDef fnum (require_prop prop_aux (mkMsg_aux cs))
@@ -400,7 +405,7 @@ cmdToCheckers cmd@(IsZ sig fnum (At t)) =
         mkMsg_aux cs = sig ++ " not found in " ++ (getFile cs fnum)
         mkMsg cs = sig ++ " != Z at " ++ (show t) ++ " in " ++ (getFile cs fnum)
         setup_checkers (code,_) =
-            [ \cs  -> Wait t (check_Z code fnum t (mkMsg cs)) ]
+            [ \cs  -> Wait t (check_now vcd_is_z code fnum (mkMsg cs)) ]
     in [ \_  -> OnDef fnum sig setup_checkers
        , \_  -> OnDef fnum sig (const [set_prop prop_aux])
        , \cs -> EndDef fnum (require_prop prop_aux (mkMsg_aux cs))
@@ -427,7 +432,8 @@ cmdToCheckers (Sequence cmd) =
        , \_  -> OnDef fnum sig (const [set_prop prop_exists])
        , \cs ->  EndDef fnum (require_prop prop_exists (mkMsg_exists cs))
        ]
-cmdToCheckers cmd = [ failure $ "Not implemented: " ++ (show cmd)]
+-- a form that is not implemented has no checkers; parseCheckCmd rejects it
+cmdToCheckers _ = []
 
 -- -------------------------------------------------------------------
 -- Facility for managing checkers
@@ -459,6 +465,7 @@ data FileState = FS { name     :: FilePath
                     , scope    :: [String]
                     , stable   :: ValueMap
                     , changing :: ValueMap
+                    , dumpoff  :: ValueMap
                     , ondefs   :: M.Map String [ (Code,Integer) -> [Checker]]
                     , enddefs  :: [Checker]
                     , watching :: M.Map Code [Checker]
@@ -475,6 +482,11 @@ setFS :: FileNum -> FileState -> CheckerState -> CheckerState
 setFS 1 fs cs = cs { state1 = fs }
 setFS 2 fs cs = cs { state2 = fs }
 setFS n _  _  = internalError $ "Bad file number: " ++ (show n)
+
+-- a signal that gets a value is no longer given by a $dumpoff block
+clearDumpoff :: Code -> FileState -> FileState
+clearDumpoff code fs = let dumpoff' = M.delete code (dumpoff fs)
+                       in dumpoff' `seq` fs { dumpoff = dumpoff' }
 
 -- basic checkers
 
@@ -503,18 +515,15 @@ set_prop_if_changed code fnum prop =
               then SetProperty prop success
               else Succeed  -- try again on next change
 
-check_value :: Code -> FileNum -> Integer -> Integer -> String -> Checker
-check_value code fnum t val msg =
+-- A check of the value at a time t runs when the first time stamp after
+-- t is read.  The changes of the last time stamp before that one, which
+-- is at or before t, are in effect at t.  The values of a $dumpoff
+-- block are read first (see handleCmd).
+check_now :: (VCDValue -> Bool) -> Code -> FileNum -> String -> Checker
+check_now ok code fnum msg =
     \cs -> let fs = getFS fnum cs
-               stable_val = M.lookup code (stable fs)
-               changed_val = M.lookup code (changing fs)
-               stable_ok = maybe False (\v -> vcd_to_integer v == (Just val)) stable_val
-               no_change = isNothing changed_val
-               change_ok = maybe False (\v -> vcd_to_integer v == (Just val)) changed_val
-               ok = if (now fs < t)
-                    then stable_ok
-                    else (stable_ok && no_change) || change_ok
-           in if ok
+               val = msum [ M.lookup code m | m <- [dumpoff fs, changing fs, stable fs] ]
+           in if (maybe False ok val)
               then Succeed
               else Fail msg
 
@@ -535,38 +544,9 @@ check_stable code fnum t msg =
     \cs -> let fs = getFS fnum cs
                stable_val = M.lookup code (stable fs)
                changed_val = M.lookup code (changing fs)
-               ok = (now fs == t) &&
-                    ((isNothing changed_val) || (changed_val == stable_val))
-           in if ok
-              then Succeed
-              else Fail msg
-
-check_X :: Code -> FileNum -> Integer -> String -> Checker
-check_X code fnum t msg =
-    \cs -> let fs = getFS fnum cs
-               stable_val = M.lookup code (stable fs)
-               changed_val = M.lookup code (changing fs)
-               stable_ok = maybe False vcd_is_x stable_val
-               no_change = isNothing changed_val
-               change_ok = maybe False vcd_is_x changed_val
-               ok = if (now fs < t)
-                    then stable_ok
-                    else (stable_ok && no_change) || change_ok
-           in if ok
-              then Succeed
-              else Fail msg
-
-check_Z :: Code -> FileNum -> Integer -> String -> Checker
-check_Z code fnum t msg =
-    \cs -> let fs = getFS fnum cs
-               stable_val = M.lookup code (stable fs)
-               changed_val = M.lookup code (changing fs)
-               stable_ok = maybe False vcd_is_z stable_val
-               no_change = isNothing changed_val
-               change_ok = maybe False vcd_is_z changed_val
-               ok = if (now fs < t)
-                    then stable_ok
-                    else (stable_ok && no_change) || change_ok
+               -- without a time stamp at t nothing changes at t
+               ok = (now fs < t) ||
+                    (isNothing changed_val) || (changed_val == stable_val)
            in if ok
               then Succeed
               else Fail msg
@@ -643,6 +623,7 @@ initState opts =
                        , scope    = []
                        , stable   = M.empty
                        , changing = M.empty
+                       , dumpoff  = M.empty
                        , ondefs   = M.empty
                        , enddefs  = []
                        , watching = M.empty
@@ -724,10 +705,29 @@ handleCmd (cs,msgs) (fnum, (Timestamp t)) =
               else error "not good"
         cs_new_time = setFS fnum fs' cs'
     in (cs_new_time,msgs')
-handleCmd (cs,msgs) (fnum, (Task "dumpvars" chs)) = foldl handleCmd (cs,msgs) (zip (repeat fnum) (map Change chs))
-handleCmd (cs,msgs) (fnum, (Task _ _)) = (cs,msgs)
+-- A $dumpvars, $dumpall or $dumpon block gives the value that each of
+-- its signals has at the time of the block.  An entry is a change only
+-- when that value differs from the one the signal had.
+handleCmd st (fnum, (Task tsk chs))
+    | tsk `elem` ["dumpvars", "dumpall", "dumpon"] = foldl dumped st chs
+  where dumped st'@(cs,msgs) chg =
+            let fs   = getFS fnum cs
+                code = signal_code chg
+                old  = msum [ M.lookup code m | m <- [changing fs, stable fs] ]
+            in if (old == Just (new_value chg))
+               then (setFS fnum (clearDumpoff code fs) cs, msgs)
+               else handleCmd st' (fnum, Change chg)
+-- The x values of a $dumpoff block stand for values that are not
+-- recorded until the $dumpon block.  A check of a value reads them, but
+-- they are not changes of the signals.
+handleCmd (cs,msgs) (fnum, (Task "dumpoff" chs)) =
+    let fs       = getFS fnum cs
+        dumpoff' = M.union (M.fromList chs) (dumpoff fs)
+    in dumpoff' `seq` (setFS fnum (fs { dumpoff = dumpoff' }) cs, msgs)
+-- any other block whose name starts with "dump" does not give values
+handleCmd st (_, (Task _ _)) = st
 handleCmd (cs,msgs) (fnum, (Change chg)) =
-    let fs        = getFS fnum cs
+    let fs        = clearDumpoff code (getFS fnum cs)
         code      = signal_code chg
         value     = new_value chg
         activated = M.findWithDefault [] code (watching fs)
@@ -808,8 +808,15 @@ checkOneVCD opts =
                                                                  [ "  " ++ (show t) | t <- M.keys stranded ]
                                             ]
                                msgs = msgs3 ++ smsgs
-                           when (not (null msgs)) $ mapM_ putStrLn msgs
-                           return (null msgs)
+                           -- the limit bounds the messages shown, not the exit status
+                           let ok = null msgs
+                               limit = optLimit opts
+                               (shown,rest) = genericSplitAt limit msgs
+                           when (not ok) $
+                               do mapM_ putStrLn shown
+                                  when (limit > 0 && not (null rest)) $
+                                      putStrLn "(more messages not shown)"
+                           return ok
                )
 
 compareTwoVCDs :: Options -> IO Bool
