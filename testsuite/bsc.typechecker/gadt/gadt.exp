@@ -1,0 +1,7 @@
+# Tests for Classic proviso wildcards, GADTs, existentials, and cmpNat/eqStr
+
+test_c_veri ProvisoAnon
+compile_fail_error ProvisoAnonAmbigNeg.bs T0079
+compile_fail_error ProvisoAnonCaptureNeg.bs T0079
+compile_fail_error ProvisoAnonNestedAmbigNeg.bs T0079
+compile_fail_error ProvisoAnonBaseTypeNeg.bs P0005

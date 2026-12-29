@@ -1,0 +1,8 @@
+package ProvisoAnonInstance where
+
+-- A wildcard in the context of an instance.
+class PackClass a where
+    pc :: a -> Bool
+
+instance (Bits a _) => PackClass a where
+    pc x = pack x == 0
