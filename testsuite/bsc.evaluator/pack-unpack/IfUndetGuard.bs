@@ -1,0 +1,25 @@
+package IfUndetGuard(mkIfUndetGuard) where
+
+-- An incomplete case whose only arm is an unpack of a guarded value.
+-- The FIFO's implicit condition must stay under the arm's condition,
+-- whether the value is later re-packed (rule "cancel") or matched
+-- (rule "match").  The value needs no mux with the undefined arm.
+
+import FIFO
+
+data E8 = E0 | E1 | E2 | E3 | E4 | E5 | E6 | E7 deriving (Bits, Eq)
+
+{-# verilog mkIfUndetGuard #-}
+mkIfUndetGuard :: Module Empty
+mkIfUndetGuard = module
+  f :: FIFO (Bit 3) <- mkFIFO
+  sel :: Reg (Bit 2) <- mkRegU
+  usedef :: Reg Bool <- mkRegU
+  dst :: Reg E8 <- mkRegU
+  dst2 :: Reg (Bit 4) <- mkRegU
+  let v :: E8
+      v = case sel of
+            1 -> unpack f.first
+  rules
+    "cancel": when True ==> dst := if usedef then E0 else v
+    "match": when True ==> dst2 := case v of { E3 -> 1; _ -> 2 }

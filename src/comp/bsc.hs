@@ -518,7 +518,7 @@ compilePackage
 
     start flags DFisimplify
     let imods :: IPackage HeapData
-        imods = iSimplify imodf
+        imods = iSimplify flags imodf
     iPCheck flags symt imods "isimplify"
     t <- dump errh flags t DFisimplify dumpnames imods
     stats flags DFisimplify imods
@@ -646,7 +646,7 @@ compilePackage
 
     -- Generate binary version of the internal tree .bo file
     let bin_filename = putInDir (bdir flags) name binSuffix
-    genBinFile errh bin_filename bi_sig bo_sig imodr
+    genBinFile errh (eagerPackUnpack flags) bin_filename bi_sig bo_sig imodr
 
     -- Print one message for the two files
     let rel_binname = getRelativeFilePath bin_filename

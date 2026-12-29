@@ -1,0 +1,21 @@
+package UnionCond(U(..), Ifc(..), mkUnionCond) where
+
+import FIFO
+
+-- impCondOf of pack on a tagged-union construction whose payload
+-- carries an implicit condition: pack unfolds eagerly and preserves
+-- the condition.
+data U = Big (Bit 8) | Small (Bit 4)
+  deriving (Bits)
+
+interface Ifc =
+  rdy :: Bool {-# always_ready #-}
+
+{-# verilog mkUnionCond #-}
+mkUnionCond :: Module Ifc
+mkUnionCond = module
+  f :: FIFO (Bit 8) <- mkFIFO
+  rules
+    "deq": when True ==> f.deq
+  interface Ifc
+    rdy = impCondOf (pack (Big f.first))

@@ -1,0 +1,15 @@
+package FlagTrack(mkFlagTrack) where
+
+data FT = MkFT (Bit 8)
+
+instance Bits FT 8 where
+    pack (MkFT v) = primSeq (message "ENTERED-PACK" ()) (v + 1)
+    unpack v = primSeq (message "ENTERED-UNPACK" ()) (MkFT (v - 1))
+
+{-# verilog mkFlagTrack #-}
+mkFlagTrack :: Module Empty
+mkFlagTrack = module
+  src :: Reg FT <- mkRegU
+  dst :: Reg FT <- mkRegU
+  rules
+    "copy": when True ==> dst := src
