@@ -35,7 +35,10 @@ codeGenOptionDescr :: Flags -> Bool -> String
 codeGenOptionDescr flags is_top =
     unwords $ [ "Generation options:" ] ++
               (if (keepFires flags) then ["keep-fires"] else []) ++
-              (if (is_top && (genSysC flags)) then ["sysc-top"] else [])
+              (if (is_top && (genSysC flags)) then ["sysc-top"] else []) ++
+              -- the generated code depends on this setting; the default
+              -- is left out so that the text of a default link is unchanged
+              (if (unSpecTo flags /= "A") then ["unspecified-to-" ++ unSpecTo flags] else [])
 
 readCodeGenOptionDescr :: FilePath -> IO (Maybe String)
 readCodeGenOptionDescr f =
