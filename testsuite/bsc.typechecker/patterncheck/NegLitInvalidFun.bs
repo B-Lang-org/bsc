@@ -1,0 +1,15 @@
+package NegLitInvalidFun where
+
+-- Bit 2 takes a negative literal down to -2.  The pattern -3 is not the
+-- value 1 that the expression (negate 3) has: it is an error when the
+-- match is elaborated.
+bitArm :: Bit 2 -> Integer
+bitArm (-3) = 0
+bitArm _ = 1
+
+{-# synthesize sysNegLitInvalidFun #-}
+sysNegLitInvalidFun :: Module Empty
+sysNegLitInvalidFun =
+  module
+    messageM ("bitArm 1 = " +++ integerToString (bitArm 1))
+    interface Empty { }

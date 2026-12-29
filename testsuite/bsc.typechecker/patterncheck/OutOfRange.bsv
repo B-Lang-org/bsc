@@ -25,3 +25,32 @@ function Bit#(2) h(Bit#(1000000) x);
               .*: 2'd2;
            endcase);
 endfunction
+
+// negative literals are not valid for UInt: the analysis is abandoned
+// (elaborating such a match would report an invalid literal), so the
+// arm for 3 is not reported as one that can never match
+function Bit#(2) negUInt(UInt#(2) x);
+   return (case (x) matches
+              -1: 0;
+              3: 1;
+              .*: 2;
+           endcase);
+endfunction
+
+// the same at a width that is not enumerated
+function Bit#(2) negUIntWide(UInt#(65) x);
+   return (case (x) matches
+              -1: 0;
+              -1: 1;
+              .*: 2;
+           endcase);
+endfunction
+
+// nor is a literal below -2^(n-1) valid for Bit#(n): -3 is not 1
+function Bit#(2) negBit(Bit#(2) x);
+   return (case (x) matches
+              -3: 0;
+              1: 1;
+              .*: 2;
+           endcase);
+endfunction

@@ -1,0 +1,10 @@
+package NegLitProvider (Sign(..)) where
+
+-- A default method with negative literal patterns.  A default is kept in
+-- the .bo as it was parsed, so the patterns are written there.
+class Sign a where
+  arm :: a -> Int 2 -> Integer
+  arm _ x = case x of
+              -2 -> 0
+              -1 -> 1
+              _ -> 2

@@ -1,0 +1,17 @@
+checking package dependencies
+compiling NegLitSized.bsv
+Warning: "NegLitSized.bsv", line 18, column 15: (T0166)
+  This pattern in this case expression can never match, because the preceding
+  patterns cover all of its cases:
+    -2
+Warning: "NegLitSized.bsv", line 27, column 15: (T0166)
+  This pattern in this case expression can never match, because the preceding
+  patterns cover all of its cases:
+    2'd3
+Warning: "NegLitSized.bsv", line 34, column 12: (T0165)
+  Pattern matching in this case expression is not exhaustive. The following
+  patterns are not covered:
+    0
+    1
+    2
+All packages are up to date.

@@ -1,0 +1,13 @@
+checking package dependencies
+compiling NegLitValue.bsv
+code generation for sysNegLitValue starts
+Compilation message: "NegLitValue.bsv", line 80, column 15: bitArm(3, 2, 1, 0) = 0123
+Compilation message: "NegLitValue.bsv", line 83, column 15: intArm(least, -1, 0, 1) = 0123
+Compilation message: "NegLitValue.bsv", line 86, column 15: uintArm(3, 2, 1, 0) = 0123
+Compilation message: "NegLitValue.bsv", line 88, column 48: integerArm(-7, 7, 0) = 012
+Compilation message: "NegLitValue.bsv", line 93, column 15: nestedArm = 0123
+Compilation message: "NegLitValue.bsv", line 96, column 15: guardArm = 012
+Compilation message: "NegLitValue.bsv", line 97, column 31: zeroArm(0) = 0
+Compilation message: "NegLitValue.bsv", line 98, column 34: zeroBitArm(0) = 0
+Verilog file created: sysNegLitValue.v
+All packages are up to date.

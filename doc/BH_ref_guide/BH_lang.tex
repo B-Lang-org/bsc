@@ -2545,6 +2545,35 @@ matches its corresponding component in the actual value.  The variable
 bindings produced by the match is the union of the variable bindings
 of the individual {\nterm{apat}} matches.
 
+\index{patterns!literal|textbf}
+
+\gram{apat}{\nterm{int}} \\
+\gram{pat}{\term{-} \nterm{int}}
+
+A constant pattern is a numeric literal, optionally preceded by a
+minus sign.  The minus sign is part of the literal: the pattern
+matches the value of the negative literal at the type of the matched
+value, and {\te{negate}} is not applied.  The expression {\te{-1}} is
+{\mbox{\te{negate 1}}}, so the two can differ.  For {\te{Bit n}} and
+{\te{Int n}} a literal pattern can be as low as $-2^{n-1}$; for
+{\te{Bit n}} it wraps around (so {\te{-1}} matches the all-ones
+value).  {\te{UInt n}} takes no negative literal, unless the literal
+is written with a width: {\te{-2'd1}} stands for the value with the
+same two bits, which is 3.  A literal that the type does not take is
+an error when the match is elaborated.
+
+A negated literal is accepted where a full pattern is written, such
+as a case arm or between parentheses.  As an argument of a function
+clause or of a constructor, also of an infix constructor, it must be
+parenthesized:
+\begin{verbatim}
+ f :: Int 2 -> Bit 2
+ f (-2) = 0
+ f x = case x of
+         -1 -> 1
+         _ -> 2
+\end{verbatim}
+
 % ----------------------------------------------------------------
 
 \subsection{Struct and Tuple patterns}

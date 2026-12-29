@@ -583,7 +583,21 @@ psEq :: Id -> CParser Id
 psEq i = testp (getIdString i) (\i'->i==i') pAnySym
 
 pPat :: CParser CPat
-pPat = pPatApply ||! pPatOp ||! pAPat
+pPat = pNegLitPat ||! pPatApply ||! pPatOp ||! pAPat
+
+-- A numeric literal preceded by a minus sign.  The sign is part of the
+-- literal (see TCMisc.rmPatLit), where the expression -k is negate
+-- applied to k.  Only allowed where a full pattern can appear (case
+-- arms, parenthesized patterns), so that clauses defining an infix
+-- operator still parse.
+pNegLitPat :: CParser CPat
+pNegLitPat = pMinusSym +.+ numericLit >>- toNegPLit
+  where -- the pattern is at the position of its minus sign
+        toNegPLit (pos, CLit (CLiteral _ l)) = CPNegLit (CLiteral pos l)
+        toNegPLit _ = internalError "CParser.pNegLitPat: not CLit"
+        pMinusSym = lcp "-" (\ pos x -> case x of
+                                          L_varsym fs | fs == fsMinus -> Just pos
+                                          _ -> Nothing)
 
 pPatApply :: CParser CPat
 pPatApply = pConId `into` (\ c -> blockBrOf pPField                        >>- CPstruct Nothing c

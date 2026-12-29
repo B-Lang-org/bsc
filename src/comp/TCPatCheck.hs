@@ -427,11 +427,20 @@ normLitPat r t p =
           case bitColumnWidth t of
             Just width -> NMask <$> mixedLitCube width base chunks
             Nothing -> Just NUnknown
-      CPLit (CLiteral _ l) ->
+      CPLit (CLiteral _ l) -> normLit Just l
+      CPNegLit (CLiteral _ l) -> normLit negateLitKey l
+      _ -> Just NUnknown
+  where
+    -- 'signed' gives the literal's value the sign of its pattern
+    normLit signed l =
           case colKind r t of
             CKLit dom -> do
-                sourceKey <- litKey l
-                case canonicalLitKey t (sizedLitWidth l) sourceKey of
+                sourceKey <- litKey l >>= signed
+                let sizedWidth = sizedLitWidth l
+                key <- case (sourceKey, sizedWidth) of
+                         (LKInt v, Nothing) | v < 0 -> negLitKey t v
+                         _ -> Just sourceKey
+                case canonicalLitKey t sizedWidth key of
                   Nothing -> Just NUnknown
                   Just k ->
                     -- a literal outside the column's finite domain (a
@@ -441,7 +450,6 @@ normLitPat r t p =
                       (LKInt v, LDFinite lo hi) | v < lo || v > hi -> Nothing
                       _ -> Just (NLit k)
             _ -> Just NUnknown
-      _ -> Just NUnknown
 
 -- ---------------------------------------------------------------------------
 -- Pairing source patterns with their typed forms
@@ -500,6 +508,8 @@ buildCoveragePat r place ty source typed =
                 in  (cp, CoverageBinder i place nty : bs)
             _ -> (CoverageOpaque pos place nty, [CoverageBinder i place nty])
       CPLit l -> (CoverageLitPat pos place nty (CoveragePositive l), [])
+      CPNegLit l ->
+          (CoverageLitPat pos place nty (CoverageNegative l), [])
       CPMixedLit p base chunks ->
           (CoverageMaskPat p place nty base chunks, [])
       CPCon c [p1, p2] | isCommaId c ->
@@ -604,6 +614,8 @@ normCoveragePat r cp =
           NCon (coverageNConDesc cc) <$> mapM (normCoveragePat r) ps
       CoverageLitPat _ _ t (CoveragePositive l) ->
           normLitPat r t (CPLit l)
+      CoverageLitPat _ _ t (CoverageNegative l) ->
+          normLitPat r t (CPNegLit l)
       CoverageMaskPat p _ t base chunks ->
           normLitPat r t (CPMixedLit p base chunks)
 
@@ -1020,6 +1032,35 @@ litKey (LString s) = Just (LKStr s)
 litKey (LChar c) = Just (LKChar c)
 litKey (LReal d) = Just (LKReal d)
 litKey LPosition = Nothing
+
+-- rmPatLit folds the minus sign of a negated literal pattern into the
+-- literal's value, and the literal is converted after that.
+negateLitKey :: LitKey -> Maybe LitKey
+negateLitKey (LKInt v) = Just (LKInt (negate v))
+negateLitKey (LKReal d) = Just (LKReal (negate d))
+negateLitKey _ = Nothing
+
+-- The value of a negative unsized integer literal v in a column of type t,
+-- or Nothing if the type rejects the literal, which is an error once the
+-- match is elaborated.  These are the rules of the conversion primitives
+-- (PrimIntegerToBit, PrimIntegerToUIntBits and PrimIntegerToIntBits in
+-- IExpand): Bit n takes a literal down to -2^(n-1) and wraps it, Int n
+-- takes one down to -2^(n-1), and UInt n takes none.  They hold at any
+-- width, also where the column is not a finite literal domain.
+negLitKey :: CType -> Integer -> Maybe LitKey
+negLitKey t v =
+    case (leftCon t', tyConArgs t') of
+      (Just tcid, [n])
+        | isTNum n, isPrelude "Bit" tcid ->
+            if inRange (getTNum n) then Just (LKInt (v + 2 ^ getTNum n))
+            else Nothing
+        | isTNum n, isPrelude "Int" tcid ->
+            if inRange (getTNum n) then Just (LKInt v) else Nothing
+        | isTNum n, isPrelude "UInt" tcid -> Nothing
+      _ -> Just (LKInt v)
+  where
+    t' = normalizeType t
+    inRange w = w > 0 && v >= negate (2 ^ (w - 1))
 
 -- ---------------------------------------------------------------------------
 -- The usefulness analysis
@@ -1506,7 +1547,12 @@ showWitness classic ws = unwords (map (showW (length ws > 1)) ws)
   where
     wild = if classic then "_" else ".*"
     showW _ WWild = wild
-    showW _ (WLit k) = showLitKey k
+    -- Classic takes a negative literal without parentheses only as a
+    -- whole pattern, not as an argument
+    showW nested (WLit k) =
+        case showLitKey k of
+          s@('-' : _) | classic && nested -> "(" ++ s ++ ")"
+          s -> s
     showW _ (WMask cube) =
         let digit n | not (testBit (bc_mask cube) n) = '?'
                     | testBit (bc_value cube) n = '1'
