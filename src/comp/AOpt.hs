@@ -49,7 +49,7 @@ import ASyntaxUtil
 import AExpand(aExpand, xaSRemoveUnused, xaXExpand, expandAPackage)
 import BoolExp
 import Prim
-import Pragma(defPropsHasNoCSE)
+import Pragma(defPropsHasNoCSE, defPropsIsLocalParam)
 import Data.Maybe(fromMaybe)
 import Util(anySame)
 
@@ -437,7 +437,7 @@ aOptInstArg bflgs _ = aExp bflgs
 joinDefs :: Bool -> [ADef] -> [ADef]
 joinDefs False ds = ds
 joinDefs True dsx = reverse (snd (foldl add (M.empty, []) dsx))
-  where add :: (M.Map AExpr ADef, [ADef]) -> ADef -> (M.Map AExpr ADef,[ADef])
+  where add :: (M.Map (AExpr, Bool) ADef, [ADef]) -> ADef -> (M.Map (AExpr, Bool) ADef,[ADef])
         add (m, ds) d@(ADef _ _ (ASInt _ _ _) _) = (m, d:ds)
         add (m, ds) d@(ADef _ _ (ASDef _ _) _)   = (m, d:ds)
         add (m, ds) d@(ADef _ _ (ASStr _ _ _) _) = (m, d:ds)
@@ -445,13 +445,14 @@ joinDefs True dsx = reverse (snd (foldl add (M.empty, []) dsx))
         add (m, ds) d@(ADef _ _ (ASParam _ _) _) = (m, d:ds)
         add (m, ds) d@(ADef _ _ (ASAny _ _) _)   = (m, d:ds)
         add (m, ds) d@(ADef ie _ e props)            =
-                case M.lookup e m of
-                Nothing
-                    | hasIdProp ie IdP_enable  -> (m, d:ds)
-                    | defPropsHasNoCSE props   -> (m, d:ds)
-                    | otherwise                -> (M.insert e d m, d:ds)
-                Just (ADef i t _ p) -> -- traces ("adding simple assignment: " ++ ppReadable (ie,i)) $
-                                     (m, (ADef ie t (ASDef t i) p) : ds)
+                let key = (e, defPropsIsLocalParam props)
+                in  case M.lookup key m of
+                    Nothing
+                        | hasIdProp ie IdP_enable  -> (m, d:ds)
+                        | defPropsHasNoCSE props   -> (m, d:ds)
+                        | otherwise                -> (M.insert key d m, d:ds)
+                    Just (ADef i t _ p) -> -- traces ("adding simple assignment: " ++ ppReadable (ie,i)) $
+                                         (m, (ADef ie t (ASDef t i) p) : ds)
 
 -- if the expression is a primitive with 1-bit type, optimize it as
 -- a boolean expression
@@ -487,7 +488,10 @@ aOptDef_dflt :: BFlags -> ADef -> O ()
 aOptDef_dflt bflgs def@(ADef i t e p) = do
     --e' <- aInsertCase e
     --when debug2 $ traceM( "aOptDef: IC: " ++ ppReadable e' )
-    e'' <- aExp bflgs e
+    let bflgs' = if defPropsIsLocalParam p
+                 then bflgs { ao_ifmux = False, ao_bitConst = False }
+                 else bflgs
+    e'' <- aExp bflgs' e
     when debug2 $ traceM( "aOptDef: " ++ ppReadable def ++
                           "result : " ++ ppReadable e'' )
     addDef (ADef i t e'' p)
@@ -521,6 +525,7 @@ aMuxOptForeign bflgs  (cs,afcs) = do
                            afc_resets = rsts1 }
 
 aMuxOptDef :: BFlags -> ADef -> O ()
+aMuxOptDef _ d@(ADef _ _ _ p) | defPropsIsLocalParam p = addDef d
 aMuxOptDef bflgs (ADef i t e p) = do
     e1 <- aMuxOptConst bflgs e
     e2 <- aMuxOpt bflgs e1

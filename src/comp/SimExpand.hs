@@ -47,7 +47,7 @@ import AScheduleInfo
 import AUses(MethodId(..))
 import ISyntax(fTVars)
 import ProofObligation(ProofObligation(..))
-import Params(isConstAExpr)
+import Params(isConstAExpr, isConstOp)
 import SimPackage
 import SimPrimitiveModules(getPrimDomainInfo, checkBluesimPrimitives, isPrimitiveModule)
 import SimCCBlock(SimCCBlock(..), primBlocks)
@@ -2184,22 +2184,36 @@ simExpandParams errh apkg =
             in  avi { avi_iargs = es' }
 
         insts = apkg_state_instances apkg
-        insts' = map inlineArgs insts
+        -- A package with size parameters is a template.  The arguments of
+        -- its instances are inlined when it is specialized, where each
+        -- definition is a constant.  Inlined here, a definition would be
+        -- written to the .ba file once for each path that leads to it.
+        isTemplate = not (null (apkg_size_params apkg))
+        insts' = if isTemplate then insts else map inlineArgs insts
         apkg' = apkg { apkg_state_instances = insts' }
 
-        emsgs = concatMap (checkInstArgs port_ids) insts'
+        -- whether an argument of a template is constant, with one answer
+        -- for each definition
+        constDefs = M.fromList [ (i, constVia e) | ADef i _ e _ <- defs ]
+        constVia (ASDef _ i) = M.findWithDefault False i constDefs
+        constVia (APrim { aprim_prim = op, ae_args = es }) = isConstOp op && all constVia es
+        constVia (AFunCall _ _ fn False es) | fn == clog2FunName = all constVia es
+        constVia e = isConstAExpr port_ids e
+        isConstArg = if isTemplate then constVia else isConstAExpr port_ids
+
+        emsgs = concatMap (checkInstArgs isConstArg) insts'
     in        if (null emsgs)
         then return apkg'
         else bsError errh emsgs
 
 
--- The first argument is a list of ports to the parent module
--- (we will check later that they are constant, so we can assume
--- that they are constant here)
+-- The first argument says whether an argument expression is constant.
+-- (The ports to the parent module count as constant: we will check later
+-- that they are.)
 -- We also go ahead and do a (redundant) check that none of the submodule
 -- arguments are Inout.
-checkInstArgs :: [AId] -> AVInst -> [EMsg]
-checkInstArgs port_ids avi =
+checkInstArgs :: (AExpr -> Bool) -> AVInst -> [EMsg]
+checkInstArgs isConstArg avi =
     let
         inst_name = avi_vname avi
         iarg_pairs = getInstArgs avi
@@ -2224,7 +2238,7 @@ checkInstArgs port_ids avi =
 
         -- Bluesim does not support dynamic ports, so create errors
         dynamic_iarg_pairs =
-            filter (not . isConstAExpr port_ids . snd) iarg_pairs_port_or_param
+            filter (not . isConstArg . snd) iarg_pairs_port_or_param
         -- the names of any ports with dynamic exprs
         dynamic_iarg_names = getIArgNames dynamic_iarg_pairs
         dynamic_iarg_errs =
@@ -2751,7 +2765,7 @@ classifyDefect def = case def of
             ("Bit-slice [" ++ show hi ++ ":" ++ show lo ++ "] is out of range for width " ++ show sw ++ ".")
     SDNonPosLog _ ->
         err "TLog operand must be >= 1"
-            "Evaluated $clog2 argument is 0."
+            "Evaluated $clog2 argument is non-positive (<= 0)."
     SDDivByZero _ ->
         err "division or modulo by zero"
             "Evaluated divisor is 0."
@@ -3015,7 +3029,8 @@ specializeAPackageWith spec_name fixedUnspec ps vals apkg = apkg'
             let (ty', args') = (specType ty, map go args)
             in  case (ty', fname == clog2FunName, map resolveConst args') of
                   (ATBit (SizeConst w), True, [ASInt _ (ATBit (SizeConst w1)) l1])
-                    | let u = maskToWidth w1 (ilValue l1), u > 0 -> mkSizedLit oid w (log2 u)
+                    | let u = maskToWidth w1 (ilValue l1)
+                    , u > 0 -> mkSizedLit oid w (log2 u)
                   _ -> AFunCall ty' oid fname isC args'
         go (ASParam ty oid) =
             let ty' = specType ty
