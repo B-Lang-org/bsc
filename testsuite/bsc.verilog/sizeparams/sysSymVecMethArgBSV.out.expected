@@ -1,0 +1,5 @@
+c=0 sum=0f cnt=00 last=00
+c=1 sum=10 cnt=01 last=00
+c=2 sum=19 cnt=02 last=10
+c=3 sum=22 cnt=03 last=19
+c=4 sum=2b cnt=04 last=22

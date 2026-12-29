@@ -5,7 +5,7 @@ module BackendNamingConventions
      xLateIdUsingFStringMap,
      xLateFStringUsingFStringMap,
 
-     isRegInst, isClockCrossingRegInst, isInlinedRegInst,
+     isRegInst, isRegVName, isClockCrossingRegInst, isInlinedRegInst,
      isRegN, isRegUN, isRegA, isRegAligned,
      getRegClock, getRegReset, getRegInit, getRegWidth,
      getInstDataWidth,
@@ -167,6 +167,12 @@ crossrega  = VName "CrossingRegA"
 
 regaligned :: VName
 regaligned = VName "RegAligned"
+
+-- the test of isRegInst on the name of the Verilog module alone
+isRegVName :: VName -> Bool
+isRegVName nm = nm `elem` [ regn, configregn, crossregn
+                          , regun, configregun, crossregun
+                          , rega, configrega, crossrega, regaligned ]
 
 isRegN :: AVInst -> Bool
 isRegN  avi = (getAVDefName avi == regn) ||

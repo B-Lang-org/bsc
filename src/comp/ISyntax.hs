@@ -859,6 +859,10 @@ data IConInfo a =
         -- (created by PrimValueOf and symbolic integer ops in IExpand;
         -- never serialized to .bo files)
         | ICSize { iConType :: IType, iSizeVal :: !IType }
+        -- symbolic-length generating-function array (only during IExpand;
+        -- never serialized to .bo files)
+        | ICSymArray { iConType :: IType, iSymLen :: !IType, iSymElemT :: IType,
+                       iSymGenFn :: IExpr a, iSymUninit :: Maybe (IExpr a, IExpr a) }
         deriving (Show, Generic.Data, Generic.Typeable)
 
 ordC :: IConInfo a -> Int
@@ -898,6 +902,7 @@ ordC (ICType { }) = 30
 ordC (ICPred { }) = 31
 ordC (ICMethod { }) = 32
 ordC (ICSize { }) = 33
+ordC (ICSymArray { }) = 34
 
 instance Eq (IConInfo a) where
     x == y  =  cmpC x y == EQ
@@ -960,6 +965,8 @@ cmpC c1 c2 =
         ICType {iType = t1 } -> compare t1 (iType c2)
         ICPred {iPred = p1 } -> compare p1 (iPred c2)
         ICSize {iConType = t1, iSizeVal = s1} -> compare (t1, s1) (iConType c2, iSizeVal c2)
+        ICSymArray { iSymLen = l1, iSymElemT = e1, iSymGenFn = f1 } ->
+            compare (l1, e1, f1) (iSymLen c2, iSymElemT c2, iSymGenFn c2)
 
 isIConInt, isIConReal, isIConParam, isIConSize :: IExpr a -> Bool
 isIConInt (ICon _ (ICInt { })) = True
@@ -1200,6 +1207,8 @@ instance PPrint (IExpr a) where
     pPrint d@PDReadable _ (ICon i (ICPrim _ p)) = text (show p)
     pPrint d@PDReadable _ (ICon i (ICIFace _ _ is)) = ppId d i <> text"{" <> sep (map (pPrint d 10) is) <> text "}"
     pPrint d@PDReadable _ (ICon i (ICLazyArray {})) = ppId d i <> text "[Array]"
+    pPrint d@PDReadable _ (ICon i (ICSymArray { iSymLen = len })) =
+        ppId d i <> text "[SymArray " <> pPrint d 0 len <> text "]"
 --    pPrint d@PDReadable _ (ICon id con) = ppId d id <> text (": " ++ show con)
     pPrint d p (IVar i) = ppId d i -- <> text ":V"
     pPrint d p (ILAM i k e) = ppQuant "/\\ "  d p i k e
@@ -1285,6 +1294,7 @@ instance NFData (IConInfo a) where
     rnf (ICType x1 x2) = rnf2 x1 x2
     rnf (ICPred x1 x2) = rnf2 x1 x2
     rnf (ICSize x1 x2) = rnf2 x1 x2
+    rnf (ICSymArray x1 x2 x3 x4 x5) = rnf5 x1 x2 x3 x4 x5
 
 instance NFData (IStateVar a) where
     rnf x = (x==x) `seq` ()                -- XXX (does not evaluate IStateVar components)
@@ -1508,6 +1518,7 @@ showTypelessCI (ICPosition {iConType = t, iPosition = pos}) = "(ICPosition _ " +
 showTypelessCI (ICType {iType = t}) = "(ICType _ " ++ (show t) ++ ")"
 showTypelessCI (ICPred {iPred = p}) = "(ICPred _ " ++ (show p) ++ ")"
 showTypelessCI (ICSize {iSizeVal = s}) = "(ICSize _ " ++ (show s) ++ ")"
+showTypelessCI (ICSymArray {iSymLen = s}) = "(ICSymArray _ " ++ (show s) ++ ")"
 
 showTypelessStateVar :: IStateVar a -> String
 showTypelessStateVar (IStateVar b ui i v es ts mts ncs nrs l) =

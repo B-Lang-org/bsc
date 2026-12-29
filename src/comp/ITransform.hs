@@ -199,6 +199,10 @@ iTrExpr ctx idxs (IAps por@(ICon _ (ICPrim _ PrimBOr)) ts [e1, e2]) = do
         e2'' <- iTrExpr (addF e1'  ctx) [] (expValShallow e2)
         e1'' <- iTrExpr (addF e2'' ctx) [] (expValShallow e1')
         iTrExpr' ctx idxs por ts [e1'', e2'']
+-- Do not CSE or transform inside PrimGenPack/PrimGenFold bodies so loop
+-- genvar and accumulator references never escape their generate block.
+iTrExpr _ _ e@(IAps (ICon _ (ICPrim _ PrimGenPack)) _ _) = return e
+iTrExpr _ _ e@(IAps (ICon _ (ICPrim _ PrimGenFold)) _ _) = return e
 iTrExpr ctx idxs (IAps f ts es) = do
         es' <- mapM (iTrExpr ctx []) es
         iTrExpr' ctx idxs f ts es'

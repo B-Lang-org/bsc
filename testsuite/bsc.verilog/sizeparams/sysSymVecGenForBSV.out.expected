@@ -1,0 +1,18 @@
+ops4 mapRev=10213243 rotL=10403020 rotR=30201040
+ops4 sh0=30201099 shN=88403020 cons=40302010aa
+ops4 appC=ffee40302010 appSym=0403020140302010
+ops4 zipT=44332211 hl=50 supd=c13020c0
+ops1 rotL=77 sh0=55 cons=7733 supd=45
+ops4 zipF=04040404
+dyn4 rd0=00 all=03b20100 biased=13c21110
+d2 tr=060305020401 flat=060504030201 slice=a3a2a1
+dyn4 rd2=b2
+fld4 sumL=1e subR=09 maxL1=07 subR1=08 xor=00
+fld4 scanL=13120b0905 scanR=02030a0c10 mm=01_07
+fld4 odd=107 cnt=2 eqT=1 elemT=1 allNzT=1 mc=1
+fld1 sumL=87 maxL1=77 scanL=7c05 scanR=0279
+dyn4 rdOob=aa fld4 eqF=0 elemF=0 allNzF=0
+bo1 rev=1 ones=1 zlsb=1 zmsb=0 rx=1/0
+bo5 rev=01101 ones=3 zlsb=2 zmsb=2 rx=1/1/1
+bo8 rev=4d ones=4 zlsb=4 zmsb=4 rx=0/1
+bo8 z0=8/8

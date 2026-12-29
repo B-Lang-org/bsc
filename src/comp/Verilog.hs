@@ -319,43 +319,39 @@ data VMItem
         --          if no spaces needed, use a list of one list.
         | VMGroup { vg_translate_off :: Bool, vg_body :: [[VMItem]]}
         | VMFunction VFunction
+        -- IEEE 1364-2001 generate loop variable and generate blocks
+        | VMGenvar VId
+        | VMGenerateFor { vgf_var :: VId, vgf_lo, vgf_hi :: VExpr, vgf_label :: VId, vgf_body :: [VMItem] }
+        | VMGenerateIf { vgi_cond :: VExpr, vgi_then_label :: VId, vgi_then_body :: [VMItem],
+                         vgi_else_label :: Maybe VId, vgi_else_body :: [VMItem] }
         deriving (Eq, Show, Generic.Data, Generic.Typeable)
 
+stripVMWrap :: VMItem -> VMItem
+stripVMWrap (VMComment _ x)      = stripVMWrap x
+stripVMWrap (VMRegGroup _ _ _ x) = stripVMWrap x
+stripVMWrap x                    = x
+
+vmItemRank :: VMItem -> Int
+vmItemRank (VMGenvar _)       = 1
+vmItemRank (VMDecl _)         = 2
+vmItemRank (VMInst {})        = 3
+vmItemRank (VMAssign _ _)     = 4
+vmItemRank (VMStmt {})        = 5
+vmItemRank (VMGenerateFor {}) = 6
+vmItemRank (VMGenerateIf {})  = 7
+vmItemRank (VMFunction _)     = 8
+vmItemRank (VMGroup {})       = 9
+vmItemRank x                  = vmItemRank (stripVMWrap x)
+
 instance Ord VMItem where
-         -- comments are just attached to other statements,
-         -- and should not be used for ordering
-
-         compare (VMComment _ x) (VMComment _ y)    = compare x y
-         compare (VMComment _ x) y                  = compare x y
-         compare x               (VMComment _ y)    = compare x y
-
-         compare (VMRegGroup _ _ _ x) (VMRegGroup _ _ _ y) = compare x y
-         compare (VMRegGroup _ _ _ x) y                    = compare x y
-         compare x                    (VMRegGroup _ _ _ y) = compare x y
-
-         compare (VMDecl dl) (VMDecl dr)            = compare dl dr
-         compare (VMDecl  _) _                      = LT
-
-         compare (VMInst _ _ _ _) (VMDecl _ )       = GT
-         compare (VMInst _ _ _ _) (VMInst _ _ _ _)  = EQ
-         compare (VMInst _ _ _ _) _                 = LT
-
-         compare (VMAssign vl _) (VMAssign vr _)    = compare vl vr
-         compare (VMAssign _ _) (VMDecl _)          = GT
-         compare (VMAssign _ _) (VMInst _ _ _ _)    = GT
-         compare (VMAssign _ _) _                   = LT
-
-         compare (VMStmt {}) (VMDecl _)              = GT
-         compare (VMStmt {}) (VMInst _ _ _ _)        = GT
-         compare (VMStmt {}) (VMAssign _ _)          = GT
-         compare (VMStmt {}) (VMStmt {})             = EQ
-         compare (VMStmt {}) _                       = LT
-
-         compare (VMFunction _) (VMFunction _)      = EQ
-         compare (VMFunction _) _                   = GT
-
-         compare (VMGroup _ _) (VMGroup _ _)        = EQ
-         compare (VMGroup _ _) _                    = GT
+         compare x0 y0 = case (stripVMWrap x0, stripVMWrap y0) of
+           (VMGenvar l, VMGenvar r)       -> compare l r
+           (VMDecl dl, VMDecl dr)         -> compare dl dr
+           (VMAssign vl _, VMAssign vr _) -> compare vl vr
+           (VMGenerateFor { vgf_var = v1, vgf_label = l1 }, VMGenerateFor { vgf_var = v2, vgf_label = l2 }) ->
+               compare (l1, v1) (l2, v2)
+           (VMGenerateIf { vgi_then_label = l1 }, VMGenerateIf { vgi_then_label = l2 }) -> compare l1 l2
+           (x, y)                         -> compare (vmItemRank x) (vmItemRank y)
 
 
 instance PPrint VMItem where
@@ -390,11 +386,33 @@ instance PPrint VMItem where
                 | otherwise = vsepEmptyLine (map (ppLines d) stmtss)
 
         pPrint d p (VMFunction f) = pPrint d p f
+        pPrint d _ (VMGenvar v) = text "genvar" <+> pPrint d 0 v <> text ";"
+        pPrint d _ g@(VMGenerateFor {}) = text "generate" $+$ nest 2 (ppGenInner d g) $+$ text "endgenerate"
+        pPrint d _ g@(VMGenerateIf {})  = text "generate" $+$ nest 2 (ppGenInner d g) $+$ text "endgenerate"
         pPrint d p (VMRegGroup inst_id def_name cs stmt) =
             text "// register" <+>
             pPrint d 0 inst_id $+$
             ppComment cs $+$
             pPrint d p stmt
+
+-- Pretty-print items inside a Verilog-2001 `generate ... endgenerate` block
+-- without emitting nested `generate`/`endgenerate` keywords.
+ppGenInner :: PDetail -> VMItem -> Doc
+ppGenInner d item0 = case item0 of
+    VMGenerateFor v lo hi lbl body ->
+        ppBlock (text "for (" <> pp v <+> text "=" <+> pp lo <> text ";" <+>
+                 pp v <+> text "<" <+> pp hi <> text ";" <+> pp v <+> text "=" <+> pp v <+> text "+ 1)") lbl body
+    VMGenerateIf cond tLbl tBody mELbl eBody ->
+        let thenDoc = ppBlock (text "if (" <> pp cond <> text ")") tLbl tBody
+        in  case (mELbl, eBody) of
+              (Just eLbl, _:_) -> thenDoc $+$ ppBlock (text "else") eLbl eBody
+              _                -> thenDoc
+    VMComment cs item -> ppComment cs $+$ ppGenInner d item
+    item              -> pp item
+  where
+    pp :: PPrint a => a -> Doc
+    pp = pPrint d 0
+    ppBlock hdr lbl body = hdr <+> text "begin :" <+> pp lbl $+$ nest 2 (vcat (map (ppGenInner d) body)) $+$ text "end"
 
 instance NFData VMItem where
     rnf (VMDecl vdecl) = rnf vdecl
@@ -405,6 +423,9 @@ instance NFData VMItem where
     rnf (VMRegGroup vid s cmt item) = rnf4 vid s cmt item
     rnf (VMGroup toff body) = rnf2 toff body
     rnf (VMFunction vfun) = rnf vfun
+    rnf (VMGenvar v) = rnf v
+    rnf (VMGenerateFor v lo hi lbl body) = rnf5 v lo hi lbl body
+    rnf (VMGenerateIf c tl tb el eb) = rnf5 c tl tb el eb
 
 pv95params :: PDetail -> (Maybe String, VExpr) -> Doc
 pv95params d (Nothing,x)  =  pPrint d 0 x
@@ -423,6 +444,8 @@ groupVMItems vmis =
         needsSpace (VMStmt _ _)         = True
         needsSpace (VMFunction _)       = True
         needsSpace (VMGroup _ _)        = True
+        needsSpace (VMGenerateFor {})   = True
+        needsSpace (VMGenerateIf {})    = True
         needsSpace (VMComment _ vmi)    = needsSpace vmi
         needsSpace (VMRegGroup _ _ _ vmi) = needsSpace vmi
         needsSpace _                    = False
@@ -614,22 +637,28 @@ data VLValue
         = VLId VId
         | VLConcat [VLValue]
         | VLSub VLValue VExpr
+        | VLIndexedPartSelect VLValue VExpr VExpr
         deriving (Eq, Show, Generic.Data, Generic.Typeable)
 
 instance Ord VLValue where
          compare (VLId lid) (VLId rid)               = compare lid rid
          compare (VLSub vvl _) (VLSub vvr _)         = compare vvl vvr
+         compare (VLIndexedPartSelect vvl b1 w1) (VLIndexedPartSelect vvr b2 w2) =
+             compare (vvl, b1, w1) (vvr, b2, w2)
          compare _ _                                 = EQ
 
 instance PPrint VLValue where
         pPrint d p (VLId i) = pPrint d p i
         pPrint d p (VLConcat vs) = text "{ " <> commaList d vs <> text " }"
         pPrint d p (VLSub i e) = pPrint d 100 i <> text "[" <> pPrint d 0 e <> text "]"
+        pPrint d p (VLIndexedPartSelect lv base width) =
+            pPrint d 100 lv <> text "[" <> pPrint d 0 base <+> text "+:" <+> pPrint d 0 width <> text "]"
 
 instance NFData VLValue where
     rnf (VLId vid) = rnf vid
     rnf (VLConcat lvals) = rnf lvals
     rnf (VLSub lval expr) = rnf2 lval expr
+    rnf (VLIndexedPartSelect lv base width) = rnf3 lv base width
 
 data VCaseArm
         = VCaseArm [VExpr] VStmt
@@ -830,6 +859,8 @@ data VExpr
         -- Width-parameterized constant and unspecified value (for symbolic ASize):
         | VEWConstSym VExpr Integer Integer -- symbolic_width base value
         | VEUnknownSym VExpr String
+        -- IEEE 1364-2001 indexed part-select: e[base +: width]
+        | VEIndexedPartSelect VExpr VExpr VExpr
         deriving (Eq, Ord, Show, Generic.Data, Generic.Typeable)
 
 -- vVar :: String -> VExpr
@@ -884,6 +915,8 @@ instance PPrint VExpr where
         pPrint d p (VEIndex i e) = pPrint d 100 i <> text "[" <> pPrint d 0 e <> text "]"
         pPrint d p (VESelect e h l) = pPrint d 100 e <> text "[" <> pPrint d 0 h <> text ":" <> pPrint d 0 l <> text "]"
         pPrint d p (VESelect1 e pos) = pPrint d 100 e <> text "[" <> pPrint d 0 pos <> text "]"
+        pPrint d p (VEIndexedPartSelect e base width) =
+            pPrint d 100 e <> text "[" <> pPrint d 0 base <+> text "+:" <+> pPrint d 0 width <> text "]"
         pPrint d p (VERepeat e1 e2) | isZero e1 = internalError ("Verilog.pPrint - bad VERepeat: " ++ ppReadable (e1, e2))
         pPrint d p (VERepeat e1 e2) = text "{" <> pPrint d 100 e1 <> text "{" <> pPrint d 0 e2 <> text "}}"
 
@@ -916,6 +949,7 @@ instance NFData VExpr where
     rnf (VEMacro s) = rnf s
     rnf (VEWConstSym w b i) = rnf3 w b i
     rnf (VEUnknownSym w val) = rnf2 w val
+    rnf (VEIndexedPartSelect e b w) = rnf3 e b w
 
 createVEWConstString :: Integer -> Integer -> Integer -> String
 createVEWConstString width base 0 =
@@ -1194,6 +1228,9 @@ getVeriInsts (VProgram ms _ _) = nub (concatMap getInstsFromVModule ms)
       getInstsFromVMItem (VMRegGroup _ _ _ i) = getInstsFromVMItem i
       getInstsFromVMItem (VMGroup _ iss) =
           concatMap (concatMap getInstsFromVMItem) iss
+      getInstsFromVMItem (VMGenerateFor { vgf_body = bs }) = concatMap getInstsFromVMItem bs
+      getInstsFromVMItem (VMGenerateIf { vgi_then_body = tb, vgi_else_body = eb }) =
+          concatMap getInstsFromVMItem (tb ++ eb)
       getInstsFromVMItem _ = []
 
 -- true if the declarions have the same type

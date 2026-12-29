@@ -15,6 +15,7 @@ import Control.Monad(when, foldM, zipWithM)
 import Control.Monad.State.Strict(State, StateT, evalState, evalStateT, liftIO,
                                   gets, get, put)
 import Data.List(sortBy, genericLength, sort, transpose, partition, groupBy, nub)
+import qualified Data.List as L
 import Util(mapFst)
 import qualified Data.Map as M
 import qualified Data.Set as S
@@ -436,7 +437,7 @@ aOptInstArg bflgs _ = aExp bflgs
 -- just a reference to the first.
 joinDefs :: Bool -> [ADef] -> [ADef]
 joinDefs False ds = ds
-joinDefs True dsx = reverse (snd (foldl add (M.empty, []) dsx))
+joinDefs True dsx = reverse (snd (L.foldl' add (M.empty, []) dsx))
   where add :: (M.Map (AExpr, Bool) ADef, [ADef]) -> ADef -> (M.Map (AExpr, Bool) ADef,[ADef])
         add (m, ds) d@(ADef _ _ (ASInt _ _ _) _) = (m, d:ds)
         add (m, ds) d@(ADef _ _ (ASDef _ _) _)   = (m, d:ds)
@@ -445,7 +446,7 @@ joinDefs True dsx = reverse (snd (foldl add (M.empty, []) dsx))
         add (m, ds) d@(ADef _ _ (ASParam _ _) _) = (m, d:ds)
         add (m, ds) d@(ADef _ _ (ASAny _ _) _)   = (m, d:ds)
         add (m, ds) d@(ADef ie _ e props)            =
-                let key = (e, defPropsIsLocalParam props)
+                let key = (canonGenForKey e, defPropsIsLocalParam props)
                 in  case M.lookup key m of
                     Nothing
                         | hasIdProp ie IdP_enable  -> (m, d:ds)
@@ -479,12 +480,14 @@ aOptDef bflgs def@(ADef i t rdef@(ASDef rt aid) ps) = do
         Nothing ->
             internalError ("Aopt::aOptDef lookup failed: " ++ ppReadable def)
         Just (ATaskValue {}) -> aOptDef_dflt bflgs def  -- don't redirect
+        Just (AGenFor {})    -> aOptDef_dflt bflgs def  -- don't redirect
         Just (AFunCall { ae_isC = True }) -> aOptDef_dflt bflgs def  -- don't redirect
         Just rdef_expr -> addDef (ADef i t rdef_expr ps)
 aOptDef bflgs def = aOptDef_dflt bflgs def
 
 -- the default case for aOptDef (shared between the two branches above)
 aOptDef_dflt :: BFlags -> ADef -> O ()
+aOptDef_dflt _ def@(ADef _ _ (AGenFor {}) _) = addDef def
 aOptDef_dflt bflgs def@(ADef i t e p) = do
     --e' <- aInsertCase e
     --when debug2 $ traceM( "aOptDef: IC: " ++ ppReadable e' )
@@ -525,6 +528,7 @@ aMuxOptForeign bflgs  (cs,afcs) = do
                            afc_resets = rsts1 }
 
 aMuxOptDef :: BFlags -> ADef -> O ()
+aMuxOptDef _ d@(ADef _ _ (AGenFor {}) _) = addDef d
 aMuxOptDef _ d@(ADef _ _ _ p) | defPropsIsLocalParam p = addDef d
 aMuxOptDef bflgs (ADef i t e p) = do
     e1 <- aMuxOptConst bflgs e
@@ -625,6 +629,18 @@ aExpandDynSel stringOK findFn = mapAExprs expDynSel
                           (idx_e : default_e : flattenPairs case_arms)
              _ -> internalError ("aExpandDynSel: unexpected array: " ++
                                  ppReadable arr_e)
+        expDynSel (AGenFor t gv len kind body lds) =
+            let lmap = M.fromList [ (i, e) | ADef i _ e _ <- lds ]
+                findFn' i = fromMaybe (findFn i) (M.lookup i lmap)
+                kind' = case kind of
+                          AGKPack {} -> kind
+                          AGKFold { agk_init = mi, agk_base = mb } ->
+                              kind { agk_init = fmap expDynSel mi, agk_base = fmap expDynSel mb }
+                isBuildArr (ADef _ _ (APrim _ _ PrimBuildArray _) _) = True
+                isBuildArr _ = False
+            in  AGenFor t gv len kind' (aExpandDynSel stringOK findFn' body)
+                        (filter (not . isBuildArr) (aExpandDynSel stringOK findFn' lds))
+        expDynSel (APrim i t op es) = APrim i t op (map expDynSel es)
         expDynSel e = e
 
 

@@ -62,26 +62,35 @@ chkAVInst defMap hasSizeParams aa =
       -- helpers (and, for inlined register init values in size-parameterized
       -- modules, wire helpers) cycle-safely against defMap.  The answer for
       -- a definition is kept, since many paths can lead to one definition.
-      isConstViaDefs allowWireDef e0 = fst (go S.empty M.empty e0)
+      isConstViaDefs allowWireDef e0 = fst (go allowWireDef defMap S.empty M.empty e0)
         where
-          go vis memo e = case e of
+          go aw dmap vis memo e = case e of
               ASDef _ i
                 | Just b <- M.lookup i memo -> (b, memo)
                 | S.member i vis -> (False, memo)
-                | Just (ADef _ _ rhs props) <- M.lookup i defMap
-                , defPropsIsLocalParam props || allowWireDef ->
-                    let (b, memo') = go (S.insert i vis) memo rhs
+                | Just (ADef _ _ rhs props) <- M.lookup i dmap
+                , defPropsIsLocalParam props || aw ->
+                    let (b, memo') = go aw dmap (S.insert i vis) memo rhs
                     in  (b, M.insert i b memo')
-                | otherwise -> (not allowWireDef && isConstAExpr [] e, memo)
+                | otherwise -> (not aw && isConstAExpr [] e, memo)
               APrim _ _ op es
-                | isConstOp op -> goAll vis memo es
+                | isConstOp op -> goAll aw dmap vis memo es
                 | otherwise    -> (False, memo)
-              AFunCall _ _ fn False es | fn == clog2FunName -> goAll vis memo es
+              AFunCall _ _ fn False es | fn == clog2FunName -> goAll aw dmap vis memo es
+              AGenFor _ _ _ kind body lds | aw ->
+                  -- the accumulator is an ASParam, which counts as constant;
+                  -- the seed and the base are checked below
+                  let dmap' = M.union (M.fromList [ (i, d) | d@(ADef i _ _ _) <- lds ]) dmap
+                      (okK, m1) = goAll True dmap vis memo (genKindExprs kind)
+                  in  if not okK then (False, m1)
+                      else let (okB, m2) = go True dmap' vis m1 body
+                           in  if not okB then (False, m2)
+                               else goAll True dmap' vis m2 [ de | ADef _ _ de _ <- lds ]
               _ -> (isConstAExpr [] e, memo)
-          goAll _ memo [] = (True, memo)
-          goAll vis memo (x:xs) =
-              let (b, memo') = go vis memo x
-              in  if b then goAll vis memo' xs else (False, memo')
+          goAll _ _ _ memo [] = (True, memo)
+          goAll aw dmap vis memo (x:xs) =
+              let (b, memo') = go aw dmap vis memo x
+              in  if b then goAll aw dmap vis memo' xs else (False, memo')
 
       chkParam (ai, e) =
           let t = chkAExpr e
@@ -331,6 +340,11 @@ chkAExpr e@(AMGate t _ _) =
         then t
         else internalError ("chkAExpr: invalid clock gate: " ++ ppReadable e)
 
+chkAExpr (AGenFor t _ _ kind body lds) =
+        let ok = all chkADef lds &&
+                 all (\e -> chkAExpr e `seq` True) (genKindExprs kind ++ [body])
+        in  if ok then t else internalError "chkAExpr: AGenFor"
+
 chkAExpr e = aType e
 
 chkAClock :: AClock -> Bool
@@ -483,6 +497,11 @@ checkUse ds is ps (ASReset _ (AReset { areset_wire = wire })) =
 checkUse ds is ps (ASInout _ (AInout { ainout_wire = wire })) =
                                        checkUse ds is ps wire
 checkUse ds is ps (AMGate _ i c) = []  -- XXX check i and c ?
+checkUse ds is ps (AGenFor _ gv _ kind body lds) =
+    let ps' = S.union ps (S.fromList (gv : [ av | AGKFold { agk_acc_var = av } <- [kind] ]))
+        ds' = S.union ds (S.fromList [ i | ADef i _ _ _ <- lds ])
+    in  checkUses ds is ps (genKindExprs kind) ++
+        checkUses ds' is ps' (body : [ e | ADef _ _ e _ <- lds ])
 
 ------
 
@@ -511,6 +530,8 @@ chkMethAExpr e@(AMGate { }) =
     internalError ("chkMethAExpr: mgate " ++ ppReadable e)
 chkMethAExpr (APrim _ _ _ es) = all chkMethAExpr es
 chkMethAExpr (AFunCall { ae_args = es }) = all chkMethAExpr es
+chkMethAExpr (AGenFor _ _ _ kind body lds) =
+    all chkMethAExpr (genKindExprs kind ++ [body] ++ [ e | ADef _ _ e _ <- lds ])
 chkMethAExpr (ATaskValue { }) = True
 -- Others don't have arguments to recurse
 chkMethAExpr _ = True

@@ -106,6 +106,12 @@ trE mp (AFunCall t i f isC es) = AFunCall t i f isC (map (trE mp) es)
 trE mp (ASPort t i)         = ASPort t (tr mp i)
 trE mp (ASParam t i)        = ASParam t (tr mp i)
 trE mp (ASDef t i)          = ASDef t (tr mp i)
+trE mp (AGenFor t gv len kind body lds) =
+    let kind' = case kind of
+                  AGKPack {} -> kind
+                  AGKFold { agk_init = mi, agk_base = mb } ->
+                      kind { agk_init = fmap (trE mp) mi, agk_base = fmap (trE mp) mb }
+    in  AGenFor t gv len kind' (trE mp body) [ ADef i dt (trE mp de) ps | ADef i dt de ps <- lds ]
 trE mp e                    = e
 
 -- translate a def

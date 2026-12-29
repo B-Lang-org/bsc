@@ -109,7 +109,7 @@ import IInline(iInline)
 import IInlineFmt(iInlineFmt)
 import Params(iParams)
 import ASyntax(APackage(..), ASPackage(..), ARule(..), AIFace(..),
-               AAction(..), AExpr(..), ADef(..), AAbstractInput(..),
+               AAction(..), AExpr(..), AGenKind(..), ADef(..), AAbstractInput(..),
                isConcreteSize, aIfaceArgs,
                ppeAPackage,
                getAPackageFieldInfos)
@@ -2304,27 +2304,38 @@ iMCheck flags symt imod desc =
 moduleSizeReqs :: [(IType, IType)] -> APackage -> [(IType, IType)]
 moduleSizeReqs elab_reqs apkg
     | null (apkg_size_params apkg) = []
-    | otherwise = stableOrdNub (elab_reqs ++ concatMap widthReqs widths)
+    | otherwise = stableOrdNub (elab_reqs ++ posReqs ++ defReqs)
   where
     one = ASize (ITNum 1)
-    widths = filter (not . isConcreteSize) (packageSizes apkg)
-    widthReqs sz = [ sides sz one | not (sizeGeKnown sz one) ] ++
-                   [ (aSizeToIType l, aSizeToIType r)
-                   | (l, r) <- aSizeDefinedReqs sz, not (sizeGeKnown l r) ]
+    posReqs = [ sides sz one
+              | sz <- collectPosHardwareWidths apkg, not (sizeGeKnown sz one) ]
+    defReqs = [ (aSizeToIType l, aSizeToIType r)
+              | sz <- filter (not . isConcreteSize) (packageSizes apkg)
+              , (l, r) <- aSizeDefinedReqs sz, not (sizeGeKnown l r) ]
     sides l r = let (lhs, rhs) = aSizeGeSides l r
                 in  (aSizeToIType lhs, aSizeToIType rhs)
 
 -- The sizes in the types of the ports, definitions and expressions of a module.
 packageSizes :: APackage -> [ASize]
 packageSizes apkg =
-    [ sz | AAI_Port (_, t) <- apkg_inputs apkg, sz <- aTypeSizes t ] ++
-    [ sz | AAI_Inout _ sz <- apkg_inputs apkg ] ++
-    [ sz | ifc <- apkg_interface apkg, (_, t) <- aIfaceArgs ifc,
-           sz <- aTypeSizes t ] ++
-    [ sz | ADef _ t _ _ <- apkg_local_defs apkg, sz <- aTypeSizes t ] ++
-    concatMap exprSizes (findAExprs (:[]) apkg)
+    [ sz | sz <- rawSizes
+         , null paramSet || S.null (fTVars (aSizeToIType sz)) || all (`elem` paramSet) (fTVars (aSizeToIType sz)) ]
   where
-    exprSizes = exprFold (\e acc -> aTypeSizes (aType e) ++ acc) []
+    paramSet = apkg_size_params apkg
+    genExtra (AGenFor _ _ _ kind _ lds) =
+        (case kind of
+           AGKPack ew -> [ew]
+           AGKFold { agk_acc_w = aw } -> [aw]) ++
+        [ sz | ADef _ dt _ _ <- lds, sz <- aTypeSizes dt ]
+    genExtra _ = []
+    exprSizes = exprFold (\e acc -> aTypeSizes (aType e) ++ genExtra e ++ acc) []
+    rawSizes =
+        [ sz | AAI_Port (_, t) <- apkg_inputs apkg, sz <- aTypeSizes t ] ++
+        [ sz | AAI_Inout _ sz <- apkg_inputs apkg ] ++
+        [ sz | ifc <- apkg_interface apkg, (_, t) <- aIfaceArgs ifc,
+               sz <- aTypeSizes t ] ++
+        [ sz | ADef _ t _ _ <- apkg_local_defs apkg, sz <- aTypeSizes t ] ++
+        concatMap exprSizes (findAExprs (:[]) apkg)
 
 -- Reject a size that can never have a value: a numeric type without a
 -- variable that is not a number, such as TSub#(3,4), or a size that contains

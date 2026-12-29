@@ -3276,6 +3276,17 @@ The provisos are requirements of the module in the sense above: an
 instantiation in a {\BSV} design is checked against them, and an
 instantiation from hand-written Verilog is not.
 
+Pure combinational operations on a \texttt{Vector\#(n, a)} whose length
+\texttt{n} depends on a size parameter lower to Verilog \texttt{generate for}
+blocks (and unroll per specialization in Bluesim).  Stateful or monadic
+operations over a symbolic length (such as \texttt{replicateM} or
+\texttt{joinActions}), \texttt{fold}, \texttt{rotateBy}, \texttt{rotateBitsBy},
+\texttt{toList}, \texttt{toVector}, \texttt{mapAccumL}, \texttt{mapAccumR},
+\texttt{mapPairs}, a static index that is not provably in range, a fold without
+a seed over a length that is not provably positive, a length that depends on an
+enclosing loop, and a loop value used as a submodule parameter other than a
+register reset value are rejected with G0129.
+
 Bluesim has no parameterized modules.  For Bluesim the module is
 compiled once, and the link makes one copy of it for each set of sizes
 with which the design instantiates it.  The copy is named after the

@@ -1,0 +1,45 @@
+-- Classic BH co-simulation test for symbolic-length Vector generate-for
+-- combinators, folds/scans, and symbolic-width Prelude bit utilities.
+package SymVecGenForBH(Ifc(..), mkSymVecGenForBH, sysSymVecGenForBH) where
+
+import Vector
+
+interface Ifc n w =
+    revMap :: Vector n (Bit w) -> Vector n (Bit w)
+    consApp :: Bit w -> Vector n (Bit w) -> Vector (TAdd 1 n) (Bit w)
+    foldSum :: Vector n (Bit w) -> Bit w
+    scanSum :: Vector n (Bit w) -> Vector (TAdd 1 n) (Bit w)
+    revBits :: Bit w -> Bit w
+    cntOnes :: Bit w -> UInt (TLog (TAdd 1 w))
+    xorRed  :: Bit w -> Bit 1
+
+{-# verilog mkSymVecGenForBH #-}
+mkSymVecGenForBH :: (Add 1 _n n, Add 1 _w w, Add 1 _lw (TLog (TAdd 1 w))) => Module (Ifc n w)
+mkSymVecGenForBH =
+  module
+    interface
+      revMap v    = reverse (zipWith (\x i -> x + fromInteger i) v genVector)
+      consApp x v = cons x v
+      foldSum v   = foldl (+) 0 v
+      scanSum v   = scanl (+) 1 v
+      revBits b   = reverseBits b
+      cntOnes b   = countOnes b
+      xorRed b    = reduceXor b
+
+{-# verilog sysSymVecGenForBH #-}
+sysSymVecGenForBH :: Module Empty
+sysSymVecGenForBH =
+  module
+    m :: Ifc 4 8 <- mkSymVecGenForBH
+    done :: Reg Bool <- mkReg False
+    rules
+      "run": when not done ==> do
+        let v :: Vector 4 (Bit 8)
+            v = cons 0x10 (cons 0x20 (cons 0x30 (cons 0x40 nil)))
+        $display "bh revMap=%08h cons=%010h sum=%02h scan=%010h"
+                 (pack (m.revMap v)) (pack (m.consApp 0x99 v))
+                 (m.foldSum v) (pack (m.scanSum v))
+        $display "bh rev=%02h ones=%0d xor=%0b"
+                 (m.revBits 0xB2) (m.cntOnes 0xB2) (m.xorRed 0xB2)
+        done := True
+        $finish 0

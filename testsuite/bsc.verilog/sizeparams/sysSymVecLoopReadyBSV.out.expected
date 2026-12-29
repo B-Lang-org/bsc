@@ -1,0 +1,14 @@
+c=0 n=1 fold1First=05
+c=0 n=1 condFirst=00
+c=1 n=1 fold1First=05
+c=1 n=1 condFirst=00
+c=2 n=1 fold1First=05
+c=2 n=1 condFirst=00
+c=3 n=1 fold1First=05
+c=3 n=3 fold1First=49
+c=3 n=1 condFirst=00
+c=3 n=3 condFirst=022000
+c=4 n=1 fold1First=05
+c=4 n=3 fold1First=49
+c=4 n=1 condFirst=00
+c=4 n=3 condFirst=022000

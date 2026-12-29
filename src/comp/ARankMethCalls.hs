@@ -3,6 +3,7 @@ module ARankMethCalls(aRankMethCalls) where
 import Data.List
 import Data.Maybe
 import Control.Monad(when)
+import qualified Data.Set as S
 
 import ASyntax
 import FStringCompat
@@ -10,6 +11,7 @@ import Id
 import Error(ErrMsg(..), ErrorHandle, bsError, bsWarning)
 import Position
 import Pragma
+import Util(stableOrdNub)
 
 -- XXX first separate methods from rules so find doesn't fail
 
@@ -144,6 +146,25 @@ instance RankMethCalls AExpr where
         in  (expr { ae_args = ranked_args }, defs_to_rewrite)
     rankMethCalls ver expr@(ASDef { ae_objid = name }) | not (isRdyId name) =
         (expr { ae_objid = rankId ver name }, [name])
+    rankMethCalls ver (AGenFor t gv len kind body lds) =
+        -- The loop index and the fold accumulator are bound by this node and
+        -- are referenced as ASParam, which this pass does not rename, so
+        -- both binders keep their names.
+        let rankMaybe = maybe (Nothing, [])
+                              (\e -> let (e', d) = rankMethCalls ver e in (Just e', d))
+            (kind', kDefs) = case kind of
+              AGKPack {} -> (kind, [])
+              AGKFold av aw ir isc mi mb ->
+                  let (mi', d1) = rankMaybe mi
+                      (mb', d2) = rankMaybe mb
+                  in  (AGKFold av aw ir isc mi' mb', d1 ++ d2)
+            locIds = S.fromList [ i | ADef i _ _ _ <- lds ]
+            (lds', ldDefs) = unzip [ let (de', ds) = rankMethCalls ver de
+                                     in  (ADef (rankId ver i) dt de' ps, ds)
+                                   | ADef i dt de ps <- lds ]
+            (body', bDefs) = rankMethCalls ver body
+            innerDefs = filter (`S.notMember` locIds) (concat ldDefs ++ bDefs)
+        in  (AGenFor t gv len kind' body' lds', stableOrdNub (kDefs ++ innerDefs))
     rankMethCalls ver expr = (expr, [])
 
 instance RankMethCalls ADef where
