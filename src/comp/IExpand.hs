@@ -4123,6 +4123,10 @@ conAp' sel_i sel_c@(ICPrim _ PrimArrayDynSelect) _
                        in  doBuildUndefined elem_ty pos u as'
                   else let (ArrayCell ptr ref) = arr Array.! n
                        in  evalAp "DynSel const" (IRefT elem_ty ptr S.empty ref) as'
+          -- an array with no element: every index is out of range
+          _ | null (Array.elems arr) ->
+              doBuildUndefined elem_ty (getPosition sel_i)
+                  (undefKindToInteger UDontCare) as'
           _ -> do
             -- check if they're all the same
             -- (this will also convert selection from 1-element arrays
