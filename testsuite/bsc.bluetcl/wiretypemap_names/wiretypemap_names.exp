@@ -1,0 +1,19 @@
+# Declared wire types of modules without type observations, under the names
+# that the backend emits.  The fixture is compiled again for each mode.
+
+proc declared_names_mode { mode options } {
+    # no -u: the options change, the source does not
+    compile_pass DeclaredOnlyTypes.bsv $options 1
+    bluetcl_exec_compare_pass "check.tcl $mode" check-$mode
+    bluetcl_exec_compare_pass "check.tcl $mode -bh" check-$mode-bh \
+        check-$mode.bluetcl-out.expected
+}
+
+declared_names_mode default {-verilog -elab}
+declared_names_mode dollar {-verilog -elab -remove-dollar}
+declared_names_mode sim {-sim -elab}
+
+# A compile that stops after elaboration, where the compiler has the flag
+if {![catch {exec sh -c "$bsc -help 2>&1 | grep -q -e -elab-only"}]} {
+    declared_names_mode staged {-verilog -elab-only}
+}

@@ -1,0 +1,2 @@
+PASS: default mkDeclaredByteSink declared types match the emitted names and survive reload
+PASS: default mkDeclaredOnlyTypes declared types match the emitted names and survive reload
