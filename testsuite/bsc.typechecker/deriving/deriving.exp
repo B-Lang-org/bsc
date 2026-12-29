@@ -62,4 +62,28 @@ test_veri_only_bsv DeriveFShow
 test_veri_only_bsv DeriveDefaultValue
 
 # --------------------
+# test that a field context used by several fields appears once in the
+# derived Generic and Bits instances, in the order of its first use
+# (struct, data type with named fields, interface)
+
+compile_pass DupContextDerive.bs "-dderiving -dctxreduce"
+
+# the instances as derived
+find_regexp DupContextDerive.bs.bsc-out {instance \(MyCheck a\) =>\s+Prelude\.Generic \(DupContextDerive\.PairSameCtx a\)}
+find_regexp DupContextDerive.bs.bsc-out {Prelude\.Add _v\d+ _v\d+ _v\d+,\s+MyCheck a\) =>\s+Prelude\.Bits \(DupContextDerive\.PairSameCtx a\)}
+find_regexp DupContextDerive.bs.bsc-out {instance \(MyCheck a, MyOther b\) =>\s+Prelude\.Generic \(DupContextDerive\.PairTwoCtx a b\)}
+find_regexp DupContextDerive.bs.bsc-out {Prelude\.Add _v\d+ _v\d+ _v\d+,\s+MyCheck a,\s+MyOther b\) =>\s+Prelude\.Bits \(DupContextDerive\.PairTwoCtx a b\)}
+find_regexp DupContextDerive.bs.bsc-out {instance \(MyOther b, MyCheck a\) =>\s+Prelude\.Generic \(DupContextDerive\.PairRevCtx a b\)}
+find_regexp DupContextDerive.bs.bsc-out {Prelude\.Add _v\d+ _v\d+ _v\d+,\s+MyOther b,\s+MyCheck a\) =>\s+Prelude\.Bits \(DupContextDerive\.PairRevCtx a b\)}
+find_regexp DupContextDerive.bs.bsc-out {instance \(MyOther b, MyCheck a\) =>\s+Prelude\.Generic \(DupContextDerive\.SumCtx a b\)}
+find_regexp DupContextDerive.bs.bsc-out {instance \(MyOther b, MyCheck a\) =>\s+Prelude\.Generic \(DupContextDerive\.IfcCtx a b\)}
+
+# the same instances after context reduction, which reverses the context
+# of every instance: the order still follows the fields, not the classes
+find_regexp DupContextDerive.bs.bsc-out {instance \(DupContextDerive\.MyOther b, DupContextDerive\.MyCheck a\) =>\s+Prelude\.Generic \(DupContextDerive\.PairTwoCtx a b\)}
+find_regexp DupContextDerive.bs.bsc-out {instance \(DupContextDerive\.MyOther b, DupContextDerive\.MyCheck a\) =>\s+Prelude\.Bits \(DupContextDerive\.PairTwoCtx a b\)}
+find_regexp DupContextDerive.bs.bsc-out {instance \(DupContextDerive\.MyCheck a, DupContextDerive\.MyOther b\) =>\s+Prelude\.Generic \(DupContextDerive\.PairRevCtx a b\)}
+find_regexp DupContextDerive.bs.bsc-out {instance \(DupContextDerive\.MyCheck a, DupContextDerive\.MyOther b\) =>\s+Prelude\.Bits \(DupContextDerive\.PairRevCtx a b\)}
+
+# --------------------
 
