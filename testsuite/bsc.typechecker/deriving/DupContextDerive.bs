@@ -1,0 +1,42 @@
+package DupContextDerive where
+
+class MyCheck a where
+    myCheck :: a -> Bool
+
+class MyOther b where
+    myOther :: b -> Bool
+
+struct PairSameCtx a =
+    first  :: (MyCheck a) => Bit 8
+    second :: (MyCheck a) => Bit 8
+  deriving (Bits)
+
+struct PairTwoCtx a b =
+    left  :: (MyCheck a, MyOther b) => Bit 8
+    right :: (MyOther b, MyCheck a) => Bit 8
+  deriving (Bits)
+
+-- The first field names the classes against the order of their
+-- declarations, so an order taken from the class names would show.
+-- Only the second context is used again.
+struct PairRevCtx a b =
+    revLeft  :: (MyOther b, MyCheck a) => Bit 8
+    revRight :: (MyCheck a) => Bit 8
+  deriving (Bits)
+
+-- Constructors with named fields: the contexts of all constructors
+-- are collected for the type, those of one constructor for its fields
+data SumCtx a b = SumA { x :: (MyOther b) => Bit 8; y :: (MyCheck a) => Bit 8 }
+                | SumB { z :: (MyCheck a) => Bit 4; w :: (MyCheck a) => Bit 4 }
+  deriving (Bits)
+
+-- Methods with the same contexts.  The context of m3 names a type
+-- variable of the method, so it stays with the method.
+interface IfcCtx a b =
+    m1 :: (MyOther b, MyCheck a) => a -> b -> Bool
+    m2 :: (MyCheck a, MyOther b) => a -> b -> Bool
+    m3 :: (MyCheck c) => c -> Bool
+
+-- A use of a derived instance
+packTwo :: (MyCheck a, MyOther b) => PairTwoCtx a b -> Bit 16
+packTwo = pack
