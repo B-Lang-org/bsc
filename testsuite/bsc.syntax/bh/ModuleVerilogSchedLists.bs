@@ -1,0 +1,25 @@
+package ModuleVerilogSchedLists where
+
+interface VRegs =
+    a :: Bit 8
+    b :: Bit 8
+    c :: Bit 8
+
+-- the two lists give every pair two relations: this is reported once
+-- for each method name of the second annotation, not for each pair
+vMkRegs1 :: Module VRegs
+vMkRegs1 =
+    module verilog "Regs" "CLK" {
+        a = "QA";
+        b = "QB";
+        c = "QC";
+    } [ [a, b, c] <> [a, b, c], [a, b, c] >< [a, b, c] ]
+
+-- one list makes a and b each SB the other
+vMkRegs2 :: Module VRegs
+vMkRegs2 =
+    module verilog "Regs" "CLK" {
+        a = "QA";
+        b = "QB";
+        c = "QC";
+    } [ [a, b] < [a, b], c <> [a, b, c] ]

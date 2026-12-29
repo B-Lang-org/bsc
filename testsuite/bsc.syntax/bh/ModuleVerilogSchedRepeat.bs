@@ -1,0 +1,21 @@
+package ModuleVerilogSchedRepeat where
+
+interface VReg8 =
+    get  :: Bit 8
+    full :: Bit 1
+    set  :: Bit 8 -> PrimAction
+    clr  :: PrimAction
+
+-- each annotation is given twice, the second time with the methods of
+-- the symmetric relations (<> and ><) swapped
+vMkReg8 :: Module VReg8
+vMkReg8 =
+    module verilog "Reg8" "CLK" {
+        get  = "Q_OUT";
+        full = "FULL";
+        set  = "D_IN" "EN";
+        clr  = "CLR";
+    } [ get <> get, full <> full, get <> full, [get, full] < [set, clr],
+        set << set, clr << clr, set >< clr,
+        get <> get, full <> full, full <> get, [get, full] < [set, clr],
+        set << set, clr << clr, clr >< set ]

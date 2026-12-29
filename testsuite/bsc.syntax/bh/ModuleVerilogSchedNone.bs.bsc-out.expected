@@ -1,0 +1,12 @@
+checking package dependencies
+compiling ModuleVerilogSchedNone.bs
+Warning: "ModuleVerilogSchedNone.bs", line 10, column 24: (P0200)
+  No scheduling annotation given between method `value' and method `value'
+  Assuming conflict-free.
+Warning: "ModuleVerilogSchedNone.bs", line 10, column 24: (P0200)
+  No scheduling annotation given between methods (`up', `preset') and methods
+  (`up', `preset') Assuming conflict.
+Warning: "ModuleVerilogSchedNone.bs", line 10, column 24: (P0200)
+  No scheduling annotation given between method `value' and methods
+  (`up', `preset') Assuming sequenced-before.
+All packages are up to date.

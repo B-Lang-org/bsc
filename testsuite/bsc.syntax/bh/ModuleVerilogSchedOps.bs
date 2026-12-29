@@ -1,0 +1,20 @@
+package ModuleVerilogSchedOps where
+
+interface VReg8 =
+    get  :: Bit 8
+    full :: Bit 1
+    set  :: Bit 8 -> PrimAction
+    clr  :: PrimAction
+
+-- get and full are both CF and C; set and clr are each SBR the other
+vMkReg8 :: Module VReg8
+vMkReg8 =
+    module verilog "Reg8" "CLK" {
+        get  = "Q_OUT";
+        full = "FULL";
+        set  = "D_IN" "EN";
+        clr  = "CLR";
+    } [ get <> get, full <> full, [get, full] < [set, clr],
+        set << set, clr << clr,
+        get <> full, full >< get,
+        set << clr, clr << set ]
