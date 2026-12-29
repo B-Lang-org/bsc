@@ -1,0 +1,20 @@
+package ATFIndexOnce where
+
+-- Test that the internal typecheck lists the type functions in scope once
+-- per check of the package, not once per dictionary argument.  With
+-- -trace-icheck each listing prints one "mkATFIndex:" line.  The three
+-- functions below each take a class dictionary, and bsc checks a package
+-- four times (after the internal, fixup, isimpdicts and isimplify stages).
+
+class Container f e | f -> e where
+  type Elem f = e
+  extract :: f -> e
+
+get1 :: (Container f e) => f -> Elem f
+get1 x = extract x
+
+get2 :: (Container f e) => f -> f -> Elem f
+get2 _ y = extract y
+
+get3 :: (Container f e) => f -> (Elem f, Elem f)
+get3 x = (extract x, extract x)
