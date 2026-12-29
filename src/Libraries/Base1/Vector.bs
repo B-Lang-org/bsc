@@ -651,7 +651,10 @@ zipWith f (V v1) (V v2) = V (Array.zipWith f v1 v2)
 --@ \end{libverbatim}
 zipWithAny :: (Max n mn n, Max m mn m) =>
               (a -> b -> c) -> Vector n a -> Vector m b -> Vector mn c
-zipWithAny f (V v1) (V v2) = V (Array.zipWith f v1 v2)
+-- The result is built at its own length: an argument can be longer.
+zipWithAny f (V v1) (V v2) =
+    let pos = getStringPosition "zipWithAny"
+    in  genWith (\ i -> f (primSelectFn pos v1 i) (primSelectFn pos v2 i))
 
 --@ Combine three Vectors with a function.
 --@ \index{zipWith3@\te{zipWith3} (\te{Vector} function)}
@@ -678,7 +681,10 @@ zipWith3 f (V v1) (V v2) (V v3) = V (Array.zipWith3 f v1 v2 v3)
 --@ \end{libverbatim}
 zipWithAny3 :: (Max m mn m, Max n mn n, Max o mn o) =>
             (a -> b -> c -> d) -> Vector n a -> Vector m b -> Vector o c -> Vector mn d
-zipWithAny3 f (V v1) (V v2) (V v3) = V (Array.zipWith3 f v1 v2 v3)
+zipWithAny3 f (V v1) (V v2) (V v3) =
+    let pos = getStringPosition "zipWithAny3"
+    in  genWith (\ i -> f (primSelectFn pos v1 i) (primSelectFn pos v2 i)
+                           (primSelectFn pos v3 i))
 
 
 

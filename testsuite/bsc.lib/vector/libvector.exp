@@ -13,6 +13,9 @@ test_c_veri_bsv RotateBy
 test_c_veri_bsv ZeroVector
 test_c_veri_bsv FromChunksTest
 
+## Arguments of different lengths: the result has the shortest length
+test_c_veri_bsv ZipWithAny
+
 test_c_veri_bs_modules ConcatTuple {}
 
 test_c_veri ApplicativeVector
