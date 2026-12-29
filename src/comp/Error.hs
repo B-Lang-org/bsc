@@ -1002,6 +1002,7 @@ data ErrMsg =
         | WRuleAlwaysFalse String Bool
         | WRuleNoActions String Bool
         | WRuleUndetPred Bool String [Position]
+        | ETypeArgNoValue String String  -- primitive, type
         | ESizePolyUnsupported String [String] String
         | ESizeParamMismatch String String String
         | WMethodNeverReady String
@@ -4000,6 +4001,11 @@ getErrorText (WRuleUndetPred is_meth rule poss) =
               s2par ("Don't-care values were introduced at the following positions:") $$
               nest 4 (vcat (map (text . prPosition) poss))
     )
+
+getErrorText (ETypeArgNoValue prim ty) =
+    (Generate 146, empty,
+     s2par ("The type " ++ quote ty ++ ", an argument of " ++ quote prim ++
+            ", has no value."))
 
 getErrorText (ESizePolyUnsupported what pnames hint) =
     (Generate 129, empty,

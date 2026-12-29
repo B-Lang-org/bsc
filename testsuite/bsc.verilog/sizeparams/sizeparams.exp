@@ -109,9 +109,9 @@ compile_verilog_fail_error BadParamInstClashBSV.bsv G0027
 compile_verilog_fail_error BadParamInstClashBSV.bsv G0027 1 "" "-no-inline-reg"
 
 # A numeric type without a variable that has no value
-compile_verilog_fail_error BadNoValueTypeBSV.bsv T0050
-compile_verilog_fail_error BadNoValueTypeBSV.bsv T0050 1 "" "-D LOG0"
-compile_verilog_fail_error BadNoValueTypeBSV.bsv T0050 1 "" "-D REG"
+compile_verilog_fail_error BadNoValueTypeBSV.bsv G0146
+compile_verilog_fail_error BadNoValueTypeBSV.bsv G0146 1 "" "-D LOG0"
+compile_verilog_fail_error BadNoValueTypeBSV.bsv G0146 1 "" "-D REG"
 
 # Verilog-95 output is not supported on size-parameterized modules
 compile_verilog_fail_error BadBluesimBSV.bsv G0129 1 "" "-v95"

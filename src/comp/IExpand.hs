@@ -3738,10 +3738,11 @@ conAp' i (ICPrim _ PrimValueOf) _ [T t, _] = do
               _ | isNumericIType t' -> do
                     -- a type without a variable that is not a number has
                     -- no value
-                    when (S.null (fTVars t')) $ errG (pos, noValueErr t')
+                    when (S.null (fTVars t')) $
+                        errG (pos, ETypeArgNoValue "valueOf" (ppString t'))
                     recordDefinedReqs pos (ASize t')
                     return $ pExpr $ ICon i (ICSize itInteger t')
-                | otherwise -> internalError ("PrimValueOf unsimplified: " ++ ppReadable t')
+                | otherwise -> errG (pos, ETypeArgNoValue "valueOf" (ppString t'))
     if isNumericIType t
       then finish t
       else do
@@ -3752,9 +3753,10 @@ conAp' i (ICPrim _ PrimValueOf) _ [T t, _] = do
 -- stringOf, fast case for ITStr
 conAp' i (ICPrim _ PrimStringOf) _ [T (ITStr s), _] =
     return $ pExpr $ iMkStringAt (getPosition i) $ getFString s
--- stringOf, for non-expanded type operators
--- errors here because we handle it in evalAp'
-conAp' i (ICPrim _ PrimStringOf) _ [T t, _] = internalError ("PrimStringOf unsimplified: " ++ ppReadable t)
+-- stringOf of a type that has no value, such as TNumToStr (TSub 0 1)
+-- (evalAp' has handled the type operators that reduce)
+conAp' i (ICPrim _ PrimStringOf) _ [T t, _] =
+    errG (getPosition i, ETypeArgNoValue "stringOf" (ppString t))
 
 -- typeOf needs to expand type operators like SizeOf that are implemented via
 -- synonym-expansion - no other synonyms should survive in the evaluator

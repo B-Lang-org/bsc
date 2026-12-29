@@ -63,6 +63,11 @@ find_n_regexp IfInNosplitIfEvil.bs.dump {^ *".*":$} 4
 # fromInteger should fail if an integer is too large for the destination
 compile_verilog_fail FromIntegerTooLarge.bs sysFromIntegerTooLarge
 
+# valueOf and stringOf of a type that has no value
+compile_verilog_fail_error ValueOfNoValue.bs G0146 1 sysValueOfNoValue
+compile_verilog_fail_error StringOfNoValue.bs G0146 1 sysStringOfNoValue
+compile_verilog_fail_error BitWidthNoValue.bs G0146 1 sysBitWidthNoValue
+
 # test that let-bound reassignments don't get fixpointed (bug 166)
 compile_verilog_pass Bug166.bsv mkBug166
 
