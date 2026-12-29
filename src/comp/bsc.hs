@@ -1541,9 +1541,13 @@ vCodeGen errh flags mods afilenames = do
 vGenMods :: ErrorHandle -> Flags -> TimeInfo -> [(String, ABinModInfo)] ->
             IO (TimeInfo, [VFileName])
 vGenMods errh flags t0 abmis = do
-    -- the Verilog optimizer uses the SAT solver, which a compile from
-    -- source checks before it starts (S0081 when it is not available)
-    _ <- checkSATFlags errh flags
+    -- the Verilog optimizer of each module uses the SAT solver that the
+    -- flags stored in its .ba name; a compile from source checks that
+    -- solver before it starts (S0081 when it is not available)
+    let distinctEq [] = []
+        distinctEq (x:xs) = x : distinctEq (filter (/= x) xs)
+    mapM_ (\ s -> checkSATFlags errh (flags { satBackend = s }))
+          (distinctEq [ satBackend (abmi_flags abmi) | (_, abmi) <- abmis ])
     pwd <- getCurrentDirectory
     -- output goes to the current directory unless -vdir overrides it
     -- (a .ba's own directory is typically -bdir, which is not where
@@ -1559,17 +1563,35 @@ vGenMods errh flags t0 abmis = do
             blurb <- mkGenFileHeader flags
             let apkg = abmi_apkg abmi
                 pps = abmi_pps abmi
-                -- Codegen-SEMANTIC flags come from the .ba itself: they
-                -- were recorded there at the original compile with any
-                -- (* options *) pragma applied (see genModule), so the
-                -- regenerated output matches that compile by
-                -- construction.  Only environment/output flags follow
-                -- this invocation.
+                -- The flags that decide the text of the module come from
+                -- the .ba file: they are the flags of the compile that
+                -- elaborated it, with the module's options attribute
+                -- applied (see genModule).  The same flags on this
+                -- command line have no effect.  What belongs to one run
+                -- of the compiler comes from this run: its directories
+                -- and search path, what it reports, dumps and checks,
+                -- and the commands that it runs.  A field of that kind
+                -- that is added to Flags has to be added here.
                 cgflags = (abmi_flags abmi) {
                               bdir = bdir flags,
                               vdir = vdir flags,
                               infoDir = infoDir flags,
                               ifcPath = ifcPath flags,
+                              -- a dump or a kill is a request made to
+                              -- one run of the compiler (and the dump
+                              -- list and the kill stage are not stored
+                              -- in a .ba at all)
+                              dumps = dumps flags,
+                              dumpAll = dumpAll flags,
+                              kill = kill flags,
+                              -- so are the statistics, the use file and
+                              -- the internal checks of the compiler
+                              showStats = showStats flags,
+                              showModuleUse = showModuleUse flags,
+                              doICheck = doICheck flags,
+                              -- a filter is a command of this run: the
+                              -- one of the compile may not exist here
+                              verilogFilter = verilogFilter flags,
                               verbosity = verbosity flags,
                               showCodeGen = showCodeGen flags,
                               showElabProgress = showElabProgress flags,

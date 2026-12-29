@@ -133,4 +133,93 @@ if { $ctest == 1 } {
         {-no-show-timestamps -no-show-version -verilog -c mkGenC} S0042
 }
 
+# -------------------------
+# A dump or a kill is a request made to one run of the compiler: -c does
+# not repeat a dump that was requested when the .ba was written, and it
+# obeys the dump and kill flags that it is given
+
+touch GenMode.bsv
+compile_verilog_pass GenMode.bsv mkGenSub {-elab -dall=elab.dump}
+files_exist { elab.dump }
+erase elab.dump
+erase mkGenSub.v
+vgen_pass mkGenSub
+files_exist { mkGenSub.v }
+files_dont_exist { elab.dump }
+
+vgen_pass mkGenSub {-dverilog=vgen.dump}
+files_exist { vgen.dump }
+
+erase mkGenSub.v
+vgen_pass mkGenSub {-KILLverilog}
+files_dont_exist { mkGenSub.v }
+
+# -------------------------
+# The same holds for the statistics, the use file and a Verilog filter:
+# -c takes them from its own command line
+
+touch GenMode.bsv
+compile_verilog_pass GenMode.bsv mkGenSub \
+    [list -elab -show-stats -show-module-use -verilog-filter "touch filter-c.out"]
+files_exist { mkGenSub.use filter-c.out }
+erase mkGenSub.use
+erase filter-c.out
+erase mkGenSub.v
+vgen_pass mkGenSub
+files_exist { mkGenSub.v }
+files_dont_exist { mkGenSub.use filter-c.out }
+find_regexp_fail mkGenSub.bsc-vgen-out {stats }
+
+erase mkGenSub.v
+vgen_pass mkGenSub \
+    [list -show-stats -show-module-use -verilog-filter "touch filter-g.out"]
+files_exist { mkGenSub.v mkGenSub.use filter-g.out }
+find_regexp mkGenSub.bsc-vgen-out {stats }
+
+# -------------------------
+# The flags that decide the generated code are stored in the .ba, with
+# the flags of the module's options attribute applied: -c generates with
+# them, module by module, and such a flag on its own command line has no
+# effect
+
+compile_verilog_pass GenModeOpt.bsv "" {-elab}
+find_regexp mkGenOpt.v {CAN_FIRE_RL_r2}
+find_regexp_fail mkGenNoOpt.v {CAN_FIRE_RL_r2}
+erase mkGenOpt.v
+erase mkGenNoOpt.v
+set genopt_out [make_bsc_output_name verilog_c_options]
+if [ gen_basic_output {-no-show-timestamps -no-show-version -verilog -c mkGenOpt -c mkGenNoOpt} $genopt_out ] {
+    pass "-verilog -c of two modules generates"
+} else {
+    fail "-verilog -c of two modules should generate"
+}
+find_regexp mkGenOpt.v {CAN_FIRE_RL_r2}
+find_regexp_fail mkGenNoOpt.v {CAN_FIRE_RL_r2}
+vgen_pass mkGenNoOpt {-keep-fires}
+find_regexp_fail mkGenNoOpt.v {CAN_FIRE_RL_r2}
+
+# the linking stage generates a missing file in the same way: with the
+# flags stored for the module and with the requests of the link command
+erase mkGenOpt.v
+link_verilog_pass {} mkGenOpt \
+    [list -show-module-use -verilog-filter "touch filter-l.out"]
+find_regexp mkGenOpt.v {CAN_FIRE_RL_r2}
+files_exist { mkGenOpt.use filter-l.out }
+
+# a flag on the command line of the compile is stored too, but not the
+# requests of that command line
+erase GenModeOpt.bo
+compile_verilog_pass GenModeOpt.bsv "" \
+    [list -elab -keep-fires -show-module-use -verilog-filter "touch filter-c.out"]
+files_exist { mkGenNoOpt.use filter-c.out }
+erase mkGenNoOpt.v
+erase mkGenNoOpt.use
+erase filter-c.out
+vgen_pass mkGenNoOpt
+find_regexp mkGenNoOpt.v {CAN_FIRE_RL_r2}
+erase mkGenNoOpt.v
+link_verilog_pass {} mkGenNoOpt
+find_regexp mkGenNoOpt.v {CAN_FIRE_RL_r2}
+files_dont_exist { mkGenNoOpt.use filter-c.out }
+
 }
