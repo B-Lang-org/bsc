@@ -1,0 +1,13 @@
+package HoleUndetermined(f, g) where
+
+-- A hole whose type is not determined is reported with a generated name.
+-- One name is one type in all the reports of a definition.
+
+f :: Bit 8
+f = let _x = __
+        _y = (__, __)
+    in  0
+
+-- the type variable of the signature keeps its name
+g :: a -> a
+g _ = __

@@ -1,0 +1,154 @@
+package HoleParts where
+
+-- One typed hole in each definition, so that each place where a
+-- typechecked definition can hold a hole is reported on its own.
+
+-- clause guard
+f1 :: Bit 8 -> Bit 8
+f1 x when __ = x + 1
+f1 x = x
+
+-- pattern guard
+f2 :: Bit 8 -> Bit 8
+f2 _ when Valid y <- (__ :: Maybe (Bit 8)) = y
+f2 x = x
+
+-- clause body
+f3 :: Bit 8
+f3 = __
+
+-- definition and body of a "let"
+f4 :: Bit 8 -> Bit 8
+f4 x = let y :: Bit 8
+           y = __
+       in  x + y
+
+f5 :: Bit 8 -> Bit 8
+f5 x = let _y = x + 1
+       in  __
+
+-- definition and body of a "letseq"
+f6 :: Bit 8 -> Bit 8
+f6 x = letseq y :: Bit 8
+              y = __
+       in  x + y
+
+f7 :: Bit 8 -> Bit 8
+f7 x = letseq _y = x + 1
+       in  __
+
+-- an applied hole and an argument
+f8 :: Bit 8 -> Bit 8
+f8 x = __ x
+
+f9 :: Bit 8 -> Bit 8
+f9 x = x + __
+
+-- constructor argument and struct field
+f10 :: Maybe (Bit 8)
+f10 = Valid __
+
+struct Pair =
+    a :: Bit 8
+    b :: Bit 8
+
+f11 :: Pair
+f11 = Pair { a = 1; b = __ }
+
+interface Cnt =
+    get :: Bit 8
+
+-- method guard
+m1 :: Module Cnt
+m1 =
+    module
+        r :: Reg (Bit 8)
+        r <- mkReg 0
+        interface
+            get = r when __
+
+-- name, predicate and body of a rule
+m2 :: Module Empty
+m2 =
+    module
+        r :: Reg (Bit 8)
+        r <- mkReg 0
+        rules
+            __ : when True ==> r := r + 1
+
+m3 :: Module Empty
+m3 =
+    module
+        r :: Reg (Bit 8)
+        r <- mkReg 0
+        rules
+            "tick": when __ ==> r := r + 1
+
+m4 :: Module Empty
+m4 =
+    module
+        r :: Reg (Bit 8)
+        r <- mkReg 0
+        rules
+            "tick": when True ==> __
+
+-- name, predicate and body of a nested rule
+m5 :: Module Empty
+m5 =
+    module
+        r :: Reg (Bit 8)
+        r <- mkReg 0
+        rules
+            __ : when True
+              rules
+                "inner": when True ==> r := r + 1
+
+m6 :: Module Empty
+m6 =
+    module
+        r :: Reg (Bit 8)
+        r <- mkReg 0
+        rules
+            "outer": when __
+              rules
+                "inner": when True ==> r := r + 1
+
+m7 :: Module Empty
+m7 =
+    module
+        r :: Reg (Bit 8)
+        r <- mkReg 0
+        rules
+            "outer": when True
+              rules
+                "inner": when True ==> __
+
+-- argument of a system task
+m8 :: Module Empty
+m8 =
+    module
+        rules
+            "show": when True ==> $display "%d" (__ :: Bit 8)
+
+interface VReg n =
+    write :: Bit n -> PrimAction
+    read :: Bit n
+
+-- name and argument of an imported Verilog module
+v1 :: Module (VReg 8)
+v1 =
+    module verilog __ (("width", 8)) "CLK" {
+        read = "Q_OUT"{reg};
+        write = "D_IN"{reg} "EN";
+    } [ read <> read,
+        read < write,
+        write << write ]
+
+v2 :: Module (VReg 8)
+v2 =
+    module verilog "RegUN" (("width", (__ :: Integer))) "CLK" {
+        read = "Q_OUT"{reg};
+        write = "D_IN"{reg} "EN";
+    } [ read <> read,
+        read < write,
+        write << write ]

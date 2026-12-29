@@ -1,0 +1,15 @@
+checking package dependencies
+compiling HoleUndetermined.bs
+Warning: "HoleUndetermined.bs", line 7, column 13: (T0169)
+  Typed hole `__' has the inferred type:
+    a__
+Warning: "HoleUndetermined.bs", line 8, column 14: (T0169)
+  Typed hole `__' has the inferred type:
+    b__
+Warning: "HoleUndetermined.bs", line 8, column 18: (T0169)
+  Typed hole `__' has the inferred type:
+    c__
+Warning: "HoleUndetermined.bs", line 13, column 6: (T0169)
+  Typed hole `__' has the inferred type:
+    a
+All packages are up to date.

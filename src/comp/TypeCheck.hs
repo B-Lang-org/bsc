@@ -7,18 +7,24 @@ module TypeCheck(cTypeCheck,
 
 import Data.List
 import Data.Maybe(catMaybes)
+import Data.Monoid(Any(..))
+import Data.Functor.Identity(Identity(..))
+import Control.Applicative(Const(..))
 import Control.Monad(when)
 import qualified Data.Map as M
 import qualified Data.Set as S
 
 import PFPrint
+import Position(Position)
 import Id
 import Error(internalError, EMsg, WMsg, ErrMsg(..),
-             ErrorHandle, bsError, bsErrorNoExit, bsErrorUnsafe, bsWarning)
+             ErrorHandle, bsErrorNoExit, bsErrorUnsafe, bsWarning,
+             bsWarningsAndErrors)
 import ContextErrors
 import Flags(Flags, enablePoisonPills, allowIncoherentMatches)
 import CSyntax
 import PoisonUtils
+import Undefined(UndefKind(..))
 import Type
 import Subst
 import SolvedBinds
@@ -38,7 +44,8 @@ cTypeCheck errh flags symtab (CPackage name exports imports impsigs fixs defns i
     (typecheckedDefns, typeWarns, usedPkgs, haveErrors, atfCache) <- tiDefns errh symtab flags defns
 
     -- Issue type warnings
-    when (not (null typeWarns)) $ bsWarning errh typeWarns
+    when (not (null typeWarns)) $
+        bsWarning errh (dropRepeatedHoleReports typeWarns)
 
     return (CPackage name exports imports impsigs fixs typecheckedDefns includes,
             haveErrors,
@@ -73,7 +80,9 @@ tiDefns errh s flags ds = do
   let mergedATFCache = foldl mergeCATFCaches M.empty atfCaches
   -- XXX: we give up - some type signatures are bogus
   when ((not (null double_error_msgs)) || (have_errors && not (enablePoisonPills flags))) $
-      bsError errh (nub errors) -- the underyling error should be in errors
+      -- the underlying error should be in errors; the typed holes of the
+      -- definitions that were checked are reported with the errors
+      bsWarningsAndErrors errh (typedHoleReports (concat wss)) [] (nub errors)
   when (have_errors && enablePoisonPills flags) $ bsErrorNoExit errh errors
   return (ds' ++ error_defs', concat wss, allUsedPkgs, have_errors, mergedATFCache)
 
@@ -87,7 +96,7 @@ tiOneDef d@(CValueSign (CDef i t s)) = do
         checkTopPreds (Just i) d rs
         s <- getSubst'
         clearSubst
-        return (CValueSign (apSub s d'))
+        reportTypedHoles (CValueSign (apSub s d'))
 tiOneDef d@(Cclass incoh cps ik is fd ats fs) = do
     let -- we can assume that the current class is available, so make it
         -- as a pred
@@ -104,6 +113,11 @@ tiOneDef d@(Cclass incoh cps ik is fd ats fs) = do
           (rs, ~(CLValueSign (CDefT _ _ _ fcs') _))
                <- tiExpl nullAssump (fid, fqt', fcs, [])
           checkTopPreds (Just fid) fid rs
+          -- the checked default is not kept (see below), so a typed hole
+          -- in it is reported here, with the type it has in the class
+          when (any hasTypedHole fcs') $ do
+              s <- getSubst'
+              reportHoles (typedHoles (apSub s fcs'))
           clearSubst
           return (f { cf_default = fcs' })
     fs' <- mapM tiF fs
@@ -117,6 +131,119 @@ tiOneDef d@(Cclass incoh cps ik is fd ats fs) = do
     return d
 tiOneDef d@(CValue i s) = errorAtId ENoTopTypeSign i
 tiOneDef d = return d
+
+-- Report the type inferred for each typed hole ("__") in a typechecked
+-- definition, and demote the holes to ordinary dont-care values so that
+-- later stages treat them exactly like "_".  The caller has applied the
+-- final substitution of the definition.
+reportTypedHoles :: CDefn -> TI CDefn
+reportTypedHoles (CValueSign (CDefT i vs qt cs)) | any hasTypedHole cs = do
+    reportHoles (typedHoles cs)
+    return (CValueSign (CDefT i vs qt (demoteTypedHoles cs)))
+-- nearly every definition has no hole and is returned as it is
+reportTypedHoles d = return d
+
+-- A type that is still not determined is printed with a generated name
+-- ("a__"), as in other messages.  The types are renamed together, so
+-- that one name is one type in all the reports of a definition.
+reportHoles :: [(Position, Type)] -> TI ()
+reportHoles hs =
+    let (poss, ts) = unzip hs
+    in  mapM_ twarn [ (pos, WTypedHole (pfpString t))
+                    | (pos, t) <- zip poss (niceTypes ts) ]
+
+isHoleReport :: WMsg -> Bool
+isHoleReport (_, WTypedHole {}) = True
+isHoleReport _ = False
+
+-- the reports of typed holes among the warnings of a package
+typedHoleReports :: [WMsg] -> [WMsg]
+typedHoleReports = dropRepeatedHoleReports . filter isHoleReport
+
+-- An expression can be typechecked more than once (a default of a struct
+-- field in each place that uses it, an assignment target that is copied
+-- for its read and its write), and its typed hole is then reported each
+-- time.  Equal reports are shown once.
+dropRepeatedHoleReports :: [WMsg] -> [WMsg]
+dropRepeatedHoleReports ws
+    | not (any isHoleReport ws) = ws  -- nearly always
+    | otherwise = dropSeen S.empty ws
+  where dropSeen _ [] = []
+        dropSeen seen (w@(pos, WTypedHole t) : rest)
+            | (pos, t) `S.member` seen = dropSeen seen rest
+            | otherwise = w : dropSeen (S.insert (pos, t) seen) rest
+        dropSeen seen (w : rest) = w : dropSeen seen rest
+
+hasTypedHole :: CClause -> Bool
+hasTypedHole = getAny . getConst . holesInClause (\ _ _ -> Const (Any True))
+
+-- the position and the type of each hole, in source order
+typedHoles :: [CClause] -> [(Position, Type)]
+typedHoles =
+    getConst . traverse (holesInClause (\ pos t -> Const [(pos, t)]))
+
+demoteTypedHoles :: [CClause] -> [CClause]
+demoteTypedHoles =
+    runIdentity .
+    traverse (holesInClause (\ pos t -> Identity (CAnyT pos UDontCare t)))
+
+-- Where a typed hole can be in typechecked code: "h" is applied to the
+-- position and the type of each hole, in source order.  This is the one
+-- list of these places; the three functions above use it to test for a
+-- hole, to collect the holes and to demote them.  Only the constructors
+-- that survive typechecking have parts to visit (compare "getFreeE"
+-- below, which fails on any other constructor).
+holesInClause :: (Applicative f) =>
+                 (Position -> Type -> f CExpr) -> CClause -> f CClause
+holesInClause h (CClause ps qs e) =
+    CClause ps <$> traverse (holesInQual h) qs <*> holesInExpr h e
+
+holesInQual :: (Applicative f) =>
+               (Position -> Type -> f CExpr) -> CQual -> f CQual
+holesInQual h (CQGen t p e) = CQGen t p <$> holesInExpr h e
+holesInQual h (CQFilter e) = CQFilter <$> holesInExpr h e
+
+holesInDefl :: (Applicative f) =>
+               (Position -> Type -> f CExpr) -> CDefl -> f CDefl
+holesInDefl h (CLValueSign (CDefT i vs qt cs) qs) =
+    (\ cs' qs' -> CLValueSign (CDefT i vs qt cs') qs') <$>
+        traverse (holesInClause h) cs <*> traverse (holesInQual h) qs
+holesInDefl _ d = pure d
+
+holesInRule :: (Applicative f) =>
+               (Position -> Type -> f CExpr) -> CRule -> f CRule
+holesInRule h (CRule rps mi qs e) =
+    CRule rps <$> traverse (holesInExpr h) mi
+              <*> traverse (holesInQual h) qs <*> holesInExpr h e
+holesInRule h (CRuleNest rps mi qs rs) =
+    CRuleNest rps <$> traverse (holesInExpr h) mi
+                  <*> traverse (holesInQual h) qs
+                  <*> traverse (holesInRule h) rs
+
+holesInExpr :: (Applicative f) =>
+               (Position -> Type -> f CExpr) -> CExpr -> f CExpr
+holesInExpr h (CAnyT pos UHole t) = h pos t
+holesInExpr h (Cletseq ds e) =
+    Cletseq <$> traverse (holesInDefl h) ds <*> holesInExpr h e
+holesInExpr h (Cletrec ds e) =
+    Cletrec <$> traverse (holesInDefl h) ds <*> holesInExpr h e
+holesInExpr h (CApply f es) =
+    CApply <$> holesInExpr h f <*> traverse (holesInExpr h) es
+holesInExpr h (CTaskApplyT f t es) =
+    (\ f' es' -> CTaskApplyT f' t es') <$>
+        holesInExpr h f <*> traverse (holesInExpr h) es
+holesInExpr h (CConT ti ci es) = CConT ti ci <$> traverse (holesInExpr h) es
+holesInExpr h (CStructT t fs) =
+    CStructT t <$> traverse (traverse (holesInExpr h)) fs
+holesInExpr h (Crules sps rs) = Crules sps <$> traverse (holesInRule h) rs
+holesInExpr h (CTApply e ts) = (\ e' -> CTApply e' ts) <$> holesInExpr h e
+holesInExpr h (CmoduleVerilogT t m ui c r ses fs sch ps) =
+    (\ m' ses' -> CmoduleVerilogT t m' ui c r ses' fs sch ps) <$>
+        holesInExpr h m <*> traverse (traverse (holesInExpr h)) ses
+-- the remaining constructors that survive typechecking have no parts
+-- (CVar, CLit, CLitT, CSelectT, CForeignFuncCT, Cattributes, CAny,
+-- and CAnyT for an ordinary dont-care)
+holesInExpr _ e = pure e
 
 -- Force the substitution to make sure we don't drag around cruft.
 getSubst' :: TI Subst
@@ -182,6 +309,9 @@ qualifyClassDefaults errh symt ds =
         mkVQual v =
             case (findVar symt v) of
               Just (VarInfo _ (qv :>: _) _ _) -> (v, CVar qv)
+              -- an unbound "__" is a typed hole, reported where the class
+              -- is typechecked; an importing package gets a dont-care
+              Nothing | isTypedHoleId v -> (v, anyExprAt (getPosition v))
               Nothing -> internalError ("qualifyClassDefaults: " ++
                                         "var not found: " ++ ppReadable v)
         qualDef (Cclass incoh cps ik is deps ats fs) =
