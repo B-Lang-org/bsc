@@ -68,10 +68,10 @@ compile_verilog_fail_error NoInline_ResAction.bsv T0109
 
 compile_verilog_fail_error NoInline_ResActionValue.bsv T0109
 
-compile_verilog_fail NoInline_PredNotReducible.bsv T0110
+compile_verilog_fail_error NoInline_PredNotReducible.bsv T0110
 
 compile_verilog_pass NoInline_PredReducible.bsv
 
-compile_verilog_fail NoInline_Polymorphic.bsv T0111
+compile_verilog_fail_error NoInline_Polymorphic.bsv T0111
 }
 
