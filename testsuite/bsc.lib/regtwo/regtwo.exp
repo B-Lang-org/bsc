@@ -1,1 +1,15 @@
 test_c_veri_bsv RegTwoTest
+
+# RegTwo schedule (setB < setA, setA/setB SBR with themselves) and mkRegTwoU port wiring
+test_c_veri_bsv RegTwoSchedule
+compile_verilog_fail_error RegTwoDoubleSet.bsv G0004 4
+
+# Two rules that call the set methods in the same cycle
+test_c_veri_bsv RegTwoCrossRule
+
+# Every method pair of mkRegTwo and mkRegTwoU
+if {$vtest == 1} {
+compile_verilog_schedule_pass RegTwoMethods.bsv
+compare_file mkRegTwoMethods.sched
+compare_file mkRegTwoUMethods.sched
+}

@@ -1,0 +1,23 @@
+=== Generated schedule for mkRegTwoMethods ===
+
+Method schedule
+---------------
+Method: a
+Ready signal: True
+Conflict-free: g
+Sequenced before (restricted): a
+Sequenced after: b
+ 
+Method: b
+Ready signal: True
+Conflict-free: g
+Sequenced before: a
+Sequenced before (restricted): b
+ 
+Method: g
+Ready signal: True
+Conflict-free: a, b, g
+ 
+Logical execution order: b, a, g
+
+===============================================

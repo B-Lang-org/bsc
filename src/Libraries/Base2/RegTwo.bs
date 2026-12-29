@@ -1,8 +1,11 @@
 package RegTwo(RegTwo(..), mkRegTwo, mkRegTwoU) where
 
 -- This is a dangerous kind of register since it doesn't really respect
--- term rewriting semantics.  It has two set methods where one has
--- priority over the other.
+-- term rewriting semantics: get is conflict-free with the set methods
+-- and returns the value from before the clock edge, also in a rule that
+-- executes after a set.  It has two set methods where one has priority
+-- over the other: setB is scheduled before setA, so setA wins when both
+-- are called in a clock cycle.
 
 interface RegTwo a =
     setA :: a -> Action
@@ -21,7 +24,10 @@ vMkRegTwo v =
         get = "Q_OUT"{reg};
         setA = "D_INA"{reg} "ENA";
         setB = "D_INB"{reg} "ENB";
-    } [ [get, setA, setB] <> [get, setA, setB] ]
+    } [ get <> [get, setA, setB],
+        setB < setA,
+        setA << setA,
+        setB << setB ]
 
 --@ \begin{libverbatim}
 --@ module mkRegTwo#(a v)(RegTwo#(a))
@@ -58,7 +64,10 @@ vMkRegTwoA v =
         get = "Q_OUT"{reg};
         setA = "D_INA"{reg} "ENA";
         setB = "D_INB"{reg} "ENB";
-    } [ [get, setA, setB] <> [get, setA, setB] ]
+    } [ get <> [get, setA, setB],
+        setB < setA,
+        setA << setA,
+        setB << setB ]
 
 --@ \begin{libverbatim}
 --@ module mkRegTwoA#(a v)(RegTwoA#(a))
@@ -95,7 +104,10 @@ vMkRegTwoU =
         get = "Q_OUT"{reg};
         setA = "D_INA"{reg} "ENA";
         setB = "D_INB"{reg} "ENB";
-    } [ [get, setA, setB] <> [get, setA, setB] ]
+    } [ get <> [get, setA, setB],
+        setB < setA,
+        setA << setA,
+        setB << setB ]
 
 --@ \begin{libverbatim}
 --@ Module#(RegTwo#(a)) mkRegTwoU
@@ -122,6 +134,6 @@ mkRegTwoU = liftModule $
 
       interface
         get = unpack _r.get
-        setA x = fromPrimAction (_r.setB (pack x))
-        setB x = fromPrimAction (_r.setA (pack x))
+        setA x = fromPrimAction (_r.setA (pack x))
+        setB x = fromPrimAction (_r.setB (pack x))
 
