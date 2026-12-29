@@ -4251,9 +4251,12 @@ getBuriedPreds r@(IRefT {}) = do
   return (pConj p' p'')
 getBuriedPreds (IAps (ICon _ (ICPrim _ PrimIf)) _ [cnd,thn,els]) = do
   --traceM("getBuriedPreds: pIf")
+  -- the condition is evaluated whichever arm is taken
+  pcnd <- getBuriedPreds cnd
   pthn <- getBuriedPreds thn
   pels <- getBuriedPreds els
-  pIf cnd pthn pels
+  p_if <- pIf cnd pthn pels
+  return (pConj pcnd p_if)
 getBuriedPreds (IAps (ICon i_case (ICPrim _ PrimCase))
                   [sz_idx, elem_ty]
                   (idx:dflt:ces)) = do
