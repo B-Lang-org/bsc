@@ -2400,7 +2400,9 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     -- mps = introduced predicates (VPred)
     -- as  = as0 plus new assumptions introduced
     -- me' = the conditions after checking
-    (mps, as, me') <- tiQuals as0 [] [] me
+    -- as for rules and clauses, literal patterns become guards first
+    me0 <- concatMapM rmQualLit me
+    (mps, as, me') <- tiQuals as0 [] [] me0
 
     -- Typecheck the definition clauses
     -- ps    = introduced predicates (VPred)
@@ -2812,8 +2814,9 @@ tiImpl type_env type_var (_, (clauses, quals)) = do
         -- pqs = introduced predicates (VPred)
         -- type_env_quals = type_env plus new assumptions from quals
         -- qs' = the conditions after checking
+        quals0 <- concatMapM rmQualLit quals
         (provisos_quals, type_env_quals, rewritten_quals)
-            <- tiQuals type_env [] [] quals
+            <- tiQuals type_env [] [] quals0
         -- Typecheck the definition clauses
         -- provisos_clauses = introduced predicates (VPred)
         -- rewritten_clauses = the clauses after checking

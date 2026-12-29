@@ -299,6 +299,8 @@ compile_pass ImperativeFunctionBeginEndAction.bsv
 compile_pass ConditionalExprMatching.bsv
 compile_pass ImperativeRuleMatching.bsv
 compile_pass ImperativeModuleMethodConditionMatching.bsv
+# literal patterns in a method condition
+test_c_veri_bsv MethodCondLitPattern
 compile_pass ImperativeFunctionIfMatchingEq.bsv
 
 # case and case-matches expressions
