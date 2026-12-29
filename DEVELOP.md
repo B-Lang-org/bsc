@@ -133,10 +133,12 @@ is private to the link that made it.
 
 `-sim -c M` emits `M`'s Bluesim C++ (and only `M`'s) without a runnable top, so
 `M`'s object can be built once and reused where `M` appears in a design.
-Reuse *trusts* byte-identity: `isStale` (`SimFileUtils.hs`) reuses an object on
-a version/timestamp/`codeGenOptionDescr` match, never comparing content -- so
-the object is only right for a design in which `M`'s `-c` output equals the
-C++ `M` gets as a submodule.  (A link's own top is the exception: it is
+A link reuses an object in two steps.  `isStale` (`SimFileUtils.hs`) requires
+a version/timestamp/`codeGenOptionDescr` match.  `simBlocksToC` then compares
+the `.h` and `.cxx` that it would write with the files that are there, and
+generates and compiles the module again if they differ -- so the `-c` object
+is reused only in a design in which `M`'s `-c` output equals the C++ `M` gets
+as a submodule.  (A link's own top is the exception: it is
 generated in "top form", which the descriptor records as `top`, so the two
 forms are never mixed by reuse.)
 
@@ -162,8 +164,9 @@ differ between the runs:
   of `M` has every clock input connected to a clock of its own, the same
   clocks for all instances.  They can differ when instances of `M` are on
   different clocks, when two clock inputs of `M` are connected to one clock,
-  or when one is connected to `noClock`; `-c` output must not be shared with
-  such a design.
+  or when one is connected to `noClock`; the link of such a design finds
+  that the files differ and generates the module again, replacing the `-c`
+  files in that directory.
 * **Codegen-time flags** that shape the emitted bytes must be part of the
   descriptor, or reuse would silently mix them: `keep-fires` and
   `-unspecified-to` (ASAny is lowered at codegen time by
