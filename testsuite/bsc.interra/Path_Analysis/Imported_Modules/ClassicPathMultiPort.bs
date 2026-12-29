@@ -1,0 +1,29 @@
+-- A method with several ports ("sum[2]") is a single node in the path
+-- analysis.  A declared path runs from the arguments of every use of
+-- the method to the result of every use.
+
+package ClassicPathMultiPort where
+
+interface Adder =
+    sum :: Bit 8 -> Bit 8 -> Bit 8
+
+vAdder2 :: Module Adder
+vAdder2 =
+    module verilog "adder8x2" "CLK" {
+        sum[2] = "A" "B" "SUM";
+    } [ sum <> sum ]
+      path [ "A" -> "SUM", "B" -> "SUM" ]
+
+interface TwoSums =
+    first  :: Bit 8 -> Bit 8
+    second :: Bit 8 -> Bit 8
+
+-- Each method uses its own port of the adder
+{-# verilog mkClassicPathMultiPort #-}
+mkClassicPathMultiPort :: Module TwoSums
+mkClassicPathMultiPort =
+    module
+        a :: Adder <- vAdder2
+        interface
+            first x  = a.sum x 1
+            second x = a.sum x 2

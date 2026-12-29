@@ -43,7 +43,11 @@ import CType(noTyVarNo, getTyVarId, getArrows, isTConArrow, leftTyCon,
              isTypeBit, isTypeString, isTypeUnit, isTypePrimAction, isTVar, isUpdateable,
              isTypeActionValue, isTypeActionValue_, getActionValueArg,
              splitTAp, tyConArgs, cTVarKind)
-import VModInfo(VSchedInfo, VFieldInfo(..), VArgInfo(..), VPort)
+import VModInfo(VSchedInfo, VFieldInfo(..), VArgInfo(..), VPort,
+                VeriPortProp(..),
+                VPathInfo(..), VClockInfo(..), VResetInfo(..),
+                getVNameString, vfMethodArgPorts,
+                getInputClockPorts, getInputResetPorts)
 import SchedInfo(SchedInfo(..), MethodConflictInfo(..))
 import SymTab
 import Pragma(PProp(..))
@@ -629,7 +633,7 @@ tiExpr as td exp@(CmoduleVerilog name ui clks rsts args fields sch ps) = do
 
     -- some common definitions for error messages
     let getString (CLit (CLiteral _ (LString x))) = x
-        getString x = internalError ("Cmoduleverilog not lit: " ++ show x)
+        getString x = pfpString x
     let name_str = getString name
         name_pos_str = ppReadable (getPosition name)
 
@@ -869,6 +873,8 @@ tiExpr as td exp@(CmoduleVerilog name ui clks rsts args fields sch ps) = do
                                     EForeignModMissingField (pfpString i)
                                         name_str name_pos_str)
                         _ -> do fields' <- mapM (chkVeriIfc self_sb_methods) fields
+                                chkPathInfo (getPosition name) name_str
+                                            clks rsts (map fst args) fields' ps
                                 let e' = CmoduleVerilogT ty name' ui clks rsts
                                                          ses' fields' sch ps
                                 return (eq_ps ++ nps {- ++ concat pss -} ++ concat qss, e')
@@ -3251,6 +3257,42 @@ chkSchedInfo field_ids si@(SchedInfo mci rms rbm ccm) = do
     case unknown of
         [] -> return ()
         i : _ -> err (getIdPosition i, EUnboundField (pfpString i))
+
+-- Check that each path declared for an imported module runs from one of
+-- its input ports to one of its output ports.  Every port of the module
+-- counts, including those of its clocks, resets and inouts.  An enable
+-- marked "inhigh" is a placeholder and not a port.
+-- The fields must be in BSV format (see chkVeriIfc).
+chkPathInfo :: Position -> String -> VClockInfo -> VResetInfo ->
+               [VArgInfo] -> [VFieldInfo] -> VPathInfo -> TI ()
+chkPathInfo pos mod_name clks rsts args fields (VPathInfo paths) =
+    case msgs of
+        [] -> return ()
+        _  -> errs "chkPathInfo" msgs
+  where
+    inout_ports =
+        [ n | (InoutArg n _ _) <- args ] ++
+        [ n | (Inout { vf_inout = n }) <- fields ]
+    input_ports = S.fromList $
+        [ n | f@(Method {}) <- fields, (n, _) <- vfMethodArgPorts f ] ++
+        [ n | (Method { vf_enable = Just (n, props) }) <- fields,
+              VPinhigh `notElem` props ] ++
+        [ n | (Port (n, _) _ _) <- args ] ++
+        getInputClockPorts clks ++
+        getInputResetPorts rsts ++
+        inout_ports
+    output_ports = S.fromList $
+        [ n | (Method { vf_outputs = outs }) <- fields, (n, _) <- outs ] ++
+        [ n | (_, Just (n, _)) <- output_clocks clks ] ++
+        [ n | (_, Just (_, Just (n, _))) <- output_clocks clks ] ++
+        [ n | (_, (Just n, _)) <- output_resets rsts ] ++
+        inout_ports
+    msgs =
+        [ (pos, EForeignModPathNotInput (str src) (str dst) mod_name)
+        | (src, dst) <- paths, not (src `S.member` input_ports) ] ++
+        [ (pos, EForeignModPathNotOutput (str src) (str dst) mod_name)
+        | (src, dst) <- paths, not (dst `S.member` output_ports) ]
+    str = getVNameString
 
 chkMethConf :: S.Set Id -> MethodConflictInfo Id -> TI ()
 chkMethConf field_set mci@(MethodConflictInfo cf sb me p sbr c ext) =

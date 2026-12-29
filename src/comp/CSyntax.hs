@@ -1301,8 +1301,13 @@ instance PPrint CExpr where
           pp d c <> t"" <+> pp d r <+> t"",
           nest 4 (if null ses then t"" else pparen True (sepList (map ppA ses) (t","))),
           nest 4 (t"{" $+$ pBlock d 2 False (map f fs)),
-          nest 4 (pp d sch) ]
-          where mfi s Nothing = empty
+          nest 4 (pp d sch),
+          nest 4 (ppPaths ps) ]
+          where ppPaths (VPathInfo []) = empty
+                ppPaths (VPathInfo nns) =
+                    t"path [" <> sepList (map ppPath nns) (t",") <> t"]"
+                ppPath (VName i, VName o) = t (show i) <+> t"->" <+> t (show o)
+                mfi s Nothing = empty
                 mfi s (Just i) = t s <+> ppVarId d i
                 mfp s Nothing = empty
                 mfp s (Just (VName s', _)) = t s <+> t s'

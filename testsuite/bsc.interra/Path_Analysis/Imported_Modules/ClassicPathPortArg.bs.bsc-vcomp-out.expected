@@ -1,0 +1,26 @@
+checking package dependencies
+compiling ClassicPathPortArg.bs
+code generation for mkClassicPathPortArg starts
+=== pathsPostSched (ClassicPathPortArg mkClassicPathPortArg):
+Combinational paths from inputs to outputs:
+  (put_1, EN_put) -> get
+
+-----
+
+Verilog file created: mkClassicPathPortArg.v
+code generation for mkClassicPathPortArgOther starts
+=== pathsPostSched (ClassicPathPortArg mkClassicPathPortArgOther):
+Combinational paths from inputs to outputs:
+  (get_1, put_1, EN_put) -> get
+
+-----
+
+Verilog file created: mkClassicPathPortArgOther.v
+code generation for mkClassicPathPortArgNone starts
+=== pathsPostSched (ClassicPathPortArg mkClassicPathPortArgNone):
+No combinational paths from inputs to outputs
+
+-----
+
+Verilog file created: mkClassicPathPortArgNone.v
+All packages are up to date.

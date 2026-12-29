@@ -1,0 +1,12 @@
+checking package dependencies
+compiling ClassicPathMultiPort.bs
+code generation for mkClassicPathMultiPort starts
+=== pathsPostSched (ClassicPathMultiPort mkClassicPathMultiPort):
+Combinational paths from inputs to outputs:
+  (first_1, second_1) -> first
+  (first_1, second_1) -> second
+
+-----
+
+Verilog file created: mkClassicPathMultiPort.v
+All packages are up to date.
