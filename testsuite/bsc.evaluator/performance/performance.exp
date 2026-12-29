@@ -13,3 +13,23 @@ compile_verilog_pass BNotShared.bsv
 # cancelled round trip must see shared cells.  The chain has about 2^44
 # paths, so a per-path selection cannot finish.
 compile_verilog_pass PackMuxShared.bs
+
+# evalUH makes an "eval-uh" heap cell only for a caller that uses the
+# heaped expression.  No caller in this design does, so the heap trace
+# must show no cell with that tag.
+compile_verilog_pass EvalUHNoDeadCell.bsv "" "-trace-heap-alloc"
+if { $vtest == 1 } {
+    find_n_strings EvalUHNoDeadCell.bsv.bsc-vcomp-out {): eval-uh} 0
+}
+
+# A method selected from a guarded instance does use the cell, and the
+# cell has to carry the guard into the rule's condition.
+test_c_veri EvalUHGuardedSel
+
+# The same for a bit vector that is built one bit at a time, which the
+# evaluator holds as a lazy array until a consumer asks for the value.
+compile_verilog_pass EvalUHLazyArray.bsv "" "-trace-heap-alloc"
+if { $vtest == 1 } {
+    find_n_strings EvalUHLazyArray.bsv.bsc-vcomp-out {): eval-uh} 0
+}
+
