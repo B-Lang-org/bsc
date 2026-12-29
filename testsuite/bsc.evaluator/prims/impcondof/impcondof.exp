@@ -171,3 +171,14 @@ find_regexp sysAndStaticArraySelectMethodValue.v \
 
 # -------------------------
 
+
+# The condition of the selector of an if or a case is part of the
+# implicit condition, also when all arms have the same condition.
+
+if { $vtest == 1 } {
+compile_verilog_pass IfSelectorCond.bs
+find_n_strings sysIfSelectorCond.v {assign ic = f$EMPTY_N ;} 1
+find_n_strings sysIfSelectorCond.v {assign icc = g$EMPTY_N ;} 1
+}
+
+# -------------------------

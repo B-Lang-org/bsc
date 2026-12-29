@@ -1,0 +1,31 @@
+package IfSelectorCond where
+import FIFO
+
+-- The implicit condition of an if or a case includes the condition of
+-- its selector, also when all arms have the same condition.
+
+interface Out =
+  ic :: Bool
+  val :: Bit 8
+  icc :: Bool
+  valc :: Bit 8
+
+sel3 :: Bit 2 -> Bit 8 -> Bit 8 -> Bit 8 -> Bit 8
+sel3 s x y z = case s of
+                 0 -> x
+                 1 -> y
+                 _ -> z
+
+{-# verilog sysIfSelectorCond #-}
+sysIfSelectorCond :: Module Out
+sysIfSelectorCond = module
+  f :: FIFO Bool <- mkFIFO
+  g :: FIFO (Bit 2) <- mkFIFO
+  c :: Reg (Bit 8) <- mkRegU
+  d :: Reg (Bit 8) <- mkRegU
+  e :: Reg (Bit 8) <- mkRegU
+  interface
+    ic = impCondOf (if f.first then c else d)
+    val = if f.first then c else d
+    icc = impCondOf (sel3 g.first c d e)
+    valc = sel3 g.first c d e
