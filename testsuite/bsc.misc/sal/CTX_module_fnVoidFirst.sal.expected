@@ -1,0 +1,13 @@
+=== dumpSAL (ZeroWidthCallArgs module_fnVoidFirst):
+CTX_module_fnVoidFirst : CONTEXT =
+BEGIN
+  
+  fn (arg_fnVoidFirst_x : Bit{8}!T) : Bit{8}!T =
+    LET def_INV_fnVoidFirst_x_BITS_3_TO_0___d3 : Bit{4}!T =
+	  Prim1{4}!primInv(Prim2{8,4}!primExtract(arg_fnVoidFirst_x))
+    IN Prim2{4,4}!primConcat(Prim2{8,4}!primExtract(arg_fnVoidFirst_x),
+			     def_INV_fnVoidFirst_x_BITS_3_TO_0___d3) ;
+  
+END
+
+-----

@@ -1,0 +1,89 @@
+=== dumpLambdaCalculus (ZeroWidthCallArgs sysZeroWidthCallArgs):
+data MOD_sysZeroWidthCallArgs =
+    MOD_sysZeroWidthCallArgs
+	{ inst_leaf__sysZeroWidthCallArgs :: MOD_mkZeroWidthCallArgsLeaf
+	, inst_r__sysZeroWidthCallArgs :: MOD_RegN #8
+	, inst_s__sysZeroWidthCallArgs :: MOD_RegN #8
+	, inst_t__sysZeroWidthCallArgs :: MOD_RegN #8
+	};
+
+ctor_sysZeroWidthCallArgs :: MOD_sysZeroWidthCallArgs;
+ctor_sysZeroWidthCallArgs =
+    MOD_sysZeroWidthCallArgs
+	{ inst_leaf__sysZeroWidthCallArgs = ctor_mkZeroWidthCallArgsLeaf
+	, inst_r__sysZeroWidthCallArgs = ctor_RegN (8 :: Bit #32) (35 :: Bit #8)
+	, inst_s__sysZeroWidthCallArgs = ctor_RegN (8 :: Bit #32) (0 :: Bit #8)
+	, inst_t__sysZeroWidthCallArgs = ctor_RegN (8 :: Bit #32) (0 :: Bit #8)
+	};
+
+dim_sysZeroWidthCallArgs :: MOD_sysZeroWidthCallArgs -> MOD_sysZeroWidthCallArgs -> Bool;
+dim_sysZeroWidthCallArgs =
+    (\ (mod1 :: MOD_sysZeroWidthCallArgs) ->
+     (\ (mod2 :: MOD_sysZeroWidthCallArgs) ->
+      (dim_mkZeroWidthCallArgsLeaf
+	   (inst_leaf__sysZeroWidthCallArgs mod1)
+	   (inst_leaf__sysZeroWidthCallArgs mod2))
+      && (dim_RegN (inst_r__sysZeroWidthCallArgs mod1) (inst_r__sysZeroWidthCallArgs mod2))
+      && (dim_RegN (inst_s__sysZeroWidthCallArgs mod1) (inst_s__sysZeroWidthCallArgs mod2))
+      && (dim_RegN (inst_t__sysZeroWidthCallArgs mod1) (inst_t__sysZeroWidthCallArgs mod2))));
+
+rule_RL_go_sysZeroWidthCallArgs :: MOD_sysZeroWidthCallArgs -> (Bool, MOD_sysZeroWidthCallArgs, ());
+rule_RL_go_sysZeroWidthCallArgs =
+    (\ (state0 :: MOD_sysZeroWidthCallArgs) ->
+     let { (def_r___d1 :: Bit #8) = meth_read_RegN (inst_r__sysZeroWidthCallArgs state0)
+	 ; (def_fnVoidFirst___d2 :: Bit #8) = noinline_fnVoidFirst def_r___d1
+	 ; (def_fnZeroFirst___d3 :: Bit #8) = noinline_fnZeroFirst (0 :: Bit #0) def_r___d1
+	 ; (def_fnVoidFirst_PLUS_fnZeroFirst___d4 :: Bit #8) =
+	       primAdd def_fnVoidFirst___d2 def_fnZeroFirst___d3
+	 ; (def_TUPLE_0_0___d8 :: Bit #0) = (0 :: Bit #0)
+	 ; (def_fnAllZeroArg___d9 :: Bit #8) = noinline_fnAllZeroArg (0 :: Bit #0) (0 :: Bit #0) def_r___d1
+	 ; (def_TUPLE_0_r___d5 :: Bit #8) = def_r___d1
+	 ; (def_fnSplitArg___d6 :: Bit #8) = noinline_fnSplitArg (0 :: Bit #0) def_TUPLE_0_r___d5
+	 ; (def_fnVoidFirst_PLUS_fnZeroFirst_PLUS_fnSplitArg___d7 :: Bit #8) =
+	       primAdd def_fnVoidFirst_PLUS_fnZeroFirst___d4 def_fnSplitArg___d6
+	 ; (def_fnVoidFirst_PLUS_fnZeroFirst_PLUS_fnSplitArg_P_ETC___d10 :: Bit #8) =
+	       primAdd def_fnVoidFirst_PLUS_fnZeroFirst_PLUS_fnSplitArg___d7 def_fnAllZeroArg___d9
+	 ; (act1 :: (Bool, MOD_RegN #8, ())) =
+	       meth_write_RegN
+		   def_fnVoidFirst_PLUS_fnZeroFirst_PLUS_fnSplitArg_P_ETC___d10
+		   (inst_s__sysZeroWidthCallArgs state0)
+	 ; (guard1 :: Bool) = fst3 act1
+	 ; (state1 :: MOD_sysZeroWidthCallArgs) = state0 { inst_s__sysZeroWidthCallArgs = snd3 act1 }
+	 }
+     in mktuple guard1 state1 ());
+
+rule_RL_put_sysZeroWidthCallArgs :: MOD_sysZeroWidthCallArgs -> (Bool, MOD_sysZeroWidthCallArgs, ());
+rule_RL_put_sysZeroWidthCallArgs =
+    (\ (state0 :: MOD_sysZeroWidthCallArgs) ->
+     let { (def_s___d11 :: Bit #8) = meth_read_RegN (inst_s__sysZeroWidthCallArgs state0)
+	 ; (def_r___d1 :: Bit #8) = meth_read_RegN (inst_r__sysZeroWidthCallArgs state0)
+	 ; (def_TUPLE_0_0___d8 :: Bit #0) = (0 :: Bit #0)
+	 ; (def_TUPLE_0_s_1___d12 :: Bit #8) = def_s___d11
+	 ; (def_leaf_addAllZero_TUPLE_0_0_s_1___d13 :: Bit #8) =
+	       meth_addAllZero_mkZeroWidthCallArgsLeaf
+		   (0 :: Bit #0)
+		   (0 :: Bit #0)
+		   def_s___d11
+		   (inst_leaf__sysZeroWidthCallArgs state0)
+	 ; (act1 :: (Bool, MOD_mkZeroWidthCallArgsLeaf, ())) =
+	       meth_putZeroFirst_mkZeroWidthCallArgsLeaf
+		   (0 :: Bit #0)
+		   def_r___d1
+		   (inst_leaf__sysZeroWidthCallArgs state0)
+	 ; (guard1 :: Bool) = fst3 act1
+	 ; (state1 :: MOD_sysZeroWidthCallArgs) = state0 { inst_leaf__sysZeroWidthCallArgs = snd3 act1 }
+	 ; (act2 :: (Bool, MOD_mkZeroWidthCallArgsLeaf, ())) =
+	       meth_putSplit_mkZeroWidthCallArgsLeaf
+		   (0 :: Bit #0)
+		   def_TUPLE_0_s_1___d12
+		   (inst_leaf__sysZeroWidthCallArgs state1)
+	 ; (guard2 :: Bool) = guard1 && (fst3 act2)
+	 ; (state2 :: MOD_sysZeroWidthCallArgs) = state1 { inst_leaf__sysZeroWidthCallArgs = snd3 act2 }
+	 ; (act3 :: (Bool, MOD_RegN #8, ())) =
+	       meth_write_RegN def_leaf_addAllZero_TUPLE_0_0_s_1___d13 (inst_t__sysZeroWidthCallArgs state2)
+	 ; (guard3 :: Bool) = guard2 && (fst3 act3)
+	 ; (state3 :: MOD_sysZeroWidthCallArgs) = state2 { inst_t__sysZeroWidthCallArgs = snd3 act3 }
+	 }
+     in mktuple guard3 state3 ());
+
+-----

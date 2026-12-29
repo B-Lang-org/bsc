@@ -1,0 +1,4 @@
+z ports: {CLK Clock} {EN Bool} {RST_N Reset}
+z mports: {take EN}
+p ports: {CLK Clock} {DOUT ActionValue#(Bit#(8))} {EN Bool} {RST_N Reset}
+p mports: {take DOUT} {take EN}

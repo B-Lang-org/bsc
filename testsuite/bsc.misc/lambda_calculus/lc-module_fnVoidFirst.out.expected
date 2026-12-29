@@ -1,0 +1,11 @@
+=== dumpLambdaCalculus (ZeroWidthCallArgs module_fnVoidFirst):
+noinline_fnVoidFirst :: Bit #8 -> Bit #8;
+noinline_fnVoidFirst =
+    (\ (arg_fnVoidFirst_x :: Bit #8) ->
+     let { (def_INV_fnVoidFirst_x_BITS_3_TO_0___d3 :: Bit #4) =
+	       primInv ((primExtract arg_fnVoidFirst_x (3 :: Bit #32) (0 :: Bit #32)) :: Bit #4) }
+     in primConcat
+	    ((primExtract arg_fnVoidFirst_x (7 :: Bit #32) (4 :: Bit #32)) :: Bit #4)
+	    def_INV_fnVoidFirst_x_BITS_3_TO_0___d3);
+
+-----

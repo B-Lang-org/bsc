@@ -17,4 +17,23 @@ create_systemc_objects_fail_error sysRuleBeforeMethod.ba sysRuleBeforeMethod S00
 
 compile_object_pass RenamedClockClash.bsv
 create_systemc_objects_pass sysRenamedClockClash.ba sysRenamedClockClash
+
+compile_object_pass ZeroWidthSplit.bsv
+create_systemc_objects_pass mkScSplit.ba mkScSplit
+find_regexp mkScSplit_systemc.h {sc_out<sc_bv<8 > > getAddrData_data;}
+find_regexp mkScSplit_systemc.h {sc_out<bool > getAddrFlag_flag;}
+find_regexp mkScSplit_systemc.h {sc_out<sc_bv<8 > > avAddrData_data;}
+find_regexp mkScSplit_systemc.h {sc_in<sc_bv<8 > > putAddrData_req_data;}
+find_regexp_fail mkScSplit_systemc.h {getAddrData_addr}
+find_regexp_fail mkScSplit_systemc.h {getAddrFlag_addr}
+find_regexp_fail mkScSplit_systemc.h {avAddrData_addr}
+find_regexp_fail mkScSplit_systemc.h {putAddrData_req_addr}
+find_regexp mkScSplit.cxx {PORT_getAddrData_data}
+find_regexp mkScSplit.cxx {PORT_avAddrData_data}
+find_regexp_fail mkScSplit.cxx {getAddrData_addr}
+find_regexp_fail mkScSplit.cxx {avAddrData_addr}
+build_systemc_executable_pass zero_width_split ZeroWidthSplit_top.sc mkScSplit
+run_systemc_executable zero_width_split
+
+create_systemc_objects_fail_error mkScMultiSplit.ba mkScMultiSplit S0064 1 {-systemc}
 }

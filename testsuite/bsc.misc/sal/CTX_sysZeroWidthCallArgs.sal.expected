@@ -1,0 +1,65 @@
+=== dumpSAL (ZeroWidthCallArgs sysZeroWidthCallArgs):
+CTX_sysZeroWidthCallArgs : CONTEXT =
+BEGIN
+  
+  STATE : TYPE =
+    [# inst_leaf : CTX_mkZeroWidthCallArgsLeaf!STATE
+     , inst_r : CTX_RegN{8}!STATE
+     , inst_s : CTX_RegN{8}!STATE
+     , inst_t : CTX_RegN{8}!STATE
+     #] ;
+  
+  ctor : STATE =
+    (# inst_leaf := CTX_mkZeroWidthCallArgsLeaf!ctor
+     , inst_r := CTX_RegN{8}!ctor(Bit{8}!mkConst(35))
+     , inst_s := CTX_RegN{8}!ctor(Bit{8}!mkConst(0))
+     , inst_t := CTX_RegN{8}!ctor(Bit{8}!mkConst(0))
+     #) ;
+  
+  rule_RL_go (state0 : STATE) : [ BOOLEAN, STATE ] =
+    LET def_r___d1 : Bit{8}!T = CTX_RegN{8}!meth_read(state0.inst_r)
+    IN LET def_fnVoidFirst___d2 : Bit{8}!T = CTX_module_fnVoidFirst!fn(def_r___d1)
+    IN LET def_fnZeroFirst___d3 : Bit{8}!T = CTX_module_fnZeroFirst!fn(Bit{0}!mkConst(0), def_r___d1)
+    IN LET def_fnVoidFirst_PLUS_fnZeroFirst___d4 : Bit{8}!T =
+	     Prim1{8}!primAdd(def_fnVoidFirst___d2, def_fnZeroFirst___d3)
+    IN LET def_TUPLE_0_0___d8 : Bit{0}!T = Bit{0}!mkConst(0)
+    IN LET def_fnAllZeroArg___d9 : Bit{8}!T =
+	     CTX_module_fnAllZeroArg!fn(Bit{0}!mkConst(0), Bit{0}!mkConst(0), def_r___d1)
+    IN LET def_TUPLE_0_r___d5 : Bit{8}!T = def_r___d1
+    IN LET def_fnSplitArg___d6 : Bit{8}!T =
+	     CTX_module_fnSplitArg!fn(Bit{0}!mkConst(0), def_TUPLE_0_r___d5)
+    IN LET def_fnVoidFirst_PLUS_fnZeroFirst_PLUS_fnSplitArg___d7 : Bit{8}!T =
+	     Prim1{8}!primAdd(def_fnVoidFirst_PLUS_fnZeroFirst___d4, def_fnSplitArg___d6)
+    IN LET def_fnVoidFirst_PLUS_fnZeroFirst_PLUS_fnSplitArg_P_ETC___d10 : Bit{8}!T =
+	     Prim1{8}!primAdd(def_fnVoidFirst_PLUS_fnZeroFirst_PLUS_fnSplitArg___d7, def_fnAllZeroArg___d9)
+    IN LET act1 : [ CTX_RegN{8}!STATE, Unit!T ] =
+	     CTX_RegN{8}!meth_write(def_fnVoidFirst_PLUS_fnZeroFirst_PLUS_fnSplitArg_P_ETC___d10, state0.inst_s)
+    IN LET state1 : STATE = state0 WITH .inst_s := act1.1
+    IN ( TRUE, state1 ) ;
+  
+  rule_RL_put (state0 : STATE) : [ BOOLEAN, STATE ] =
+    LET def_s___d11 : Bit{8}!T = CTX_RegN{8}!meth_read(state0.inst_s)
+    IN LET def_r___d1 : Bit{8}!T = CTX_RegN{8}!meth_read(state0.inst_r)
+    IN LET def_TUPLE_0_0___d8 : Bit{0}!T = Bit{0}!mkConst(0)
+    IN LET def_TUPLE_0_s_1___d12 : Bit{8}!T = def_s___d11
+    IN LET def_leaf_addAllZero_TUPLE_0_0_s_1___d13 : Bit{8}!T =
+	     CTX_mkZeroWidthCallArgsLeaf!meth_addAllZero(Bit{0}!mkConst(0),
+							 Bit{0}!mkConst(0),
+							 def_s___d11,
+							 state0.inst_leaf)
+    IN LET act1 : [ CTX_mkZeroWidthCallArgsLeaf!STATE, Unit!T ] =
+	     CTX_mkZeroWidthCallArgsLeaf!meth_putZeroFirst(Bit{0}!mkConst(0), def_r___d1, state0.inst_leaf)
+    IN LET state1 : STATE = state0 WITH .inst_leaf := act1.1
+    IN LET act2 : [ CTX_mkZeroWidthCallArgsLeaf!STATE, Unit!T ] =
+	     CTX_mkZeroWidthCallArgsLeaf!meth_putSplit(Bit{0}!mkConst(0),
+						       def_TUPLE_0_s_1___d12,
+						       state1.inst_leaf)
+    IN LET state2 : STATE = state1 WITH .inst_leaf := act2.1
+    IN LET act3 : [ CTX_RegN{8}!STATE, Unit!T ] =
+	     CTX_RegN{8}!meth_write(def_leaf_addAllZero_TUPLE_0_0_s_1___d13, state2.inst_t)
+    IN LET state3 : STATE = state2 WITH .inst_t := act3.1
+    IN ( TRUE, state3 ) ;
+  
+END
+
+-----

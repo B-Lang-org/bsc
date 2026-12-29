@@ -1,0 +1,10 @@
+=== dumpSAL (ZeroWidthCallArgs module_fnSplitArg):
+CTX_module_fnSplitArg : CONTEXT =
+BEGIN
+  
+  fn (arg_fnSplitArg_req_addr : Bit{0}!T, arg_fnSplitArg_req_data : Bit{8}!T) : Bit{8}!T =
+    Prim1{8}!primAdd(arg_fnSplitArg_req_data, Bit{8}!mkConst(16)) ;
+  
+END
+
+-----

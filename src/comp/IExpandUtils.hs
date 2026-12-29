@@ -2089,10 +2089,32 @@ chkIfcPortNames errh args ifcs (ClockInfo ci co _ _) (ResetInfo ri ro) =
       arg_port_names ++ arg_inout_names ++ arg_clock_names ++ arg_reset_names ++
       default_clock_names ++ default_reset_names
 
+    -- Drop zero-width (Bit 0) method argument and result ports before
+    -- checking for name clashes or invalid Verilog identifiers, since no
+    -- hardware ports are emitted for them (matching void arguments).
     ifc_port_names =
       [ (n, i)
-      | IEFace {ief_fieldinfo = Method i _ _ _ ins outs en} <- ifcs,
-        (VName n, _) <- concat ins ++ outs ++ maybeToList en ]
+      | IEFace { ief_args = arg_groups
+               , ief_value = mval
+               , ief_fieldinfo = Method i _ _ _ ins outs en } <- ifcs
+      , let in_types = map snd (concat arg_groups)
+            ins' = nonZeroPorts i (concat ins) in_types
+            out_types = case mval of
+                          Nothing -> []
+                          Just (_, res_t)
+                            | isitAction res_t   -> []
+                            | isActionType res_t -> itTupleElems (getAV_Type res_t)
+                            | otherwise          -> itTupleElems res_t
+            outs' = nonZeroPorts i outs out_types
+      , (VName n, _) <- ins' ++ outs' ++ maybeToList en ]
+    -- pair each port of a method with its type and drop the Bit 0 ports
+    nonZeroPorts :: Id -> [VPort] -> [IType] -> [VPort]
+    nonZeroPorts i vps pts
+      | length vps == length pts = [ vp | (vp, pt) <- zip vps pts, pt /= itBit0 ]
+      | otherwise =
+          internalError ("IExpandUtils.chkIfcPortNames: ports and types of " ++
+                         ppReadable i ++ " differ: " ++
+                         ppReadable (map fst vps, pts))
     ifc_inout_names =
       [ (n, i) | IEFace {ief_fieldinfo = Inout i (VName n) _ _} <- ifcs ]
     ifc_clock_names =

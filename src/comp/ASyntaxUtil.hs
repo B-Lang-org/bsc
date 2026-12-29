@@ -253,6 +253,18 @@ instance ATypeC ADef where
     aType d = adef_type d
     aSize d = aSize $ adef_type d
 
+-- Whether an AType occupies zero hardware bits (0-bit vector, 0-bit abstract
+-- type such as Inout#(Bit#(0)), or a tuple whose elements are all zero-width).
+-- Unlike aSize, this is total on unsized types like ATString Nothing.
+isZeroSizedAType :: AType -> Bool
+isZeroSizedAType (ATBit n)                       = n == 0
+isZeroSizedAType (ATTuple ts)                    = all isZeroSizedAType ts
+isZeroSizedAType (ATAbstract { ata_sizes = [n]}) = n == 0
+isZeroSizedAType _                               = False
+
+isNonZeroSizedAType :: AType -> Bool
+isNonZeroSizedAType = not . isZeroSizedAType
+
 -- The bit range [hi:lo] occupied by element `idx` (1-based) of a tuple type,
 -- whose elements are laid out with the first in the most-significant position.
 -- Shared by the Verilog (ATupleSel -> bit-slice) and Bluesim (ATupleSel ->

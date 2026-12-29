@@ -1154,11 +1154,14 @@ iExpandMethodLam modId n args implicitCond clkRst (i, bi, ins, outs, eb) li ty p
     return (arg_ports : its, (d, ws1, wf1'), (wd, ws2, wf2))
 
 -- Build an HExpr matching the given tuple type's shape, with one ICMethArg
--- per hardware input port (in the order given).
+-- per non-zero hardware input port (in the order given).  Zero-width Bit 0
+-- ports fold immediately to 0 so the body never references a missing port,
+-- while arg_ports / vf_inputs keeps the port in its positional slot.
 buildArgExpr :: IType -> [(Id, IType)] -> HExpr
 buildArgExpr ty arg_ports
   | ty == itPrimUnit =
       ICon idPrimUnit (ICTuple { iConType = itPrimUnit, fieldIds = [] })
+  | ty == itBit0 = iMkLit itBit0 0
   | otherwise = case ty of
       ITAp (ITAp (ITCon ip _ _) t1) t2 | ip == idPrimPair ->
         let n1 = length (itTupleElems t1)
@@ -1170,6 +1173,27 @@ buildArgExpr ty arg_ports
              [(pid, _)] -> ICon pid (ICMethArg ty)
              _ -> internalError $ "buildArgExpr: port count mismatch for " ++
                                   ppReadable ty
+
+-- Build a canonical constant value for any empty (zero-width) type.
+zeroExprForType :: IType -> HExpr
+zeroExprForType (ITAp (ITAp (ITCon ip _ _) t1) t2) | ip == idPrimPair =
+    iMkPairAt noPosition t1 t2 (zeroExprForType t1) (zeroExprForType t2)
+zeroExprForType ty | ty == itPrimUnit =
+    ICon idPrimUnit (ICTuple { iConType = itPrimUnit, fieldIds = [] })
+zeroExprForType ty | ty == itBit0 =
+    iMkLit itBit0 0
+zeroExprForType ty =
+    internalError ("IExpand.zeroExprForType: non-empty type: " ++ ppReadable ty)
+
+-- Whether an expression is a value-method call on a user import (possibly
+-- under tuple selectors).
+isUserImportValueCall :: HExpr -> Bool
+isUserImportValueCall (IAps (ICon _ (ICSel { })) _
+                            (ICon _ (ICStateVar { iVar = v }) : _)) =
+    isv_is_user_import v
+isUserImportValueCall (IAps (ICon i (ICSel { })) _ [e])
+    | i == idPrimFst || i == idPrimSnd = isUserImportValueCall e
+isUserImportValueCall _ = False
 
 iExpandMethod' :: HPred -> HClock -> (Id, BetterInfo.BetterInfo, [String], HExpr) ->
                   Pred HeapData ->
@@ -1236,7 +1260,9 @@ iExpandMethod' implicitCond curClk (i, bi, outs, e0) p0 = do
         let enablePort :: Maybe VPort
             enablePort = toMaybe (isActionType methType) (BetterInfo.mi_enable bi)
         let outputPorts :: [VPort]
-            outputPorts = map (id_to_vPort . mkId (getPosition i) . mkFString) outs
+            outputPorts = if isitAction methType
+                          then []
+                          else map (id_to_vPort . mkId (getPosition i) . mkFString) outs
         let rdyPort :: VPort
             rdyPort    = BetterInfo.mi_ready bi
 
@@ -2624,7 +2650,8 @@ walkNF e =
                 IAps f@(ICon i_sel (ICSel { })) ts es -> do
                     (p, es', ws) <- walkList walkNF es
 
-                    uIsAction <- isActionType <$> dropArrows (length es) <$> instFunType (iGetType f) ts
+                    resType <- dropArrows (length es) <$> instFunType (iGetType f) ts
+                    let uIsAction = isActionType resType
 
                     -- handle method calls (ICSel of a ICStateVar)
                     let handleMethod meth_id svar = do
@@ -2641,7 +2668,15 @@ walkNF e =
                                                         "Reset: " ++ ppReadable r ++
                                                         "Clock gate: " ++ ppReadable p_gate)
                             when uIsAction $ addClkGateUse c
-                            upd (pConjs [p0, p, p_gate]) (IAps f ts es') (wsAddReset r (wsAddClock c ws))
+                            -- A zero-width value-method result is a constant.
+                            -- The call is kept for a user import, so that the
+                            -- import's schedule annotations and argument ports
+                            -- still apply; AState replaces its result.
+                            let resExpr = if not uIsAction && isEmptyType resType &&
+                                             not (isv_is_user_import svar)
+                                          then zeroExprForType resType
+                                          else IAps f ts es'
+                            upd (pConjs [p0, p, p_gate]) resExpr (wsAddReset r (wsAddClock c ws))
 
                     case es' of
                         st@(ICon i (ICStateVar { iVar = v })) : _ ->
@@ -2662,8 +2697,14 @@ walkNF e =
                                i_sel == idAVAction_ ||
                                i_sel == idPrimFst ||
                                i_sel == idPrimSnd) -> do
-                          do (P p' e', ws) <- walkNF e
-                             upd (pConj p0 p') (IAps f ts [e']) ws
+                          do (P p' e', ws') <- walkNF e
+                             let keepCall = i_sel /= idAVValue_ &&
+                                            isUserImportValueCall e'
+                                 resExpr = if i_sel /= idAVAction_ &&
+                                              isEmptyType resType && not keepCall
+                                           then zeroExprForType resType
+                                           else IAps f ts [e']
+                             upd (pConj p0 p') resExpr ws'
 
                         _ ->    do when doDebug $ traceM "not stvar or foreign\n"
                                    when doDebug $ traceM (show u ++ "\n")
@@ -3282,8 +3323,8 @@ conAp' i (ICPrim _ PrimMethod) _ [T t, E eInNames, E eOutNames, E meth] = do
 -- referenced like a foreign function (GenFuncWrap emits a Cforeign for it).
 -- primNoInline records the (possibly split) input/output port names of that
 -- noinline function onto the reference, by rewriting foports.  The per-port
--- sizes come from the (bitified) type; zero-width ports are dropped, to match
--- the names (which inputPortNames/outputPortNames have already filtered).
+-- sizes come from the (bitified) type; pair names with sizes first, then drop
+-- zero-width ports so names stay aligned with their bit widths.
 conAp' i (ICPrim _ PrimNoInline) _ [T _t, E eInNames, E eOutNames, E fe] = do
   (inNames, _) <- evalStringListList eInNames
   (outNames, _) <- evalStringList eOutNames
@@ -3291,9 +3332,8 @@ conAp' i (ICPrim _ PrimNoInline) _ [T _t, E eInNames, E eOutNames, E fe] = do
   case fe' of
     ICon fi fc@(ICForeign { iConType = ft }) ->
       let (argTys, resTy) = itGetArrows ft
-          -- pair each (non-zero-width) port name with its size, flattening a
-          -- bitified tuple type into the bit-sizes of its ports
-          mkPorts names ty = zip names (filter (/= 0) (bitTupleSizes ty))
+          -- pair each port name with its bit-size, then drop zero-width ports
+          mkPorts names ty = filter ((/= 0) . snd) (zip names (bitTupleSizes ty))
           -- inputs are grouped per argument (kept as a 2-d list)
           ips = zipWith mkPorts inNames argTys
           ops = mkPorts outNames resTy
