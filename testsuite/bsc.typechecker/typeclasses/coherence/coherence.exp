@@ -7,6 +7,16 @@
 # IncoherentBase via a proviso.  Each Super_* test uses IncoherentBase as a
 # superclass constraint instead.
 
+proc check_coherence {top options count} {
+    global vtest ctest
+    test_c_veri_bs_modules_options $top {} $options
+    if {$vtest == 1} {
+        find_n_warning [make_bsc_vcomp_output_name $top.bs] T0158 $count
+    } elseif {$ctest == 1} {
+        find_n_warning [make_bsc_ccomp_output_name $top.bs] T0158 $count
+    }
+}
+
 # ---- Instance-level proviso constraints ----
 
 # coherent class depending on incoherent resolution: compile error T0158.
@@ -18,12 +28,36 @@ compile_fail_error Instance_Coherent.bs T0158
 # compiles fresh.
 compile_fail_error Instance_Default.bs T0158
 
-test_c_veri_bs_modules_options Instance_Default {} {-incoherent-instance-matches}
-find_n_warning Instance_Default.bs.bsc-vcomp-out T0158 1
+check_coherence Instance_Default {-incoherent-instance-matches} 1
 
 # incoherent class: transitive incoherence is suppressed (0 T0158 warnings).
-test_c_veri_bs_modules_options Instance_Incoherent {} {}
-find_n_warning Instance_Incoherent.bs.bsc-vcomp-out T0158 0
+check_coherence Instance_Incoherent {} 0
+
+# A residual Eq proviso must not lose the cause of a transitive match.
+# The flag-on run leaves a .bo behind.  Erase it first, so that a rerun
+# without "make clean" does not find it up to date under -u.
+erase ResidualIncoherence.bo
+compile_fail_error ResidualIncoherence.bs T0158
+compile_pass_warning ResidualIncoherence.bs T0158 1 "-incoherent-instance-matches"
+find_n_warning ResidualIncoherence.bs.bsc-out T0126 0
+
+erase DiscardedMatch.bo
+compile_pass_warning DiscardedMatch.bs T0126 0 "-incoherent-instance-matches"
+
+# A partial match that is kept is reported with T0126 and counts as a use of
+# the package of its instance.  PartialMatchGeneric holds only the generic
+# instance.  With the flag off that instance is not matched and the import
+# is reported as unused (T0157).  With the flag on the match is kept: the
+# expected output has one T0158, one T0126 and no T0157.
+compile_pass PartialMatchLib.bs
+compile_pass PartialMatchGeneric.bs
+erase PartialMatchUse.bo
+compile_pass_warning PartialMatchUse.bs T0157 1
+find_n_warning PartialMatchUse.bs.bsc-out T0126 0
+
+erase PartialMatchUse.bo
+compile_pass_warning PartialMatchUse.bs T0126 1 "-incoherent-instance-matches"
+compare_file PartialMatchUse.bs.bsc-out
 
 # ---- Superclass constraints ----
 
@@ -32,19 +66,15 @@ find_n_warning Instance_Incoherent.bs.bsc-vcomp-out T0158 0
 # to all callers, so behaviour is coherent from the callers' perspective.
 # No T0158 warning is expected.
 
-test_c_veri_bs_modules_options Super_Coherent {} {}
-find_n_warning Super_Coherent.bs.bsc-vcomp-out T0158 0
+check_coherence Super_Coherent {} 0
 
 # The default-annotation class compiles cleanly with the flag both off and
 # on, with identical sim output, so one source and one expected file serve
 # both runs.  Erase the .bo in between: bsc -u would otherwise see it as up
 # to date and skip recompiling under the new flags.
-test_c_veri_bs_modules_options Super_Default {} {}
-find_n_warning Super_Default.bs.bsc-vcomp-out T0158 0
+check_coherence Super_Default {} 0
 
 erase Super_Default.bo
-test_c_veri_bs_modules_options Super_Default {} {-incoherent-instance-matches}
-find_n_warning Super_Default.bs.bsc-vcomp-out T0158 0
+check_coherence Super_Default {-incoherent-instance-matches} 0
 
-test_c_veri_bs_modules_options Super_Incoherent {} {}
-find_n_warning Super_Incoherent.bs.bsc-vcomp-out T0158 0
+check_coherence Super_Incoherent {} 0

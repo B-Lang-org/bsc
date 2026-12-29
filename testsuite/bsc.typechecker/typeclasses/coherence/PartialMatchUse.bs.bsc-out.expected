@@ -1,0 +1,12 @@
+checking package dependencies
+compiling PartialMatchUse.bs
+Warning: "PartialMatchUse.bs", line 16, column 7: (T0158)
+  Proviso PartialMatchUse.Both Prelude.Integer is satisfied by a dictionary
+  that transitively depends on an incoherent match of PartialMatchLib.Choose
+  (PartialMatchLib.Box a__) Prelude.Bool against instance
+  PartialMatchLib.Choose (PartialMatchLib.Box a) Prelude.Bool
+Warning: "PartialMatchUse.bs", line 16, column 7: (T0126)
+  Proviso PartialMatchLib.Choose (PartialMatchLib.Box a__) Prelude.Bool
+  satisfied by incoherently matching the instance PartialMatchLib.Choose
+  (PartialMatchLib.Box a) Prelude.Bool
+All packages are up to date.

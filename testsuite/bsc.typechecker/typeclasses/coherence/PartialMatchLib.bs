@@ -1,0 +1,15 @@
+package PartialMatchLib where
+
+data Box a = Box a
+
+class Choose a t where
+  choose :: a -> t -> Bool
+
+instance Choose (Box Bool) Bool where
+  choose (Box x) _ = x
+
+class Det a b | a -> b where
+  det :: a -> b
+
+instance Det Integer Bool where
+  det _ = True

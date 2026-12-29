@@ -1,0 +1,16 @@
+package PartialMatchUse where
+
+import PartialMatchLib
+import PartialMatchGeneric
+
+class Both a where
+  both :: a -> Bool
+
+instance (Choose (Box b) Bool, Det a b) => Both a where
+  both x = choose (Box (det x)) True
+
+-- With -incoherent-instance-matches, Choose (Box b) Bool matches the generic
+-- instance while b is unknown and leaves Eq b open.  Det Integer b then gives
+-- b = Bool, Eq Bool is solved and the generic match is kept.
+test :: Bool
+test = both (1 :: Integer)
