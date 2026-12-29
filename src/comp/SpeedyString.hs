@@ -128,6 +128,8 @@ genLimit = 10 ^ genDigits
 packGen :: Int -> Int -> Int
 packGen tag n = tag + n `shiftL` 3
 
+-- A name as enumId passes it, without its underscore.  "_i" and "_j" are
+-- ITransform's, from the prefixes that bsc.hs gives its two runs.
 enumTag :: String -> Maybe Int
 enumTag "tctyvar" = Just 1
 enumTag "tcdict"  = Just 2
@@ -162,7 +164,7 @@ genNum :: Int -> String -> Maybe Int
 genNum tag "0" = Just (packGen tag 0)
 genNum tag ds@(d:_)
   | d /= '0' && length ds <= genDigits && all isDigit ds =
-      Just (packGen tag (foldl (\a c -> a * 10 + (ord c - ord '0')) 0 ds))
+      Just (packGen tag (foldl' (\a c -> a * 10 + (ord c - ord '0')) 0 ds))
 genNum _ _ = Nothing
 
 -- internal representation
@@ -195,11 +197,11 @@ spelling t i = do k <- unsafeRead (tKey t) i
                   if k == 0 then fmap unpackSpelling (unsafeRead (tStr t) i)
                             else return (genSpelling k)
 
--- (the product has 64 bits whatever the width of Int)
+-- The top bits of the 64-bit product, scaled to the mask + 1 slots.  (Its
+-- middle bits put the keys of the names N and N + 7037 in one run of slots.)
 slotOf :: Int -> Int -> Int
-slotOf mask h =
-    fromIntegral ((fromIntegral h * 0x9E3779B97F4A7C15 :: Word64) `shiftR` 29)
-      .&. mask
+slotOf mask h = fromIntegral ((hi * fromIntegral (mask + 1)) `shiftR` 32)
+  where hi = (fromIntegral h * 0x9E3779B97F4A7C15 :: Word64) `shiftR` 32
 
 -- the id holding the spelling, or the empty slot where it would go
 probe :: Table -> Int -> (Int -> IO Bool) -> IO (Either Int Int)

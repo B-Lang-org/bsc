@@ -141,3 +141,13 @@ if {$synthetic} {
 foreach mode {missing malformed noncanonical invalid late} {
     bluehs_run_pass RestoreTableReject.hs [list $mode InternTable.default.intern.json] RestoreTableReject.hs.$mode.bluehs-out
 }
+
+# A generated name (one of the typechecker's, or a CSE name) is one entry on
+# every way into the table, and a CSE name is found by its number without
+# its String being built.  Untested without bluehs.
+bluehs_run_pass GeneratedKeys.hs
+
+# The CSE names of both transform runs of a real compile are in the table
+# once, under their spellings.
+find_n_regexp InternTable.default.intern.json {^\[[0-9]+,"__i1"\],?$} 1
+find_n_regexp InternTable.default.intern.json {^\[[0-9]+,"__j1"\],?$} 1
