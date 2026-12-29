@@ -11,7 +11,11 @@ compile_pass BinaryLiteral.bsv
 # -----
 
 # Unbased unsized bit literals ('0 all-zeros, '1 all-ones) in BH and BSV
+# The two files are one package and make the same .bo file.  Erase it
+# before each compile, or the file counts as up to date and is not compiled.
+erase UnbasedUnsized.bo
 compile_pass UnbasedUnsized.bs
+erase UnbasedUnsized.bo
 compile_pass UnbasedUnsized.bsv
 
 # -----
