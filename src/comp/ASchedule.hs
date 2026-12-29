@@ -5263,7 +5263,7 @@ mkMEAssump (aids, bids) = -- trace("ME: " ++ (ppReadable aids) ++ " " ++ (ppRead
 
 errAction :: String -> AAction
 errAction msg = AFCall idErrorTask "$error" False [aTrue, ASStr defaultAId ty msg] True
-  where ty = ATString (Just (genericLength msg))
+  where ty = ATString (Just (SizeConst (genericLength msg)))
 
 getNextRule :: ARuleId -> (M.Map ARuleId (Maybe ClockDomain)) -> [ARuleId] -> (Maybe ARuleId)
 getNextRule r rd_map (r0:r1:rest) | r == r0 =

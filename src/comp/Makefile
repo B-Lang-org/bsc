@@ -359,6 +359,16 @@ showrules: $(SOURCES)
 	$(BUILDCOMMAND) -main-is Main_$@ $(BUILDFLAGS) $(RTSFLAGS)
 	$(POSTBUILDCOMMAND)
 
+.PHONY: test-asize
+# The target is not named after its source file, so say which file to build.
+test-asize: GHCMAKEFLAGS = --make tests/ASizeTest.hs -j$(GHCJOBS)
+test-asize: $(SOURCES) tests/ASizeTest.hs
+	$(PREBUILDCOMMAND)
+	$(BUILDCOMMAND) -main-is Main_asizetest -o $(BUILDDIR)/asizetest \
+		$(BUILDFLAGS) $(RTSFLAGS)
+	$(BUILDDIR)/asizetest
+	$(POSTBUILDCOMMAND)
+
 # bluetcl is built in two steps:
 # 1. Build BlueTcl module using -c to emit .hi/.o files, and also the
 #    BlueTcl_stub.h reqired by bluetcl_Main.hsc in the next action

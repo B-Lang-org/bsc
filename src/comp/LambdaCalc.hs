@@ -915,11 +915,13 @@ setUniqueNum n = do
 -- -------------------------
 
 convAType :: AType -> SType
-convAType (ATBit width) = bitNType width
+convAType (ATBitC width) = bitNType width
+convAType (ATBit sz) = internalError ("LambdaCalc.convAType: symbolic size: " ++ ppReadable sz)
 convAType (ATString Nothing) = stringType
 convAType (ATString (Just width)) = stringType -- XXX ?
 convAType (ATReal) = realType
-convAType (ATArray sz t) = arrType sz (convAType t)
+convAType (ATArray (SizeConst sz) t) = arrType sz (convAType t)
+convAType (ATArray sz _) = internalError ("LambdaCalc.convAType: symbolic array size: " ++ ppReadable sz)
 convAType t | (t == mkATBool) = boolType
 convAType (ATTuple ts) =
   case filter isNonZeroSizedAType ts of
@@ -1158,7 +1160,7 @@ convAExpr (ASInt _ t (IntLit _ _ v)) | (t == mkATBool) =
     0 -> return falseCon
     1 -> return trueCon
     _ -> internalError ("convAExpr: invalid Bool: " ++ ppReadable v)
-convAExpr (ASInt _ (ATBit width) (IntLit _ _ v)) =
+convAExpr (ASInt _ (ATBitC width) (IntLit _ _ v)) =
   return $ SBVLit width v
 convAExpr e@(ASInt {}) =
   internalError ("convAExpr: non-bit ASInt: " ++ ppReadable e)
@@ -1279,7 +1281,7 @@ convAPrim PrimArrayDynSelect t [arr, idx] = do
 convAPrim PrimBuildArray t as = do
   a_exprs <- mapM convAExpr as
   let sz = case t of
-             ATArray n _ -> n
+             ATArray (SizeConst n) _ -> n
              _ -> internalError ("convAPrim: PrimBuildArray: " ++ ppReadable t)
   let p_var = SVar (mk_homeless_id ("buildArray" ++ show sz))
   return (sApply p_var a_exprs)

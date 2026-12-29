@@ -150,8 +150,8 @@ cleanupActions flags pred as =
                         -- side with ATupleSel -- the form AState already
                         -- emits and AVerilog lowers.
                         let mergeOne arg arg'
-                              | aType arg == ATBit 0 =
-                                return (ASInt defaultAId (ATBit 0) (ilDec 0))
+                              | aType arg == ATBitC 0 =
+                                return (ASInt defaultAId (ATBitC 0) (ilDec 0))
                               | otherwise = do
                                 argid <- newName
                                 let argtyp = (aType arg)

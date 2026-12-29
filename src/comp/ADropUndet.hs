@@ -77,7 +77,7 @@ fixUndet errh flags defmap = g
 
 mkUnspec :: ErrorHandle -> String -> AType -> AExpr
 mkUnspec errh tgt t =
-    let sz = aSize t
+    let sz = aSizeC "ADropUndet.mkUnspec" t
         val = case tgt of
                 "0" -> 0
                 "1" -> (2^sz) -1
