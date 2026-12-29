@@ -173,7 +173,16 @@ mkSymTab errh (CPackage mi _ imps impsigs _ ds _) =
             | Cinstance (CQType _ t) _ <- ds
             , let c = fromJustOrErr "mkSymTab: leftCon" (leftCon t) ]
 
-        allClsErrs = instHeadCheck `seq` (impClsErrs ++ clsErrs)
+        -- A superclass context must name a class.  The kind check accepts
+        -- any type of a fitting kind there, and the class record looks up
+        -- its superclasses without a check when one is first needed.
+        superClsErrs = [ (getPosition c, EUnboundClCon (pfpString c))
+                       | Cclass _ ps _ _ _ _ _ <- ds,
+                         CPred cls@(CTypeclass c) _ <- ps,
+                         isNothing (findSClass symT cls) ]
+
+        allClsErrs = instHeadCheck `seq`
+                     (impClsErrs ++ clsErrs ++ superClsErrs)
 
         -- finally, add constructors, fields, and variables
         -- XXX and something about top vars?

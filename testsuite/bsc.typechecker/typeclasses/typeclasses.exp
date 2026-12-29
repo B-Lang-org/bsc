@@ -10,6 +10,12 @@ compile_pass ContextOnClassSubset.bs "-dinternal"
 compare_file ContextOnClassSubset.bs.bsc-out
 
 # --------------------------------------------------
+# Test that a superclass context that names a type is reported
+
+compile_fail_error SuperclassNotAClass.bs T0006
+compile_fail_error SuperclassNotAClassBSV.bsv T0006
+
+# --------------------------------------------------
 # Test that methods with contexts don't result in ICE (bug #606)
 
 compile_pass TypeClassMethodWithContext.bs
