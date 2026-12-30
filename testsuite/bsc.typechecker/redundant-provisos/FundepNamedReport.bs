@@ -1,0 +1,23 @@
+package FundepNamedReport where
+
+-- Of two provisos that differ in an argument that the signature names, the
+-- one that is reported is the one that can be deleted.
+
+class (Bits a m) => SizedBox a m where
+  boxName :: a -> String
+
+-- pack is taken at Bit m from the superclass of SizedBox a m; Bits a 8 is
+-- unused.
+packM :: (Bits a 8, SizedBox a m) => a -> Bit m
+packM x = pack x
+
+class Kind k t | k -> t where
+  kval :: k -> t
+
+class (Kind k t) => Kinded k t where
+  kindName :: k -> t -> String
+
+-- kval is taken at t2 from the superclass of Kinded k t2; Kind k t is
+-- unused.
+f :: (Kind k t, Kinded k t2) => k -> t2 -> t2
+f x _ = kval x

@@ -1,0 +1,13 @@
+package SuperSized where
+
+class (Bits a n) => Sized a n where
+  sizedName :: a -> String
+
+-- SizeOf a in the type needs Bits a n, a superclass of Sized a n: the
+-- proviso stays.
+structOf :: (Sized a n) => a -> Bit n -> Bit (SizeOf a)
+structOf _ x = x
+
+-- Nothing here needs the superclass: the proviso can be deleted.
+sameBits :: (Sized a n) => a -> Bit n -> Bit n
+sameBits _ x = x

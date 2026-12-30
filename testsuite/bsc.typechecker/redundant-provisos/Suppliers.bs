@@ -1,0 +1,39 @@
+package Suppliers where
+
+class Named a where
+  nameOf :: a -> String
+
+class Titled a where
+  titleOf :: a -> String
+
+class (Named a) => Labelled a where
+  labelOf :: a -> String
+
+class (Titled a) => Headed a where
+  headOf :: a -> String
+
+class Fancy a where
+  fancy :: a -> String
+
+data Box a = Box a
+data Crate a = Crate a
+
+instance (Named a, Fancy a, Labelled a) => Fancy (Box a) where
+  fancy (Box x) = nameOf x +++ fancy x
+
+instance (Named a, Titled a) => Fancy (Crate a) where
+  fancy (Crate x) = nameOf x +++ titleOf x
+
+-- Fancy (Box a) reduces to Named a, Fancy a and Labelled a, and the last is
+-- also the written Labelled a.  The message names the proviso that stays,
+-- in either order.
+describe :: (Fancy (Box a), Labelled a) => a -> String
+describe x = nameOf x +++ labelOf x
+
+describe2 :: (Labelled a, Fancy (Box a)) => a -> String
+describe2 x = nameOf x +++ labelOf x
+
+-- Fancy (Crate a) reduces to Named a, which Labelled a supplies, and to
+-- Titled a, which Headed a supplies.  The message names both.
+describe3 :: (Labelled a, Headed a, Fancy (Crate a)) => a -> String
+describe3 x = nameOf x +++ titleOf x +++ labelOf x +++ headOf x

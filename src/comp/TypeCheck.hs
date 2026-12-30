@@ -79,6 +79,16 @@ tiDefns errh s flags ds = do
   when (have_errors && enablePoisonPills flags) $ bsErrorNoExit errh errors
   return (ds' ++ error_defs', concat wss, allUsedPkgs, have_errors)
 
+-- Whether a context-reduced top-level definition typechecks on its own.
+-- Nothing is reported (-warn-redundant-provisos tries a definition without
+-- the provisos that it is about to report).  As for rmFreeTypeVars, a type
+-- variable that stays free in the result must have kind *.
+typeChecksAlone :: Flags -> SymTab -> CDefn -> Bool
+typeChecksAlone flags s d =
+    case tiResult (runTI flags (allowIncoherentMatches flags) s (tiOneDef d)) of
+      Left _ -> False
+      Right d' -> all ((== KStar) . kind) (getFree d')
+
 nullAssump :: [Assump]
 nullAssump = []
 

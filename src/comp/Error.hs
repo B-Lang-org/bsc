@@ -631,6 +631,10 @@ data ErrMsg =
             String   -- description of the match construct
             String   -- the pattern that can never match
             Bool     -- whether its own guard, not an earlier pattern, is why
+        | WRedundantProviso
+            String         -- definition
+            String         -- proviso
+            [String]       -- the provisos that supply what is used of it
         | EObsolete String String String -- ^ what, it's name, optional text
         | MRestrictions String String  -- ^ please refer to the section on ____ in the Bluespec User Guide for restrictions on using ___
         | WExperimental String  -- ^ support for ___ is experimental
@@ -3127,6 +3131,16 @@ getErrorText (WRedundantPattern ctx pat ownGuard) =
                   " matches:"
              else "the preceding patterns cover all of its cases:")) $$
      nest 2 (text pat))
+
+getErrorText (WRedundantProviso def prov sups) =
+    (Type 167, empty,
+     s2par ("The proviso " ++ ishow prov ++ " on " ++ ishow def ++
+            " is redundant: " ++
+            case sups of
+              [] -> "the definition does not use it."
+              [sup] -> ishow sup ++ " supplies all that the definition uses of it."
+              _ -> unwordsAnd (map ishow sups) ++
+                   " supply all that the definition uses of it."))
 
 -- Generation Errors
 

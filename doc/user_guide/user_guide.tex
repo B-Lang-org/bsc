@@ -2244,6 +2244,8 @@ The following flags might be useful in debugging a BSV design:
                          earlier patterns)
 -pattern-check-fuel n    limit each pattern-match analysis to n matrix
                          operations (default 100000)
+-warn-redundant-provisos warn when a signature proviso is unused or implied
+                         by another
 -suppress-warnings list  ignore a list of warnings (`:' sep list of tags)
 -promote-warnings list   treat a list of warnings as errors (`:' sep list of tags)
 -demote-errors list      treat a list of errors as warnings (`:' sep list of tags)
@@ -2269,6 +2271,7 @@ The following flags might be useful in debugging a BSV design:
 \index{-warn-incomplete-patterns@\te{-warn-incomplete-patterns} (compiler flag)}
 \index{-warn-overlapping-patterns@\te{-warn-overlapping-patterns} (compiler flag)}
 \index{-pattern-check-fuel@\te{-pattern-check-fuel} (compiler flag)}
+\index{-warn-redundant-provisos@\te{-warn-redundant-provisos} (compiler flag)}
 \index{-continue-after-errors@\te{-continue-after-errors} (compiler flag)}
 \index{-suppress-warnings@\te{-suppress-warnings} (compiler flag)}
 %\index{-show-all-warnings@\te{-show-all-warnings} (compiler flag)}
@@ -2414,6 +2417,32 @@ redundancy analysis.  Its argument must be a positive integer and defaults to
 100000.  If the checker exhausts this budget before proving that a match is
 incomplete or that an arm is redundant, it conservatively emits no warning
 for the unfinished analysis.
+
+The {\bf\tt -warn-redundant-provisos} flag displays a warning (tag
+{\bf\tt T0167}) for a proviso in the type signature of a top-level
+definition that the definition does not need: either the definition
+makes no use of the proviso, or another proviso of the signature
+supplies all that the definition uses of it.  Before it reports
+provisos, the compiler typechecks the definition again without them,
+so the provisos reported for one definition can be deleted together.
+Deleting only some of them can leave a type variable ambiguous.  A
+deletion can make another proviso redundant, of the same definition
+or of a caller, which the next compile reports.
+
+The check looks at the definition and not at its uses.  A proviso that
+is written only to restrict the types at which a definition can be used
+is therefore reported, and should be kept.  The following are not
+reported: a proviso of a numeric typeclass (\te{Add}, \te{Max},
+\te{Min}, \te{Log}, \te{Mul}, \te{Div} and \te{NumEq}) or of a
+typeclass that has no methods and no superclasses; a proviso with a
+dependency that determines a type variable that the type or a proviso
+that stays also names, such as \te{Bits\#(t,n)} when \te{n} appears
+elsewhere in the signature; a proviso that the definition uses only in
+a call to itself; and the provisos of definitions that the check does
+not cover, which are local definitions, the methods of typeclass and
+instance declarations, definitions with a \te{synthesize} or
+\te{noinline} attribute, and imported foreign functions.  This flag is
+off by default.
 
 The {\bf\tt -suppress-warnings, -promote-warnings,} and {\bf\tt -demote-errors} flags provide control over which
 warnings and errors are displayed.  The flags take a list of specific  warnings

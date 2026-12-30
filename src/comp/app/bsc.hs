@@ -503,6 +503,9 @@ compilePackage
       let pm_warns = patternMatchWarnings flags symt minst mod
       when (not (null pm_warns)) $ bsWarning errh pm_warns
 
+    when (warnRedundantProvisos flags && not tcErrors) $
+      checkRedundantProvisos errh flags symt11 symt mder signProvisos mod
+
     --when (early flags) $ return ()
     let prefix = dirName name ++ "/"
 

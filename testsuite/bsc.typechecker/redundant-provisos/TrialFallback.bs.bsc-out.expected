@@ -1,0 +1,5 @@
+checking package dependencies
+compiling TrialFallback.bs
+Warning: "TrialFallback.bs", line 8, column 19: (T0167)
+  The proviso `Eq a' on `zeroOf' is redundant: the definition does not use it.
+All packages are up to date.

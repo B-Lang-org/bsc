@@ -1,0 +1,12 @@
+checking package dependencies
+compiling Suppliers.bs
+Warning: "Suppliers.bs", line 30, column 13: (T0167)
+  The proviso `Fancy (Box a)' on `describe' is redundant: `Labelled a'
+  supplies all that the definition uses of it.
+Warning: "Suppliers.bs", line 33, column 26: (T0167)
+  The proviso `Fancy (Box a)' on `describe2' is redundant: `Labelled a'
+  supplies all that the definition uses of it.
+Warning: "Suppliers.bs", line 38, column 36: (T0167)
+  The proviso `Fancy (Crate a)' on `describe3' is redundant: `Labelled a' and
+  `Headed a' supply all that the definition uses of it.
+All packages are up to date.
