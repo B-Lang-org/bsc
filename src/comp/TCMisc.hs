@@ -15,6 +15,7 @@ module TCMisc(
         warnTransitiveIncoherent
               ) where
 
+import Data.Char(isDigit, isSpace)
 import Data.Maybe
 import Data.List
 import Control.Monad(foldM, when)
@@ -528,7 +529,16 @@ sat dvs ps p =
                         stack_eps <- getExplPreds
                         let p_pred = apSub s_final (toPred p)
                             givens = concatMap bySuperE (ps ++ stack_eps)
+                            -- Rigid variables of an in-scope given are fixed
+                            -- until generalization, so unify against
+                            -- bound_tyvars; metavariable-headed goals can
+                            -- still bind to rigid givens.  At a numeric or
+                            -- type-function position the guarded unifier
+                            -- answers with an equality instead of failing,
+                            -- so a given that can never equal the predicate
+                            -- (the unguarded unifier fails) is excluded first.
                             unifiable (EPred _ gp) =
+                                predUnify [] p_pred gp &&
                                 predUnify bound_tyvars p_pred gp
                         return (if any unifiable givens
                                 then Provisional else Committable)
@@ -962,6 +972,13 @@ reducePred _eps dvs (VPred w pp@(PredWithPositions pr@(IsIn c ts) pos anc)) = do
                          sel' | track_sel && not chk && inputsMaySelect pr' h = h : sel
                               | otherwise = sel
                      f (chk || incoherent) sel' is
+                   Defer ->
+                     -- a rigid deferral: the row's determined positions
+                     -- unify unguarded, so the whole head does -- this
+                     -- instance may capture the predicate after
+                     -- refinement, which is exactly what the
+                     -- accumulator tracks
+                     f True sel is
                    Conflict -> do
                      ai <- getAllowIncoherent
                      if outputFallThroughAllowed ai c
@@ -1087,6 +1104,13 @@ outputFallThroughAllowed ai c =
 -- conclusion from this instance".
 data Match a =
       NoMatch    -- the input (non-determined) positions do not match
+    | Defer      -- the inputs match and the determined positions fail
+                 -- to unify only because of the bound-variable guard:
+                 -- the improvement would have to substitute a rigid
+                 -- variable, which must become an equality constraint,
+                 -- never a substitution.  Neither a match nor a
+                 -- conflict yet -- retry when the predicate is more
+                 -- refined
     | Conflict   -- the inputs match but the fundep-determined
                  -- positions clash: under ordered-clause fundep
                  -- semantics this instance is the selected clause and
@@ -1096,13 +1120,18 @@ data Match a =
 -- The first Match wins; otherwise any Conflict decides (a conflict in
 -- one row's determined positions blocks a one-way match of those
 -- positions in the mirror row, preserving the legacy row fall-back
--- for multi-fundep classes); otherwise NoMatch.
+-- for multi-fundep classes); otherwise any Defer survives (a rigid
+-- improvement is pending); otherwise NoMatch.
 firstMatch :: [Match a] -> Match a
 firstMatch ms = case [ m | m@(Match _) <- ms ] of
                   (m:_) -> m
-                  []    -> if any isConflict ms then Conflict else NoMatch
+                  [] | any isConflict ms -> Conflict
+                     | any isDefer ms    -> Defer
+                     | otherwise         -> NoMatch
   where isConflict Conflict = True
         isConflict _        = False
+        isDefer Defer = True
+        isDefer _     = False
 
 -- Compare one fundep row of a predicate against an instance head:
 -- the row's input positions must match, per the caller's match
@@ -1124,7 +1153,18 @@ matchFDRow bound_tyvars mtch ts1 ts2 bs =
                   fd2 = apSub ms (boolCompress bs ts2)
               in  case mgu bound_tyvars fd1 fd2 of
                     Just us -> Match (ms, us)
-                    Nothing -> Conflict
+                    Nothing ->
+                        -- Distinguish a genuine structural clash in the
+                        -- determined positions (final, under
+                        -- ordered-clause fundep semantics) from a
+                        -- failure induced only by the bound-variable
+                        -- guard: if the unguarded unifier succeeds, the
+                        -- improvement would have to substitute a rigid
+                        -- variable, so defer rather than commit a false
+                        -- conflict.
+                        case mgu [] fd1 fd2 of
+                          Nothing -> Conflict
+                          Just _  -> Defer
 
 -- Probe for error reporting: is this predicate unsatisfiable as stated
 -- because of an ordered-clause fundep conflict?  Under ordered-clause
@@ -1157,6 +1197,11 @@ findFunDepConflict (VPred _ (PredWithPositions (IsIn c ts) pos _)) = do
                   -- select leaves the selection open: no conflict
                   NoMatch | inputsMaySelect pr' h -> return Nothing
                           | otherwise             -> walk is
+                  -- the inputs select this instance, and its determined
+                  -- types differ from the predicate's at a type variable
+                  -- of the signature: report this instance, never a
+                  -- later one (instances are tried in order)
+                  Defer     -> return (Just (pr', h))
                   Conflict  -> return (Just (pr', h))
                   Match _   -> return Nothing
         walk (genInsts c bound_tyvars Nothing pr')
@@ -1193,6 +1238,7 @@ byInst (VPred i p) (Inst e _ (ps :=> h) pkg) = do
     -- rtrace ("byInst " ++ ppReadable (p, ps :=> h, m)) $ return ()
     case m of
      NoMatch -> return NoMatch
+     Defer -> return Defer
      Conflict -> return Conflict
      Match (inst_subst, (fd_subst, num_eqs)) -> do
         let s = fd_subst @@ inst_subst
@@ -1597,8 +1643,16 @@ reportUnifyError bound_vars x orig_t1 orig_t2 =
 defaultUnifyError :: (HasPosition a, PPrint a, PVPrint a)
                   => a -> Type -> Type -> TI d
 defaultUnifyError x t1 t2 =
-    err (getPosition x,
-         EUnify (pfpReadable x) (pfpReadable t1) (pfpReadable t2))
+    -- A temporary of the typechecker (newVar names them "_tctemp" and
+    -- a number, which is not stable) means nothing to the user;
+    -- suppress the subject and let the position locate the error.
+    let subj = pfpReadable x
+        isTmp str = case stripPrefix "_tctemp" str of
+                      Just ds@(_:_) -> all isDigit ds
+                      _ -> False
+        subj' = if isTmp (filter (not . isSpace) subj) then "" else subj
+    in  err (getPosition x,
+             EUnify subj' (pfpReadable t1) (pfpReadable t2))
 
 -----
 
@@ -2244,24 +2298,28 @@ matchTopIsReducible bound_tyvars p1@(IsIn c1 ts1) p2@(IsIn c2 ts2) =
                   v2 = (boolCompress nbs ts2)
                   -- whether the non-fundeps match
                   mv = matchList v1 v2
-                  -- whether the non-fundeps unify
-                  uv = mgu bound_tyvars v1 v2
+                  -- whether the non-fundeps unify: the question is "could
+                  -- this instance still match after refinement?", so it
+                  -- runs unguarded -- rigid variables are instantiable at
+                  -- call sites, and the bound-variable guards would turn
+                  -- "not yet" into "never"
+                  uv = mgu [] v1 v2
                   -- check if the fundeps unify, given a subst for the
-                  -- non-fundeps.  Normalize type functions under the
-                  -- trial substitution first: a predicate arising from
-                  -- a derived instance's context carries ATF
-                  -- applications of its inputs (e.g. "AssocPred tag"),
-                  -- which only reduce once the substitution grounds
-                  -- the inputs.  Comparing them unreduced against the
-                  -- instance's ground outputs misjudges a
-                  -- satisfiable-after-refinement predicate as never
-                  -- reducible, and fail-fast context reduction then
-                  -- reports a committed reduction's residual that
+                  -- non-fundeps (unguarded, as above).  Normalize type
+                  -- functions under the trial substitution first: a
+                  -- predicate arising from a derived instance's context
+                  -- carries ATF applications of its inputs (e.g.
+                  -- "AssocPred tag"), which only reduce once the
+                  -- substitution grounds the inputs.  Comparing them
+                  -- unreduced against the instance's ground outputs
+                  -- misjudges a satisfiable-after-refinement predicate
+                  -- as never reducible, and fail-fast context reduction
+                  -- then reports a committed reduction's residual that
                   -- ordinary unification would have discharged.
                   check_fds s = do
                       fd1 <- mapM normT (apSub s (boolCompress bs ts1))
                       fd2 <- mapM normT (apSub s (boolCompress bs ts2))
-                      return (isJust (mgu bound_tyvars fd1 fd2))
+                      return (isJust (mgu [] fd1 fd2))
               in
                   case (mv) of
                     Nothing ->
@@ -2276,9 +2334,12 @@ matchTopIsReducible bound_tyvars p1@(IsIn c1 ts1) p2@(IsIn c2 ts2) =
                     Just s  ->
                         -- the inputs match: the shared row core renders
                         -- the conclusive answer (a conflict is final
-                        -- pending the caller's earlier-unifiable check)
+                        -- pending the caller's earlier-unifiable check;
+                        -- a rigid deferral is no conclusion from this
+                        -- instance)
                         return $ case matchFDRow bound_tyvars matchList ts1 ts2 bs of
                           Match _  -> Match ()
+                          Defer    -> NoMatch
                           Conflict -> Conflict
                           NoMatch  -> NoMatch
       in
@@ -2291,6 +2352,7 @@ matchTopIsReducible bound_tyvars p1@(IsIn c1 ts1) p2@(IsIn c2 ts2) =
                   case m of
                     Match () -> return (Match ())
                     Conflict -> rows True bss
+                    Defer    -> rows conflict bss
                     NoMatch  -> rows conflict bss
           in  rows False (funDeps c1)
 

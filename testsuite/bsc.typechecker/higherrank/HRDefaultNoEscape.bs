@@ -1,0 +1,16 @@
+package HRDefaultNoEscape where
+
+-- As HREscapeDefault, but the defaulted literal fixes the type of a
+-- variable of the field itself: nothing escapes.
+
+class Pick s a b | s a -> b where
+  pick :: s -> a -> b -> a
+
+instance Pick String a a where
+  pick _ _ z = z
+
+struct R =
+  rep :: (a -> a) -> a -> a
+
+good :: R
+good = R { rep = \ fn x -> pick (fromString "x") x x }
