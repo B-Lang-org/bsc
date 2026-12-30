@@ -8,6 +8,7 @@
 
 Here you can find documentation on the internal architecture of [BSC](./README.md)
 and other helpful information for people who want to contribute to the source code.
+See the [contribution guidelines](./CONTRIBUTING.md) for how we review and merge changes.
 
 Feel free to ask questions on GitHub (in an Issue or a Discussion)
 or on the [`bsc-dev`](https://groups.io/g/bsc-dev) mailing list.
