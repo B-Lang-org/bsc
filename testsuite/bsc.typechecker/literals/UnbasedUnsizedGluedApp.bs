@@ -1,0 +1,8 @@
+package UnbasedUnsizedGluedApp() where
+
+-- '00 is an error as a function argument too, reported at the literal
+f :: a -> a
+f x = x
+
+g :: Bit 2
+g = f '00

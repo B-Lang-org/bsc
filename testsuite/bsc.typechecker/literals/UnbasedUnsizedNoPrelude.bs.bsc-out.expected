@@ -1,0 +1,4 @@
+checking package dependencies
+compiling UnbasedUnsizedNoPrelude.bs
+Error: "UnbasedUnsizedNoPrelude.bs", line 6, column 8: (T0004)
+  Unbound variable `Prelude.constantWithAllBitsUnset'

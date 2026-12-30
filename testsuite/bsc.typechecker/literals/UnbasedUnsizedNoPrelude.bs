@@ -1,0 +1,6 @@
+package UnbasedUnsizedNoPrelude() where
+
+-- Without the Prelude, the variable that '0 stands for is not in scope.
+-- That is the error, not a type error on the literal.
+zeros :: a
+zeros = '0

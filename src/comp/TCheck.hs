@@ -23,7 +23,7 @@ import FStringCompat
 import PreStrings(fsEmpty)
 import PreIds
 import Position(Position(..), noPosition)
-import Error(internalError, ErrMsg(..))
+import Error(internalError, ErrMsg(..), EMsgs(..))
 import ContextErrors
 import Type
 import Subst
@@ -383,6 +383,26 @@ tiExpr as td exp@(Ccase pos e arms) =
 
 tiExpr as td (CAny pos uk) = do
     return ([], CAnyT pos uk td)
+
+-- '0 and '1 are desugared to Prelude variables, so report a type mismatch
+-- in terms of the literal instead of the desugaring.  Any other error (the
+-- Prelude variable is not in scope, the solver failed while it expanded
+-- the expected type) is not about the literal's type and is passed on.
+tiExpr as td exp@(CVar i) | Just lit <- unbasedUnsizedLit i =
+    tiVar NoRead as td exp `handle` \ es ->
+        case errmsgs es of
+          [(_, EUnify {})] -> do
+              s <- getSubst
+              let hint = if isBSV() then "unpack(" ++ lit ++ ")"
+                         else "unpack " ++ lit
+              err (getPosition exp,
+                   EUnbasedUnsizedType lit
+                       (pfpReadable (niceTypes (apSub s td))) hint)
+          -- the literal was applied to arguments: keep that error, which
+          -- names the cause, and name the literal in it
+          [(pos, EFuncMismatchNoArgsExpected _ t1 t2)] ->
+              err (pos, EFuncMismatchNoArgsExpected lit t1 t2)
+          ms -> errs "TCheck.tiExpr" ms
 
 tiExpr as td exp@(CVar i) =
     -- it is ok to add register read to the variable

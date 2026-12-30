@@ -1,0 +1,4 @@
+checking package dependencies
+Error: "UnbasedUnsizedGluedApp.bs", line 8, column 6: (P0228)
+  The unbased unsized literal '0 cannot be immediately followed by '0'. If
+  they are separate tokens, add a space between them.

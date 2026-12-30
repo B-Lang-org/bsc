@@ -1,0 +1,4 @@
+checking package dependencies
+Error: "UnbasedUnsizedGluedUnderscore.bs", line 5, column 8: (P0228)
+  The unbased unsized literal '0 cannot be immediately followed by '_'. If
+  they are separate tokens, add a space between them.
