@@ -1,0 +1,25 @@
+# The warning about system tasks called by interface methods (G0020)
+# lists the position of each call
+
+compile_verilog_pass_warning MethodTaskPositions.bsv G0020
+
+if { $vtest == 1 } {
+
+# one task
+find_n_strings MethodTaskPositions.bsv.bsc-vcomp-out \
+    {"MethodTaskPositions.bsv", line 18, column 7} 1
+
+# a task and a system function in its argument: both are listed
+find_n_strings MethodTaskPositions.bsv.bsc-vcomp-out \
+    {"MethodTaskPositions.bsv", line 23, column 7} 1
+find_n_strings MethodTaskPositions.bsv.bsc-vcomp-out \
+    {"MethodTaskPositions.bsv", line 23, column 28} 1
+
+# a condition that is decided at elaboration: the remaining task is
+# listed, the conditional expression (on line 29) is not
+find_n_strings MethodTaskPositions.bsv.bsc-vcomp-out \
+    {"MethodTaskPositions.bsv", line 30, column 20} 1
+find_n_strings MethodTaskPositions.bsv.bsc-vcomp-out \
+    {"MethodTaskPositions.bsv", line 29,} 0
+
+}
