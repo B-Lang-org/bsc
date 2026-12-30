@@ -185,12 +185,20 @@ text: the order of mux arms, the choice between a named `CAN_FIRE` or
 `WILL_FIRE` net and its expression, and the numbers of temporaries follow the
 order in which the process interned identifiers, and a `-c` process meets
 them in another order than a compile from source.  So take all `.v` files of
-one netlist from the same of the two paths.  Codegen flags are read from the
-`-c` invocation's command line (elaboration-affecting flags are baked into
-the `.ba`; the flags of a module's `options` attribute are not applied
-again).  A `.ba` file given on the command line is used for the module that
-it defines.  The `.ba` files of foreign functions are always found via the
-`-p`/`-bdir` search path, as in a compile from source.
+one netlist from the same of the two paths.  Unlike the Bluesim mode, the
+Verilog mode does not read the flags that decide the generated text from the
+`-c` invocation's command line: `vGenMods` takes them from `M.ba`, which
+stores the flags of the compile that elaborated the module, with the flags of
+its `options` attribute applied.  Such a flag on the `-c` command line has no
+effect and is not reported; to change one, compile the source again.  The
+command line gives what belongs to one run of the compiler: the directories
+and the search path, the verbosity, the handling of messages
+(`-suppress-warnings`, `-promote-warnings`, `-demote-errors`), and requests
+such as the `-d` and `-KILL` flags, `-show-stats`, `-show-module-use` and
+`-verilog-filter`.  The link regenerates a `.v` in the same way.  A `.ba`
+file given on the command line is used for the module that it defines.  The
+`.ba` files of foreign functions are always found via the `-p`/`-bdir` search
+path, as in a compile from source.
 
 The mirror image is `-elab-only`, which makes a `-verilog` compile stop at
 the `.ba`, exactly as a Bluesim compile does: `genModuleVerilog` is not run

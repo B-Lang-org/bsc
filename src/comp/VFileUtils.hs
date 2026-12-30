@@ -24,8 +24,8 @@ import System.Posix.Files(touchFile)
 --     by name only, so a stale child never invalidates a fresh parent
 --   * no version check: a .ba that loads is current-version by
 --     construction (decodeABin rejects other versions when it is read)
---   * no options descriptor (for now): a .v generated under different
---     codegen flags is reused as long as it is newer than the .ba
+--   * no options descriptor: none is needed, because the flags that
+--     decide the generated text are taken from the .ba (see vGenMods)
 
 -- Decide, for each module of a design, what a link does about its .v
 -- file.  The simulator looks a module up along the Verilog search path,
