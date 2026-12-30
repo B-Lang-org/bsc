@@ -53,59 +53,112 @@
 #             (r=9 c=77 m=77).
 #
 # Count goldens verified against a live run of the structural-lifting
-# compiler; they are exact, not lower bounds.
+# compiler; they are exact, not lower bounds.  "dictPool hit" counts
+# the repeats whichever pool answers them; "dictPool hit before
+# conversion" counts those that the pre-conversion pool answers.  In
+# these packages every repeat is of evidence that pool may hold, so
+# the two counts are equal.
 
 compile_pass TBase.bsv {-sim -trace-lift-dicts}
 find_n_strings [make_bsc_output_name TBase.bsv] {adding lifted dict} 0
 find_n_strings [make_bsc_output_name TBase.bsv] {dictPool hit} 0
+find_n_strings [make_bsc_output_name TBase.bsv] {dictPool hit before conversion} 0
 
 compile_pass L0.bsv {-sim -trace-lift-dicts -suppress-warnings T0127}
 find_n_strings [make_bsc_output_name L0.bsv] {adding lifted dict} 402
 find_n_strings [make_bsc_output_name L0.bsv] {dictPool hit} 398
+find_n_strings [make_bsc_output_name L0.bsv] {dictPool hit before conversion} 398
 
 compile_pass L1.bsv {-sim -trace-lift-dicts -suppress-warnings T0127}
 find_n_strings [make_bsc_output_name L1.bsv] {adding lifted dict} 402
 find_n_strings [make_bsc_output_name L1.bsv] {dictPool hit} 398
+find_n_strings [make_bsc_output_name L1.bsv] {dictPool hit before conversion} 398
 
 compile_pass L2.bsv {-sim -trace-lift-dicts -suppress-warnings T0127}
 find_n_strings [make_bsc_output_name L2.bsv] {adding lifted dict} 402
 find_n_strings [make_bsc_output_name L2.bsv] {dictPool hit} 398
+find_n_strings [make_bsc_output_name L2.bsv] {dictPool hit before conversion} 398
 
 compile_pass L3.bsv {-sim -trace-lift-dicts -suppress-warnings T0127}
 find_n_strings [make_bsc_output_name L3.bsv] {adding lifted dict} 402
 find_n_strings [make_bsc_output_name L3.bsv] {dictPool hit} 398
+find_n_strings [make_bsc_output_name L3.bsv] {dictPool hit before conversion} 398
 
 compile_pass L4.bsv {-sim -trace-lift-dicts -suppress-warnings T0127}
 find_n_strings [make_bsc_output_name L4.bsv] {adding lifted dict} 402
 find_n_strings [make_bsc_output_name L4.bsv] {dictPool hit} 398
+find_n_strings [make_bsc_output_name L4.bsv] {dictPool hit before conversion} 398
 
 compile_pass L5.bsv {-sim -trace-lift-dicts -suppress-warnings T0127}
 find_n_strings [make_bsc_output_name L5.bsv] {adding lifted dict} 402
 find_n_strings [make_bsc_output_name L5.bsv] {dictPool hit} 398
+find_n_strings [make_bsc_output_name L5.bsv] {dictPool hit before conversion} 398
 
 compile_pass L6.bsv {-sim -trace-lift-dicts -suppress-warnings T0127}
 find_n_strings [make_bsc_output_name L6.bsv] {adding lifted dict} 402
 find_n_strings [make_bsc_output_name L6.bsv] {dictPool hit} 398
+find_n_strings [make_bsc_output_name L6.bsv] {dictPool hit before conversion} 398
 
 compile_pass L7.bsv {-sim -trace-lift-dicts -suppress-warnings T0127}
 find_n_strings [make_bsc_output_name L7.bsv] {adding lifted dict} 402
 find_n_strings [make_bsc_output_name L7.bsv] {dictPool hit} 398
+find_n_strings [make_bsc_output_name L7.bsv] {dictPool hit before conversion} 398
 
 compile_pass PkgRefs.bsv {-sim -trace-lift-dicts}
 find_n_strings [make_bsc_output_name PkgRefs.bsv] {adding lifted dict} 50
 find_n_strings [make_bsc_output_name PkgRefs.bsv] {dictPool hit} 2000
+find_n_strings [make_bsc_output_name PkgRefs.bsv] {dictPool hit before conversion} 2000
 
 compile_pass DA.bsv {-sim -trace-lift-dicts}
 find_n_strings [make_bsc_output_name DA.bsv] {adding lifted dict} 400
 find_n_strings [make_bsc_output_name DA.bsv] {dictPool hit} 0
+find_n_strings [make_bsc_output_name DA.bsv] {dictPool hit before conversion} 0
 
 compile_pass DB.bsv {-sim -trace-lift-dicts}
 find_n_strings [make_bsc_output_name DB.bsv] {adding lifted dict} 400
 find_n_strings [make_bsc_output_name DB.bsv] {dictPool hit} 0
+find_n_strings [make_bsc_output_name DB.bsv] {dictPool hit before conversion} 0
 
 compile_pass StressTop.bsv {-sim -trace-lift-dicts}
 find_n_strings [make_bsc_output_name StressTop.bsv] {adding lifted dict} 0
 find_n_strings [make_bsc_output_name StressTop.bsv] {dictPool hit} 0
+find_n_strings [make_bsc_output_name StressTop.bsv] {dictPool hit before conversion} 0
 
 # Compile, link and run the functional spot-check.
 test_c_only_bsv_modules_options Check {} {} sysCheck.out.expected
+
+# -----
+# Which pool answers a repeat.  PoolGate repeats ordinary evidence (6
+# repeats, answered before conversion) and one dictionary whose
+# evidence renderEvidence rejects: an instance that the typechecker
+# makes on the spot for Add#(3, 3, 6).  That one is kept out of the
+# pre-conversion pool, so its repeat is converted again and answered by
+# the interned pool ("dictPool hit:").
+compile_pass PoolGate.bsv {-trace-lift-dicts}
+find_n_strings [make_bsc_output_name PoolGate.bsv] {adding lifted dict} 6
+find_n_strings [make_bsc_output_name PoolGate.bsv] {no evidence rendering} 1
+find_n_strings [make_bsc_output_name PoolGate.bsv] {dictPool hit before conversion} 6
+find_n_strings [make_bsc_output_name PoolGate.bsv] {dictPool hit:} 1
+test_c_veri_bsv_modules_options PoolGate {} {} sysPoolGate.out.expected
+
+# -----
+# One redirect map serves the whole compile of a package: the fixup of
+# the package and the fixup that follows each synthesized module
+# ("updDef").  MultiSynth imports DA and DB, which lift the same 400
+# dictionaries, and has two dictionaries of its own that equal two of
+# DA's, and a third that stays and refers to one of those two.  The
+# map is computed once (402 entries); the first fixup drops the two
+# local dictionaries; each of the four later fixups still redirects
+# DB's 400 dictionaries to DA's.
+compile_pass MultiSynth.bsv {-sim -trace-drop-dicts}
+find_n_strings [make_bsc_output_name MultiSynth.bsv] {dictRedirects computed:} 1
+find_n_strings [make_bsc_output_name MultiSynth.bsv] {dictRedirects computed: 402 entries} 1
+find_n_strings [make_bsc_output_name MultiSynth.bsv] {dropDict:} 2
+find_n_strings [make_bsc_output_name MultiSynth.bsv] {dictRedirects in use:} 5
+find_n_strings [make_bsc_output_name MultiSynth.bsv] {dictRedirects in use: 402 of 402 entries} 1
+find_n_strings [make_bsc_output_name MultiSynth.bsv] {dictRedirects in use: 400 of 402 entries} 4
+test_c_veri_bsv_modules_options MultiSynth {mkProbeA mkProbeB mkProbeC} {} sysMultiSynth.out.expected
+
+# A consumer that imports neither DA nor DB: what it loads from
+# MultiSynth refers to DA's dictionaries, and to the one that stayed.
+test_c_veri_bsv_modules_options MultiSynthUse {mkProbeA mkProbeC} {} sysMultiSynthUse.out.expected
