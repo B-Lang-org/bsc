@@ -1,0 +1,10 @@
+package InfiniteRealFun where
+
+-- A real literal that overflows is infinite.  No other literal has that
+-- value, so a warning shows it as a literal that overflows.  The literal
+-- that is shown is read as the same value.
+infinite :: Real -> Bool -> Bool
+infinite 1e309 _ = False
+infinite 2e309 _ = True
+infinite (-1e309) True = False
+infinite (-1.0e309) True = True

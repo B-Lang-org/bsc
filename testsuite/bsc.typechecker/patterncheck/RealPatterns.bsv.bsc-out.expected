@@ -1,0 +1,32 @@
+checking package dependencies
+compiling RealPatterns.bsv
+Warning: "RealPatterns.bsv", line 2, column 12: (T0165)
+  Pattern matching in this case expression is not exhaustive. The following
+  pattern is not covered:
+    v when v is not one of {0.0, 1.0}
+Warning: "RealPatterns.bsv", line 12, column 15: (T0166)
+  This pattern in this case expression can never match, because the preceding
+  patterns cover all of its cases:
+    -0.0
+Warning: "RealPatterns.bsv", line 21, column 15: (T0166)
+  This pattern in this case expression can never match, because the preceding
+  patterns cover all of its cases:
+    1.0
+Warning: "RealPatterns.bsv", line 57, column 15: (T0166)
+  This pattern in this case expression can never match, because the preceding
+  patterns cover all of its cases:
+    -1.5
+Warning: "RealPatterns.bsv", line 64, column 12: (T0165)
+  Pattern matching in this case expression is not exhaustive. The following
+  patterns are not covered:
+    {v when v is not one of {1.5, -1.5}, .*}
+    {-1.5, False}
+Warning: "RealPatterns.bsv", line 74, column 15: (T0166)
+  This pattern in this case expression can never match, because the preceding
+  patterns cover all of its cases:
+    -1.0
+Warning: "RealPatterns.bsv", line 76, column 15: (T0166)
+  This pattern in this case expression can never match, because the preceding
+  patterns cover all of its cases:
+    -0.0
+All packages are up to date.

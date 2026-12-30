@@ -1,0 +1,6 @@
+checking package dependencies
+compiling PatternRealImport.bsv
+code generation for sysPatternRealImport starts
+Compilation message: "PatternRealImport.bsv", line 17, column 47: arm(-1.5, 0.25, 1.5) = 012
+Verilog file created: sysPatternRealImport.v
+All packages are up to date.
