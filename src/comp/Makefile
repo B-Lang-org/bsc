@@ -94,7 +94,7 @@ $(error BSC_BUILD=$(BSC_BUILD): no $(CABAL_PROJECT) (INSTALL.md))
 endif
 endif
 
-CABAL_FLAGS = $(if $(CABAL_PROJECT),--project-file=$(CABAL_PROJECT)) --with-compiler=$(GHC) $(if $(strip $(GHCRTSFLAGS)),--ghc-options='$(GHCRTSFLAGS)')
+CABAL_FLAGS = $(if $(DO_INTERNAL_CHECKS),--flags=+internal-checks) $(if $(CABAL_PROJECT),--project-file=$(CABAL_PROJECT)) --with-compiler=$(GHC) $(if $(strip $(GHCRTSFLAGS)),--ghc-options='$(GHCRTSFLAGS)')
 
 # -----
 # GHC package info
@@ -176,6 +176,10 @@ install-utils: $(PKGINFO)
 .PHONY: install-showrules
 install-showrules: $(addprefix $(BINDIR)/,$(SHOWRULESEXES))
 install-showrules: $(PKGINFO)
+
+.PHONY: install-checkers
+install-checkers: $(addprefix $(BINDIR)/,$(CHECKEXES))
+install-checkers: $(PKGINFO)
 
 # The bluehs runtime builds the library again, with this build's settings.
 .PHONY: install-bluehs
