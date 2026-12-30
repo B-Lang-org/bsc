@@ -316,6 +316,12 @@ cabal v2-install --package-env=default regex-compat syb old-time split strict-co
 make GHC="ghc -package-env default"
 ```
 
+The build also asks `ghc-pkg` for the modules of these libraries, to
+generate `Warmup.hs`, and `ghc-pkg` does not read package environments.
+Name the package db that holds them (the `package-db` line of the
+environment file) in `GHC_PACKAGE_PATH`, ending with a colon so that
+the default dbs are still searched.
+
 To build a version of BSC that supports profiling, be aware that
 profiling versions of the libraries need to be installed.
 
@@ -515,6 +521,8 @@ export.  Therefore, no change in this directory is required.  However,
 if you want to hard-code a different version name, you can pre-generate
 the `BuildVersion.hs` file and adjust the `Makefile` to not rebuild
 it, by changing the assignment of `NOUPDATEBUILDVERSION` to `1`.
+Keep the line `import Warmup ()` that the script writes into the file;
+the build stops if a pre-generated file does not have it.
 
 ---
 

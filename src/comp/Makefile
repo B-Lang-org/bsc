@@ -125,6 +125,18 @@ endif
 endif
 endif
 
+# Generate deterministic object code when the compiler supports it
+# (GHC 9.12+).  Beyond making rebuilds bit-for-bit reproducible, this
+# removes a source of performance variance in the built compiler:
+# nondeterministic uniques can perturb optimization decisions (such as
+# inlining and strictness), so two builds of identical source could
+# otherwise differ measurably in the performance of the bsc they
+# produce.
+# The flag is passed in GHCFLAGS, not appended to GHC: make ignores an
+# append to a variable that is set on its command line, as in
+# `make GHC=ghc-9.14.1`.
+GHCOBJDET := $(shell $(GHC) --show-options 2>/dev/null | grep -x -m 1 -e -fobject-determinism)
+
 GHCPROFAUTO = -fprof-auto
 
 PACKAGES = \
@@ -148,6 +160,14 @@ PACKAGES = \
 	deepseq \
 	strict-concurrency \
 
+
+# The EPS warmup (see update-warmup.sh) must also cover the rule-bearing
+# dependencies of base that are not direct dependencies of the compiler
+# (ghc-prim, ghc-bignum, and ghc-internal from GHC 9.10); expose them when
+# present so Warmup.hs can import their modules.  The script asks the
+# ghc-pkg beside $(GHC), named like it; set GHCPKG when the names differ.
+WARMUP_EXTRA_PKGS := $(shell GHCPKG='$(GHCPKG)' ./update-warmup.sh --list-extra $(firstword $(GHC)))
+PACKAGES += $(WARMUP_EXTRA_PKGS)
 # GHC can compile either a single file (use GHCCOMPILEFLAGS) or
 # in make mode where it follows dependencies (use GHCMAKEFLAGS).
 #
@@ -200,6 +220,7 @@ FVIA ?= -fasm
 GHCFLAGS = \
 	-hide-all-packages \
 	$(FVIA) \
+	$(GHCOBJDET) \
 	-Wall \
 	-fno-warn-orphans \
 	-fno-warn-name-shadowing \
@@ -254,7 +275,7 @@ SOURCES_WO_EXTRA_BUILDVERSION = \
 	$(YICES_HS)/*.hs \
 	$(HTCL_HS)/*.hs
 
-SOURCES = BuildVersion.hs BuildSystem.hs $(SOURCES_WO_EXTRA_BUILDVERSION)
+SOURCES = BuildVersion.hs BuildSystem.hs Warmup.hs $(SOURCES_WO_EXTRA_BUILDVERSION)
 
 BSCEXES = bsc
 TCLEXES = bluetcl
@@ -268,6 +289,15 @@ all: $(EXES)
 
 BuildVersion.hs:
 	./update-build-version.sh
+
+# Regenerated on every build, since its contents follow $(GHC) and
+# $(PACKAGES); the script leaves an unchanged file alone, so GHC
+# recompiles nothing.
+.PHONY: FORCE
+FORCE:
+
+Warmup.hs: FORCE
+	./update-warmup.sh $(firstword $(GHC)) $(PACKAGES)
 
 BuildSystem.hs:
 	./update-build-system.sh
@@ -448,7 +478,7 @@ clean:
 
 .PHONY: full_clean
 full_clean: clean
-	$(RM) -f BuildSystem.hs BuildVersion.hs
+	$(RM) -f BuildSystem.hs BuildVersion.hs Warmup.hs
 	$(RM) tags TAGS
 
 # -----
