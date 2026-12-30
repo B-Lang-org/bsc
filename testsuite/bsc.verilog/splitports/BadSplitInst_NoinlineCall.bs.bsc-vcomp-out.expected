@@ -1,0 +1,10 @@
+checking package dependencies
+compiling BadSplitInst_NoinlineCall.bs
+code generation for sysBadSplitInst_NoinlineCall starts
+Error: "BadSplitInst_NoinlineCall.bs", line 16, column 0: (S0015)
+  Bluespec evaluation-time error: SplitPorts: swapFoo_f of type
+  `BadSplitInst_NoinlineCall.Foo' has 2 ports, but 3 port names were given
+  During elaboration of the body of rule `swap' at
+  "BadSplitInst_NoinlineCall.bs", line 25, column 6.
+  During elaboration of `sysBadSplitInst_NoinlineCall' at
+  "BadSplitInst_NoinlineCall.bs", line 20, column 0.

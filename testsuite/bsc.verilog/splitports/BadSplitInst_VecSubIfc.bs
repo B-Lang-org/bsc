@@ -1,0 +1,31 @@
+package BadSplitInst_VecSubIfc where
+
+import Vector
+
+struct Foo =
+  x :: Int 8
+  y :: Int 8
+ deriving (Bits)
+
+-- gives three port names for two ports
+instance SplitPorts Foo (Port (Int 8), Port (Int 8)) where
+  splitPorts f = (Port f.x, Port f.y)
+  unsplitPorts (Port x, Port y) = Foo { x=x; y=y; }
+  portNames _ base = Cons (base +++ "_x") $ Cons (base +++ "_y") $ Cons (base +++ "_z") Nil
+
+-- a method of a subinterface in a Vector
+interface Sub =
+  putFoo :: Foo -> Action
+
+interface SplitTest =
+  subs :: Vector 2 Sub
+
+{-# synthesize sysBadSplitInst_VecSubIfc #-}
+sysBadSplitInst_VecSubIfc :: Module SplitTest
+sysBadSplitInst_VecSubIfc =
+  module
+    let s :: Sub
+        s = interface Sub
+              putFoo _ = noAction
+    interface
+      subs = replicate s

@@ -138,6 +138,41 @@ jobs:
     secrets: inherit
 
   # ------------------------------
+  # Build with the internal consistency assertions compiled in
+  # (DO_INTERNAL_CHECKS=1), so that this build mode keeps compiling and
+  # its assertions keep holding: the build compiles the standard
+  # libraries with the checked compiler, and the smoke test runs it again
+
+  build-internal-checks:
+    name: "Build: internal checks"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: true
+      - name: Install dependencies
+        shell: bash
+        run: |
+          sudo .github/workflows/install_dependencies_ubuntu.sh
+      - name: Install GHC
+        uses: haskell/ghcup-setup@v1
+        with:
+          ghc: 9.6.7
+          cabal: recommended
+      # Until BSC uses cabal to build, pre-install these packages
+      - name: Install Haskell dependencies
+        shell: bash
+        run: |
+          cabal update
+          cabal v1-install old-time regex-compat split strict-concurrency syb
+      - name: Build
+        run: |
+          make -j $(nproc) GHCJOBS=2 GHCRTSFLAGS='+RTS -M5G -A128m -RTS' DO_INTERNAL_CHECKS=1 install-src
+      - name: Smoketest
+        run: "make check-smoke"
+
+  # ------------------------------
   # Test the building of documentation
 
   build-doc-ubuntu:
