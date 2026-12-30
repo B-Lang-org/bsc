@@ -1,0 +1,22 @@
+package GivenOrder where
+
+-- A goal that several givens supply.  The dictionary parameters of a
+-- definition come in the reverse of the written order of its context, and
+-- the first parameter that supplies the goal is used; inside one given,
+-- the first superclass path is used.
+
+class Base a where
+  base :: a -> Integer
+
+class (Base a) => ViaL a where {}
+class (Base a) => ViaR a where {}
+class (ViaL a, ViaR a) => Both a where {}
+
+useBoth :: (Both a) => a -> Integer
+useBoth x = base x
+
+useRL :: (ViaR a, ViaL a) => a -> Integer
+useRL x = base x
+
+useLR :: (ViaL a, ViaR a) => a -> Integer
+useLR x = base x

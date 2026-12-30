@@ -954,7 +954,7 @@ tiExpr as td exp@(CForeignFuncC link_id wrap_cqt) = do
     -- for better error message reporting, check the "ctxs" here
 
     -- get the available epreds
-    epreds <- getExplPreds
+    epreds <- getExplGivens
 
     -- function to extract the type which is not bitifiable
     let extractType vp =
@@ -970,7 +970,7 @@ tiExpr as td exp@(CForeignFuncC link_id wrap_cqt) = do
             (vqs :=> _) <- mkQualType (CQType ctxs prim_basetype)
             vpreds <- concatMapM (mkVPred (getPosition exp)) vqs
             -- see whether they can be satisfied
-            (unsat_vpreds, _) <- satisfy epreds vpreds
+            (unsat_vpreds, _) <- satisfyG epreds vpreds
             -- report any unsatisfied preds as errors
             let mkPair vp = let t = extractType vp
                             in  (pfpString t, hasTyVar t)
@@ -2442,7 +2442,8 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
 
     -- locally bound tyvars and instances
     vs_bound_here <- getTopBoundTVs
-    eqs0 <- getTopExplPreds
+    eqs0_seg <- getTopExplSeg
+    let eqs0 = gsList eqs0_seg
 
     -- drop local tyvars (but not instances)
     popBoundTVs
@@ -2456,6 +2457,7 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     addBoundTVs vs_bound_here
 
     let eqs = apSub s0 eqs0
+        eqsG = givensOnList eqs0_seg eqs
 
     ---- Begin: Section which Lennart marked with XXXX
 
@@ -2465,7 +2467,7 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     -- sbs2 = new bindings (new dictionaries defined from given dictionaries)
     -- ("Stream" variant: the numeric residuals are decided once for
     -- this definition, below, not at the end of every satisfy pass)
-    (ps', sbs2)     <- satisfyStream eqs (apSub s0 ps)
+    (ps', sbs2)     <- satisfyStreamG eqsG (apSub s0 ps)
 
     satTraceM ("tiExpl " ++ ppReadable i ++ " ps'(satisfy): " ++ ppReadable ps')
 
@@ -2506,7 +2508,7 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     -- for the tyvars "dvs".
     -- ps' = the remaining unsolved constraints
     -- sbs3 = new bindings for the solved constraints
-    (ps', sbs3)     <- satisfyFVStream dvs eqs (apSub s rs1)
+    (ps', sbs3)     <- satisfyFVStreamG dvs eqsG (apSub s rs1)
 
     satTraceM ("tiExpl " ++ ppReadable i ++ " ps'(satisfyFV) " ++ ppReadable ps')
 
@@ -2648,7 +2650,7 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     -- definition has no enclosing binding that could solve them.
     (uds_unsat, sbs_uds) <- if null uds
                             then return ([], emptySBs)
-                            else satisfy eqs uds
+                            else satisfyG eqsG uds
 
     -- Escape check: a type variable quantified at this definition
     -- must not leak into the type of anything bound outside it.
@@ -2926,12 +2928,12 @@ tiImpls recursive as ibs = do
     -- to reduce predicates more aggressively, so that we generate better
     -- provisos when we re-type-check with tiExpl
 
-    eqsFV <- getExplPreds
+    eqsFV <- getExplGivens
     -- Not the "Stream" variant: the numeric residuals must be decided
     -- here, with the enclosing givens.  The aggressive reduction below
     -- gets no givens, and it must not discharge a predicate that this
     -- call left (see the internalError below).
-    (ps', sbs1) <- satisfyFV bvs eqsFV ps
+    (ps', sbs1) <- satisfyFVG bvs eqsFV ps
 
     when (not . null $ ps) $ do
       if (not . null $ ps') then
