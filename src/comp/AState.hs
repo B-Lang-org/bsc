@@ -29,6 +29,7 @@ import Prim
 import PFPrint
 
 import VModInfo
+import ARemoveAssumps(svaTwin)
 import ASyntax
 import ASyntaxUtil
 import ASchedule(AScheduleInfo(..), ExclusiveRulesDB(..), areRulesExclusive,
@@ -385,13 +386,24 @@ aState' flags pps schedule_info apkg = do
               let resets = map (areset_wire . reset_lookup) (wpResets wp),
               a <- as, isForeign a ]
 
+        -- With -sva-runtime-checks, the twins of the runtime checks (see
+        -- ARemoveAssumps.svaTwin).  They are added here and not to the
+        -- APackage, which is also what the .ba file holds for Bluesim.
+        sva_twin_rfas =
+            [ (domain, cvtForeign rid resets twin) |
+              ARule rid _ _ wp _ as _ _ <- rs',
+              let domain = fromJustOrErr "AState.sva_twin_rfas no clock domain"
+                               (wpClockDomain wp),
+              let resets = map (areset_wire . reset_lookup) (wpResets wp),
+              a <- as, twin <- svaTwin flags a ]
+
         -- foreign function actions by clock domain
         -- We cons one action at a time onto the result list to avoid an O(n^2) blowup.
         -- foldr combined with cons preserves the original order, which is required.
         fdomain_map = M.toList $ foldr (\(d,a) m -> case M.lookup d m of
                                                       Just as -> M.insert d (a:as) m
                                                       Nothing -> M.insert d [a] m)
-                                       M.empty domain_rfas
+                                       M.empty (domain_rfas ++ sva_twin_rfas)
 
         -- the foreign blocks
         fblocks = mapFst domain_osc_lookup fdomain_map
