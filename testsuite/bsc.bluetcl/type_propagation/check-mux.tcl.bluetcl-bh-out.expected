@@ -1,0 +1,1 @@
+PASS: emitted argument-mux inputs preserve the port type; controls and reload are correct

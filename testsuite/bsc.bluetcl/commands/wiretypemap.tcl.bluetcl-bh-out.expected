@@ -294,6 +294,7 @@ syncfifo.sENQ Prelude.Bool
 syncfifo.sFULL_N Prelude.Bool
 syncfifo.sRST Prelude.Reset
 topPixel WireTypes.Pixel
+{MUX_pal$write_1__VAL_2} {Vector.Vector 4 WireTypes.Color}
 {bram_memory$ADDR} {Prelude.Bit 6}
 {bram_memory$CLK} Prelude.Clock
 {bram_memory$DI} WireTypes.Cell

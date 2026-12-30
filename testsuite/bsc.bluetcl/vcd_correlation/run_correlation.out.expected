@@ -1,7 +1,7 @@
 ########## variant: default (Verilog default flags; Bluesim is flag-agnostic) ##########
 ##### module: mkWireTypes  @  main.top.dut #####
 === Verilog ===
-  hits:    181 (width compared: 181)
+  hits:    182 (width compared: 182)
   matched wires (sorted):
     CLK : Clock
     EN_loadPixel : Bool
@@ -108,6 +108,7 @@
     syncfifo.sFULL_N : Bool
     syncfifo.sRST : Reset
     topPixel : WireTypes::Pixel
+    MUX_pal$write_1__VAL_2 : Vector::Vector#(4, WireTypes::Color)
     annot$EN_push : Bool
     annot$RDY_push : Bool
     annot$count : Bit#(8)
@@ -430,7 +431,7 @@
     ticks : Bit#(8)
 
 === summary ===
-  total VCD hits across all (module, scope) pairs: 398
+  total VCD hits across all (module, scope) pairs: 399
 RESULT: PASS
 
 ##### module: mkSplitPortsTest  @  main.top.dut #####
@@ -505,7 +506,7 @@ RESULT: PASS
 ########## variant: kib (Verilog -keep-inlined-boundaries; Bluesim is flag-agnostic) ##########
 ##### module: mkWireTypes  @  main.top.dut #####
 === Verilog ===
-  hits:    212 (width compared: 212)
+  hits:    213 (width compared: 213)
   matched wires (sorted):
     CLK : Clock
     EN_loadPixel : Bool
@@ -612,6 +613,7 @@ RESULT: PASS
     syncfifo.sFULL_N : Bool
     syncfifo.sRST : Reset
     topPixel : WireTypes::Pixel
+    MUX_pal$write_1__VAL_2 : Vector::Vector#(4, WireTypes::Color)
     annot$EN_push : Bool
     annot$RDY_push : Bool
     annot$count : Bit#(8)
@@ -965,7 +967,7 @@ RESULT: PASS
     ticks : Bit#(8)
 
 === summary ===
-  total VCD hits across all (module, scope) pairs: 429
+  total VCD hits across all (module, scope) pairs: 430
 RESULT: PASS
 
 ##### module: mkSplitPortsTest  @  main.top.dut #####

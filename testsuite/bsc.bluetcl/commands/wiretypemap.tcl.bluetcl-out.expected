@@ -294,6 +294,7 @@ syncfifo.sENQ Bool
 syncfifo.sFULL_N Bool
 syncfifo.sRST Reset
 topPixel WireTypes::Pixel
+{MUX_pal$write_1__VAL_2} {Vector::Vector#(4, WireTypes::Color)}
 {bram_memory$ADDR} Bit#(6)
 {bram_memory$CLK} Clock
 {bram_memory$DI} WireTypes::Cell
