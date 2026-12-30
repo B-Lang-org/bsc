@@ -209,6 +209,40 @@ inline tUWide safe_rem(const tUWide& a, const tUWide& b)
   return a % b;
 }
 
+/* Division where one operand is wide but the result is narrow.
+ *
+ * The operands of a division need not have the same width, and the
+ * result is typed to just one of them: the dividend for a quotient, the
+ * divisor for a remainder (primQuot :: Bit k -> Bit n -> Bit k,
+ * primRem :: Bit k -> Bit n -> Bit n).  So a narrow result can have a
+ * wide operand on the other side.  Both results still fit, because a
+ * quotient is at most the dividend and a remainder is strictly less
+ * than the divisor.
+ *
+ * Promote the narrow side, divide at the wide width, then take the low
+ * bits.  The caller masks down to the true result width, so returning
+ * the low 64 bits in the narrow operand's C type is enough.  A zero
+ * divisor needs no special case here: the wide path already yields the
+ * defined results, and both survive the truncation.  All ones stays
+ * all ones, and the low bits of the dividend are the dividend
+ * truncated to the divisor's width.
+ */
+
+template<typename TB>
+inline TB safe_rem(const tUWide& a, TB b)
+{
+  tUWide r = a % tUWide(a.size(), (tUInt64)b);
+  // masked for the same reason as in the narrow safe_rem above
+  return (TB)(r.extract64(63, 0) & (TB)~0ull);
+}
+
+template<typename TA>
+inline TA safe_quot(TA a, const tUWide& b)
+{
+  tUWide q = tUWide(b.size(), (tUInt64)a) / b;
+  return (TA)q.extract64(63, 0);
+}
+
 } // namespace bs_prim
 
 /* Sign testing operations used for signed relational primitives */
