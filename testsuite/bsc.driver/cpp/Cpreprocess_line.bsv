@@ -1,4 +1,4 @@
-#include "more.bsv"
+#include "./more.bsv"
 module cpreprocess();
    Reg#(int) i <- mkReg(190);
    int x = False;

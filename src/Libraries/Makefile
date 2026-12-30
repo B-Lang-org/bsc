@@ -37,9 +37,11 @@ TCONCHECK ?= $(BINDIR)/tconcheck
 tconcheck: build
 	$(TCONCHECK) $(BUILDDIR)
 
+# A library's .bup is not installed: nothing reads it (the check of a
+# .bup takes a library's signature from its .bi)
 install: build tconcheck
 	install -d $(INSTALLDIR)
-	install -m644 $(BUILDDIR)/* $(INSTALLDIR)
+	install -m644 $(filter-out %.bup,$(wildcard $(BUILDDIR)/*)) $(INSTALLDIR)
 
 TAGS: $(SRCS)
 	$(TOP)/util/scripts/btags $+

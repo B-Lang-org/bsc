@@ -1,0 +1,6 @@
+package FrontEndFwdClsUser where
+
+import FrontEndFwdCls
+
+g :: (F1 a) => a -> Bool
+g x = f1 x

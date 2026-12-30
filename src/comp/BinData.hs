@@ -12,6 +12,7 @@ module BinData ( Byte
                , section
                , Lazy(..), toBinLazy, fromBinLazy
                , encodeIO, encodeV2
+               , encodeV2Strip, keepPositions, keepHoles, encodeStringPrefix
                , decode, decodeStrict, decodeWithHash
                , binTypeStats
                , encodeV2NoMemo
@@ -178,13 +179,16 @@ data PropKey = Joined IdKey IdKey | Inlined [PosKey] | Plain IdProp
   deriving (Eq, Ord, Show)
 
 id_key :: Id -> IdKey
-id_key i = IK (getIdBase i) (getIdQual i) (pos_key (getIdPosition i))
-              (map prop_key (getIdProps i))
+id_key = idKeyWith pos_key
 
-prop_key :: IdProp -> PropKey
-prop_key (IdP_TypeJoin a b) = Joined (id_key a) (id_key b)
-prop_key (IdPInlinedPositions ps) = Inlined (map pos_key ps)
-prop_key p = Plain p
+idKeyWith :: (Position -> PosKey) -> Id -> IdKey
+idKeyWith key i = IK (getIdBase i) (getIdQual i) (key (getIdPosition i))
+                     (map (propKeyWith key) (getIdProps i))
+
+propKeyWith :: (Position -> PosKey) -> IdProp -> PropKey
+propKeyWith key (IdP_TypeJoin a b) = Joined (idKeyWith key a) (idKeyWith key b)
+propKeyWith key (IdPInlinedPositions ps) = Inlined (map key ps)
+propKeyWith _ p = Plain p
 
 -- Type equality can ignore serialized fields such as a variable's kind.
 data TypeKey = TKV IdKey Int Kind
@@ -1099,6 +1103,14 @@ instance Bin FString where
   toBin s = Out $ \w -> stringIdx w s >>= putIdx w
   fromBin = readShared
 
+-- A root beginning with ordinary Strings has no table references
+-- before these bytes. A freshness check need not intern the tables.
+encodeStringPrefix :: [String] -> IO BS.ByteString
+encodeStringPrefix ss = do
+  b <- wbNew 128
+  mapM_ (wbString b) ss
+  wbFreeze b
+
 instance {-# OVERLAPPABLE #-} Bin String where
     writeBytes fs = Out $ \w -> do { b <- curBuf w; wbString b fs }
     readBytes     = do len <- fromBin
@@ -1947,14 +1959,20 @@ instance Bin UndefKind where
     writeBytes UNotUsed  = putI 0
     writeBytes UDontCare = putI 1
     writeBytes UNoMatch  = putI 2
-    -- the typechecker demotes every hole to UDontCare, so none is
-    -- expected here; this clause keeps the writer total
-    writeBytes UHole     = putI 1
+    -- holes are demoted to UDontCare during typecheck; a hole that
+    -- survives to be serialized (e.g. in an untypechecked default
+    -- clause) is recorded as a plain dont-care.  A package written
+    -- before typecheck keeps its holes (keepHoles), so that the
+    -- typecheck of what is read back reports them.
+    writeBytes UHole     = Out $ \w -> do
+        keep <- maybe (return False) (readIORef . w2Holes) (wV2 w)
+        runOut (putI (if keep then 3 else 1)) w
     readBytes = do tag <- getI
                    case tag of
                      0 -> return UNotUsed
                      1 -> return UDontCare
                      2 -> return UNoMatch
+                     3 -> return UHole
                      n -> internalError $ "BinData.Bin(UndefKind).readBytes: " ++ show n
 
 
@@ -2177,9 +2195,64 @@ encodeV2With memo x = do
   runOut (toBin x) w
   finishW2 w st
 
--- Whether type2's memos are used (see encodeV2NoMemo)
-memoOn2 :: W2 -> IO Bool
-memoOn2 st = return (w2Memo st)
+-- Format 2 where every position the selector picks is stored with its
+-- line and column dropped (its file kept), except under keepPositions.
+-- Also returns every string written, in first-occurrence order.  The
+-- output is a pure function of the stored (stripped) content: keys are
+-- taken after stripping, and the memos of type2, which compare
+-- unstripped values, keep what is written under keepPositions apart
+-- from the rest (memoKey2).
+encodeV2Strip :: (Bin a) => Maybe (Position -> Bool) -> a ->
+                 IO (B.ByteString, [FString])
+encodeV2Strip sel x = do
+  st <- newW2With sel
+  w <- newWWith (Just st)
+  runOut (toBin x) w
+  strs <- readIORef (wStrs w)
+  bs <- finishW2 w st
+  return (bs, reverse strs)
+
+-- Write with every position kept, under encodeV2Strip
+keepPositions :: Out () -> Out ()
+keepPositions out = Out $ \w ->
+  case wV2 w of
+    Nothing -> runOut out w
+    Just st -> do
+      old <- readIORef (w2Keep st)
+      writeIORef (w2Keep st) True
+      runOut out w
+      writeIORef (w2Keep st) old
+
+-- Write typed holes as holes (see Bin UndefKind), in format 2
+keepHoles :: Out () -> Out ()
+keepHoles out = Out $ \w ->
+  case wV2 w of
+    Nothing -> runOut out w
+    Just st -> do
+      old <- readIORef (w2Holes st)
+      writeIORef (w2Holes st) True
+      runOut out w
+      writeIORef (w2Holes st) old
+
+-- A position as encodeV2Strip stores it
+storedPosition :: W2 -> IO (Position -> Position)
+storedPosition st =
+  case w2Strip st of
+    Nothing -> return id
+    Just sel -> do
+      keep <- readIORef (w2Keep st)
+      let strip p | sel p = p { pos_line = -1, pos_column = -1 }
+                  | otherwise = p
+      return (if keep then id else strip)
+
+-- The key of a value in type2's memos, from its content key (which is
+-- never negative).  The entry of a value written under keepPositions can
+-- differ from the entry of the same value written with its positions
+-- stripped, so each of the two has its own keys.
+memoKey2 :: W2 -> Int -> IO Int
+memoKey2 st k = do
+  keep <- readIORef (w2Keep st)
+  return (if keep then complement k else k)
 
 apKey2 :: Int -> Int -> Int
 apKey2 na nb
@@ -2242,20 +2315,29 @@ data W2 = W2
   , w2WordMemo  :: !(IORef (IM.IntMap [(Type, Int)]))
   , w2VarMemo   :: !(IORef (IM.IntMap [(Type, Int)]))
   , w2TyConMemo :: !(IORef (M.Map (Int, Int) [(TyCon, Int)]))
+    -- encodeV2Strip's selector, and whether keepPositions is in force
+  , w2Strip    :: !(Maybe (Position -> Bool))
+  , w2Keep     :: !(IORef Bool)
+    -- whether keepHoles is in force
+  , w2Holes    :: !(IORef Bool)
   , w2Ids      :: !Table2
   , w2Pos      :: !Table2
   , w2Types    :: !Table2
   , w2ITypes   :: !Table2
   , w2Sorts    :: !Table2
-  , w2Memo     :: !Bool  -- see memoOn2
+  , w2Memo     :: !Bool  -- False under encodeV2NoMemo
   }
 
 newW2 :: IO W2
-newW2 =
+newW2 = newW2With Nothing
+
+newW2With :: Maybe (Position -> Bool) -> IO W2
+newW2With sel =
   W2 <$> newIORef IM.empty <*> newIORef M.empty <*> newIORef IM.empty
      <*> newIORef M.empty <*> newIORef M.empty <*> newIORef M.empty
      <*> newIORef M.empty
      <*> newIORef IM.empty <*> newIORef IM.empty <*> newIORef M.empty
+     <*> pure sel <*> newIORef False <*> newIORef False
      <*> newTable2 <*> newTable2 <*> newTable2 <*> newTable2 <*> newTable2
      <*> pure True
 
@@ -2279,10 +2361,12 @@ payload2 w payload = inBuffer w payload $ \b -> do
 
 id2 :: W -> W2 -> Id -> IO Int
 id2 w st i = do
-  let pos = getIdPosition i
+  stored <- storedPosition st
+  let pos = stored (getIdPosition i)
       props = getIdProps i
       kb = fstringId (getIdBase i)
-      kr = IdRest (fstringId (getIdQual i)) (pos_key pos) (map prop_key props)
+      kr = IdRest (fstringId (getIdQual i)) (pos_key pos)
+                  (map (propKeyWith (pos_key . stored)) props)
   m <- readIORef (w2IdKeys st)
   case IM.lookup kb m >>= M.lookup kr of
     Just n -> return n
@@ -2298,9 +2382,12 @@ id2 w st i = do
       modifyIORef' (w2IdKeys st) (IM.insertWith M.union kb (M.singleton kr n))
       return n
 
+-- The key is the stored (stripped) position.
 pos2 :: W -> W2 -> Position -> IO Int
-pos2 w st p = do
-  let k = pos_key p
+pos2 w st p0 = do
+  stored <- storedPosition st
+  let p = stored p0
+      k = pos_key p
   m <- readIORef (w2PosKeys st)
   case M.lookup k m of
     Just n -> return n
@@ -2322,7 +2409,8 @@ itype2 w st t = do
 
 -- A Type is resolved children first, so that a node's key holds their
 -- indices (the layout readTypeF2 reads).  The memos only skip work: each
--- finds candidates by a content key and takes one only if it is the same
+-- finds candidates by a content key, among the values resolved in the
+-- same mode (memoKey2), and takes one only if it is the same
 -- value in every field the payload writes (sameType; Eq Type ignores
 -- positions, kinds and sorts), so a hit returns the index that resolving
 -- the value again would find and adds no entries.  A ground subtree is
@@ -2332,14 +2420,14 @@ itype2 w st t = do
 -- node and its sort by the tycon's name.
 type2 :: W -> W2 -> Type -> IO Int
 type2 w st t = do
-  on <- memoOn2 st
   let wd = typeCanonId t
   case t of
-    _ | not on -> type2' w st t
+    _ | not (w2Memo st) -> type2' w st t
     _ | wd >= 0 -> memo (w2WordMemo st) wd
     TVar (TyVar i _ _) -> memo (w2VarMemo st) (fstringId (getIdBase i))
     _ -> type2' w st t
-  where memo ref k = do
+  where memo ref k0 = do
+          k <- memoKey2 st k0
           memoM <- readIORef ref
           let cands = IM.findWithDefault [] k memoM
           case [ n | (t', n) <- cands, sameType t t' ] of
@@ -2366,8 +2454,9 @@ type2' w st t =
       -- strict: the lookup or id2 forces i next anyway, so interning order is kept
       let !na = fstringId (getIdBase i)
           !nq = fstringId (getIdQual i)
-          name = (na, nq)
-      on <- memoOn2 st
+      ka <- memoKey2 st na
+      let name = (ka, nq)
+          on = w2Memo st
       memoM <- readIORef (w2TyConMemo st)
       let memo = if on then M.findWithDefault [] name memoM else []
       case [ n | (tc', n) <- memo, sameTyCon tc tc' ] of
@@ -2392,7 +2481,7 @@ type2' w st t =
 -- here before its payload is written again.
 sort2 :: W -> W2 -> (Int, Int) -> TISort -> IO Int
 sort2 w st name s = do
-  on <- memoOn2 st
+  let on = w2Memo st
   memoM <- readIORef (w2SortMemo st)
   let cands = if on then M.findWithDefault [] name memoM else []
   case [ n | (s', n) <- cands, sameSort s s' ] of

@@ -1,0 +1,94 @@
+package FrontEndFwdCls where
+
+-- Classes in source order, each with the next one as its superclass:
+-- a chain of forward references
+
+class (F2 a) => F1 a where
+    f1 :: a -> Bool
+
+class (F3 a) => F2 a where
+    f2 :: a -> Bool
+
+class (F4 a) => F3 a where
+    f3 :: a -> Bool
+
+class (F5 a) => F4 a where
+    f4 :: a -> Bool
+
+class (F6 a) => F5 a where
+    f5 :: a -> Bool
+
+class (F7 a) => F6 a where
+    f6 :: a -> Bool
+
+class (F8 a) => F7 a where
+    f7 :: a -> Bool
+
+class (F9 a) => F8 a where
+    f8 :: a -> Bool
+
+class (F10 a) => F9 a where
+    f9 :: a -> Bool
+
+class (F11 a) => F10 a where
+    f10 :: a -> Bool
+
+class (F12 a) => F11 a where
+    f11 :: a -> Bool
+
+class (F13 a) => F12 a where
+    f12 :: a -> Bool
+
+class (F14 a) => F13 a where
+    f13 :: a -> Bool
+
+class (F15 a) => F14 a where
+    f14 :: a -> Bool
+
+class (F16 a) => F15 a where
+    f15 :: a -> Bool
+
+class (F17 a) => F16 a where
+    f16 :: a -> Bool
+
+class (F18 a) => F17 a where
+    f17 :: a -> Bool
+
+class (F19 a) => F18 a where
+    f18 :: a -> Bool
+
+class (F20 a) => F19 a where
+    f19 :: a -> Bool
+
+class (F21 a) => F20 a where
+    f20 :: a -> Bool
+
+class (F22 a) => F21 a where
+    f21 :: a -> Bool
+
+class (F23 a) => F22 a where
+    f22 :: a -> Bool
+
+class (F24 a) => F23 a where
+    f23 :: a -> Bool
+
+class (F25 a) => F24 a where
+    f24 :: a -> Bool
+
+class (F26 a) => F25 a where
+    f25 :: a -> Bool
+
+class (F27 a) => F26 a where
+    f26 :: a -> Bool
+
+class (F28 a) => F27 a where
+    f27 :: a -> Bool
+
+class (F29 a) => F28 a where
+    f28 :: a -> Bool
+
+class (F30 a) => F29 a where
+    f29 :: a -> Bool
+
+class F30 a where
+    f30 :: a -> Bool

@@ -73,6 +73,17 @@ if { $vtest == 1 } {
 compile_pass_warning HoleBsv.bsv T0169 2
 compare_file HoleBsv.bsv.bsc-out
 
+# a hole is reported when the package is checked from its untyped package
+# file (.bup) too, which is how -u -check-only checks every package
+foreach {source count} {HoleInDef.bs 1 HoleInModule.bs 2 HoleBsv.bsv 2} {
+    if [bsc_compile $source "-check-only -check-bin-roundtrip"] then {
+        pass "`$source' passes -check-only"
+        find_n_warning [make_bsc_output_name $source] T0169 $count
+    } else {
+        fail "`$source' should pass -check-only"
+    }
+}
+
 # -----
 
 #

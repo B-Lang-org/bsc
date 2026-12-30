@@ -1,0 +1,9 @@
+package FrontEndTowerUser where
+
+import FrontEndTower
+import FrontEndTowerCls
+
+instance HasK Bool where {}
+
+v :: T22 -> Bool
+v x = kk True x

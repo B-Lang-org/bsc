@@ -30,12 +30,16 @@ import FStringCompat
 import Lex
 import Parse
 import FileNameUtil(hasDotSuf, dropSuf, baseName, dirName,
-                    bscSrcSuffix, bsvSrcSuffix, binSuffix, abinSuffix,
+                    bscSrcSuffix, bsvSrcSuffix, binSuffix, abinSuffix, biSuffix, btpSuffix, bupSuffix,
                     mkAName, mkVName, mkVPIHName, mkVPICName,
                     createEncodedFullFilePath)
 import FileIOUtil(readFilesPath, readBinFilePath, readFileCatch, writeFileCatch,
                   removeFileCatch)
 import ABinUtil(isStaleABinFile)
+import GenBi(hasBiTag)
+import GenBtp(btpMatches)
+import GenBup(bupMatches)
+import FlagsDecode(flagsFingerprint)
 import Util(map_lookupOrErr, stableOrdNub)
 import Id
 import PreIds(idPrelude, idPreludeBSV)
@@ -111,13 +115,19 @@ chkDeps errh flags name = do
                 return (reverse [ (fileName pi, pkg, warns) | pi@(PkgInfo { compileStatus = Recompile pkg warns }) <- pis'' ])
             Left [] -> internalError "Depend.chkDeps: tsort empty cycle"
 
+-- The file whose date shows that a package is compiled: its .bo, or its
+-- .bi in the front-end-only modes, which read and write .bi files
+ifcSuffix :: Flags -> String
+ifcSuffix flags | frontEndMode flags == FullCompile = binSuffix
+                | otherwise = biSuffix
+
 -- Get PkgInfo for a package name.  Try to open the corresponding file.
 -- Also try the .bo file (for installed libraries).
 getPkgInfo :: ErrorHandle -> Flags -> PkgName -> IO (Either EMsg PkgInfo)
 getPkgInfo errh flags pname =
     let name = getIdString pname ++ "." ++ bscSrcSuffix
         bsvname = getIdString pname ++ "." ++ bsvSrcSuffix
-        bname = getIdString pname ++ "." ++ binSuffix
+        bname = getIdString pname ++ "." ++ ifcSuffix flags
         path = ifcPath flags
         errPackageMissing = (getIdPosition pname,
                              EMissingPackage (pfpString pname))
@@ -170,14 +180,50 @@ getInfo errh flags gflags fname pkg@(CPackage i _ imps _ _ defs incs) warns = do
     let mkdname dir suf = dir ++ "/" ++ baseName (dropSuf fname) ++ "." ++ suf
 
     -- find the mod time of the bo file (either in same dir or in the bdir)
-    tbo_samedir <- getModTime (dropSuf fname ++ "." ++ binSuffix)
-    tbo_bdir <- case (bdir flags) of
-                    Nothing -> return Nothing
-                    Just dir -> getModTime (mkdname dir binSuffix)
-    let tbo = case tbo_bdir of
-                Nothing -> tbo_samedir
-                Just x  -> Just x
-        bo_flags_ok = True
+    let getIfcPathAndTime suf = do
+            let p_same = dropSuf fname ++ "." ++ suf
+            t_samedir <- getModTime p_same
+            t_bdir <- case (bdir flags) of
+                          Nothing -> return Nothing
+                          Just dir -> getModTime (mkdname dir suf)
+            return $ case (bdir flags, t_bdir) of
+                       (Just dir, Just _) -> (mkdname dir suf, t_bdir)
+                       _                  -> (p_same, t_samedir)
+    -- in -check-only, a package is checked when both its .bi and its .btp
+    -- are current, and in -signature-only when both its .bi and its .bup
+    -- are (missing is older than any date).  The second file counts only
+    -- beside the .bi, where a reader of the .bi looks for it
+    -- (BinUtil.readBi), and only when it has the tag of this compiler's
+    -- format. A handoff must also agree with the flags of its check.
+    let getPairTime suf hasTag = do
+            let pairIn base = do
+                    t_bi <- getModTime (base ++ "." ++ biSuffix)
+                    t_2 <- getModTime (base ++ "." ++ suf)
+                    ok <- if isJust t_bi && isJust t_2
+                          then (&&) <$> hasBiTag (base ++ "." ++ biSuffix)
+                                    <*> hasTag (base ++ "." ++ suf)
+                          else return False
+                    return (if ok then min t_bi t_2 else Nothing)
+                samedir = dropSuf fname
+            case (bdir flags) of
+              Nothing -> pairIn samedir
+              Just dir -> do
+                  let indir = dir ++ "/" ++ baseName (dropSuf fname)
+                  t_bi <- getModTime (indir ++ "." ++ biSuffix)
+                  pairIn (if (isJust t_bi) then indir else samedir)
+    -- compile_with_deps clears -u and drops the named package's -g
+    -- flags when compiling an import.
+    let stamp = flagsFingerprint flags { updCheck = False, genName = map getIdString gflags }
+    (tbo, bo_flags_ok) <- case frontEndMode flags of
+             CheckOnly -> (,) <$> getPairTime btpSuffix (btpMatches stamp) <*> pure True
+             SignatureOnly -> do
+                 pwd <- getCurrentDirectory
+                 let src = createEncodedFullFilePath fname pwd
+                 t <- getPairTime bupSuffix (bupMatches src (show stamp))
+                 return (t, True)
+             _ -> do
+                 (_, t) <- getIfcPathAndTime (ifcSuffix flags)
+                 return (t, True)
 
     -- include the prelude to avoid failures when predule was updated.
     let prelude
@@ -226,6 +272,10 @@ transClose errh flags root =
 -- this file after codegen.
 -- XXX This needs to be kept in sync with what the backend actually does!
 getGenFs :: Flags -> PkgInfo -> [String]
+getGenFs flags _
+    -- the front-end-only modes write no generated files (checkForeign
+    -- writes no foreign .ba)
+    | frontEndMode flags /= FullCompile = []
 getGenFs flags pi =
     let prefix = dirName (fileName pi) ++ "/"
         getName = getIdString . unQualId
@@ -383,7 +433,7 @@ parseFile errh flags fatal_name_mismatch fname = do
     -- Check for package name mismatch
     let reportMismatch = if fatal_name_mismatch then bsError else bsWarning
     -- Use getIdString rather than pfpString here: pfpString calls isClassic(),
-    -- which reads a global IORef.  If it fires before compilePackage calls
+    -- which reads a global IORef.  If it fires before beginPackage calls
     -- setSyntax, GHC can memoize the result as CLASSIC and corrupt the print
     -- mode for the entire subsequent compilation.  Package names are always
     -- simple unqualified identifiers, so getIdString is equivalent.

@@ -9,6 +9,7 @@ test_c_veri UseWriteBin
 bsc_initialize
 if { [file exists "$bluehs"] } {
     bluehs_run_compare_pass BinaryMetadata.hs
+    bluehs_run_compare_pass PositionMode.hs
 }
 
 # A damaged file gives an error message, not a crash.  compile_fail and

@@ -1,0 +1,7 @@
+package FrontEndNested where
+
+import FrontEndNestedLib
+
+test :: Item -> Bool
+test _ =
+#include "FrontEndNested.bs.inc"

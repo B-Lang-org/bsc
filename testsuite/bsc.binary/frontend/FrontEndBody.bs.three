@@ -1,0 +1,10 @@
+package FrontEndBody where
+
+-- Variants of one package for the test of what an edit changes
+-- (frontend.exp): .one and .two differ in a body, .three in a type
+
+step :: Integer -> Integer
+step n = n + 1
+
+isFirst :: Integer -> Integer
+isFirst n = n - 1

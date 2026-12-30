@@ -7,6 +7,7 @@ module FlagsDecode(
              decodeArgs,
 
              updateFlags,
+             errRedundantProvisosBup,
 
              defaultFlags,
              decodeFlags,
@@ -14,10 +15,11 @@ module FlagsDecode(
 
              showFlags, showFlagsRaw,
              showFlagsLst, showFlagsAllLst,
+             traceflags, flagsFingerprint,
              getFlagValueString,
         ) where
 
-import Data.List(nub, sort, intercalate, intersperse, partition, stripPrefix)
+import Data.List(nub, sort, intercalate, intersperse, partition, stripPrefix, isPrefixOf, foldl')
 import qualified Data.Map as M
 import qualified Data.Set as S
 import qualified Control.Exception as CE
@@ -29,11 +31,17 @@ import System.Directory(getDirectoryContents, canonicalizePath)
 import Control.Monad(when)
 import Data.Char(isAlpha, isDigit, toUpper)
 
+import qualified Data.ByteString as B
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
+import IOUtil(progArgs)
+import Util(hashInit, nextHashByte, hashValue)
+import Data.Word(Word64)
 import Data.List.Split(splitWhen)
 import Version(bluespec)
 import Backend
 import FileNameUtil(hasDotSuf, takeSuf,
-                    bscSrcSuffix, bsvSrcSuffix,
+                    bscSrcSuffix, bsvSrcSuffix, bupSuffix,
                     cSuffix, cxxSuffix, cppSuffix, ccSuffix,
                     objSuffix, arSuffix,
                     verSuffix, verSuffix2, verSuffix3, verSuffix4, verSuffix5,
@@ -47,6 +55,34 @@ import Position(Position, cmdPosition)
 import VFileName
 import Verilog(vIsValidIdent)
 import Flags
+
+-- A hash of the flags whose values can change what -signature-only or
+-- -check-only computes: every field of print-flags-raw except the mode,
+-- the output and search locations, the installation directory, the
+-- bloogle database (it only adds suggestions to messages), the
+-- verbosity and the dumps; -stdlib-names, which print-flags-raw leaves
+-- out; and the hidden flags that are looked up in the arguments
+-- (FlagsDecode.traceflags, with BSC_OPTIONS), except the -trace-* ones.
+-- showCodeGen, which only prints and which -u sets for every package it
+-- compiles, is hashed as False.  The .bup records it, and -check-only of
+-- a .bup requires its own to match.
+flagsFingerprint :: Flags -> Word64
+flagsFingerprint flags =
+    let excluded = [ "frontEndMode", "rebuildSymTab"
+                   , "bdir", "vdir", "cdir", "fdir", "infoDir", "oFile"
+                   , "ifcPath", "ifcPathRaw", "vPath", "vPathRaw", "cIncPath", "cLibPath"
+                   , "bluespecDir", "bloogleDb", "verbose", "extraVerbose", "showUpds"
+                   , "dumpAll", "dumps", "kill"
+                   , "printFlags", "printFlagsHidden", "printFlagsRaw" ]
+        keep l = case words l of
+                   (k : "=" : _) -> k `notElem` excluded
+                   _ -> True
+        hidden = S.toAscList (S.fromList [ a | a@('-' : f) <- progArgs, f `elem` traceflags
+                                             , not ("trace-" `isPrefixOf` f) ])
+        txt = unlines (filter keep (lines (showFlagsRaw flags { showCodeGen = False })) ++
+                       ["\tstdlibNames = " ++ show (stdlibNames flags)] ++ hidden)
+    in  hashValue (foldl' nextHashByte hashInit
+                         (B.unpack (TE.encodeUtf8 (T.pack txt))))
 
 catchIO :: IO a -> (IOError -> IO a) -> IO a
 catchIO = CE.catch
@@ -181,6 +217,10 @@ decodeArgs prog args cdir =
                                     -> (warnings,
                                         DError [(cmdPosition,
                                                  EElabOnlyNotSrcCompile)])
+                                  (Just _) | (frontEndMode flags /= FullCompile)
+                                    -> (warnings,
+                                        DError [(cmdPosition,
+                                                 EFrontEndOnlyBackend)])
                                   -- Validate link flags even when input files are omitted.
                                   (Just _) | (backend flags == Just Verilog) ||
                                              (backend flags == Just Bluesim)
@@ -191,6 +231,13 @@ decodeArgs prog args cdir =
                                        else (warnings, DUsage)
                       else case (partition isBlueSrcFile anames) of
                              ([name], []) -> (warnings, checkBSrcFlags flags name)
+                             -- the untyped package that -signature-only wrote
+                             ([], [name]) | hasDotSuf bupSuffix name ->
+                                 if (frontEndMode flags /= CheckOnly) || updCheck flags
+                                 then (warnings, DError [(cmdPosition, EGeneric
+                                          ("A .bup file is checked with -check-only " ++
+                                           "and without -u: " ++ name))])
+                                 else (warnings, checkBSrcFlags flags name)
                              ([name], names) ->
                                  -- This is the case of a Bluespec source name accompanied
                                  -- by more things which are not Bluespec source names.
@@ -256,6 +303,15 @@ checkBSrcFlags flags filename =
     if not (null (codegenNames flags))
     then DError [(cmdPosition, EGenWithSrcFile filename)]
     else
+    -- the front-end-only modes stop before code generation
+    if (frontEndMode flags /= FullCompile) && (backend flags /= Nothing)
+    then DError [(cmdPosition, EFrontEndOnlyBackend)]
+    else
+    -- -u -check-only checks every package from its .bup
+    if (frontEndMode flags == CheckOnly) && (updCheck flags) &&
+       (warnRedundantProvisos flags)
+    then DError [errRedundantProvisosBup]
+    else
     -- if generate is requested, require a backend
     if not (null (genName flags)) && (backend flags == Nothing)
     then DError [(cmdPosition, ENoBackendCodeGen (genName flags))]
@@ -286,6 +342,14 @@ checkBSrcFlags flags filename =
         DBlueSrc flags filename
 
 
+-- -warn-redundant-provisos needs the package before context reduction,
+-- which a .bup does not hold
+errRedundantProvisosBup :: EMsg
+errRedundantProvisosBup =
+    (cmdPosition, EGeneric
+        ("-warn-redundant-provisos needs a check of the source file " ++
+         "(-check-only without -u), not of a .bup file."))
+
 -- check that the flags are OK for linking generated files
 -- filenames is guaranteed to be nonEmpty (and not contain .bs/.bsv files)
 checkLinkFlags :: Flags -> [String] -> Decoded
@@ -314,6 +378,10 @@ checkLinkFlags flags names =
         -- -elab-only applies to compiling source, not linking
         if (elabOnly flags)
         then DError [(cmdPosition, EElabOnlyNotSrcCompile)]
+        else
+        -- and so do the front-end-only modes
+        if (frontEndMode flags /= FullCompile)
+        then DError [(cmdPosition, EFrontEndOnlyBackend)]
         else
         -- Verilog backend
         if (backend flags == Just Verilog)
@@ -376,6 +444,10 @@ checkCodeGenFlags flags names =
             -- -elab-only suppresses exactly what -c generates
             if (elabOnly flags)
             then DError [(cmdPosition, EElabOnlyNotSrcCompile)]
+            else
+            -- the front-end-only modes stop before what -c generates
+            if (frontEndMode flags /= FullCompile)
+            then DError [(cmdPosition, EFrontEndOnlyBackend)]
             else
             case (backend flags) of
               Nothing -> DError [(cmdPosition, ENoBackendCodeGen mods)]
@@ -550,6 +622,9 @@ traceflags = [
           "trace-inst-tree",
           "trace-instance-overlap",
           "trace-intern-table",
+          "trace-bup",
+          "bup-full-imports",
+          "bup-keep-positions",
           "legacy-inst-index",
           "legacy-defer-instances",
           "trace-ctype-stats",
@@ -766,7 +841,8 @@ defaultFlags bluespecdir = Flags {
         warnRedundantProvisos = False,
         warnUndetPred = False,
         semanticPortsComment = False,
-        rebuildSymTab = False
+        rebuildSymTab = False,
+        frontEndMode = FullCompile
         }
 
 -- Default path value replaced in adjustFinalFlags
@@ -830,7 +906,9 @@ decodeFlags (('-':s):ss) (sets,warnings, bad, flags) =
           case flagtype of
             Toggle doflag _ -> decodeFlags ss (s:sets, perhaps_warn, bad, doflag flags True)
             NoArg dofunc _ ->
-              if (null ss) || (isFlag (head ss)) || (isSrcFile (head ss)) then
+              -- a .bup is the input of -check-only, not an argument
+              if (null ss) || (isFlag (head ss)) || (isSrcFile (head ss)) ||
+                 (hasDotSuf bupSuffix (head ss)) then
                 case (dofunc flags) of
                   Left flags' -> decodeFlags ss (s:sets, perhaps_warn, bad, flags')
                   Right emsg -> decodeFlags ss (sets, perhaps_warn, emsg:bad, flags)
@@ -1226,6 +1304,11 @@ externalFlags = [
         ("c",
          (Arg "module" (\f s -> Left (f {codegenNames = codegenNames f ++ [s]})) (Just (FRTListString codegenNames)),
           "generate code for `module' from its elaborated .ba file", Visible)),
+
+        ("check-only",
+         (NoArg (\f -> setFrontEndMode f CheckOnly)
+                (Just ((== CheckOnly) . frontEndMode)),
+          "typecheck against imported .bi files and write the result (.btp)", Hidden)),
 
         ("check-assert",
          (Toggle (\f x -> f {testAssert=x}) (showIfTrue testAssert),
@@ -1669,6 +1752,11 @@ externalFlags = [
          (Toggle (\f x -> f {timeStamps=x}) (showIfTrue timeStamps),
           "include timestamps in generated files", Visible)),
 
+        ("signature-only",
+         (NoArg (\f -> setFrontEndMode f SignatureOnly)
+                (Just ((== SignatureOnly) . frontEndMode)),
+          "write only the package interface (.bi), from imported .bi files", Hidden)),
+
         ("show-version",
          (Toggle (\f x -> f {showVersion=x}) (showIfTrue showVersion),
           "include compiler version in generated files", Visible)),
@@ -2013,6 +2101,7 @@ showFlagsRaw flags =
           ("extraVerbose", show (extraVerbose flags)),
           ("fdir", show (fdir flags)),
           ("finalcleanup", show (finalcleanup flags)),
+          ("frontEndMode", show (frontEndMode flags)),
           ("genABin", show (genABin flags)),
           ("genName", show (genName flags)),
           ("genSysC", show (genSysC flags)),
@@ -2242,5 +2331,13 @@ setBackend flags new_be =
       Just old_be | old_be /= new_be
         -> Right (cmdPosition, ETooManyBackends)
       _ -> Left $ flags { backend = Just new_be }
+
+-- The two front-end-only modes exclude each other, as the back ends do
+setFrontEndMode :: Flags -> FrontEndMode -> Either Flags EMsg
+setFrontEndMode flags new_mode =
+    case frontEndMode flags of
+      old_mode | old_mode /= FullCompile && old_mode /= new_mode
+        -> Right (cmdPosition, EFrontEndModeConflict)
+      _ -> Left $ flags { frontEndMode = new_mode }
 
 -- -------------------------

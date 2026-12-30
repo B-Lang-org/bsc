@@ -1,0 +1,7 @@
+package FrontEndStale where
+
+-- Copied to FrontEndStale.bs, as is FrontEndStale.bs.fails: one package
+-- whose check passes and then fails (see frontend.exp)
+
+answer :: Integer
+answer = 42
