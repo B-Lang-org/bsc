@@ -38,19 +38,22 @@ LIBGMPA=$(LIBDIRGMP)/libgmp.a
 BUILD_ARGS=libyices_install_name=@rpath/libyices.2.dylib LIBS=$(LIBGMPA)
 endif
 
+VERSION_ARGS = MKVERSION=$(CURDIR)/make_source_version
+
 .PHONY: all
 all: install
 
 .PHONY: install
-install:
 ifeq ($(YICES_STUB),)
-	(cd $(YICES_SRC) ; \
-		autoconf ; \
-		$(CONFIGURE_ENV) ./configure --prefix=$(YICES_INST) ; \
-		$(MAKE) $(BUILD_ARGS); \
-		$(MAKE) install \
-		)
+# Yices runs its phony version target on every distribution build.
+install: Makefile make_source_version
+	cd $(YICES_SRC) && \
+		autoconf && \
+		$(CONFIGURE_ENV) ./configure --prefix=$(YICES_INST) && \
+		$(MAKE) $(BUILD_ARGS) $(VERSION_ARGS) && \
+		$(MAKE) $(VERSION_ARGS) install
 else
+install:
 	(cd stub ; make install)
 endif
 	ln -fsn $(YICES_INST)/include
