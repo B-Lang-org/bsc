@@ -7,7 +7,10 @@ module CType(
   -- TAp and TCon are bidirectional pattern synonyms over the hidden
   -- real constructors (the IType idiom); see the consing note below.
   Type(TVar, TCon, TAp, TGen, TDefMonad),
-  CType, TyVar(TyVar, tv_name, tv_num, tv_kind), TyCon(..), TISort(..), StructSubType(..),
+  CType, TyVar(TyVar, tv_name, tv_num, tv_kind), TyCon(..),
+  TISort(TItype, TIdata, TIstruct, TIabstract, TIatf,
+         tidata_cons, tidata_enum, atf_class_id, atf_param_idxs, atf_target_idx),
+  StructSubType(..),
   isCanonType, typeCanonId, consCTypeEnabled, cTypeConsStats,
 
   -- ** Examining Types
