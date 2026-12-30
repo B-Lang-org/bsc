@@ -51,6 +51,11 @@ ifcIdRename pps modid = addInternalProp (mkIdPost nm fsGenSuffix)
 modIdRename :: [PProp] -> Id -> Id
 modIdRename pps modid = addInternalProp (mkIdPost (unQualId modid) fsGenSuffix)
 
+-- Name a typed module body by adding a second suffix to the name of its
+-- bitified entry (the result of modIdRename).
+preSynthId :: Id -> Id
+preSynthId entryId = mkIdPost entryId fsGenSuffix
+
 dropGenSuffix :: String -> String
 dropGenSuffix s =
     let sufLength = length genSuffix

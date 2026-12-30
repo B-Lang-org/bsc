@@ -1158,6 +1158,8 @@ tclModule ["methodconditions", modname] = do
            doProp (DefP_Method i) = [ tagStr "method" (getIdBaseString i) ]
            doProp (DefP_Instance i) = [ tagStr "instance" (getIdBaseString i) ]
            doProp DefP_NoCSE = []
+           -- Only package IDefs carry the pre-synthesis body name.
+           doProp (DefP_PreSynth {}) = []
            convert :: ADef -> HTclObj
            convert (ADef i _t e ps) =
                 TLst $ [ TStr (getIdBaseString i)

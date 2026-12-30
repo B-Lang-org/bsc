@@ -92,10 +92,11 @@ import InstNodes(getIStateLocs, flattenInstTree)
 import IConv(iConvPackage, iConvDef)
 import FixupDefs(fixupDefs, updDef)
 import ISyntaxCheck(tCheckIPackage, tCheckIModule)
-import ISimplify(iSimplify)
+import ISimplify(iSimplify, refreshDef)
 import BinUtil(BinMap, HashMap, readImports, replaceImportedSignatures)
 import GenBin(genBinFile)
 import GenWrap(genWrap, WrapInfo(..))
+import GenWrapUtils(preSynthId)
 import GenFuncWrap(genFuncWrap, addFuncWrap)
 import GenForeign(genForeign)
 import IExpand(iExpand)
@@ -575,6 +576,11 @@ compilePackage
             let (mfile, mpkg, _) = dumpnames
                 dumpnames' = (mfile, mpkg, Just (getIdString (unQualId i)))
                 fwrapper = i `elem` map (\ (i, _, _, _, _) -> i) funcs
+                preId = qualId pkgId (preSynthId i')
+                -- The entry's copy of the body can hold references from an
+                -- earlier ISimplify round, and FixupDefs overwrites its outer
+                -- positions. Point the entry at the package's copy.
+                entry = refreshDef (getDef im preId) (getDef im i')
 
             let
                 -- in the Maybe monad
@@ -583,7 +589,7 @@ compilePackage
                 def_comp = do
                   def <- genModule errh wi fwrapper flags dumpnames'
                              prefix (getIdBaseString pkgId)
-                             internalSymt alldefs elabATFCache (getDef im i')
+                             internalSymt alldefs elabATFCache entry
                   return (def, True)
                 ex_comp s = do
                   hFlush stdout >> hPutStr stderr s
@@ -608,16 +614,17 @@ compilePackage
             -- but multiple-error-reporting chose to keep going;
             -- since it will already appear as a user error, no need for
             -- an internal error
-            (idef, ok2) <- compileCDefToIDef errh flags dumpnames' symt imods def
+            (IDef defId ty body ps, ok2) <- compileCDefToIDef errh flags dumpnames' symt imods def
 
             t <- getNow
             start flags DFwrapper_fixup
             -- Replace the pre-synthesis definition for a module with its
             -- post-synthesis definition, and update the package's cyclic
-            -- references
+            -- references.  DefP_PreSynth names the retained module body.
             -- XXX Note that alldefs is not updated here.  This works
             -- XXX because the defs we use from it will not have changed.
-            let im' = updDef idef im binmods
+            let idef = IDef defId ty body (DefP_PreSynth preId : ps)
+                im' = updDef idef im binmods
             t <- dump errh flags t DFwrapper_fixup dumpnames' im'
 
             t <- dump errh flags tStartWrapper DFwrappercomp dumpnames' idef

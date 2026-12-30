@@ -1,4 +1,4 @@
-module ISimplify(iSimplify) where
+module ISimplify(iSimplify, refreshDef) where
 
 import Data.List((\\))
 import qualified Data.Map as M
@@ -11,7 +11,7 @@ import Id
 import ISyntax
 import ISyntaxSubst(eSubst, etSubst)
 import Prim
-import ISyntaxUtil(aitBit, isTrue, isFalse, isitActionValue_, isitActionValue, iDefsMap)
+import ISyntaxUtil(aitBit, isTrue, isFalse, isitActionValue_, isitActionValue, iDefMap, iDefsMap)
 import ISyntaxXRef(mapIExprPosition)
 import Eval
 --import Debug.Trace
@@ -197,6 +197,10 @@ fixUpDefs :: [IDef a] -> [IDef a]
 fixUpDefs ds =
     let m = M.fromList [ (i, e) | IDef i _ e _ <- ds ]
     in  iDefsMap (fixUp m) ds
+
+-- Update references to one definition without following other ICDefs.
+refreshDef :: IDef a -> IDef a -> IDef a
+refreshDef (IDef i _ e _) = iDefMap (fixUp (M.singleton i e))
 
 fixUp :: M.Map Id (IExpr a) -> IExpr a -> IExpr a
 fixUp m (ILam i t e) = ILam i t (fixUp m e)

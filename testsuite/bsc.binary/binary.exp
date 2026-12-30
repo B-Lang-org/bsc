@@ -11,3 +11,47 @@ if [info exists ghcrts_save] {
 } else {
   unset env(GHCRTS)
 }
+
+# Synthesis boundaries must survive both imported and local calls.
+test_c_veri_bsv_modules Top {mkChild mkMid mkA mkB mkC mkEmpty mkLeaf mkInner}
+if { $vtest } {
+    find_regexp mkMid.v {^\s*mkChild\s+}
+    find_regexp mkC.v {^\s*mkMid\s+}
+    find_regexp mkB.v {^\s*mkC\s+}
+    find_regexp mkA.v {^\s*mkB\s+}
+    find_regexp sysTop.v {^\s*mkEmpty\s+}
+    find_regexp sysTop.v {^\s*mkInner\s+}
+    find_regexp_fail sysTop.v {^\s*mkLeaf\s+}
+    find_regexp mkInner.v {^\s*mkLeaf\s+}
+}
+
+# Read the saved packages in a new compiler process without rebuilding them.
+if { !$ctest && !$vtest } {
+    compile_backend_pass Top.bsv
+}
+compile_pass ReadTop.bsv {-dbinary=ReadTop.dump} 1
+
+# Match within one IDef. GenWrap adds U+00AD twice for the typed body.
+proc check_idef {name pattern} {
+    find_regexp ReadTop.dump [format {(?s)\s%s ::(?:(?!next def\.).)*%s} $name $pattern]
+}
+check_idef {Child\.mkChild} {-- Properties: \[DefP_PreSynth Child::mkChild\u00ad\u00ad\[}
+check_idef {Child\.mkChild\u00ad\u00ad} {Child\.MyPkt -> Prelude\.Module Child\.Packet\s}
+check_idef {Child\.mkChild\u00ad\u00ad} {Prelude\.messageM=[^\n]*"Building mkChild"}
+check_idef {Top\.mkEmpty} {-- Properties: \[DefP_PreSynth Top::mkEmpty\u00ad\u00ad\[}
+check_idef {Top\.mkEmpty\u00ad\u00ad} {Prelude\.Module Prelude\.Empty\s}
+
+# A trailing '=' denotes an ICDef. Callers must still use the public name.
+check_idef {Mid\.mkMid\u00ad\u00ad} {Child\.mkChild=}
+check_idef {Top\.sysTop\u00ad\u00ad} {Top\.mkEmpty=}
+
+if { [do_internal_checks] } {
+    # Both generated names occur only in the IDefs, in neither signature.
+    dumpbo_pass Child.bo 0
+    dumpbi Child.bo
+    find_regexp_fail [make_dumpbi_output_name Child.bo] {Child\.mkChild\u00ad}
+    foreach suffix {\u00ad \u00ad\u00ad} {
+        find_n_regexp [make_dumpbo_output_name Child.bo] \
+            [format {Child\.mkChild%s ::} $suffix] 1
+    }
+}
