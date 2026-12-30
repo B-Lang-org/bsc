@@ -64,6 +64,12 @@ WILL_FIRE_RL_poke_simple Bool
 WILL_FIRE_RL_rotate_palette Bool
 WILL_FIRE_RL_shift_history Bool
 WILL_FIRE_RL_sink_cells Bool
+WILL_FIRE_currentCell Bool
+WILL_FIRE_loadPixel Bool
+WILL_FIRE_maybePixel Bool
+WILL_FIRE_palette Bool
+WILL_FIRE_setPalette Bool
+WILL_FIRE_topPixel Bool
 bram_memory.ADDR Bit#(6)
 bram_memory.CLK Clock
 bram_memory.DI WireTypes::Cell

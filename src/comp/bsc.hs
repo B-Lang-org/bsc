@@ -133,6 +133,7 @@ import ABinUtil(readAndCheckABin, readAndCheckABinPathCatch, getABIHierarchy,
 import ASourceTypes(anchorASPackage)
 import AMuxSourceTypes(propagateArgumentMuxTypes)
 import AConditionalSourceTypes(propagateConditionalTypes)
+import APrimitiveSourceTypes(propagatePrimitiveTypes)
 import WireAnalysis(getFinalWireTypeCandidates)
 import GenABin(genABinFile)
 import ForeignFunctions(ForeignFunction(..), ForeignFuncMap,
@@ -1168,8 +1169,9 @@ genModuleVerilog errh pprops flags dumpnames time0 prefix moduleName
 
        -- Expand some primitives
        start flags DFsynthesize
-       -- Optimization can expose further sharing and lower array selections.
-       let aomod' | trackTypes = anchorASPackage (propagateConditionalTypes aomod)
+       -- Derive primitive interpretations before lowering erases signedness.
+       -- The same closure also joins aliases and selections exposed by AOpt.
+       let aomod' | trackTypes = anchorASPackage (propagatePrimitiveTypes aomod)
                   | otherwise  = aomod
            asynmod = aSynthesize flags aomod'
        asCheck flags asynmod "asynthesize"

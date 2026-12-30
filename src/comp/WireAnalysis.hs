@@ -35,7 +35,7 @@ import Util(stableOrdNub)
 
 import Id(getIdString, unQualId, mkRdyId, isRdyId, mkIdCanFire, mkIdWillFire)
 import ISyntax(IType(..))
-import ISyntaxUtil(itBool, itClock, itReset, itBit)
+import ISyntaxUtil(itBool, itClock, itReset, itBit, itInt, itUInt)
 import ASyntax
 import ASourceTypes(canonicalSourceExpr, containsAny, namedSourceTypes)
 import VModInfo
@@ -63,13 +63,29 @@ getWireTypeMap apkg =
                            (M.findWithDefault M.empty n sized)
                 choices = seen `S.union` S.filter (not . isBitType)
                                              (M.findWithDefault S.empty n known)
-            in case S.toList choices of
-                 [t'] | not (S.null seen) -> (n,t')
+            in case singleInterpretation choices of
+                 Just t' | not (S.null seen) -> (n,t')
                  _ -> (n,t)
         refine nt = nt
         extra = [(n,t) | (n,ts) <- M.toList inferred, M.notMember n known,
-                         [t] <- [S.toList ts]]
+                         Just t <- [singleInterpretation ts]]
     in stableOrdNub (map refine declared ++ extra)
+
+-- The one type that a set of candidates stands for, if there is one.  A
+-- primitive operator can add Bool, Int or UInt to the candidates of a wire
+-- (APrimitiveSourceTypes).  Such a candidate is an interpretation of the bits
+-- and does not make a single other source type ambiguous.
+singleInterpretation :: S.Set IType -> Maybe IType
+singleInterpretation ts =
+    case S.toList ts of
+      [t] -> Just t
+      _ -> case S.toList (S.filter (not . isPrimitiveInterpretation) ts) of
+             [t] | not (isBitType t) -> Just t
+             _ -> Nothing
+
+isPrimitiveInterpretation :: IType -> Bool
+isPrimitiveInterpretation (ITAp t (ITNum _)) = t == itInt || t == itUInt
+isPrimitiveInterpretation t = t == itBool
 
 -- Unlike wiretypemap, this query represents ambiguity explicitly. A CSE'd
 -- expression can be unpacked at several unrelated nominal source types.

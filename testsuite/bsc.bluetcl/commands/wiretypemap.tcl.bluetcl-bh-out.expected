@@ -64,6 +64,12 @@ WILL_FIRE_RL_poke_simple Prelude.Bool
 WILL_FIRE_RL_rotate_palette Prelude.Bool
 WILL_FIRE_RL_shift_history Prelude.Bool
 WILL_FIRE_RL_sink_cells Prelude.Bool
+WILL_FIRE_currentCell Prelude.Bool
+WILL_FIRE_loadPixel Prelude.Bool
+WILL_FIRE_maybePixel Prelude.Bool
+WILL_FIRE_palette Prelude.Bool
+WILL_FIRE_setPalette Prelude.Bool
+WILL_FIRE_topPixel Prelude.Bool
 bram_memory.ADDR {Prelude.Bit 6}
 bram_memory.CLK Prelude.Clock
 bram_memory.DI WireTypes.Cell
