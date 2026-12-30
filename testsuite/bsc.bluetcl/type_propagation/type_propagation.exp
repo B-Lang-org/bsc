@@ -1,0 +1,15 @@
+# Source type propagation, checked on the wires that the compiler emits.
+
+# These flags keep the argument muxes as named wires.
+set mux_flags {-verilog -elab -keep-fires -keep-inlined-boundaries -no-inline-bool -no-opt-sched -no-opt-aggressive-inline -no-opt-join-defs -no-opt-AndOr}
+
+bsc_compile ArgumentMuxTypes.bsv $mux_flags
+bluetcl_run_compare_pass check-mux.tcl
+
+# The mux inputs of a numbered method copy take the type of its port
+bsc_compile MethodCopyTypes.bsv $mux_flags
+bluetcl_run_compare_pass check-copies.tcl
+
+# An equal constant gives no type to an unrelated signal
+bsc_compile ConstantPortTypes.bsv {-verilog -elab}
+bluetcl_run_compare_pass check-constant.tcl

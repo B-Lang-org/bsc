@@ -1,0 +1,1 @@
+PASS mkMethodCopyTypes: the mux inputs of a numbered method copy have the type of its port
