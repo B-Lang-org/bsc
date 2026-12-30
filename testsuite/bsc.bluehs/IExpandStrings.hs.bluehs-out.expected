@@ -1,0 +1,72 @@
+plain = "a" "" "bc"
+empty =
+imported = "own" "lib" "names"
+recursive = "3" "2" "1"
+throughClass = "Bool" "UInt\SP8"
+Compilation message: "Strings.bs", line 33, column 19: from messaged
+messaged = "after"
+undeterminedElement failed:
+Error: "Strings.bs", line 38, column 37: (G0012)
+  Not a compile time string: _ :: Prelude.String
+  During elaboration of `undeterminedElement' at "Strings.bs", line 37, column
+  0.
+
+undeterminedSpine failed:
+Error: "Strings.bs", line 41, column 20: (G0013)
+  Compile time expression did not evaluate:
+  Type: Prelude.List Prelude.String
+  _ ::  (Prelude.List Prelude.String)
+
+  During elaboration of `undeterminedSpine' at "Strings.bs", line 40, column
+  0.
+
+failing failed:
+Error: "Strings.bs", line 44, column 26: (S0015)
+  Bluespec evaluation-time error: failing on purpose
+  During elaboration of `failing' at "Strings.bs", line 43, column 0.
+
+notAList failed:
+Error: "Strings.bs", line 46, column 0: (S0015)
+  Cannot evaluate `Strings.notAList' to strings: its type is Prelude.Integer,
+  not List String
+
+polymorphic failed:
+Error: "Strings.bs", line 49, column 0: (S0015)
+  Cannot evaluate `Strings.polymorphic' to strings: its type is \/(a :: *) .
+  Prelude.List a, not List String
+
+synonym = "syn"
+spaced = "two\SP\SPblanks\SP"
+x = "x"
+Warning: "Strings.bs", line 69, column 17: (S0015)
+  Bluespec evaluation-time warning: from warned
+  During elaboration of `warned' at "Strings.bs", line 68, column 0.
+warned = "after"
+conditional failed:
+Error: "Strings.bs", line 73, column 0: (G0014)
+  Implicit condition not allowed for expression: Strings.conditionalString=
+  During elaboration of `conditional' at "Strings.bs", line 76, column 0.
+
+Compilation message: "Strings.bs", line 86, column 10: from selfReferential
+selfReferential = "a" "a"
+Warning: "Strings.bs", line 89, column 0: (G0024)
+  The function unfolding steps interval has been exceeded when unfolding
+  `Strings.cyclic'. The current number of steps is 1000. Next warning at 2000
+  steps. Elaboration terminates at 2000 steps.
+  During elaboration of `cyclic' at "Strings.bs", line 89, column 0.
+cyclic failed:
+Error: "Strings.bs", line 89, column 0: (G0024)
+  The maximum number of function unfolding steps has been exceeded when
+  unfolding `Strings.cyclic'. You can use the flags "-steps N",
+  "-steps-warn-interval N", and "-steps-max-intervals N" to set the maximum
+  number of steps. The current maximum is 2000.
+  During elaboration of `cyclic' at "Strings.bs", line 89, column 0.
+
+badEnd failed:
+Error: "Strings.bs", line 94, column 19: (G0013)
+  Compile time expression did not evaluate:
+  Type: Prelude.List Prelude.String
+  PrimChr ·1 ·(Prelude.List Prelude.String) 1
+
+  During elaboration of `badEnd' at "Strings.bs", line 93, column 0.
+

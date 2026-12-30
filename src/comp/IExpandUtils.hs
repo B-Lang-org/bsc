@@ -9,7 +9,8 @@ module IExpandUtils(
         runG, G, GOutput(..),
         errG, errsG, deferErrors, eWarning, eWarnings, getElabProgressContext,
         eNoNF, addRules,
-        pushTopModuleSchedNameScope, pushModuleSchedNameScope,
+        pushTopModuleSchedNameScope, pushTopValueSchedNameScope, pushModuleSchedNameScope,
+        cacheTopValue,
         popModuleSchedNameScope,
         pushRuleSchedNameScope, popRuleSchedNameScope,
         setRuleSchedNameScopeProgress, RuleElabProgress(..),
@@ -596,6 +597,12 @@ data GState = GState {
         -- whether a deferable error was reported
         badEvaluation :: !Bool,
 
+        -- whether a deferable error is raised at once, as errG raises its
+        -- errors, instead of being printed and deferred to the end of the
+        -- evaluation; set for the evaluation of a value, whose caller gets
+        -- the messages from the exception
+        raiseDeferred :: !Bool,
+
         -- aggressive conditions
         aggressive_cond :: Bool,
 
@@ -658,6 +665,7 @@ initGState errh flags symt alldefs atf_cache defId is_noinlined_func pps =
                       cexprCache = M.empty,
                       savedRules = [],
                       badEvaluation = False,
+                      raiseDeferred = False,
                       aggressive_cond = aggImpConds flags,
                       atfCache = atf_cache
  }
@@ -752,10 +760,13 @@ errsG emsgs = do
 deferErrors :: [EMsg] -> G ()
 deferErrors emsgs = when (not (null emsgs)) $ do
   s <- get
-  put s { badEvaluation = True }
-  let errh = errHandle (ro s)
-  ctx <- getElabProgressContext
-  liftIO $ bsErrorWithContextNoExit errh ctx emsgs
+  if raiseDeferred s
+    then errsG emsgs
+    else do
+      put s { badEvaluation = True }
+      let errh = errHandle (ro s)
+      ctx <- getElabProgressContext
+      liftIO $ bsErrorWithContextNoExit errh ctx emsgs
 
 eWarning :: EMsg -> G ()
 eWarning emsg = eWarnings [emsg]
@@ -1025,6 +1036,27 @@ pushTopModuleSchedNameScope t = do
   let -- the old scope should be empty, so ignore it
       newScope = [newFrame]
   put (s { schedNameScope = newScope })
+
+-- A toplevel definition that is not a module has no methods to name, but its
+-- errors are still reported in the context of its definition.  runG names
+-- the context by a module's raw Id, which ends in the wrapper's underscore,
+-- and drops that underscore; a value's Id has none, so it is set here.
+-- The caller of a value's evaluation reports the errors itself, so deferred
+-- errors are raised at once (see raiseDeferred).
+pushTopValueSchedNameScope :: Id -> G ()
+pushTopValueSchedNameScope i = do
+  s <- get
+  put (s { schedNameScope = [SchedNameFrame [] 0 M.empty Nothing],
+           mod_def_id = i,
+           raiseDeferred = True })
+
+-- Record the evaluated toplevel value i, which was not entered through a
+-- reference, so that a reference to i from inside the value finds it and
+-- does not evaluate it again (see cacheDef).
+cacheTopValue :: Id -> HExpr -> G ()
+cacheTopValue i e = do
+  s <- get
+  put (s { defCache = M.insert i e (defCache s) })
 
 -- When entering an inlined submodule, nothing from the parent is visible,
 -- only the methods in the submodule's interface.

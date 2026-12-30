@@ -1,0 +1,94 @@
+package Strings where
+
+import Lib
+
+plain :: List String
+plain = Cons "a" (Cons "" (Cons "bc" Nil))
+
+empty :: List String
+empty = Nil
+
+imported :: List String
+imported = Cons "own" libNames
+
+countdown :: Integer -> List String
+countdown 0 = Nil
+countdown n = Cons (integerToString n) (countdown (n - 1))
+
+recursive :: List String
+recursive = countdown 3
+
+class Named a where
+  nameOf :: a -> String
+instance Named Bool where
+  nameOf _ = "Bool"
+instance Named (UInt n) where
+  nameOf _ = "UInt " +++ integerToString (valueOf n)
+
+throughClass :: List String
+throughClass = Cons (nameOf (_ :: Bool)) (Cons (nameOf (_ :: UInt 8)) Nil)
+
+-- message prints its text, and evaluation goes on to the list
+messaged :: List String
+messaged = message "from messaged" (Cons "after" Nil)
+
+-- _ is a don't-care, which elaboration cannot turn into a string (G0012) or
+-- into a list (G0013)
+undeterminedElement :: List String
+undeterminedElement = Cons "a" (Cons _ Nil)
+
+undeterminedSpine :: List String
+undeterminedSpine = _
+
+failing :: List String
+failing = Cons "a" (error "failing on purpose")
+
+notAList :: Integer
+notAList = 3
+
+polymorphic :: List a
+polymorphic = Nil
+
+-- a synonym of List String is the same type
+type Names = List String
+
+synonym :: Names
+synonym = Cons "syn" Nil
+
+-- the driver prints each blank of a string as \SP, so the comparison of the
+-- output sees a change of the white space
+spaced :: List String
+spaced = Cons "two  blanks " Nil
+
+-- genModuleName is the name of the definition, also a name of one letter
+x :: List String
+x = Cons genModuleName Nil
+
+-- warning prints its text on stderr, and evaluation goes on to the list
+warned :: List String
+warned = warning "from warned" (Cons "after" Nil)
+
+-- a value cannot have an implicit condition (G0014); the elaboration of a
+-- module prints this error and goes on, here it is raised like the others
+conditionalString :: String
+conditionalString = _when_ False "never"
+
+conditional :: List String
+conditional = Cons conditionalString Nil
+
+-- a list that refers to itself is evaluated once: one message
+first :: List String -> String
+first (Cons s _) = s
+first Nil = "none"
+
+selfReferential :: List String
+selfReferential =
+  message "from selfReferential" (Cons "a" (Cons (first selfReferential) Nil))
+
+-- a list without an end stops at the step limit (G0024)
+cyclic :: List String
+cyclic = Cons "x" cyclic
+
+-- only the tag of Nil ends a list; this tail has the tag of Cons (G0013)
+badEnd :: List String
+badEnd = Cons "a" (primChr (1 :: Bit 1))
