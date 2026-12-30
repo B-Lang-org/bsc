@@ -1,8 +1,9 @@
 #
 # Tests for link-time regeneration of Verilog from .ba files:
 # "bsc -verilog -e top" regenerates any module .v that is missing or
-# older than its .ba, reuses the rest, and warns (and links with the .v
-# files as found) when the design's .ba hierarchy is unavailable.
+# older than its .ba, reuses the rest, and links with the .v files as
+# found (with a warning that says why, unless the top module simply has
+# no .ba file) when the design's .ba files cannot be used.
 #
 
 # run "bsc -verilog -e" capturing output; expect success
@@ -15,10 +16,14 @@ proc vlink_run { toplevel output {files ""} } {
     }
 }
 
+# Every step below needs the files of a Verilog compile, and links with
+# a Verilog simulator
+if { $vtest == 1 } {
+
 # -------------------------
 # Elaborate the design (writes .v and .ba for both modules)
 
-compile_verilog_pass VRegen.bsv sysVRegenTb
+compile_verilog_pass VRegen.bsv sysVRegenTb {-elab}
 
 # -------------------------
 # A fresh link reuses both generated .v files
@@ -71,36 +76,168 @@ find_regexp_fail vlink5.bsc-out {Verilog file created: mkRSub\.v}
 vlink_run sysVRegenTb vlink5b.bsc-out
 
 # -------------------------
+# The generated files are not passed to the simulator, which finds them
+# on its search path.  So a file of the user that defines a module of
+# the design under another file name replaces the generated module, as
+# it did before a link could regenerate
+
+copy mkRSub.v my_rsub.v
+vlink_run sysVRegenTb vlink9.bsc-out {my_rsub.v}
+find_regexp_fail vlink9.bsc-out {Verilog file created}
+erase my_rsub.v
+
+# -------------------------
+# A file argument can be a pattern for the simulator's shell.  A module
+# whose file a bracket expression matches is the user's to provide too
+
+exec sleep 1
+exec touch [file join [absolute $srcdir] $subdir mkRSub.ba]
+vlink_run sysVRegenTb vlink10.bsc-out {mk\[A-R\]Sub.v}
+find_regexp_fail vlink10.bsc-out {Verilog file created}
+
+# (bring it back up to date for the later steps)
+vlink_run sysVRegenTb vlink10b.bsc-out
+find_regexp vlink10b.bsc-out {Verilog file created: mkRSub\.v}
+
+# -------------------------
+# BSC writes to the first directory of the Verilog search path (-vdir,
+# or else the current directory).  A module that has no file there, but
+# has one further along the path, is linked with that file as found,
+# whatever its age: the link writes no copy that would hide it
+
+nukedir vother
+mkdir vother
+move mkRSub.v vother/mkRSub.v
+move sysVRegenTb.v vother/sysVRegenTb.v
+exec sleep 1
+exec touch [file join [absolute $srcdir] $subdir mkRSub.ba]
+vlink_run sysVRegenTb vlink11.bsc-out {-vsearch vother:+}
+find_regexp_fail vlink11.bsc-out {Verilog file created}
+find_regexp_fail vlink11.bsc-out {Verilog file reused}
+if { [file exists [file join $subdir mkRSub.v]] } {
+    fail "the link should not write mkRSub.v (vlink11.bsc-out)"
+} else {
+    pass "the link did not write mkRSub.v (vlink11.bsc-out)"
+}
+
+# ... and with -vdir the same directory is the one that BSC writes to,
+# so the file that is older than its .ba is regenerated there
+
+vlink_run sysVRegenTb vlink12.bsc-out {-vdir vother}
+find_regexp vlink12.bsc-out {Verilog file created: vother/mkRSub\.v}
+find_regexp vlink12.bsc-out {Verilog file reused: vother/sysVRegenTb\.v}
+
+# (bring the files back for the later steps)
+move vother/mkRSub.v mkRSub.v
+move vother/sysVRegenTb.v sysVRegenTb.v
+
+# -------------------------
+# Verilog is regenerated only from the .ba files of a Verilog compile.
+# A .ba file that a Bluesim compile wrote can hold a different design
+# (here the reset value depends on the back end), so the link warns,
+# regenerates nothing, and uses the .v files as found
+
+compile_verilog_pass VRegenBackend.bsv sysVRegenBackend
+copy sysVRegenBackend.v sysVRegenBackend-compiled.v
+exec sleep 1
+if [ gen_basic_output "-no-show-timestamps -no-show-version -sim -g sysVRegenBackend VRegenBackend.bsv" VRegenBackend.bsv.bsc-sim-out ] {
+    pass "VRegenBackend.bsv compiles for Bluesim"
+} else {
+    fail "VRegenBackend.bsv should compile for Bluesim"
+}
+vlink_run sysVRegenBackend vlink13.bsc-out
+find_n_strings vlink13.bsc-out {Warning: Command line: (S0099)} 1
+find_regexp vlink13.bsc-out {Bluesim back end}
+find_regexp_fail vlink13.bsc-out {Verilog file created}
+compare_file sysVRegenBackend.v sysVRegenBackend-compiled.v
+sim_verilog sysVRegenBackend
+compare_file sysVRegenBackend.out sysVRegenBackend.out.expected
+
+# -------------------------
+# A module with a name that is too long for a file name has a .v file
+# with a shortened name, which a simulator cannot find by the module's
+# name: that file is passed to the simulator.  Given by the user, it is
+# the user's to provide, and is passed once
+
+compile_verilog_pass VRegenLong.bsv sysVRegenLong {-elab}
+vlink_run sysVRegenLong vlink14.bsc-out
+find_regexp_fail vlink14.bsc-out {Verilog file created}
+set longfile [glob_pattern {mkVRegenLong*.v}]
+vlink_run sysVRegenLong vlink15.bsc-out $longfile
+find_regexp_fail vlink15.bsc-out {Verilog file created}
+
+# -------------------------
+# A regeneration that does not complete must not leave a file that the
+# next link reuses.  The Verilog filter of this design (given to the
+# compile and to the link, whichever of the two a link takes it from)
+# fails while a file named vfilter.fail exists: the link fails then, and
+# removes the file that it wrote; the next link regenerates it
+
+compile_verilog_pass VRegenFilter.bsv sysVRegenFilter {-elab -verilog-filter ./vfilter.sh}
+erase sysVRegenFilter.v
+touch vfilter.fail
+if [ gen_basic_output "-no-show-timestamps -no-show-version -verilog -e sysVRegenFilter -o sysVRegenFilter.vexe -verilog-filter ./vfilter.sh" vlink16.bsc-out ] {
+    fail "a link whose Verilog filter fails should fail (vlink16.bsc-out)"
+} else {
+    pass "a link whose Verilog filter fails does fail (vlink16.bsc-out)"
+}
+find_regexp vlink16.bsc-out {G0121}
+if { [file exists [file join $subdir sysVRegenFilter.v]] } {
+    fail "the failed link should not leave sysVRegenFilter.v (vlink16.bsc-out)"
+} else {
+    pass "the failed link did not leave sysVRegenFilter.v (vlink16.bsc-out)"
+}
+erase vfilter.fail
+vlink_run sysVRegenFilter vlink16b.bsc-out {-verilog-filter ./vfilter.sh}
+find_regexp vlink16b.bsc-out {Verilog file created: sysVRegenFilter\.v}
+
+# -------------------------
 # The .ba check is all-or-nothing per design: if any module's .ba is
 # missing (here a submodule's, while the top's is present), the link
-# warns and uses the .v files as found -- it never half-regenerates a
-# design it cannot fully see -- and still succeeds
+# warns, with the reason, and uses the .v files as found -- it never
+# half-regenerates a design it cannot fully see -- and still succeeds
 
 erase mkRSub.ba
 vlink_run sysVRegenTb vlink7.bsc-out
 find_n_strings vlink7.bsc-out {Warning: Command line: (S0099)} 1
+find_regexp vlink7.bsc-out {No elaboration file \(\.ba\) was found for the module .mkRSub.}
 find_regexp_fail vlink7.bsc-out {Verilog file created}
 find_regexp_fail vlink7.bsc-out {Verilog file reused}
 
-# ... and the same from the other direction: the top's .ba missing
-# while the submodule's is present
+# ... and from the other direction: the top's .ba missing while the
+# submodule's is present.  BSC cannot tell this from a design whose top
+# module it did not compile (a hand-written top module, or a compile
+# with -no-elab), so it uses the .v files as found without a warning,
+# as a link always did
 
-compile_verilog_pass VRegen.bsv sysVRegenTb
+compile_verilog_pass VRegen.bsv sysVRegenTb {-elab}
 erase sysVRegenTb.ba
 vlink_run sysVRegenTb vlink8.bsc-out
-find_n_strings vlink8.bsc-out {Warning: Command line: (S0099)} 1
+find_regexp_fail vlink8.bsc-out {S0099}
 find_regexp_fail vlink8.bsc-out {Verilog file created}
 find_regexp_fail vlink8.bsc-out {Verilog file reused}
 
+# ... and a module .ba file on the command line is then reported as
+# not used; no Verilog is regenerated from it
+
+exec sleep 1
+exec touch [file join [absolute $srcdir] $subdir mkRSub.ba]
+vlink_run sysVRegenTb vlink8b.bsc-out {mkRSub.ba}
+find_n_strings vlink8b.bsc-out {Warning: Command line: (S0039)} 1
+find_regexp_fail vlink8b.bsc-out {S0099}
+find_regexp_fail vlink8b.bsc-out {Verilog file created}
+
 # -------------------------
-# With no .ba hierarchy available, the link warns and uses the .v
-# files as found (the pre-regeneration behavior)
+# With no .ba files at all, the link uses the .v files as found (the
+# pre-regeneration behavior), without a warning: it succeeds with every
+# warning promoted to an error
 
 erase sysVRegenTb.ba
 erase mkRSub.ba
-vlink_run sysVRegenTb vlink6.bsc-out
-find_n_strings vlink6.bsc-out {Warning: Command line: (S0099)} 1
+vlink_run sysVRegenTb vlink6.bsc-out {-promote-warnings ALL}
+find_regexp_fail vlink6.bsc-out {S0099}
 find_regexp_fail vlink6.bsc-out {Verilog file created}
+}
 if { $vtest == 1 } {
     sim_verilog sysVRegenTb
     compare_file sysVRegenTb.out sysVRegenTb.out.expected

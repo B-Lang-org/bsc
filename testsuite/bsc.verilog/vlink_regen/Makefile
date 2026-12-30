@@ -2,4 +2,6 @@
 
 CONFDIR = $(realpath ../..)
 
+DONTKEEPFILES = vother vfilter.fail
+
 include $(CONFDIR)/clean.mk

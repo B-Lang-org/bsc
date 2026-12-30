@@ -1141,7 +1141,10 @@ data ErrMsg =
 
         -- ABin (.ba) file issues
         | WExtraABinFiles [String]
-        | WNoABinForVerilogRegen String
+        -- the top module; the messages that say why its .ba hierarchy
+        -- cannot be used; the modules whose .ba file a compile for another
+        -- back end (or for none) wrote, with the name of that back end
+        | WNoABinForVerilogRegen String [ErrMsg] [(String, Maybe String)]
         | EMissingABinModFile String (Maybe String)
         | EMissingABinForeignFuncFile String String
         | EMultipleABinFilesForName String [String]
@@ -4144,12 +4147,6 @@ getErrorText (WExtraABinFiles filenames) =
     (System 39, empty,
      s2par ("The following elaboration files were not used in the design:") $$
      nest 2 (sepList (map text filenames) comma))
-getErrorText (WNoABinForVerilogRegen topmod) =
-    (System 99, empty,
-     s2par ("No elaboration file (.ba) was found for module " ++
-            ishow topmod ++ " or one of its submodules, so BSC cannot " ++
-            "check whether the generated Verilog is up to date; linking " ++
-            "will use the Verilog files found on the search path."))
 getErrorText (EMissingABinModFile module_name mparent) =
     (System 40, empty,
      case (mparent) of
@@ -4527,6 +4524,24 @@ getErrorText (EGenWithSrcFile fname) =
 getErrorText EGenWithSystemC =
     (System 98, empty,
      s2par ("The flag -c is not supported with -systemc; use -sim."))
+
+getErrorText (WNoABinForVerilogRegen topmod reasons others) =
+    (System 99, empty,
+     s2par ("The elaboration files (.ba) of the design of module " ++
+            ishow topmod ++ " cannot be used to check whether its " ++
+            "generated Verilog is up to date, so no Verilog file is " ++
+            "regenerated; linking will use the Verilog files found on " ++
+            "the search path.  The reason:") $$
+     nest 2 (vcat ([ txt | r <- reasons, let (_, _, txt) = getErrorText r ] ++
+                   map other others)))
+  where other (modname, mbackend) =
+            s2par ("The elaboration file of module " ++ ishow modname ++
+                   " was written by a compile " ++
+                   (case mbackend of
+                      Just be -> "for the " ++ be ++ " back end"
+                      Nothing -> "without a back end") ++
+                   ", not by a Verilog compile; elaboration can depend " ++
+                   "on the back end.")
 
 -- Runtime errors
 getErrorText (EMutuallyExclusiveRulesFire r1 r2) =
