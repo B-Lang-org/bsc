@@ -1,2 +1,3 @@
 PASS mkConstantArgument: an equal constant gives no type to an unrelated signal
 PASS mkConstantMux: an equal constant gives no type to an unrelated signal
+PASS mkConstantConditional: an equal constant gives no type to an unrelated signal
