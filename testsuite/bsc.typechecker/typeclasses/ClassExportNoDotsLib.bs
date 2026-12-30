@@ -1,0 +1,38 @@
+package ClassExportNoDotsLib (Shape, describe, Box(..), Sized, measure, weigh) where
+
+-- Library that exports the classes Shape and Sized WITHOUT (..), so
+-- their methods are not visible to importers.
+
+class Shape a where
+  isRound :: a -> Bool
+  scale :: a -> a
+
+data Box = Box (Bit 8)
+
+instance Shape Bool where
+  isRound x = x
+  scale x = not x
+
+describe :: (Shape a) => a -> Bool
+describe x = isRound (scale x)
+
+-- A class with a superclass
+
+class (Eq a) => Sized a where
+  size :: a -> Bit 8
+
+instance Sized Bool where
+  size x = if x then 1 else 0
+
+measure :: (Sized a) => a -> Bit 8
+measure x = size x
+
+-- The class Heavy is not exported at all, but the type of "weigh"
+-- refers to it.
+
+class Heavy a where
+  weight :: a -> Bit 8
+  heavier :: a -> a -> Bool
+
+weigh :: (Heavy a) => a -> Bit 8
+weigh x = weight x

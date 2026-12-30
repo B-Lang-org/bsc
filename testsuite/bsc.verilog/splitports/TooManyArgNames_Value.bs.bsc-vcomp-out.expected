@@ -1,0 +1,10 @@
+checking package dependencies
+compiling TooManyArgNames_Value.bs
+code generation for sysTooManyArgNames_Value starts
+Error: "TooManyArgNames_Value.bs", line 5, column 2: (S0015)
+  Bluespec evaluation-time error: 2 excess arg_names provided for method
+  addOne
+  During elaboration of the interface method `addOne' at
+  "TooManyArgNames_Value.bs", line 8, column 0.
+  During elaboration of `sysTooManyArgNames_Value' at
+  "TooManyArgNames_Value.bs", line 8, column 0.

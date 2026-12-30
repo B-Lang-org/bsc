@@ -1,0 +1,8 @@
+checking package dependencies
+compiling BadSplitInst_LibServer.bs
+code generation for sysBadSplitInst_LibServer starts
+Error: "BadSplitInst_LibServer.bs", line 19, column 0: (S0015)
+  Bluespec evaluation-time error: SplitPorts: response_get of type
+  `BadSplitInst_LibServer.Foo' has 2 ports, but 3 port names were given
+  During elaboration of `sysBadSplitInst_LibServer' at
+  "BadSplitInst_LibServer.bs", line 19, column 0.

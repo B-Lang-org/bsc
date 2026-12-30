@@ -1,8 +1,8 @@
 {-# LANGUAGE DeriveDataTypeable #-}
 module FStringCompat(FString, getFString,
-                     tmpFString, cloneFString, concatFString,
+                     enumFString, cloneFString, concatFString,
                      mkNumFString, mkStrFString, mkFString,
-                     filterFString
+                     filterFString, fstringId
                     ) where
 
 -- wrapper to make SStrings look like FStrings
@@ -15,6 +15,10 @@ import qualified Data.Generics as Generic
 
 
 newtype FString = FString S.SString deriving (Eq,Ord,Generic.Data, Generic.Typeable)
+
+-- The string's id (SpeedyString.sstringId): equal ids are equal strings.
+fstringId :: FString -> Int
+fstringId (FString s) = S.sstringId s
 
 fromString :: String -> FString
 fromString = FString . S.fromString
@@ -42,8 +46,9 @@ cloneFString fs f = head [f' | n <- [1..] :: [Integer],
                           let f' = f ++ fromString ('_':'_':'_':itos n),
                           f' `notElem` fs]
 
-tmpFString :: Int -> String -> FString
-tmpFString _ = fromString
+-- "_" ++ str ++ itos n
+enumFString :: String -> Int -> FString
+enumFString str n = FString (S.fromEnumName str n)
 
 concatFString :: [FString] -> FString
 concatFString fs = FString $ S.concat [s | FString s <- fs]

@@ -1,0 +1,5 @@
+# Numeric types below 2^60 are interned by a small code, larger ones by
+# their value.  The number 2^60 - 1 is the last with a code; 2^61 and
+# 2^64 would wrap to the codes of 0 if the limit were not applied.
+
+test_c_veri_bsv BigNumericType

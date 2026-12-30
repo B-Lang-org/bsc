@@ -27,6 +27,11 @@ bluetcl_run_compare_pass help.tcl
 # Test "bpackage"
 bluetcl_run_compare_pass bpackage.tcl {} {} {} $sedCRegPosition
 
+# Test "bpackage vsignals", on a package with a hand-written import and
+# synthesized modules
+bsc_compile VSignals.bsv {-verilog}
+bluetcl_run_compare_pass vsignals.tcl
+
 # Test "defs"
 # XXX
 

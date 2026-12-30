@@ -1,0 +1,18 @@
+package ClassExportNoDotsField where
+
+-- Test that the methods of a class imported without (..) cannot be
+-- reached as fields of the class's type either.
+
+import ClassExportNoDotsLib
+
+sel :: Shape a -> a -> Bool
+sel d x = d.isRound x
+
+pat :: Shape a -> a -> Bool
+pat (Shape { isRound = f }) x = f x
+
+upd :: Shape a -> Shape a
+upd d = d { isRound = const True }
+
+con :: Shape Bool
+con = Shape { }

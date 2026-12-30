@@ -136,6 +136,9 @@ data IdProp = IdPCanFire
               | IdPGeneratedIfc         -- generated interface name
               | IdPMeth
               | IdPCommutativeTCon      -- commutative type constructor
+                                        -- write-only, historical: no longer
+                                        -- attached or read; kept for BinData
+                                        -- tag stability
               | IdP_enable
               | IdP_keep
               | IdP_keepEvenUnused
@@ -331,7 +334,7 @@ dummy_id = dummyId noPosition
 -- properties from that Id.
 enumId :: String -> Position -> Int -> Id
 enumId str pos index =
-    let id_str = tmpFString index ("_" ++ str ++ itos index)
+    let id_str = enumFString str index
     in  setBadId
             (Id pos fsEmpty id_str [])
 

@@ -1,0 +1,27 @@
+package BadSplitInst_NoinlineResult where
+
+struct Foo =
+  x :: Int 8
+  y :: Int 8
+ deriving (Bits)
+
+-- gives three port names for two ports
+instance SplitPorts Foo (Port (Int 8), Port (Int 8)) where
+  splitPorts f = (Port f.x, Port f.y)
+  unsplitPorts (Port x, Port y) = Foo { x=x; y=y; }
+  portNames _ base = Cons (base +++ "_x") $ Cons (base +++ "_y") $ Cons (base +++ "_z") Nil
+
+-- the result of a noinline function, at a call to it
+{-# noinline mkFoo #-}
+mkFoo :: Int 8 -> Foo
+mkFoo v = Foo { x = v; y = v + 1; }
+
+{-# synthesize sysBadSplitInst_NoinlineResult #-}
+sysBadSplitInst_NoinlineResult :: Module Empty
+sysBadSplitInst_NoinlineResult =
+  module
+    r :: Reg (Int 8) <- mkReg 0
+    rules
+      "make": when True ==>
+        let g = mkFoo r
+        in r := g.x

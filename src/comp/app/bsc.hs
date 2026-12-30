@@ -27,6 +27,9 @@ import Control.Concurrent.MVar(newEmptyMVar, putMVar, takeMVar)
 import qualified Control.Exception as CE
 import qualified Data.Map as M
 import qualified Data.Set as S
+import qualified Data.ByteString.Lazy as BL
+import Data.IORef(IORef, newIORef, readIORef, writeIORef)
+import System.IO.Unsafe(unsafePerformIO)
 
 import ListMap(lookupWithDefault)
 import SCC(scc)
@@ -49,7 +52,10 @@ import FileIOUtil(writeFileCatch, readFileMaybe, removeFileCatch,
 import TopUtils
 import SystemCheck(doSystemCheck)
 import BuildSystem
-import IOUtil(getEnvDef)
+import IOUtil(getEnvDef, progArgs)
+import SpeedyString(snapshotInternState, renderInternTable)
+import System.Directory(removeFile)
+import System.Posix.Files(isRegularFile)
 
 -- compiler libs
 --import FStringCompat
@@ -177,7 +183,46 @@ main = do
     hSetEncoding stderr utf8
     args <- getArgs
     -- bsc can raise exception,  catch them here  print the message and exit out.
-    bsCatch (hmain args)
+    bsCatch (hmain args `CE.catch` dumpInternTable)
+
+-- Hidden flag -trace-intern-table: a bsc that ends with status 0 writes its
+-- whole table, interning nothing, to $BSC_INTERN_DUMP or else to
+-- <package>.intern.json of the package it compiled last (none compiled: no
+-- file).  A bsc that fails writes nothing and leaves an earlier file alone.
+dumpInternTable :: ExitCode -> IO ()
+dumpInternTable status = do
+    when (status == ExitSuccess && "-trace-intern-table" `elem` progArgs) $ do
+      env_file <- getEnvDef "BSC_INTERN_DUMP" ""
+      dflt_file <- readIORef internDumpFile
+      case (if null env_file then dflt_file else Just env_file) of
+        Nothing -> return ()
+        Just file -> do
+          snapshot <- snapshotInternState
+          written <- CE.try (writeInternTable file snapshot)
+          case written of
+            Right Nothing -> return ()
+            Right (Just problem) -> refuse problem
+            Left e -> refuse (show (e :: CE.IOException))
+    CE.throwIO status
+  where
+    refuse problem = do
+        hPutStr stderr ("-trace-intern-table: " ++ problem ++ "\n")
+        CE.throwIO (ExitFailure 1)
+    writeInternTable file snapshot =
+        case renderInternTable snapshot of
+          Right bytes -> BL.writeFile file bytes >> return Nothing
+          Left problem -> do
+            -- the outputs beside it are new, so an older table must not stay
+            stale <- doesFileExist file
+            when stale $ do
+                st <- getFileStatus file
+                when (isRegularFile st) (removeFile file)
+            return (Just problem)
+
+{-# NOINLINE internDumpFile #-}
+internDumpFile :: IORef (Maybe FilePath)
+internDumpFile = unsafePerformIO (newIORef Nothing)
+
 
 -- Use with hugs top level
 hmain :: [String] -> IO ()
@@ -330,6 +375,8 @@ compilePackage
     pwd <- getCurrentDirectory
     let name = createEncodedFullFilePath name_orig pwd
         dumpnames = (Just (baseName (dropSuf name)), Just (getIdString (unQualId pkgId)), Nothing)
+
+    writeIORef internDumpFile (Just (putInDir (bdir flags) name "intern.json"))
 
     clkTime <- getClockTime
     epochTime <- getPOSIXTime
