@@ -17,6 +17,10 @@ test_c_veri_bsv WideRF
 # Test wide data operations in scheduling
 test_c_veri_bsv WideSched
 
+# A sign extension and a signed right shift of a value whose width is not a
+# multiple of 32 leave no bit set above the width
+test_c_veri_bsv WideSignExt
+
 # Test support for a child module with two input clocks in the same domain
 # but different gates
 test_c_veri_bsv SameFamily
