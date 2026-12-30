@@ -178,6 +178,20 @@ the designs in the testsuite: after the link of a multi-module Bluesim test,
 it runs `-c` on each submodule that the test lists and compares the two
 files exactly with the ones the link generated.
 
+The Verilog backend has the same mode: `-verilog -c M` regenerates `M.v` from
+`M.ba` (via `vGenMods` in `bsc.hs`).  The file describes the same module as
+the `.v` that `-g` writes for that elaboration, but it is not always the same
+text: the order of mux arms, the choice between a named `CAN_FIRE` or
+`WILL_FIRE` net and its expression, and the numbers of temporaries follow the
+order in which the process interned identifiers, and a `-c` process meets
+them in another order than a compile from source.  So take all `.v` files of
+one netlist from the same of the two paths.  Codegen flags are read from the
+`-c` invocation's command line (elaboration-affecting flags are baked into
+the `.ba`; the flags of a module's `options` attribute are not applied
+again).  A `.ba` file given on the command line is used for the module that
+it defines.  The `.ba` files of foreign functions are always found via the
+`-p`/`-bdir` search path, as in a compile from source.
+
 ### Bluetcl
 
 * [Support for reflection in BSC](https://groups.io/g/b-lang-discuss/message/513)
