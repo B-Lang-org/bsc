@@ -1,11 +1,5 @@
 source [file join [file dirname [info script]] helpers.tcl]
 bpackage load PrimitiveTypes
-# The two syntax modes spell these types differently.
-proc spelling {ty} {
-    regsub {^Prelude\.(Bit|Int|UInt) ([0-9]+)$} $ty {\1#(\2)} ty
-    regsub {^Prelude\.} $ty {} ty
-    return $ty
-}
 proc loadTyped {mod} {
     set candidates [dict create]
     dict for {name types} [loadCandidates $mod] {

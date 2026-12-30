@@ -5,6 +5,13 @@ flags set {-verilog}
 # Type names are printed with "::" or with "." depending on the syntax mode.
 proc normalize {ty} { return [string map {:: .} $ty] }
 
+# The two syntax modes spell these types differently, too.
+proc spelling {ty} {
+    regsub {^Prelude\.(Bit|Int|UInt) ([0-9]+)$} $ty {\1#(\2)} ty
+    regsub {^Prelude\.} $ty {} ty
+    return $ty
+}
+
 # name -> list of candidate types, read from a freshly loaded module
 proc loadCandidates {mod} {
     module clear
