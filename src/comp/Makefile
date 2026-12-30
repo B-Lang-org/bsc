@@ -83,6 +83,20 @@ HTCL_INC_FLAGS += $(addprefix -D,$(TCL_DEFS))
 # GHC
 
 GHC ?= ghc
+# Default the compile parallelism from the machine. Measured on a
+# 228-module build (16-core/32-thread EPYC, GHC 9.14.1): wall time is
+# 253.7s at -j1, 82.9s at -j4, 67.7s at -j12, and flat (within ~1%)
+# from -j12 through -j32 -- the module graph's average ready-set width
+# (~5-6 compiles) bounds useful parallelism well below the core count,
+# and SMT threads add nothing. So the default is the number of logical
+# CPUs, at most 16, which captures the plateau with margin. Each job
+# also wants ~1 GB of headroom under -M (see GHCRTSFLAGS), so
+# default-ghc-jobs.sh lowers the count on a machine with little memory.
+# The probe runs once per make; set GHCJOBS to choose the count.
+ifeq ($(origin GHCJOBS),undefined)
+GHCJOBS := $(shell ./default-ghc-jobs.sh)
+endif
+
 GHCVERSION=$(shell $(GHC) --version | head -1 | grep -Eo "[0-9]+\.[0-9]+\.[0-9]" )
 $(info Building with GHC $(GHCVERSION))
 
@@ -149,28 +163,6 @@ endif
 # append to a variable that is set on its command line, as in
 # `make GHC=ghc-9.14.1`.
 GHCOBJDET := $(shell $(GHC) --show-options 2>/dev/null | grep -x -m 1 -e -fobject-determinism)
-
-# Default the compile parallelism from the machine. Measured on a
-# 228-module build (16-core/32-thread EPYC, GHC 9.14.1): wall time is
-# 253.7s at -j1, 82.9s at -j4, 67.7s at -j12, and flat (within ~1%)
-# from -j12 through -j32 -- the module graph's average ready-set width
-# (~5-6 compiles) bounds useful parallelism well below the core count,
-# and SMT threads add nothing. So the default is the number of logical
-# CPUs, at most 16, which captures the plateau with margin. Each job
-# also wants ~1 GB of headroom under -M (see GHCRTSFLAGS), so
-# default-ghc-jobs.sh lowers the count on a machine with little memory.
-# The probe runs once per make; set GHCJOBS to choose the count.
-#
-# A compiler without -fobject-determinism does not reproduce its object
-# files from one parallel build to the next, so with such a compiler
-# the default is one job.
-ifeq ($(origin GHCJOBS),undefined)
-ifneq ($(GHCOBJDET),)
-GHCJOBS := $(shell ./default-ghc-jobs.sh)
-else
-GHCJOBS := 1
-endif
-endif
 
 GHCPROFAUTO = -fprof-auto
 

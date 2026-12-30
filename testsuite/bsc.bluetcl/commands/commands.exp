@@ -10,7 +10,7 @@ set sedCRegPosition { -e s/CReg\[0-9\]\+/CRegNNNN/g }
 
 # -------------------------
 # Test Bluetcl commands
-# in the order they appear in tclCommands in Bluetcl.hs
+# in the order they appear in tclCommands in bluetcl.hs
 
 # Test "showArg"
 bluetcl_run_compare_pass showarg.tcl

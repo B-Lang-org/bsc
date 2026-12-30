@@ -21,8 +21,6 @@
 # direct dependencies of the compiler (ghc-prim, ghc-bignum, and
 # ghc-internal from GHC 9.10), for the Makefile to expose so Warmup.hs
 # can import them. Before GHC 9.14, ghc-prim defines GHC.Classes.
-# Exposing them lets any compiler source import their modules; none
-# should import a GHC.Internal module, which GHC does not keep stable.
 
 if [ "$1" = "--list-extra" ] ; then
   LIST_EXTRA=1; shift
@@ -79,13 +77,8 @@ done
   echo "{-# OPTIONS_GHC -Wno-deprecations #-}"
   echo "module Warmup where"
   # Before GHC 9.14, ghc-pkg separates some packages' module names with commas.
-  # The C locale gives the same order of imports on every machine.
-  # Text.Show.Functions is left out: it holds only an orphan Show instance
-  # for functions, and every module of the compiler would see that instance
-  # through Warmup. No compiler source imports the module, so GHC never
-  # loads its interface and the order of the other loads is unchanged.
-  printf '%s\n' "$MODS" | tr ', \t' '\n\n\n' | LC_ALL=C grep -E "^[A-Z][A-Za-z0-9_.']*$" | \
-    LC_ALL=C sort -u | grep -v -x -F 'Text.Show.Functions' | sed 's/^/import /; s/$/ ()/'
+  printf '%s\n' "$MODS" | tr ', \t' '\n\n\n' | grep -E "^[A-Z][A-Za-z0-9_.']*$" | sort -u | \
+    sed 's/^/import /; s/$/ ()/'
 } > "$TMP"
 
 grep -q '^import ' "$TMP" || fail "no exposed modules found for: $*"
