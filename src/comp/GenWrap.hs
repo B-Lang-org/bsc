@@ -1115,7 +1115,7 @@ genTo pps ty mk =
                    localResult1 = fromMaybe (getIdBaseString f) (lookupResultIfcPragma ciPrags)
                    localResult = joinStrings_ currentPre localResult1
                    result = stringLiteralAt noPosition localResult
-                   fnp = mkTypeProxyExpr $ TAp (cTCon idStrArg) $ cTStr (fieldPathName prefixes f) (getIdPosition f)
+                   fnp = mkStrArgProxyExpr (getIdPosition f) $ TAp (cTCon idStrArg) $ cTStr (fieldPathName prefixes f) (getIdPosition f)
                -- XXX idEmpty is a horrible way to know no more selection is required
                let ec = if f == idEmpty then sel else CSelect sel (setInternal f)
                let e = CApply (CVar idToWrapField) [fnp, prefix, arg_names, result, ec]
@@ -1211,7 +1211,7 @@ genFrom pps ty var =
 
               -- Call fromWrapField with a proxy for the field name as a type level string,
               -- and the field selection from the unwrapped module.
-              let fnp = mkTypeProxyExpr $ TAp (cTCon idStrArg) $ cTStr (fieldPathName prefixes f) (getIdPosition f)
+              let fnp = mkStrArgProxyExpr (getIdPosition f) $ TAp (cTCon idStrArg) $ cTStr (fieldPathName prefixes f) (getIdPosition f)
               let e = CApply (CVar idFromWrapField) [fnp, sel binf]
               return (f, e, qs)
 
@@ -1355,7 +1355,7 @@ mkNewModDef genIfcMap (def@(CDef i (CQType _ t) dcls), cqt, vtis, vps) =
        arg_sptStmts = map (uncurry saveTopModPortTypeStmt) arg_pts
 
    -- interface save-port-type statements
-   ifc_sptStmts <- mkFieldSavePortTypeStmts Nothing ifcId fts
+   ifc_sptStmts <- mkFieldSavePortTypeStmts (getPosition i) Nothing ifcId fts
 
    let sptStmts = arg_sptStmts ++ ifc_sptStmts
        -- a do-block around the module body, so that we can include the
@@ -1526,7 +1526,7 @@ mkDef iprags pps (CDef i (CQType _ qt) _) cqt = do
              pathinfo
       vlift = (cVApply idLiftModule [vexp])
   body <- runGWMonadNoFail
-              (genFromBody arg_pts vlift true_ifc_ids ti_ ifcId finfs)
+              (genFromBody (getPosition i) arg_pts vlift true_ifc_ids ti_ ifcId finfs)
               st4
   let cls = CClause (map CPVar vs) [] body
   return $ CValueSign (CDef i cqt [cls]))
@@ -1550,10 +1550,10 @@ mkArgPortTypes wire_info arg_ts =
 
 
 -- used in wrapper generate to wrap the module given by mk
--- to the result.
-genFromBody :: [(VPort, CType)] ->
+-- to the result.  modPos is the position of the module being wrapped.
+genFromBody :: Position -> [(VPort, CType)] ->
                CExpr -> [Id] -> Id -> Id -> [FInf] -> GWMonad CExpr
-genFromBody arg_pts mk true_ifc_ids si ifcId fts =
+genFromBody modPos arg_pts mk true_ifc_ids si ifcId fts =
  do
    -- traceM( "genFromBody: " ++ ppReadable fts )
    let sty = cTCon si
@@ -1561,7 +1561,7 @@ genFromBody arg_pts mk true_ifc_ids si ifcId fts =
    let mkMethod = mkFromBind true_ifc_ids (CVar (id_t pos))
    meths <- mapM mkMethod fts
    -- interface save-port-type statements
-   ifc_sptStmts <- mkFieldSavePortTypeStmts (Just $ CVar id_x) ifcId fts
+   ifc_sptStmts <- mkFieldSavePortTypeStmts modPos (Just $ CVar id_x) ifcId fts
    -- argument save-port-type statements
    let arg_sptStmts =
            map (uncurry (savePortTypeStmt (CVar id_x))) arg_pts
@@ -1627,7 +1627,7 @@ mkFromBind true_ifc_ids var ft =
 
               -- Call fromWrapField with a proxy for the field name as a type level string,
               -- and the field selection from the unwrapped module.
-              let fnp = mkTypeProxyExpr $ TAp (cTCon idStrArg) $ cTStr (fieldPathName prefixes f) (getIdPosition f)
+              let fnp = mkStrArgProxyExpr (getIdPosition f) $ TAp (cTCon idStrArg) $ cTStr (fieldPathName prefixes f) (getIdPosition f)
               let e = CApply (CVar idFromWrapField) [fnp, sel binf]
               return (f, e, qs)
 
@@ -2181,25 +2181,30 @@ saveTopModPortTypeStmt i t =
           [mkMaybe Nothing, stringLiteralAt noPosition s, typeLiteral t]
 
 -- saveFieldPortTypes v "prefix" ["arg1", "arg2"] "result"
-mkFieldSavePortTypeStmts :: Maybe CExpr -> Id -> [FInf] -> GWMonad [CStmt]
-mkFieldSavePortTypeStmts v ifcId = concatMapM $ meth noPrefixes ifcId
+-- modPos is the position of the module whose interface this is.  The
+-- port-name checks made by these statements report their errors at
+-- each field's fieldErrPosition, with the module as the outermost
+-- enclosing position.
+mkFieldSavePortTypeStmts :: Position -> Maybe CExpr -> Id -> [FInf] -> GWMonad [CStmt]
+mkFieldSavePortTypeStmts modPos v ifcId = concatMapM $ meth modPos noPrefixes ifcId
  where
-   meth :: IfcPrefixes -> Id -> FInf -> GWMonad [CStmt]
-   meth prefixes ifcIdIn (FInf f as r aIds) =
+   meth :: Position -> IfcPrefixes -> Id -> FInf -> GWMonad [CStmt]
+   meth outerPos prefixes ifcIdIn (FInf f as r aIds) =
     do
+      let fpos = fieldErrPosition outerPos f
       ciPrags <- getInterfaceFieldPrags ifcIdIn f
       mi <- chkInterface r
       case (mi, as) of
         (Just (ti, _, fts), []) -> do
           newprefixes <- extendPrefixes prefixes ciPrags r f
-          concatMapM (meth newprefixes ti) fts
+          concatMapM (meth fpos newprefixes ti) fts
         _ -> do
           isVec <- isVectorInterfaces r
           case (isVec, as) of
             (Just (n, tVec, isListN), []) -> do
                let nums = [0..(n-1)] :: [Integer]
                let recurse num = do newprefixes <- extendPrefixes prefixes ciPrags r f
-                                    meth newprefixes ifcIdIn (FInf (mkNumId num) [] tVec [])
+                                    meth fpos newprefixes ifcIdIn (FInf (mkNumId num) [] tVec [])
                concatMapM recurse nums
             _ -> do
               -- Compute the local prefix and result name for this field in the flattened interface
@@ -2212,7 +2217,7 @@ mkFieldSavePortTypeStmts v ifcId = concatMapM $ meth noPrefixes ifcId
 
               -- Arguments to saveFieldPortTypes: proxies for the field name as a type level string and the field type,
               -- and the values for the prefix, arg_names, and result pragmas.
-              let fproxy = mkTypeProxyExpr $ TAp (cTCon idStrArg) $ cTStr (fieldPathName prefixes f) (getIdPosition f)
+              let fproxy = mkStrArgProxyExpr fpos $ TAp (cTCon idStrArg) $ cTStr (fieldPathName prefixes f) (getIdPosition f)
                   proxy = mkTypeProxyExpr $ foldr arrow r as
                   prefix = stringLiteralAt noPosition localPrefix
                   arg_names = mkList (getPosition f) [stringLiteralAt (getPosition i) (getIdString i) | i <- aIds]
