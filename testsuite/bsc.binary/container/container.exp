@@ -1,0 +1,165 @@
+# The region container of .bo and .ba files (BinData)
+
+# A package with every kind of shared value is written and read back:
+# UseWriteBin.bs imports WriteBin.bo and uses each of its definitions,
+# and the simulation is linked from sysUseWriteBin.ba
+compile_pass WriteBin.bs
+test_c_veri UseWriteBin
+
+# A damaged file gives an error message, not a crash.  compile_fail and
+# link_objects_fail also pass when the compiler dies from a signal, so
+# every case looks for the message as well.
+
+# The footer is the last 144 bytes of a file: 17 numbers of 8 bytes, least
+# significant byte first, and the 8 bytes BSCBIN01.  The numbers are the
+# end of the bodies; for each of the four tables the start of its entries,
+# the start of its offset index and its entry count; the start and the
+# count of the string table; the start and the count of the chunk index.
+# Offsets count from the end of the file's tag.
+
+proc container_fields { data } {
+    binary scan [string range $data end-143 end-8] w17 fields
+    return $fields
+}
+
+proc container_put { data fields } {
+    return [string replace $data end-143 end-8 [binary format w17 $fields]]
+}
+
+# The length of the file's tag: what the regions and the footer leave over
+proc container_tag_length { data fields } {
+    set chunks [expr {[lindex $fields 15] + 4 + 8 * [lindex $fields 16]}]
+    return [expr {[string length $data] - 144 - $chunks}]
+}
+
+# The offset index of the first table starts at 2^63-4+j and the table has
+# 2^61+m entries, with j and m such that "index start + 4 * (count + 1)"
+# wraps around to the true start of the second table.  If $bodies is set,
+# the bodies end and the entries start at that number too.
+proc container_wrap_table { data bodies } {
+    set f [container_fields $data]
+    set next [lindex $f 4]
+    set x [expr {(1 << 63) - 4 + $next % 4}]
+    if { $bodies } {
+        lset f 0 $x
+        lset f 1 $x
+    }
+    lset f 2 $x
+    lset f 3 [expr {(1 << 61) + $next / 4}]
+    return [container_put $data $f]
+}
+
+# The chunk index has 2^61 more chunks than it holds: 8 times the count
+# wraps around to its true size
+proc container_wrap_chunks { data } {
+    set f [container_fields $data]
+    lset f 16 [expr {[lindex $f 16] + (1 << 61)}]
+    return [container_put $data $f]
+}
+
+# The first offset of the first table is 1 and not 0, so that the first
+# byte of its entries belongs to no entry
+proc container_first_offset { data } {
+    set f [container_fields $data]
+    set pos [expr {[container_tag_length $data $f] + [lindex $f 2]}]
+    return [string replace $data $pos [expr {$pos + 3}] [binary format i 1]]
+}
+
+# The string $marker gets the length 2^63-1.  A number is stored as base
+# 254 digits, most significant first, and then the byte 254.  The new
+# length takes 9 bytes: they replace the old length and the first bytes
+# of the string, so that the file keeps its size.
+proc container_string_length { data marker } {
+    set field [binary format cc [string length $marker] 254]
+    set pos [string first $field$marker $data]
+    if { $pos < 0 } { error "length of `$marker' not found" }
+    set bytes [binary format H* 8738e2378988047ffe]
+    return [string replace $data $pos [expr {$pos + 8}] $bytes]
+}
+
+# The first byte of the first lazy chunk (the body of a definition)
+# becomes 253, which is no constructor tag.  The chunk index is a count
+# of 4 bytes and then the offset and the length of each chunk (4 bytes
+# each).
+proc container_body { data } {
+    set f [container_fields $data]
+    set tag [container_tag_length $data $f]
+    set first [expr {$tag + [lindex $f 15] + 4}]
+    binary scan [string range $data $first [expr {$first + 3}]] i off
+    set pos [expr {$tag + $off}]
+    return [string replace $data $pos $pos [binary format c 253]]
+}
+
+# Replace the bytes of a file by the result of a script over them ($data)
+proc container_rewrite { file body } {
+    global srcdir
+    global subdir
+    set path [file join [absolute $srcdir] $subdir $file]
+    set f [open $path rb]
+    set data [read $f]
+    close $f
+    set data [apply [list data $body] $data]
+    set f [open $path wb]
+    puts -nonewline $f $data
+    close $f
+}
+
+# Each damage of the footer or of an offset index, and its message
+set damages {}
+lappend damages {container_wrap_table $data 1} {malformed container (bodies)}
+lappend damages {container_wrap_table $data 0} {malformed container (table)}
+lappend damages {container_wrap_chunks $data} {malformed container (chunk index)}
+lappend damages {container_first_offset $data} {malformed container (KId table offsets)}
+
+set eof_msg {unexpected end of byte stream}
+set body_msg {Bin(IExpr).readBytes: 253}
+
+set bo_damages $damages
+lappend bo_damages {container_string_length $data WriteBin} $eof_msg
+
+copy WriteBin.bo WriteBinGood.bo
+foreach {damage msg} $bo_damages {
+    copy WriteBinGood.bo WriteBin.bo
+    container_rewrite WriteBin.bo $damage
+    compile_fail UseWriteBin.bs "-verilog" 1
+    find_n_strings [make_bsc_output_name UseWriteBin.bs] $msg 1
+}
+copy WriteBinGood.bo WriteBin.bo
+
+if { $ctest == 1 } {
+    set ba_damages $damages
+    lappend ba_damages {container_string_length $data sysUseWriteBin} $eof_msg
+
+    copy sysUseWriteBin.ba sysUseWriteBinGood.ba
+    foreach {damage msg} $ba_damages {
+        copy sysUseWriteBinGood.ba sysUseWriteBin.ba
+        container_rewrite sysUseWriteBin.ba $damage
+        link_objects_fail {sysUseWriteBin} sysUseWriteBin
+        find_n_strings [make_bsc_ccomp_output_name sysUseWriteBin] $msg 1
+    }
+    copy sysUseWriteBinGood.ba sysUseWriteBin.ba
+}
+
+# dumpbo decodes a whole file before it prints anything.  An import finds
+# a damaged body only if it uses that definition; dumpbo gives the message
+# and no part of the dump.
+if { [do_internal_checks] } {
+    copy WriteBinGood.bo WriteBinBody.bo
+    container_rewrite WriteBinBody.bo {container_body $data}
+    if { [dumpbo WriteBinBody.bo] } {
+        fail "`dumpbo WriteBinBody.bo' should fail"
+    } else {
+        pass "`dumpbo WriteBinBody.bo' fails"
+    }
+    set dump [make_dumpbo_output_name WriteBinBody.bo]
+    find_n_strings $dump $body_msg 1
+    find_n_strings $dump {Internal Symbols} 0
+}
+
+# An import decodes the body of a definition when it is first used.
+# With -dbinary it decodes every body of every imported package at once:
+# the Verilog is the same.
+compile_pass UseWriteBin.bs "-verilog" 1
+copy sysUseWriteBin.v sysUseWriteBin.lazy.v
+compile_pass UseWriteBin.bs "-verilog -dbinary=/dev/null" 1
+compare_file sysUseWriteBin.v sysUseWriteBin.lazy.v
