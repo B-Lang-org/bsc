@@ -72,3 +72,8 @@ compile_verilog_pass RegFileFiveInstUses.bsv
 compile_verilog_fail_error RegFileSixInstUses.bsv G0002
 
 }
+
+# Test that a rule can make the same call to an Action method twice,
+# when the method is conflict-free with itself, and that the method
+# executes once (GitHub issue #1190)
+test_c_veri_bsv_modules ResourceOneRuleRepeatedAction {mkRepeatedActionSub}
