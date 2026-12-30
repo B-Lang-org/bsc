@@ -28,9 +28,10 @@ import Eval
 --   * PrimConcat 0 n n _ x  -->  x
 --   * let d = Literal-Bits n in ... .fromInteger d NNN  -->   NNN
 
-iSimplify :: (NFData a) => IPackage a -> IPackage a
-iSimplify (IPackage pi lps ps ds) =
-    IPackage pi lps ps ({-iSimpDefs-} (iSimpDefs (iSimpDefs ds)))        -- XXX
+iSimplify :: (NFData a) => Flags -> IPackage a -> IPackage a
+iSimplify flags (IPackage pi lps ps ds) =
+    let eager = eagerPackUnpack flags
+    in  IPackage pi lps ps ({-iSimpDefs-} (iSimpDefs eager (iSimpDefs eager ds)))        -- XXX
 
 iSimpDefs :: NFData a => Bool -> [IDef a] -> [IDef a]
 iSimpDefs eager ds = fixUpDefs $ iDefsMap (iSimp eager True) ds

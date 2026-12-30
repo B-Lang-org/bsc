@@ -28,6 +28,7 @@ import Control.Monad.Fix(mfix)
 --import Control.Monad.Fix
 import Control.Monad.State(State, evalState, liftIO, get, put)
 import Data.Graph
+import Data.IORef(readIORef)
 import System.IO(Handle, BufferMode(..), IOMode(..), stdout, stderr,
                  hSetBuffering, hIsOpen, hIsClosed)
 import System.FilePath(isRelative)
@@ -393,15 +394,7 @@ iExpand errh flags symt alldefs is_noinlined_func pps def@(IDef mi _ _ _) = do
 --   Evaluate a toplevel definition of type List String to its strings, with
 --   the same static elaboration that iExpand applies to a module, for tools
 --   that compute text in Bluespec. Elaboration-time primitives run as they
---   would for a module: message prints to stdout and warning to stderr.
---   Every error is raised through the error handle, also one that the
---   elaboration of a module prints and defers to its end, so the caller
---   gets all messages from the exception. The step limits of the flags
---   apply. Each call starts from an empty definition cache.
---   genModuleName is the name of the definition. What bsc's driver sets
---   before it elaborates a module is the caller's to set: the backend
---   flags, and the values of the compile that it writes into the Prelude
---   (genPackageName and others, see adjEnv in bsc.hs).
+--   would for a module, so a message or $display prints to stdout.
 iExpandStrings :: ErrorHandle -> Flags ->
                   SymTab -> M.Map Id HExpr ->
                   HDef -> IO [String]
@@ -413,36 +406,8 @@ iExpandStrings errh flags symt alldefs (IDef i t e _) = do
                                " to strings: its type is " ++ ppString t ++
                                ", not List String"))]
   go <- runG errh flags symt alldefs atf_rules i False [] $
-            pushTopValueSchedNameScope i >> evalTopStringList i e
-  return (goutput go)
-
--- The strings of the toplevel value i. evalStringList reads lists that the
--- compiler made itself; this reads what a user wrote. It records the
--- evaluated root for references to i from inside the value, counts an
--- unfolding step for each element, so that a cyclic list ends at the step
--- limit, keeps no stack frame for an element, and takes only the tag of Nil
--- as the end of the list.
-evalTopStringList :: Id -> HExpr -> G [String]
-evalTopStringList i e0 = do
-    root <- evaleUH e0
-    cacheTopValue i root
-    loop [] root
-  where
-    loop acc e = do
-      e' <- evaleUH e
-      case e' of
-        IAps (ICon c _) _ [a] | c == idCons noPosition -> do
-          a' <- evaleUH a
-          case a' of
-            IAps (ICon _ (ICTuple {})) _ [e_h, e_t] -> do
-              (h, _) <- evalString e_h
-              step i
-              loop (h : acc) e_t
-            _ -> internalError ("evalTopStringList Cons: " ++ showTypeless a')
-        IAps (ICon _ (ICPrim _ PrimChr)) _ [e_n] -> do
-          n <- evalInteger e_n
-          if n == 0 then return (reverse acc) else nfError "evalTopStringList" e'
-        _ -> nfError "evalTopStringList" e'
+            pushTopValueSchedNameScope i >> evalStringList e
+  return (fst (goutput go))
 
 generateMethodPreds :: forall a . Bool -> IRules a -> [IDef a]
 generateMethodPreds flag (IRules _ rs) =

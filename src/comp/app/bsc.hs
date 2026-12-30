@@ -636,7 +636,7 @@ compilePackage
 
     start flags DFisimplify
     let imods :: IPackage HeapData
-        imods = iSimplify imodsd
+        imods = iSimplify flags imodsd
     iPCheck flags symt imods "isimplify"
     t <- dump errh flags t DFisimplify dumpnames imods
     stats flags DFisimplify imods
