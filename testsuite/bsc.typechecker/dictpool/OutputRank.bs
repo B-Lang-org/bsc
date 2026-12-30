@@ -1,0 +1,22 @@
+package OutputRank where
+
+-- A class with two determined positions, each also named by an
+-- associated type.
+class Codec f n e | f -> n e where
+  type Width f = n
+  type Decoded f = e
+  encode :: f -> e -> Bit n
+
+data U8Codec = U8Codec
+
+instance Codec U8Codec 8 (UInt 8) where
+  encode _ = pack
+
+-- The two associated types pose the predicate Codec U8Codec n e with
+-- the variables for n and e numbered in opposite orders.  The derivation
+-- that f1 records is not used for f2.
+f1 :: Bit (Width U8Codec) -> Bit 8
+f1 x = x
+
+f2 :: Decoded U8Codec -> UInt 8
+f2 x = x

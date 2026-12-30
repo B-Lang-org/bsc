@@ -1,0 +1,7 @@
+package CommitmentPkgHelper where
+
+class HelperCls a where
+  helperVal :: a -> Bit 8
+
+instance HelperCls (UInt 8) where
+  helperVal x = pack x + 3

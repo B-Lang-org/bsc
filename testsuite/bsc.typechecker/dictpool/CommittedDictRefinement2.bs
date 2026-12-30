@@ -1,0 +1,37 @@
+package CommittedDictRefinement2 where
+
+-- As CommittedDictRefinement, with a class of two parameters: the
+-- second parameter of the committed predicate is found later, and the
+-- instance context then asks for the committed predicate itself.
+
+data T a = MkT a
+
+class C a z where
+  cval :: a -> z -> Integer
+
+class E z c | z -> c where
+  eval :: z -> c
+
+class F a b | a -> b where
+  fval :: a -> b
+
+class G a b | a -> b where
+  gval :: a -> b
+
+instance E Integer (T Bool) where
+  eval _ = MkT True
+
+instance F Integer Integer where
+  fval x = x
+
+instance G Integer Integer where
+  gval x = x
+
+instance (E z c, C c z) => C (T a) z where
+  cval _ _ = 1
+
+h :: (G u y, F y z, C w z) => w -> u -> Integer
+h w u = 7
+
+top :: Integer
+top = h (MkT True) (5 :: Integer)

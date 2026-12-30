@@ -1,0 +1,18 @@
+package GivenInDerivation where
+
+-- The dictionary for C (Maybe Bool) in "f" is made from the given
+-- D Bool, which no other definition has.  Such a derivation is not
+-- recorded.
+
+class D a where
+  dval :: a -> Integer
+
+class C a where
+  cval :: a -> Integer
+
+instance (D a) => C (Maybe a) where
+  cval (Just x) = dval x
+  cval Nothing = 0
+
+f :: (D Bool) => Maybe Bool -> Integer
+f x = cval x

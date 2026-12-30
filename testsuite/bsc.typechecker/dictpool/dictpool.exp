@@ -1,0 +1,140 @@
+# Tests for the solved-dictionary pool and package-level coherent
+# dictionary pooling.
+
+compile_verilog_pass FrameScope.bsv
+compile_verilog_pass GivenIndependence.bsv
+compile_verilog_pass ATFSharedSubgoal.bs
+
+# A committed dictionary whose instance context is still open is not
+# reused for an equal predicate: that predicate is its own subgoal.
+compile_pass CommittedDictRefinement.bs
+compile_pass CommittedDictRefinement2.bs
+
+# A dictionary solved earlier in a pass does not fix the open positions
+# of a later predicate.
+compile_pass SolvedDictOutputs.bs
+
+# A definition with givens of its own does not reuse the dictionaries of
+# the enclosing definition.
+test_c_veri_bs_modules NestedGivenPool {}
+
+# The implicit condition of a method does not use the pool.
+compile_verilog_pass QualifierPool.bs
+
+# Cross-definition reuse of both ground predicates (Eq, DefaultValue) and
+# functional-dependency predicates with open output variables (Bits, Codec).
+if { $vtest == 1 } {
+compile_verilog_pass CrossDefGroundAndFundep.bsv sysCrossDefGroundAndFundep {-trace-tc-dict-pool}
+find_regexp [make_bsc_vcomp_output_name CrossDefGroundAndFundep.bsv] {tc dict pool \(CrossDefGroundAndFundep\):.*CHit=[1-9][0-9]*.*CHitVarOut=[1-9][0-9]*}
+}
+test_c_veri_bsv CrossDefGroundAndFundep sysCrossDefGroundAndFundep.out.expected
+
+# The same simulation results with -no-tc-dict-pool.  The package file is
+# removed first, so that the package is compiled again.
+erase CrossDefGroundAndFundep.bo
+test_c_veri_bsv_modules_options CrossDefGroundAndFundep {} {-no-tc-dict-pool} sysCrossDefGroundAndFundep.out.expected
+
+# Soundness across definitions: local givens, polymorphic struct-field
+# provisos, normT ATF satisfaction, incoherent matches, and qualifiers.
+test_c_veri_bs_modules_options LocalContextNoLeak {} {} sysLocalContextNoLeak.out.expected
+erase LocalContextNoLeak.bo
+test_c_veri_bs_modules_options LocalContextNoLeak {} {-no-tc-dict-pool} sysLocalContextNoLeak.out.expected
+
+# No unused-import warning (T0157) for a package that a definition uses
+# only through a dictionary from the pool.  These are smoke tests: see
+# the comments in the sources.
+compile_object_pass CommitmentPkgHelper.bs
+compile_pass_no_warning CommitmentPkgWarn.bs
+compile_pass_no_warning CommitmentPkgOnlyHit.bs
+
+# Error-reporting reduction under withoutSolvedPool after pool population.
+compile_fail_error DiagnosticNoLeak.bs T0032 1
+find_regexp [make_bsc_output_name DiagnosticNoLeak.bs] {DiagnosticNoLeak\.NeedsInst Prelude\.Bool}
+
+# A class method may have a name that looks like a compiler-made name.
+test_c_veri_bs_modules MethodNamedLikeDict {}
+
+# A dictionary that was recorded in a definition with a type error is
+# reused by a later definition.
+compile_fail_error FailedDefThenHit.bsv T0031 1 {-continue-after-errors}
+find_regexp_fail [make_bsc_output_name FailedDefThenHit.bsv] {Internal.*Error}
+find_regexp [make_bsc_output_name FailedDefThenHit.bsv] {All packages compiled \(some with errors\)}
+
+# What the pool records for a dictionary holds each associated-type
+# result of its derivation once: the compile allocates less than 10 GB.
+compile_pass StructDagBits.bsv {+RTS -t -RTS} 1
+find_regexp [make_bsc_output_name StructDagBits.bsv] {<<ghc: [0-9]{1,10} bytes}
+
+# Uses of a dictionary that the definition already has do not stop the
+# pool from recording a derivation that needs that dictionary.
+compile_pass LocalDictFirst.bsv {-trace-tc-dict-pool} 1
+find_regexp [make_bsc_output_name LocalDictFirst.bsv] {tc dict pool hit [0-9]+ LocalDictFirst::P}
+find_regexp_fail [make_bsc_output_name LocalDictFirst.bsv] {CSkipNoRec}
+
+# A given of a later definition that can answer a goal of a recorded
+# derivation refuses the entry: the simulation shows the dictionary that
+# was built from the given.  Without that given the entry is reused.
+test_c_veri_bs_modules GivenAcrossDefs {}
+compile_pass GivenAcrossDefs.bs {-trace-tc-dict-pool} 1
+find_regexp [make_bsc_output_name GivenAcrossDefs.bs] {CFallbackContext=[1-9]}
+find_regexp [make_bsc_output_name GivenAcrossDefs.bs] {tc dict pool hit [0-9]+ GivenAcrossDefs[.]D}
+
+# A proviso of the definition refuses an entry.
+compile_pass HitUnderProviso.bsv {-trace-tc-dict-pool} 1
+find_regexp [make_bsc_output_name HitUnderProviso.bsv] {CFallbackContext=[1-9]}
+
+# After eight refusals an entry is no longer tested.
+compile_pass RefusedEntry.bsv {-trace-tc-dict-pool} 1
+find_regexp [make_bsc_output_name RefusedEntry.bsv] {CFallbackContext=8}
+find_regexp [make_bsc_output_name RefusedEntry.bsv] {CSkipRefused=[1-9][0-9]*}
+
+# A derivation that uses a given is not recorded.
+compile_pass GivenInDerivation.bs {-trace-tc-dict-pool} 1
+find_regexp [make_bsc_output_name GivenInDerivation.bs] {CRecOpen=[1-9]}
+find_regexp_fail [make_bsc_output_name GivenInDerivation.bs] {tc dict pool rec [0-9]+ GivenInDerivation[.]C}
+
+# A recorded derivation is not used where it no longer fits under the
+# stack limit: the compile stops with the error that it gives without
+# the pool.
+compile_fail_error DepthAtHit.bsv T0112 1 {-trace-tc-dict-pool -max-tcheck-stack-depth 12}
+find_regexp [make_bsc_output_name DepthAtHit.bsv] {CFallbackDepth=[1-9]}
+
+# A derivation that closes a cycle with the dictionary that the solver
+# is still building is not recorded.
+test_c_veri_bs_modules RecursiveKnot {}
+compile_pass RecursiveKnot.bs {-trace-tc-dict-pool} 1
+find_regexp [make_bsc_output_name RecursiveKnot.bs] {CRecOpen=[1-9]}
+find_regexp_fail [make_bsc_output_name RecursiveKnot.bs] {CRecRecursive}
+
+# A recorded derivation is not used for a lookup whose output variables
+# are numbered in another order than they were when it was recorded.
+compile_pass OutputRank.bs {-trace-tc-dict-pool} 1
+find_regexp [make_bsc_output_name OutputRank.bs] {CFallbackRank=[1-9]}
+
+# The generated Verilog is the same with and without the pool.
+compile_verilog_pass SameCode.bsv mkSameCode {-no-tc-dict-pool}
+copy mkSameCode.v mkSameCode-no-pool.v
+erase SameCode.bo
+erase mkSameCode.v
+compile_verilog_pass SameCode.bsv mkSameCode
+compare_verilog mkSameCode.v mkSameCode-no-pool.v
+
+# The typechecked program is the same with and without the pool, apart
+# from the numbers in the names that the compiler makes.
+compile_pass SameProgram.bsv {-no-tc-dict-pool -dtypecheck=SameProgram-no-pool.dump} 1
+erase SameProgram.bo
+compile_pass SameProgram.bsv {-dtypecheck=SameProgram-pool.dump} 1
+compare_file_filtered SameProgram-pool.dump SameProgram-no-pool.dump {-e s/_tcdict\[0-9\]*/_tcdictN/g -e s/_tctyvar\[0-9\]*/_tctyvarN/g -e s/_tctemp\[0-9\]*/_tctempN/g}
+
+# A derivation taken from the pool keeps the order of its bindings.
+compile_pass ReplayOrder.bs {-no-tc-dict-pool -dtypecheck=ReplayOrder-no-pool.dump} 1
+erase ReplayOrder.bo
+compile_pass ReplayOrder.bs {-trace-tc-dict-pool -dtypecheck=ReplayOrder-pool.dump} 1
+find_regexp [make_bsc_output_name ReplayOrder.bs] {tc dict pool hit [0-9]+ Vector[.]ConcatTuple}
+compare_file_filtered ReplayOrder-pool.dump ReplayOrder-no-pool.dump {-e s/_tcdict\[0-9\]*/_tcdictN/g -e s/_tctyvar\[0-9\]*/_tctyvarN/g -e s/_tctemp\[0-9\]*/_tctempN/g}
+
+# The implicit condition of a method is typechecked without the package
+# pool: the class of the condition is recorded once, by the enclosing
+# definition, and not while checking the condition itself.
+compile_pass ConditionNoPool.bs {-trace-tc-dict-pool} 1
+find_n_strings [make_bsc_output_name ConditionNoPool.bs] {ConditionNoPool.InCondition} 2

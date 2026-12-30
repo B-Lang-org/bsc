@@ -1,0 +1,23 @@
+package ConditionNoPool where
+
+-- The implicit condition of a method is typechecked without the package
+-- pool.  The predicate of the condition is solved there once on trial and
+-- is then left to the enclosing definition, so the pool records its class
+-- once.  With the pool visible inside the condition it would record the
+-- class a second time.
+
+class InCondition a where
+  ready :: a -> Bool
+
+instance InCondition (UInt 5) where
+  ready x = x < 7
+
+interface Level =
+  level :: UInt 5
+
+{-# synthesize mkConditionNoPool #-}
+mkConditionNoPool :: Module Level
+mkConditionNoPool = module
+  r :: Reg (UInt 5) <- mkReg 0
+  interface
+    level = r._read when (ready r._read)

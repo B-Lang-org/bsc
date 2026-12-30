@@ -1,0 +1,117 @@
+package LocalContextNoLeak where
+
+-- Soundness tests for package-level dictionary pooling across definitions:
+--   1. Local givens and polymorphic struct-field provisos never leak into
+--      later definitions, and an earlier ground pool entry never overrides
+--      a later definition's local given.
+--   2. Associated type functions satisfied under local givens in normT
+--      taint the recording window and do not leak.
+--   3. Incoherent matches are never pooled across definitions.
+--   4. Rule/pattern qualifiers (checked under withoutSolvedPool) neither
+--      deposit local bindings into the package pool nor corrupt later
+--      pooled definitions.
+
+-- 1. Local given vs global instance + polymorphic struct field proviso
+class CustomTag a where
+  customTag :: a -> Bit 8
+
+instance CustomTag (UInt 8) where
+  customTag x = pack x + 10
+
+class WrapTag a where
+  wrapTag :: a -> Bit 8
+
+instance (CustomTag a) => WrapTag (Maybe a) where
+  wrapTag (Valid x) = customTag x + 1
+  wrapTag Invalid   = 0
+
+useGlobalBefore :: Maybe (UInt 8) -> Bit 8
+useGlobalBefore m = wrapTag m
+
+useLocalGiven :: (CustomTag a) => Maybe a -> Bit 8
+useLocalGiven m = wrapTag m
+
+useGlobalAfter :: Maybe (UInt 8) -> Bit 8
+useGlobalAfter m = wrapTag m
+
+-- Struct with a polymorphic field carrying a proviso that mentions an
+-- output variable when constructed before its type is fixed.
+class PairCheck a b where
+  pairCheck :: a -> b -> Bit 8
+
+instance PairCheck (UInt 8) Bool where
+  pairCheck x b = if b then pack x else 0
+
+struct PolyField a =
+  runPoly :: (PairCheck a b) => a -> b -> Bit 8
+
+class MkElem tag elem | tag -> elem where
+  mkElem :: tag -> elem
+
+instance MkElem Bool (UInt 8) where
+  mkElem True  = 7
+  mkElem False = 3
+
+usePolyField :: Bool -> Bit 8
+usePolyField flag =
+  let pf = PolyField { runPoly = \ x b -> pairCheck x b + 20 }
+      elemVal = mkElem flag
+  in  pf.runPoly elemVal True
+
+-- 2. Associated type function expanded under an explicit local proviso
+class HasWidth t w | t -> w where
+  type WidthOf t = w
+  widthTag :: t -> Bit 8
+
+instance HasWidth Bool 4 where
+  widthTag b = if b then 4 else 0
+
+localATF :: (HasWidth tag w, Bits (Bit (WidthOf tag)) w) => tag -> Bit 8
+localATF x = widthTag x
+
+globalATF :: Bool -> Bit 8
+globalATF b = widthTag b
+
+-- 3. Incoherent class: open call picks fallback incoherently; concrete
+-- call must still pick the specific instance rather than reusing the
+-- incoherent fallback.
+class incoherent Pick a where
+  pickVal :: a -> Bit 8
+
+instance Pick (Maybe (UInt 8)) where
+  pickVal _ = 42
+
+instance Pick (Maybe a) where
+  pickVal _ = 7
+
+openIncoherent :: a -> Bit 8
+openIncoherent x = pickVal (Valid x)
+
+concreteSpecific :: Maybe (UInt 8) -> Bit 8
+concreteSpecific m = pickVal m
+
+-- 4. Qualifier checked under withoutSolvedPool before body/later defs
+qualUser :: UInt 8 -> Bit 8
+qualUser x =
+  case x of
+    y when wrapTag (Valid y) == 16 -> 99
+    _ -> wrapTag (Valid x)
+
+{-# synthesize sysLocalContextNoLeak #-}
+sysLocalContextNoLeak :: Module Empty
+sysLocalContextNoLeak = module
+  done :: Reg Bool <- mkReg False
+  rules
+    "check": when not done ==> action
+      done := True
+      let v :: UInt 8 = 5
+      $display "before=%0d local=%0d after=%0d poly=%0d atf=%0d open=%0d spec=%0d qual=%0d"
+               (useGlobalBefore (Valid v))
+               (useLocalGiven (Valid v))
+               (useGlobalAfter (Valid v))
+               (usePolyField True)
+               (globalATF True)
+               (openIncoherent True)
+               (concreteSpecific (Valid v))
+               (qualUser v)
+      $finish 0

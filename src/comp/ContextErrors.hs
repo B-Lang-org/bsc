@@ -96,9 +96,12 @@ rootedForReport root removeImplied xs0 = do
     kept <- removeImplied xs
     if null kept then removeImplied xs0 else return kept
 
+-- The reporters run with the package dictionary pool hidden: a
+-- diagnostic must display the complete residual predicates and must
+-- not depend on or record dictionary derivations made for display.
 handleContextReduction :: Maybe Id -> Position -> [VPred] -> TI a
 handleContextReduction mid pos vps0 =
-    do
+    withoutSolvedPool $ do
        -- We used to remove duplicates:
        --   let vps' = nubVPred vps
        -- Now this is covered under the removeImpliedPreds filter, which
@@ -566,7 +569,7 @@ handleCtxRedWrapField mid pos (vp, reduced_ps) name userty =
 
 handleWeakContext :: Position -> Type -> [PredWithPositions] ->
                      [Pred] -> [PredWithPositions] -> TI a
-handleWeakContext pos t qs ds rs0 = do
+handleWeakContext pos t qs ds rs0 = withoutSolvedPool $ do
     -- traceM ("handleWeakContext qs: " ++ ppReadable qs)
     -- traceM ("handleWeakContext ds: " ++ ppReadable ds)
     -- traceM ("handleWeakContext rs: " ++ ppReadable rs)
@@ -861,7 +864,7 @@ handleWeakCtxPrimPort pos _ _ (pwp, _) =
 --
 
 handleAmbiguousContext :: Position -> [TyVar] -> [VPred] -> TI a
-handleAmbiguousContext pos amb_vars vps =
+handleAmbiguousContext pos amb_vars vps = withoutSolvedPool $
     do
        -- Remove duplicates and implied predicates
        vps' <- removeImpliedPreds [] [] vps
@@ -1114,8 +1117,8 @@ earlyContextReduction pos ps =
         -- use position.  When neither the site nor the predicate has
         -- one (generated code), defer to the definition-level report,
         -- which knows the definition's name and position.  The
-        -- predicate cannot escape unreported: it is irreducible, so
-        -- nothing can discharge it downstream, and the
+        -- predicate cannot escape unreported: it is irreducible, so no
+        -- pool entry or instance can discharge it downstream, and the
         -- definition-level check is the terminal backstop.
         reportable p = pos /= noPosition ||
                        any (/= noPosition) (getVPredPositions p)
