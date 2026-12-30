@@ -1,0 +1,30 @@
+package SvKeywordDollar(sysSvKeywordDollar, mkSvKeywordDollarSub,
+                       SvKeywordDollarIfc(..)) where
+
+-- With -remove-dollar, the name of a submodule connection can become a
+-- SystemVerilog reserved word: the instance s and its port until give
+-- s$until, which becomes s_until.  The name must still be emitted as
+-- an escaped identifier.
+
+interface SvKeywordDollarIfc =
+  until :: Bit 8
+
+{-# verilog mkSvKeywordDollarSub #-}
+mkSvKeywordDollarSub :: Module SvKeywordDollarIfc
+mkSvKeywordDollarSub =
+  module
+    r :: Reg (Bit 8) <- mkReg 5
+    interface
+      until = r
+
+{-# verilog sysSvKeywordDollar #-}
+sysSvKeywordDollar :: Module Empty
+sysSvKeywordDollar =
+  module
+    s :: SvKeywordDollarIfc <- mkSvKeywordDollarSub
+
+    rules
+      "done": when True ==>
+        action
+          $display "value %0d" s.until
+          ($finish 0)
