@@ -1,0 +1,38 @@
+package MuxHoldGuards(P(..), mkMuxHoldGuards) where
+
+-- Merging two held coercions under PrimIf when the branches carry distinct
+-- outer implicit conditions (both distinct payloads and the o1 == o2
+-- equal-payload fast path): neither instance method elaborates, and doIf
+-- combines the branch predicates with pIf rather than dropping or
+-- unconditionally conjoining them.
+data P = MkP (Bit 8)
+
+instance Bits P 8 where
+  pack (MkP v) = primSeq (message "ENTERED-PACK" ()) v
+  unpack v = primSeq (message "ENTERED-UNPACK" ()) (MkP v)
+
+{-# verilog mkMuxHoldGuards #-}
+mkMuxHoldGuards :: Module Empty
+mkMuxHoldGuards = module
+  sel :: Reg Bool <- mkRegU
+  ga :: Reg Bool <- mkRegU
+  gb :: Reg Bool <- mkRegU
+  gc :: Reg Bool <- mkRegU
+  gd :: Reg Bool <- mkRegU
+  a :: Reg (Bit 8) <- mkRegU
+  b :: Reg (Bit 8) <- mkRegU
+  dstMux :: Reg (Bit 8) <- mkRegU
+  dstSame :: Reg (Bit 8) <- mkRegU
+
+  let x :: P
+      x = _when_ ga (unpack a)
+      y :: P
+      y = _when_ gb (unpack b)
+      xSame :: P
+      xSame = _when_ gc (unpack a)
+      ySame :: P
+      ySame = _when_ gd (unpack a)
+
+  rules
+    "mux_distinct": when True ==> dstMux := pack (if sel then x else y)
+    "mux_same": when True ==> dstSame := pack (if sel then xSame else ySame)

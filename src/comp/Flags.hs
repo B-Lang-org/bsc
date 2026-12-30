@@ -45,6 +45,7 @@ data Flags = Flags {
         doICheck :: Bool,
         dumpAll :: Maybe (Maybe FilePath), -- maybe dump to file or stdout
         dumps :: [(DumpFlag, Maybe FilePath)], -- dump to file or stdout
+        eagerPackUnpack :: Bool,
         enablePoisonPills :: Bool,
         entry :: Maybe String,
         expandATSlimit :: Int,

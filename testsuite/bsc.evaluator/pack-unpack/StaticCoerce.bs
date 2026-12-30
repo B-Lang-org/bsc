@@ -1,0 +1,23 @@
+package StaticCoerce where
+
+-- A coercion between two types through their common bit vector does not
+-- cancel, and its value is needed while the module is elaborated: the
+-- held coercion is squeezed there.  (The instance for BufferMode is only
+-- a way to reach such a position with a user-written unpack.)
+data M3 = M0 | M1 | M2 deriving (Bits, Eq)
+
+instance Bits BufferMode 2 where
+  pack NoBuffering = 0
+  pack LineBuffering = 1
+  pack _ = 2
+  unpack 0 = NoBuffering
+  unpack 1 = LineBuffering
+  unpack _ = BlockBuffering Invalid
+
+{-# verilog sysStaticCoerce #-}
+sysStaticCoerce :: Module Empty
+sysStaticCoerce = module
+  h :: Handle <- openFile "StaticCoerce.log" WriteMode
+  hSetBuffering h (unpack (pack M1))
+  hPutStrLn h "ok"
+  hClose h

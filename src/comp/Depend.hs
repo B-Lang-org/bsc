@@ -2,7 +2,6 @@
 module Depend(chkDeps, parseFile, chkParse, doCPP, genDepend, genFileDepend,
               outlaw_sv_kws_as_classic_ids) where
 
-import Data.Maybe(isJust)
 import Data.List(nub)
 import Control.Monad(when)
 import System.Process(system)
@@ -33,6 +32,7 @@ import FileNameUtil(hasDotSuf, dropSuf, baseName, dirName,
                     createEncodedFullFilePath)
 import FileIOUtil(readFilesPath, readBinFilePath, readFileCatch, writeFileCatch,
                   removeFileCatch)
+import GenBin(checkBinFileFlags)
 import Id
 import PreIds(idPrelude, idPreludeBSV)
 import Parser.Classic(pPackage, errSyntax, classicWarnings)
@@ -174,7 +174,14 @@ getInfo errh flags gflags fname pkg@(CPackage i _ imps _ _ defs incs) warns = do
     tbo_bdir <- case (bdir flags) of
                     Nothing -> return Nothing
                     Just dir -> getModTime (mkdname dir binSuffix)
-    let tbo = if (isJust tbo_bdir) then tbo_bdir else tbo_samedir
+    let (bo_path, tbo) =
+            case (bdir flags, tbo_bdir) of
+                (Just dir, Just _) -> (mkdname dir binSuffix, tbo_bdir)
+                _                  -> (dropSuf fname ++ "." ++ binSuffix, tbo_samedir)
+    bo_flags_ok <- case tbo of
+                       Just _ | not (isPreludePkg flags fname) ->
+                           checkBinFileFlags bo_path (eagerPackUnpack flags)
+                       _ -> return True
 
     -- include the prelude to avoid failures when predule was updated.
     let prelude
@@ -182,7 +189,7 @@ getInfo errh flags gflags fname pkg@(CPackage i _ imps _ _ defs incs) warns = do
            | i == idPrelude = []
            | i == idPreludeBSV = [idPrelude]
            | otherwise = [idPrelude, idPreludeBSV]
-    let status = if tbo < tbs then Recompile pkg warns else UpToDate pkg warns
+    let status = if tbo < tbs || not bo_flags_ok then Recompile pkg warns else UpToDate pkg warns
     return $ PkgInfo {
                       pkgName = i,
                       fileName = fname,
