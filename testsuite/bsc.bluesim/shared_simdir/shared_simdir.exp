@@ -1,0 +1,63 @@
+#
+# Tests for two designs that are linked in the same directory
+#
+
+if {$ctest == 1} {
+
+compile_object_pass SharedDir.bsv
+
+# -------------------------
+# The code generated for a module can depend on the design around it:
+# here, on whether all of its instances are on one clock.  Test that
+# each link builds what its own design needs, and that the object from
+# one design is not used for the other.
+
+link_objects_pass {} sysSharedOneClock
+sim_output sysSharedOneClock
+compare_file sysSharedOneClock.out
+
+link_objects_pass {} sysSharedTwoClocks
+sim_output sysSharedTwoClocks
+compare_file sysSharedTwoClocks.out
+
+# linking the same design again reuses all of its objects
+link_objects_pass {} sysSharedTwoClocks
+find_regexp [make_bsc_ccomp_output_name sysSharedTwoClocks] \
+    {Bluesim object reused: mkSharedLeaf}
+find_regexp [make_bsc_ccomp_output_name sysSharedTwoClocks] \
+    {Bluesim object reused: sysSharedTwoClocks}
+
+# and the first design still builds and runs
+link_objects_pass {} sysSharedOneClock
+sim_output sysSharedOneClock
+compare_file sysSharedOneClock.out
+
+}
+
+# -------------------------
+# The same holds for files that were generated with -c and compiled outside
+# of bsc.  They are the files for a design that has all the instances on
+# one clock: a link of that design reuses the object, and a link of the
+# two-clock design generates and compiles the module again.
+
+if {$ctest == 1} {
+
+mkdir cg1
+gen_modules_pass {mkSharedLeaf} {-simdir cg1}
+compile_generated_cxx cg1 mkSharedLeaf
+link_objects_pass {} sysSharedOneClock {-simdir cg1}
+find_regexp [make_bsc_ccomp_output_name sysSharedOneClock] \
+    {Bluesim object reused: cg1/mkSharedLeaf}
+sim_output sysSharedOneClock
+compare_file sysSharedOneClock.out
+
+mkdir cg2
+gen_modules_pass {mkSharedLeaf} {-simdir cg2}
+compile_generated_cxx cg2 mkSharedLeaf
+link_objects_pass {} sysSharedTwoClocks {-simdir cg2}
+find_regexp [make_bsc_ccomp_output_name sysSharedTwoClocks] \
+    {Bluesim object created: cg2/mkSharedLeaf}
+sim_output sysSharedTwoClocks
+compare_file sysSharedTwoClocks.out
+
+}

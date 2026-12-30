@@ -6,6 +6,7 @@ module FileIOUtil
     ,readFilesPath
     ,readFileMaybe
     ,readFileCatch
+    ,sameFileContents
     ,readBinaryFileMaybe
     ,readBinaryFileCatch
     ,writeFileCatch
@@ -213,6 +214,21 @@ readFileMaybe fname =
 readFileCatch :: ErrorHandle -> Position -> FilePath -> IO String
 readFileCatch errh pos fname = do
     catchIO (readFileCompat fname) (fileReadError errh emptyContext pos fname)
+
+-- Whether the file can be read and its lines, after the first "skip"
+-- of them, are the lines of the given text
+sameFileContents :: FilePath -> Int -> String -> IO Bool
+sameFileContents fname skip txt =
+    let
+        handler :: CE.IOException -> IO Bool
+        handler ioe = return False
+
+        -- finish the comparison before the file is closed
+        cmpFile hdl = do hSetEncoding hdl utf8
+                         old <- hGetContents hdl
+                         return $! (drop skip (lines old) == lines txt)
+    in
+        catchIO (withFile fname ReadMode cmpFile) handler
 
 -- This returns whether the read was successful,
 -- for callers who will move on if the file is not available

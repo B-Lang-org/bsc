@@ -1,9 +1,11 @@
-module ErrorUtil (internalError) where
+module ErrorUtil (internalError, tryInternalError) where
 
 -- import Pretty        -- causes loops
 import System.IO(hPutStr, stderr)
 import System.IO.Unsafe(unsafePerformIO)
 import System.Exit(exitWith, ExitCode(..))
+import Control.Exception(Exception, throwIO, try, bracket)
+import Data.IORef(IORef, newIORef, readIORef, writeIORef)
 
 import Version(bscVersionStr)
 
@@ -19,8 +21,43 @@ import Version(bscVersionStr)
 internalError :: String -> a
 internalError = unsafePerformIO . safeInternalError
 
+-- An internal error that was raised inside tryInternalError
+newtype InternalErrorCall = InternalErrorCall String
+
+instance Show InternalErrorCall where
+    show (InternalErrorCall msg) = "internal error: " ++ msg
+
+instance Exception InternalErrorCall
+
+{-# NOINLINE internalErrorIsReturned #-}
+internalErrorIsReturned :: IORef Bool
+internalErrorIsReturned = unsafePerformIO (newIORef False)
+
+-- Run an action in which a call of internalError is returned as a value
+-- (Left with its message) instead of being reported.  This is for readers
+-- of files that the compiler can write again: a damaged file is then a
+-- reason to regenerate it, not a compiler failure.  The action has to
+-- force everything it reads before it returns.
+tryInternalError :: IO a -> IO (Either String a)
+tryInternalError act = do
+    res <- bracket (do prev <- readIORef internalErrorIsReturned
+                       writeIORef internalErrorIsReturned True
+                       return prev)
+                   (writeIORef internalErrorIsReturned)
+                   (\ _ -> try act)
+    return $ case res of
+               Left (InternalErrorCall msg) -> Left msg
+               Right x -> Right x
+
 safeInternalError :: String -> IO a
-safeInternalError msg_data =
+safeInternalError msg_data = do
+    returned <- readIORef internalErrorIsReturned
+    if returned
+      then throwIO (InternalErrorCall msg_data)
+      else reportInternalError msg_data
+
+reportInternalError :: String -> IO a
+reportInternalError msg_data =
     let title = "Internal Bluespec Compiler Error"
         desc1 = "Please report this failure to the BSC developers, by opening a ticket\n" ++
                 "in the issue database: https://github.com/B-Lang-org/bsc/issues\n"

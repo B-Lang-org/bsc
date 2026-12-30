@@ -34,7 +34,7 @@ import SCC(scc)
 -- utility libs
 import ParseOp
 import PFPrint
-import Util(headOrErr, fromJustOrErr, joinByFst, quote, fst3)
+import Util(headOrErr, fromJustOrErr, joinByFst, quote, fst3, stableOrdNub)
 import FileNameUtil(baseName, hasDotSuf, dropSuf, dirName, mangleFileName,
                     mkAName, mkVName, mkVPICName,
                     mkNameWithoutSuffix,
@@ -45,7 +45,7 @@ import FileNameUtil(baseName, hasDotSuf, dropSuf, dirName, mangleFileName,
                     genFileName, createEncodedFullFilePath,
                     getFullFilePath, getRelativeFilePath)
 import FileIOUtil(writeFileCatch, readFileMaybe, removeFileCatch,
-                  readFilePath)
+                  readFilePath, sameFileContents)
 import TopUtils
 import SystemCheck(doSystemCheck)
 import BuildSystem
@@ -225,6 +225,10 @@ hmain args = do
         DSimLink flags top abinFiles cSrcFiles ->
             do { setFlags flags; doWarnings; showPreamble flags;
                  simLink errh flags top abinFiles cSrcFiles;
+                 exitOK errh }
+        DCodeGen flags mods abinFiles ->
+            do { setFlags flags; doWarnings; showPreamble flags;
+                 codeGen errh flags mods abinFiles;
                  exitOK errh }
 
 
@@ -957,24 +961,20 @@ genModule
             getIOPropsA flags pps (Just sched_info'') amod_final
     t <- dump errh flags t DFAPackageIOproperties dumpnames aioprops
 
-    -- Additional info from the Verilog backend
-    -- * vprog = the Verilog data structure, for recording in the .ba file,
-    --           so that it's available to bluetcl
-    (t, vprog)
-        <- if (backend flags == Just Verilog)
-           then do (t', v)
-                       <- genModuleVerilog
-                             errh pps flags dumpnames t prefix modstr
-                             blurb methodConflictBlurb methodConflictBVI
-                             vPathInfo sched_info'' aioprops amod_final
-                   return (t', Just v)
-           else return (t, Nothing)
+    t <- if (backend flags == Just Verilog)
+         then do (t', _vfilenames)
+                     <- genModuleVerilog
+                           errh pps flags dumpnames t prefix modstr
+                           blurb methodConflictBlurb methodConflictBVI
+                           vPathInfo sched_info'' aioprops amod_final
+                 return t'
+         else return t
 
     t <- if (genABin flags)
          then writeABin errh pps flags dumpnames t prefix
                   modstr srcName (orig_cqt wi)
                   sched_info'' methodConflict vPathInfo
-                  amod_final vprog
+                  amod_final
          else return t
 
     -- Wrapper generation
@@ -1002,9 +1002,9 @@ genModule
 writeABin :: ErrorHandle -> [PProp] -> Flags -> DumpNames -> TimeInfo ->
              String -> String -> String -> CQType ->
              AScheduleInfo -> MethodDumpInfo -> VPathInfo ->
-             APackage -> Maybe VProgram -> IO (TimeInfo)
+             APackage -> IO (TimeInfo)
 writeABin errh pps flags dumpnames t prefix modstr srcName oqt
-          sched_info methodConflict vPathInfo amod vprog =
+          sched_info methodConflict vPathInfo amod =
     do
        start flags DFwriteABin
 
@@ -1034,9 +1034,7 @@ writeABin errh pps flags dumpnames t prefix modstr srcName oqt
                           abmi_oqt         = oqt,
                           abmi_method_dump = methodConflict,
                           abmi_pathinfo = vPathInfo,
-                          abmi_flags       = flags,
-                          abmi_vprogram    = if (genABinVerilog flags)
-                                             then vprog else Nothing
+                          abmi_flags       = flags
                      }
            abin = ABinMod modinfo (bscVersionStr True)
        genABinFile errh afilename abin
@@ -1089,7 +1087,7 @@ genModuleVerilog :: ErrorHandle
                  -> VIOProps -- port properties (from the APackage)
                  -> APackage
                  -> IO (TimeInfo,
-                        VProgram)  -- generated Verilog
+                        [VFileName]) -- the Verilog files written
 genModuleVerilog errh pprops flags dumpnames time0 prefix moduleName
                  blurb methodConflictBlurb methodConflictBVI vPathInfo scheduleInfo
                  aioprops atsPackage =
@@ -1223,8 +1221,8 @@ genModuleVerilog errh pprops flags dumpnames time0 prefix moduleName
        t <- dump errh flags t DFwriteVerilog dumpnames vfilenames
 
        -- Return
-       -- * the Verilog structure (for accessing in bluetcl)
-       return (t, vprog)
+       -- * the Verilog file names written
+       return (t, vfilenames)
 
 
 -- Write a Verilog program to file (along with its use file)
@@ -1314,9 +1312,12 @@ genModuleC errh flags dumpnames time0 toplevel abis =
 
        -- extract file dependency structure and determine if any
        -- existing bluesim packages can reuse existing object files
+       -- (in -c mode, all files are always regenerated)
        start flags DFsimDepend
-       reused <- analyzeBluesimDependencies flags sim_system prefix
-       time <- dump errh flags time DFsimDepend dumpnames reused
+       reusable <- if (blockCodegen flags)
+                   then return []
+                   else analyzeBluesimDependencies flags sim_system prefix
+       time <- dump errh flags time DFsimDepend dumpnames reusable
 
        -- optimize the SimPackages and SimSchedules
        start flags DFsimPackageOpt
@@ -1355,6 +1356,14 @@ genModuleC errh flags dumpnames time0 toplevel abis =
              writeFileCatch errh full_name ((commentC blurb) ++ file)
              _<- dumpStr errh flags t_start DFwriteC dumpnames name
              return rel_name
+           -- whether a file of this name is on disk with these contents
+           -- (the heading can have the time of generation in it, so its
+           -- lines are not compared)
+           sameAsFileC :: String -> String -> IO Bool
+           sameAsFileC name file = do
+             encoded_name <- mkEncodedName name
+             sameFileContents (getFullFilePath encoded_name)
+                              (length (lines (commentC blurb))) file
 
        -- convert SimCCBlocks and SimCCScheds to CCSyntax
        start flags DFsimBlocksToC
@@ -1362,26 +1371,41 @@ genModuleC errh flags dumpnames time0 toplevel abis =
                                      (simblocks_opt ++ primBlocks)
            creation_time = time
 
-       block_names <- simBlocksToC flags
+       (reused, block_names) <-
+                      simBlocksToC flags
                                    creation_time
                                    top_id
                                    (ssys_default_clk sim_system_opt)
                                    (ssys_default_rst sim_system_opt)
                                    sb_map
                                    ff_map
-                                   reused
+                                   reusable
                                    simblocks_opt
                                    simCCscheds_opt
                                    clk_groups_opt
                                    gate_info_opt
+                                   sameAsFileC
                                    writeFileC
 
-       -- generate a header with imported function declarations
+       -- Generate a header with imported function declarations.
+       -- DEPRECATED: generated module code now declares its imported
+       -- functions inline (SimBlocksToC), so nothing generated includes
+       -- this file.  It is still written on -e links, with a #warning,
+       -- in case an out-of-tree build includes it by name; it will stop
+       -- being generated in a future release.  -c mode never writes it
+       -- (a whole-design artifact has no place in per-module codegen).
+       let deprecation_notice = unlines
+             [ "/* DEPRECATED: generated module code now declares its"
+             , " * imported functions inline; nothing generated includes"
+             , " * this file any longer, and it will stop being generated"
+             , " * in a future release. */"
+             , "#warning \"imported_BDPI_functions.h is deprecated; imported-function declarations are now inline in each generated .cxx\""
+             ]
        let import_header =
-             if M.null ff_map
+             if M.null ff_map || blockCodegen flags
              then []
              else [("imported_BDPI_functions.h",
-                    ppReadable (mkImportDeclarations ff_map))]
+                    deprecation_notice ++ ppReadable (mkImportDeclarations ff_map))]
 
        imp_names <- mapM (uncurry writeFileC) import_header
 
@@ -1411,6 +1435,121 @@ genModuleC errh flags dumpnames time0 toplevel abis =
        -- XXX return the headers separate from the files which need to be
        -- XXX compiled
        return (time, names, reused_names, creation_time)
+
+-- ===============
+-- CodeGen
+
+-- The -c mode: generate code for a module from its elaborated (.ba)
+-- file, the middle stage of the three-stage flow (elaborate -> codegen ->
+-- link).  For Bluesim this reuses the front half of simLink, which under
+-- blockCodegen generates each module's C++ as a reusable block (no
+-- schedule or top-level wrapper) and skips compiling and linking.  For
+-- Verilog each named module's .v is generated from its own .ba alone.
+codeGen :: ErrorHandle -> Flags -> [String] -> [String] -> IO ()
+codeGen errh flags mods abinFiles =
+    case (backend flags) of
+      Just Verilog -> vCodeGen errh flags mods abinFiles
+      _ -> let flags' = flags { blockCodegen = True }
+           in  mapM_ (\m -> simLink errh flags' m abinFiles []) mods
+
+-- Generate each named module's Verilog from its elaborated (.ba) file:
+-- from a .ba given on the command line when one defines the module, and
+-- otherwise found by module name on the search path.  Root-only, which
+-- is Verilog's native granularity: a module's .v needs only its own
+-- ABinModInfo (children are referenced by name).
+vCodeGen :: ErrorHandle -> Flags -> [String] -> [String] -> IO ()
+vCodeGen errh flags mods afilenames = do
+    tStart <- getNow
+    user_abis <- mapM (readAndCheckABin errh (Just Verilog)) (stableOrdNub afilenames)
+    -- The files given on the command line, by the name that each one
+    -- defines (the names of the link-time lookup in ABinUtil).  A file
+    -- that records a scheduling error or a foreign function has a name
+    -- too, so that asking for it is reported as what it is.
+    let abinName (ABinMod mi _) = getIdString (apkg_name (abmi_apkg mi))
+        abinName (ABinModSchedErr mi _) =
+            getIdString (apkg_name (abmsei_apkg mi))
+        abinName (ABinForeignFunc ffi _) =
+            getIdString (ff_name (abffi_foreign_func ffi))
+        user_map = M.fromListWith (flip (++))
+                       [ (abinName abin, [fa]) | fa@(_, abin) <- user_abis ]
+        findMod name =
+            case M.findWithDefault [] name user_map of
+              [fa] -> return fa
+              [] -> let err = (cmdPosition,
+                               EMissingABinModFile name Nothing)
+                    in  readAndCheckABinPathCatch errh
+                            (verbose flags) (ifcPath flags) (Just Verilog)
+                            name err
+              fas -> bsError errh
+                         [(cmdPosition,
+                           EMultipleABinFilesForName name (map fst fas))]
+        assertMod _ (fn, ABinMod mi _) = return (fn, mi)
+        assertMod name (_, ABinModSchedErr {}) =
+            bsError errh [(cmdPosition, EABinModSchedErr name Nothing)]
+        assertMod name (_, ABinForeignFunc {}) =
+            bsError errh [(cmdPosition,
+                           EWrongABinTypeExpectedModule name Nothing)]
+        -- Only the named modules are generated, and the files of the
+        -- foreign functions that they call are read from the search
+        -- path (genModuleVerilog), so any other file given is not used.
+        unused_fnames = [ fn | (fn, abin) <- user_abis
+                             , abinName abin `notElem` mods ]
+    abmis <- mapM (\ name -> findMod name >>= assertMod name) mods
+    when (not (null unused_fnames)) $
+        bsWarning errh [(cmdPosition, WExtraABinFiles unused_fnames)]
+    _ <- vGenMods errh flags tStart abmis
+    return ()
+
+-- Generate Verilog for modules from their elaborated (.ba) files,
+-- reconstructing the inputs of genModuleVerilog from each ABinModInfo.
+-- Codegen flags come from this invocation's command line, matching the
+-- Bluesim path; elaboration-affecting flags are baked into the .ba.
+vGenMods :: ErrorHandle -> Flags -> TimeInfo -> [(String, ABinModInfo)] ->
+            IO (TimeInfo, [VFileName])
+vGenMods errh flags t0 abmis = do
+    -- the Verilog optimizer uses the SAT solver, which a compile from
+    -- source checks before it starts (S0081 when it is not available)
+    _ <- checkSATFlags errh flags
+    pwd <- getCurrentDirectory
+    -- output goes to the current directory unless -vdir overrides it
+    -- (a .ba's own directory is typically -bdir, which is not where
+    -- generated Verilog belongs)
+    let prefix = dirName (createEncodedFullFilePath "placeholder" pwd) ++ "/"
+        genV (t, vfns_so_far) (_, abmi) = do
+            let modId = apkg_name (abmi_apkg abmi)
+                modstr = getIdString (unQualId modId)
+                dumpnames = (Nothing, Nothing, Just modstr)
+            when (verbose flags) $ putStrLnF ("*****")
+            when (showCodeGen flags || verbose flags) $
+                putStrLnF ("Verilog generation for " ++ modstr ++ " starts")
+            blurb <- mkGenFileHeader flags
+            let apkg = abmi_apkg abmi
+                pps = abmi_pps abmi
+                methodConflict = abmi_method_dump abmi
+                methodConflictBlurb
+                  | methodConf flags =
+                      ["Method conflict info:"]
+                      ++ lines (pretty 78 78
+                                  (vcat (dumpMethodInfo flags methodConflict)))
+                  | otherwise = []
+                methodConflictBVI
+                  | methodBVI flags =
+                      ["BVI format method schedule info:"]
+                      ++ lines (pretty 78 78
+                                  (vcat (dumpMethodBVIInfo methodConflict)))
+                  | otherwise = []
+                pathinfo = abmi_pathinfo abmi
+                aschedinfo = abmi_aschedinfo abmi
+                -- recompute the APackage-derived port properties from the
+                -- .ba's own contents, so a regenerated .v matches the
+                -- original compile's under -semantic-ports-comment too
+                (aioprops, _) = getIOPropsA flags pps (Just aschedinfo) apkg
+            (t', vfns) <-
+                genModuleVerilog errh pps flags dumpnames t prefix modstr
+                    blurb methodConflictBlurb methodConflictBVI
+                    pathinfo aschedinfo aioprops apkg
+            return (t', vfns_so_far ++ vfns)
+    foldM genV (t0, []) abmis
 
 -- ===============
 -- SimLink
@@ -1465,7 +1604,20 @@ simLink errh flags toplevel afilenames cfilenames = do
     start flags DFbluesimcompile
     let jobs = parallelSimLink flags
     (gen_ofiles, compiled_user_ofiles) <-
-        if (jobs > 1)
+        if (blockCodegen flags)
+        then do
+          -- The user's build system compiles the generated files.  An
+          -- object left by an earlier run was not compiled from them,
+          -- and a later link decides on reuse from file times in whole
+          -- seconds, so remove the object rather than leave it there.
+          let removeOldObject cName = do
+                  let oName = mangleFileName
+                                  (mkObjName Nothing "" (dropSuf cName))
+                  exists <- doesFileExist oName
+                  when exists $ removeFileCatch errh oName
+          mapM_ removeOldObject gen_cfiles
+          return ([], [])
+        else if (jobs > 1)
         then do
           compileParallelCFiles errh flags False
               toplevel gen_cfiles user_cfiles
@@ -1483,9 +1635,10 @@ simLink errh flags toplevel afilenames cfilenames = do
     t <- dump errh flags t_before_compilations DFbluesimcompile dumpnames
               ofiles
 
-    -- if not generating a SystemC model, link to a Bluesim executable
+    -- if generating a SystemC model or only generating code,
+    -- there is nothing to link; otherwise link a Bluesim executable
     start flags DFbluesimlink
-    when (not (genSysC flags)) $
+    when (not (genSysC flags) && not (blockCodegen flags)) $
       cxxLink errh flags toplevel ofiles creation_time
     t <- dump errh flags t DFbluesimlink dumpnames toplevel
 
@@ -2158,48 +2311,6 @@ vGenFFuncs errh flags t prefix cfilenames_unique ffuncs = do
 
 -- ===============
 
-{-
-vGenMods :: TimeInfo -> Flags -> [(String, ABinModInfo)] ->
-            IO (TimeInfo, [VFileName])
-vGenMods t0 flags abmis = do
-    -- function to generate an individual module
-    let genV (t, vfilenames_so_far) (filename, abmi@(ABinModInfo {})) = do
-            let modId = apkg_name (abmi_apkg abmi)
-                modstr = getIdString (unQualId modId)
-            -- XXX should the file and package name be set?
-            let dumpnames = (Nothing, Nothing, Just modstr)
-            -- verbose message
-            when (verbose flags) $ putStrLnF ("*****")
-            when (showCodeGen flags || verbose flags) $
-                putStrLnF ("Verilog generation for " ++ modstr ++ " starts")
-            -- prepare directory info
-            pwd <- getCurrentDirectory
-            let filename' = createEncodedFullFilePath filename pwd
-                prefix = dirName filename' ++ "/"
-            -- call into the regular flow
-            blurb <- mkGenFileHeader flags
-            let apkg = abmi_apkg abmi
-                pps = abmi_pps abmi
-                methodConflict = abmi_method_dump abmi
-                methodConflictBlurb
-                  | methodConf flags =
-                      ["Method conflict info:"]
-                      ++ lines (pretty 78 78
-                                   (vcat (dumpMethodInfo flags methodConflict)))
-                  | otherwise = []
-                pathinfo = abmi_pathinfo abmi
-                aschedinfo = abmi_aschedinfo abmi
-            (t, _, _) <-
-                genModuleVerilog pps flags dumpnames t prefix modstr
-                    blurb methodConflictBlurb pathinfo aschedinfo apkg
-            -- result
-            return (t, vfilenames ++ vfilenames_so_far)
-
-    -- generate the Verilog files
-    foldM genV (t0,[]) abmis
--}
-
--- ===============
 
 missingUserFiles :: Flags -> [String] -> IO [String]
 missingUserFiles flags cSrcFiles = filterM cantFind cSrcFiles
