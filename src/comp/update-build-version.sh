@@ -11,6 +11,9 @@ genGITBuildVersion () {
     echo "module BuildVersion(buildVersion, buildVersionNum, buildVersionName) where" > BuildVersion.hs.new;
 
     echo >> BuildVersion.hs.new;
+    echo "import Warmup ()" >> BuildVersion.hs.new;
+
+    echo >> BuildVersion.hs.new;
     echo buildVersion :: String >> BuildVersion.hs.new;
     echo buildVersion = \"$1\" >> BuildVersion.hs.new;
 
@@ -37,6 +40,13 @@ genGITBuildVersion () {
 # -------------------------
 
 if ( test -f BuildVersion.hs ) && [ "$NOUPDATEBUILDVERSION" = 1 ] ; then
+    # A kept file is a root module of the build like the generated one,
+    # so it needs the same import (see update-warmup.sh).
+    if ! grep -Eq '^import +(qualified +)?Warmup( |\(|$)' BuildVersion.hs ; then
+        echo "BuildVersion.hs is kept (NOUPDATEBUILDVERSION=1) but does not import Warmup." >&2
+        echo "Add this line after its module header:  import Warmup ()" >&2
+        exit 1
+    fi
     echo "BuildVersion.hs not modified"
 else
 
