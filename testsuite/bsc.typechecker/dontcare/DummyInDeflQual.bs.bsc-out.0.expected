@@ -11,25 +11,25 @@ IPackage DummyInDeflQual
   --idefs 
 DummyInDeflQual.dummyInDeflQual :: Prelude.Bit 12
 DummyInDeflQual.dummyInDeflQual =
-  let _tcdict1072 :: Prelude.Literal (Prelude.Bit 12)
-      _tcdict1072 = Prelude.Prelude.Literal~Prelude.Bit~n= ·12
-      -- IdProp: _tcdict1072[IdP_bad_name,IdPDict]
+  let _tcdict1063 :: Prelude.Literal (Prelude.Bit 12)
+      _tcdict1063 = Prelude.Prelude.Literal~Prelude.Bit~n= ·12
+      -- IdProp: _tcdict1063[IdP_bad_name,IdPDict]
   in  let f ::
-	    \/(_tctyvar1063 :: *) .
-	    \/(_tctyvar1064 :: *) . Prelude.Literal _tctyvar1063 -> _tctyvar1064 -> _tctyvar1063
+	    \/(_tctyvar1054 :: *) .
+	    \/(_tctyvar1055 :: *) . Prelude.Literal _tctyvar1054 -> _tctyvar1055 -> _tctyvar1054
 	  f =
-	    /\ (_tctyvar1063 :: *) .
-	    /\ (_tctyvar1064 :: *) .
-	    \ (_tcdict1050 :: Prelude.Literal _tctyvar1063) .
+	    /\ (_tctyvar1054 :: *) .
+	    /\ (_tctyvar1055 :: *) .
+	    \ (_tcdict1050 :: Prelude.Literal _tctyvar1054) .
 	    let _tcdict1042 :: Prelude.Literal (Prelude.Bit 2)
 		_tcdict1042 = Prelude.Prelude.Literal~Prelude.Bit~n= ·2
 		-- IdProp: _tcdict1042[IdP_bad_name,IdPDict]
 	    in  let _tcdict1032 :: Prelude.Eq (Prelude.Bit 2)
 		    _tcdict1032 = Prelude.Prelude.Eq~Prelude.Bit~n= ·2
 		    -- IdProp: _tcdict1032[IdP_bad_name,IdPDict]
-		in  \ (x :: _tctyvar1064) .
+		in  \ (x :: _tctyvar1055) .
 		    PrimIf
-		      ·_tctyvar1063
+		      ·_tctyvar1054
 		      (PrimOrd
 			 ·Prelude.Bool
 			 ·1
@@ -38,9 +38,9 @@ DummyInDeflQual.dummyInDeflQual =
 			    _tcdict1032
 			    (PrimBuildUndefined ·(Prelude.Bit 2) _ 1)
 			    (.Prelude.fromInteger ·(Prelude.Bit 2) _tcdict1042 0b11)))
-		      (.Prelude.fromInteger ·_tctyvar1063 _tcdict1050 0)
-		      (PrimBuildUndefined ·_tctyvar1063 (PrimGetEvalPosition ·_tctyvar1064 x) 2)
-      in  f ·(Prelude.Bit 12) ·Prelude.Bool _tcdict1072 (Prelude.True Prelude.PrimUnit)
+		      (.Prelude.fromInteger ·_tctyvar1054 _tcdict1050 0)
+		      (PrimBuildUndefined ·_tctyvar1054 (PrimGetEvalPosition ·_tctyvar1055 x) 2)
+      in  f ·(Prelude.Bit 12) ·Prelude.Bool _tcdict1063 (Prelude.True Prelude.PrimUnit)
 next def..........................................................
 
 
