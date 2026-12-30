@@ -844,18 +844,28 @@ on the \te{-c} command line as well.
 \index{-elab-only@\te{-elab-only} (compiler flag)}
 Conversely, a Verilog compile can defer code generation entirely: with
 the \te{-elab-only} flag, \te{bsc -verilog -g mkFoo} stops after
-elaboration, writing only the \te{.ba} file for each module and no
-\te{.v}.  The Verilog is then produced from the \te{.ba} files by
+elaboration, writing the \te{.ba} file for each module and no \te{.v}
+file.  The Verilog is then produced from the \te{.ba} files by
 \te{-c} commands (for example, run in parallel by an external build
-system) or by the linking stage.  The generated modules are the same
-as a full compile's, except that port-property annotations deduced
-during a submodule's code generation (reported in the \te{.v}
-file-header comments) may be absent from modules whose submodules were
-compiled with \te{-elab-only}.  The flag applies when compiling source
-with any back end -- a Bluesim compile already stops after elaboration,
-so with \te{-sim} it is accepted as a no-op, and build systems can pass
-it unconditionally -- and cannot be combined with \te{-no-elab} (which
-would suppress the \te{.ba} files that later code generation needs).
+system) or by the linking stage.  A \te{.v} file that an earlier
+compile or \te{-c} command wrote for the module is removed, because it
+does not belong to the new \te{.ba} file.  The files generated later
+describe the same modules as the files of a full compile, with the
+same ports and port properties, but their text can differ (for example
+in the order of the arms of a multiplexer), so a comparison of
+generated Verilog should compare files of the same flow.  Errors and
+warnings of the Verilog code generation are reported by the \te{-c}
+command or the link that runs it, not by the \te{-elab-only} compile.
+The wrapper files for imported C functions
+(\te{vpi\_wrapper\_}\emph{name}\te{.c} and \te{.h}) are not deferred:
+the compile writes them, and the link needs them.
+
+The flag turns the \te{.ba} files on, as \te{-elab} does, and cannot
+be followed by \te{-no-elab}.  It is accepted with any back end when
+compiling source, so a build system can pass it unconditionally: a
+Bluesim compile stops after elaboration anyway, and without a back end
+no module is elaborated at all.  The flag belongs on the command line;
+the \te{options} attribute of a module can neither set nor clear it.
 
 For Bluesim, the generated module is a reusable block for the designs
 in which each instance of the module has every clock input connected
@@ -1685,9 +1695,9 @@ The following flags are the common flags used by the compiler.
 -e module             top-level module for simulation
 -o name               name of generated executable
 -elab                 generate a .ba file after elaboration and scheduling
-                      (on by default with -sim)
+                      (on by default with -sim and -systemc)
 -elab-only            stop after elaboration: write .ba files but
-                      generate no code (-c or linking generates it later)
+                      no Verilog files (-c or linking generates them later)
 \end{centerboxverbatim}
 
 

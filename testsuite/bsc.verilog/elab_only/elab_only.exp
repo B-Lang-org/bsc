@@ -1,14 +1,14 @@
 #
 # Tests for the -elab-only flag: "bsc -verilog -elab-only" stops after
 # elaboration, writing the .ba files but no .v; the Verilog is generated
-# later, from the .ba, by -c or by the linking stage.  For this design
-# that output is byte-identical to what the compile itself would have
+# later, from the .ba, by -c or by the linking stage.  For the designs
+# here that output has the text that the compile itself would have
 # written (the testsuite passes -no-show-timestamps -no-show-version, so
 # generated headers are deterministic).  The port properties are derived
 # from the APackage and recorded in the .bo even under -elab-only, so a
 # parent compiled against an -elab-only child deduces exactly what the
 # direct compile deduces -- the historical caveat about a parent's
-# port-property annotations no longer applies, and the identity holds
+# port-property annotations no longer applies, and the comparison holds
 # under -semantic-ports-comment too (checked below).
 #
 
@@ -44,6 +44,9 @@ proc elab_run { testname output options } {
     }
 }
 
+# Everything below needs the Verilog back end and a Verilog simulator
+if { $vtest != 1 } { return }
+
 # -------------------------
 # An -elab-only compile writes the .ba files and no .v
 
@@ -56,12 +59,48 @@ find_regexp elab1.bsc-out {Elaborated module file created: sysETb\.ba}
 find_regexp_fail elab1.bsc-out {Verilog file created}
 
 # -------------------------
+# A design compiled with -elab-only links directly: the link generates
+# every module's .v from the .ba files of that compile, and the result
+# simulates
+
+elab_run "link after -elab-only" vlink.bsc-out \
+    {-verilog -e sysETb -o sysETb.vexe}
+find_regexp vlink.bsc-out {Verilog file created: mkESub\.v}
+find_regexp vlink.bsc-out {Verilog file created: sysETb\.v}
+sim_verilog sysETb
+compare_file sysETb.out sysETb.out.expected
+copy mkESub.v mkESub-from-link.v
+copy sysETb.v sysETb-from-link.v
+
+# -------------------------
+# -u considers an -elab-only compile up to date when the .ba files are
+# (the .v files are not checked): nothing is compiled, and the .v files
+# that the link wrote stay
+
+elab_run "-u recheck with -elab-only" elabu.bsc-out \
+    {-verilog -elab-only -u ElabOnly.bsv}
+find_regexp_fail elabu.bsc-out {compiling ElabOnly}
+find_regexp_fail elabu.bsc-out {Elaborated module file created}
+files_exist { mkESub.v sysETb.v }
+
+# ... and the same without the .v files
+
+erase mkESub.v
+erase sysETb.v
+elab_run "-u recheck with -elab-only and no .v" elabu1.bsc-out \
+    {-verilog -elab-only -u ElabOnly.bsv}
+find_regexp_fail elabu1.bsc-out {compiling ElabOnly}
+find_regexp_fail elabu1.bsc-out {Elaborated module file created}
+
+# -------------------------
 # The .ba from an -elab-only compile carries everything code generation
-# needs: -c produces each module's .v, byte-identical to what a full
-# -verilog compile writes
+# needs: -c produces each module's .v, with the text that the link wrote
+# and that a full -verilog compile writes
 
 elab_run "-c after -elab-only" cgen.bsc-out {-verilog -c mkESub -c sysETb}
 files_exist { mkESub.v sysETb.v }
+compare_file mkESub.v mkESub-from-link.v
+compare_file sysETb.v sysETb-from-link.v
 copy mkESub.v mkESub-from-c.v
 copy sysETb.v sysETb-from-c.v
 
@@ -73,37 +112,128 @@ compare_file mkESub.v mkESub-from-c.v
 compare_file sysETb.v sysETb-from-c.v
 
 # -------------------------
-# A design compiled with -elab-only links directly: the link generates
-# every module's .v from the .ba, and the result simulates
+# An -elab-only compile that writes a new .ba removes the .v of the
+# module: that file was generated from the earlier .ba, and no later
+# step may take it as current (a link that cannot tell the two file
+# times apart, or a -u compile after an include file changed)
 
-erase mkESub.v
-erase sysETb.v
-elab_run "link after -elab-only" vlink.bsc-out \
+elab_run "recompile with -elab-only after a full compile" elab2.bsc-out \
+    {-verilog -elab-only ElabOnly.bsv}
+find_regexp elab2.bsc-out {Verilog file removed: mkESub\.v}
+find_regexp elab2.bsc-out {Verilog file removed: sysETb\.v}
+files_exist { mkESub.ba sysETb.ba }
+files_dont_exist { mkESub.v sysETb.v }
+
+# ... so the link generates both again
+
+elab_run "link after the -elab-only recompile" vlink2.bsc-out \
     {-verilog -e sysETb -o sysETb.vexe}
-find_regexp vlink.bsc-out {Verilog file created: mkESub\.v}
-find_regexp vlink.bsc-out {Verilog file created: sysETb\.v}
-if { $vtest == 1 } {
-    sim_verilog sysETb
-    compare_file sysETb.out sysETb.out.expected
-}
+find_regexp vlink2.bsc-out {Verilog file created: mkESub\.v}
+find_regexp vlink2.bsc-out {Verilog file created: sysETb\.v}
 
 # -------------------------
-# -u considers an -elab-only compile up to date without the .v files
-# (the .ba files are checked instead)
+# With -u, an -elab-only compile writes a missing .ba again ...
 
-erase mkESub.v
-erase sysETb.v
-elab_run "-u recheck with -elab-only" elabu.bsc-out \
+erase mkESub.ba
+elab_run "-u recheck with -elab-only and a missing .ba" elabu2.bsc-out \
     {-verilog -elab-only -u ElabOnly.bsv}
-find_regexp elabu.bsc-out {All packages are up to date}
-find_regexp_fail elabu.bsc-out {Elaborated module file created}
+find_regexp elabu2.bsc-out {Elaborated module file created: mkESub\.ba}
+files_exist { mkESub.ba sysETb.ba }
+files_dont_exist { mkESub.v sysETb.v }
 
 # ... while a full -verilog -u compile still regenerates the missing .v
 
-elab_run "-u recheck without -elab-only" elabu2.bsc-out \
+elab_run "-u recheck without -elab-only" elabu3.bsc-out \
     {-verilog -u ElabOnly.bsv}
-find_regexp elabu2.bsc-out {Verilog file created: mkESub\.v}
-find_regexp elabu2.bsc-out {Verilog file created: sysETb\.v}
+find_regexp elabu3.bsc-out {Verilog file created: mkESub\.v}
+find_regexp elabu3.bsc-out {Verilog file created: sysETb\.v}
+
+# -------------------------
+# -u and an include file: after the include file changed, an -elab-only
+# compile brings the .ba up to date and removes the .v, so the full
+# compile that follows generates the Verilog again
+
+elab_run "full compile of a file with an include" elabinc1.bsc-out \
+    {-verilog -u ElabOnlyInc.bsv}
+files_exist { sysEInc.v }
+# (touch waits a second first, so the new time is later than the .bo)
+touch ElabOnlyInc.inc
+elab_run "-elab-only -u after the include file changed" elabinc2.bsc-out \
+    {-verilog -elab-only -u ElabOnlyInc.bsv}
+find_regexp elabinc2.bsc-out {compiling ElabOnlyInc\.bsv}
+find_regexp elabinc2.bsc-out {Verilog file removed: sysEInc\.v}
+elab_run "full -u compile after the -elab-only one" elabinc3.bsc-out \
+    {-verilog -u ElabOnlyInc.bsv}
+find_regexp elabinc3.bsc-out {Verilog file created: sysEInc\.v}
+
+# -------------------------
+# With -bdir and -vdir, the file that is removed is the one in the
+# Verilog directory
+
+mkdir elab_bdir
+mkdir elab_vdir
+elab_run "full compile with -bdir and -vdir" elabdir1.bsc-out \
+    {-verilog -bdir elab_bdir -vdir elab_vdir ElabOnly.bsv}
+files_exist { elab_vdir/mkESub.v elab_vdir/sysETb.v }
+elab_run "-elab-only compile with -bdir and -vdir" elabdir2.bsc-out \
+    {-verilog -elab-only -bdir elab_bdir -vdir elab_vdir ElabOnly.bsv}
+find_regexp elabdir2.bsc-out {Verilog file removed: elab_vdir/mkESub\.v}
+files_exist { elab_bdir/mkESub.ba elab_bdir/sysETb.ba }
+files_dont_exist { elab_vdir/mkESub.v elab_vdir/sysETb.v }
+
+# -------------------------
+# Functions: a noinline function is a module of its own and is deferred
+# like the others; for an imported C function the compile still writes
+# the VPI wrapper files, which the link needs (they are not deferred)
+
+elab_run "compile ElabOnlyFn with -elab-only" elabfn.bsc-out \
+    {-verilog -elab-only ElabOnlyFn.bsv}
+files_exist { module_elabOnlyIncr.ba sysEFn.ba }
+files_exist { vpi_wrapper_elab_only_cinc.c vpi_wrapper_elab_only_cinc.h }
+files_dont_exist { module_elabOnlyIncr.v sysEFn.v }
+elab_run "-c on ElabOnlyFn" cgenfn.bsc-out \
+    {-verilog -c module_elabOnlyIncr -c sysEFn}
+files_exist { module_elabOnlyIncr.v sysEFn.v }
+
+# -------------------------
+# A .ba that a Bluesim compile wrote for a module whose elaboration
+# depends on the back end is not current for a Verilog compile: with
+# -elab-only and -u it is written again, although no missing .v asks
+# for the recompile
+
+elab_run "Bluesim compile of ElabOnlyGen" elabgen1.bsc-out \
+    {-sim -u ElabOnlyGen.bsv}
+elab_run "-verilog -elab-only -u after the Bluesim compile" elabgen2.bsc-out \
+    {-verilog -elab-only -u ElabOnlyGen.bsv}
+find_regexp elabgen2.bsc-out {compiling ElabOnlyGen\.bsv}
+elab_run "-c on ElabOnlyGen" cgengen.bsc-out {-verilog -c sysEGen}
+find_regexp sysEGen.v {8'd7}
+find_regexp_fail sysEGen.v {8'd3}
+
+# -------------------------
+# -elab-only is accepted with any back end when compiling source, so
+# build systems can pass it unconditionally.  A -sim compile stops at
+# the .ba anyway, and leaves the .v files of a Verilog compile alone;
+# with no back end no module is elaborated, so no .ba of a module is
+# written; and with -vsim, which selects Verilog without turning the .ba
+# on, the flag turns it on
+
+erase mkESub.ba
+erase sysETb.ba
+elab_run "compile with -sim -elab-only" elabsim.bsc-out \
+    {-sim -elab-only ElabOnly.bsv}
+files_exist { mkESub.ba sysETb.ba mkESub.v sysETb.v }
+
+erase mkESub.ba
+erase sysETb.ba
+elab_run "compile with -elab-only and no backend" elabnobe.bsc-out \
+    {-elab-only ElabOnly.bsv}
+files_dont_exist { mkESub.ba sysETb.ba }
+
+elab_run "compile with -vsim and -elab-only" elabvsim.bsc-out \
+    {-vsim iverilog -elab-only ElabOnly.bsv}
+files_exist { mkESub.ba sysETb.ba }
+files_dont_exist { mkESub.v sysETb.v }
 
 # -------------------------
 # Under -v, no backend codegen phase runs with -elab-only: the
@@ -121,23 +251,8 @@ find_regexp_fail elabv.bsc-out {starting verilog}
 find_regexp_fail elabv.bsc-out {starting writeVerilog}
 
 # -------------------------
-# -elab-only is backend-agnostic when compiling source: with -sim (or
-# with no backend at all) stopping at the .ba is already the behavior,
-# so the flag is accepted as a no-op and build systems can pass it
-# unconditionally
-
-erase mkESub.ba
-erase sysETb.ba
-elab_run "compile with -sim -elab-only" elabsim.bsc-out \
-    {-sim -elab-only ElabOnly.bsv}
-files_exist { mkESub.ba sysETb.ba }
-
-elab_run "compile with -elab-only and no backend" elabnobe.bsc-out \
-    {-elab-only ElabOnly.bsv}
-
-# -------------------------
-# Flag checks: -elab-only applies only when compiling source, and needs
-# the .ba output
+# Flag checks: -elab-only belongs on the command line of a source
+# compile, and cannot be combined with -no-elab
 
 # not when linking
 compile_no_source_fail_error "elab_only_link" \
@@ -147,19 +262,64 @@ compile_no_source_fail_error "elab_only_link" \
 compile_no_source_fail_error "elab_only_codegen" \
     {-no-show-timestamps -no-show-version -verilog -elab-only -c mkESub} S0100
 
-# not with -no-elab (nothing would be generated at all)
+# not in the options attribute of a module, to set it or to clear it
+# (the list of files that -u checks comes from the command line)
+compile_fail_error ElabOnlyAttr.bsv S0100 1 {-verilog}
+compile_fail_error ElabOnlyAttrOff.bsv S0100 1 {-verilog -elab-only}
+
+# not with -no-elab (nothing would be generated at all), with any back
+# end or with none
 compile_fail_error ElabOnly.bsv S0101 1 {-verilog -elab-only -no-elab}
+compile_fail_error ElabOnly.bsv S0101 1 {-sim -elab-only -no-elab}
+compile_fail_error ElabOnly.bsv S0101 1 {-elab-only -no-elab}
+
+# ... and not with -no-elab in the options attribute of a module
+compile_fail_error ElabOnlyAttrNoElab.bsv S0101 1 {-verilog -elab-only}
 
 # -------------------------
-# The staged flow is byte-identical under -semantic-ports-comment too:
+# Two packages, compiled by two BSC runs: the port properties that the
+# parent deduces from the child come from the child's .bo, also when the
+# child was compiled with -elab-only (put_x of the parent is unused
+# because the child does not use its argument)
+
+elab_run "compile the child package with -elab-only" elabchild.bsc-out \
+    {-verilog -elab-only ElabOnlyChild.bsv}
+elab_run "compile the parent package with -elab-only" elabparent.bsc-out \
+    {-verilog -elab-only ElabOnlyParent.bsv}
+elab_run "-c on the two packages" cgenparent.bsc-out \
+    {-verilog -c mkEChild -c mkEParent}
+find_regexp mkEParent.v {put_x +I +8 unused}
+copy mkEChild.v mkEChild-from-c.v
+copy mkEParent.v mkEParent-from-c.v
+
+erase mkEChild.v
+erase mkEParent.v
+compile_verilog_pass ElabOnlyChild.bsv mkEChild
+compile_verilog_pass ElabOnlyParent.bsv mkEParent
+compare_file mkEChild.v mkEChild-from-c.v
+compare_file mkEParent.v mkEParent-from-c.v
+
+# -------------------------
+# The staged flow gives the same text under -semantic-ports-comment too:
 # the Ports comment's analysis (getIOPropsA) is recomputed from the .ba
 # itself when -c generates the .v, and the child properties a parent
 # deduces from ride the .bo in both flows.  (Flag effectiveness is
-# pinned separately in bsc.verilog/portprops; here we pin only
-# staged == direct.)
+# pinned separately in bsc.verilog/portprops; here one module shows that
+# the flag is in effect in the staged flow, and the rest pins
+# staged == direct.)  The flag is given to both stages, so that the
+# checks do not depend on which of the two the code generation takes it
+# from.
 
-erase mkESub.v
-erase sysETb.v
+# only the semantic analysis labels the unused RST_N of this module as a
+# reset
+elab_run "compile ElabOnlySem with -elab-only" elabsem1.bsc-out \
+    {-verilog -elab-only -semantic-ports-comment ElabOnlySem.bsv}
+elab_run "-c on ElabOnlySem with -semantic-ports-comment" cgensem1.bsc-out \
+    {-verilog -semantic-ports-comment -c mkESem}
+find_regexp mkESem.v {RST_N +I +1 reset unused}
+
+elab_run "compile with -elab-only and -semantic-ports-comment" elabsem.bsc-out \
+    {-verilog -elab-only -semantic-ports-comment ElabOnly.bsv}
 elab_run "-c with -semantic-ports-comment" cgensem.bsc-out \
     {-verilog -semantic-ports-comment -c mkESub -c sysETb}
 files_exist { mkESub.v sysETb.v }

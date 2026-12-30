@@ -4262,17 +4262,6 @@ getErrorText EDollarLink =
     (System 57, empty,
      s2par ("The flag -remove-dollar in only supported for compiling source, not linking."))
 
-getErrorText EElabOnlyNotSrcCompile =
-    (System 100, empty,
-     s2par ("The flag -elab-only is only supported when compiling source, " ++
-            "not when linking or generating code with -c."))
-
-getErrorText EElabOnlyNoElab =
-    (System 101, empty,
-     s2par ("The flag -elab-only cannot be combined with -no-elab: " ++
-            "suppressing both the .v and the .ba files would leave no " ++
-            "generated output."))
-
 -- Removed System 58 ELicenseUnavailable, BSC is now open source
 -- Removed System 59 WLicenseExpires, BSC is now open source
 -- Removed System 60 WWaitForLicense, BSC is now open source
@@ -4555,6 +4544,18 @@ getErrorText (WNoABinForVerilogRegen topmod reasons others) =
                       Nothing -> "without a back end") ++
                    ", not by a Verilog compile; elaboration can depend " ++
                    "on the back end.")
+
+getErrorText EElabOnlyNotSrcCompile =
+    (System 100, empty,
+     s2par ("The flag -elab-only is only supported on the command line " ++
+            "of a source compile: not when linking, not when generating " ++
+            "code with -c, and not in the options attribute of a module."))
+
+getErrorText EElabOnlyNoElab =
+    (System 101, empty,
+     s2par ("The flag -elab-only cannot be combined with -no-elab: the " ++
+            ".ba files are all that an -elab-only compile writes, and " ++
+            "the later code generation starts from them."))
 
 -- Runtime errors
 getErrorText (EMutuallyExclusiveRulesFire r1 r2) =

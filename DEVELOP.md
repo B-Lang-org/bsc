@@ -194,14 +194,19 @@ it defines.  The `.ba` files of foreign functions are always found via the
 
 The mirror image is `-elab-only`, which makes a `-verilog` compile stop at
 the `.ba`, exactly as a Bluesim compile does: `genModuleVerilog` is not run
-at all, and every module's `.v` comes from `-c` or the link.  The flag is
-backend-agnostic when compiling source -- with `-sim` (or no backend)
-stopping at the `.ba` is already the behavior, so it is accepted as a
-no-op, letting build systems pass it unconditionally.  The wrapper's port
-properties come from the APackage analysis (`getIOPropsA`) before the
-backend split and are recorded in the `.bo` under `-elab-only` too, so a
-parent compiled against an `-elab-only` child deduces exactly what a full
-compile deduces -- the staged flow has no annotation caveat.
+at all, and every module's `.v` comes from `-c` or the link.  A `.v` that an
+earlier compile left for the module is removed before the new `.ba` is
+written, so that no later step can take it as current.  The flag turns the
+`.ba` on (so it also works with `-vsim` alone) and is accepted with any
+backend when compiling source: a `-sim` compile stops at the `.ba` anyway,
+and without a backend no module is generated at all, so build systems can
+pass it unconditionally.  It is a command-line choice: a module's `options`
+attribute can neither set nor clear it.  The wrapper's port properties come
+from the APackage analysis (`getIOPropsA`) before the backend split and are
+recorded in the `.bo` under `-elab-only` too, so a parent compiled against
+an `-elab-only` child deduces exactly what a full compile deduces -- the
+staged flow has no annotation caveat.  The VPI wrapper files of imported
+functions are not deferred; the compile still writes them.
 
 ### Bluetcl
 
