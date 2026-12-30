@@ -44,7 +44,7 @@ import qualified Data.Set as S
 import CSyntax(CExpr(..), CLiteral(..))
 import CType(Kind(..), TISort(..), TyCon(..),
              TyVar(..), Type(..), isGeneratedTVar,
-             typeclassId)
+             typeCanonId, typeclassId)
 import FStringCompat(FString)
 import IOUtil(progArgs)
 import Id(Id, IdProp(..), getIdBase, getIdQual, hasIdProp, isUnqualId)
@@ -80,23 +80,38 @@ data KeyNode
   | KTAp !PK !PK
   deriving (Eq, Ord)
 
-data KeyTable = KeyTable !Int !(M.Map KeyNode PK)
+-- ktCanon maps CType.typeCanonId (>= 0) to rawPk (>= 0 for a synonym-free
+-- normal ground type, -1 for an expanded canonical node that cannot be
+-- keyed), avoiding repeated traversals of large shared CType DAGs.
+data KeyTable = KeyTable !Int !Int !(M.Map KeyNode PK) !(IM.IntMap Int)
 
 emptyKeyTable :: KeyTable
-emptyKeyTable = KeyTable 0 M.empty
+emptyKeyTable = KeyTable 0 0 M.empty IM.empty
 
 keyTableChanged :: KeyTable -> KeyTable -> Bool
-keyTableChanged (KeyTable n1 _) (KeyTable n2 _) = n1 /= n2
+keyTableChanged (KeyTable n1 c1 _ _) (KeyTable n2 c2 _ _) =
+  n1 /= n2 || c1 /= c2
 
 internNode :: KeyNode -> KeyTable -> (PK, KeyTable)
-internNode node kt@(KeyTable next mp) =
+internNode node kt@(KeyTable next csz mp cmp) =
   case M.lookup node mp of
     Just pk -> (pk, kt)
     Nothing ->
       let pk = PK next
           next' = next + 1
           mp' = M.insert node pk mp
-      in  pk `seq` next' `seq` mp' `seq` (pk, KeyTable next' mp')
+      in  pk `seq` next' `seq` mp' `seq` (pk, KeyTable next' csz mp' cmp)
+
+insertCanon :: Int -> Int -> KeyTable -> KeyTable
+insertCanon cid val kt@(KeyTable next csz mp cmp)
+  | cid < 0   = kt
+  | otherwise =
+      case IM.lookup cid cmp of
+        Just _  -> kt
+        Nothing ->
+          let csz' = csz + 1
+              cmp' = IM.insert cid val cmp
+          in  csz' `seq` cmp' `seq` KeyTable next csz' mp cmp'
 
 isSynOrATF :: TISort -> Bool
 isSynOrATF (TItype {}) = True
@@ -104,26 +119,60 @@ isSynOrATF (TIatf {})  = True
 isSynOrATF _           = False
 
 -- Intern a type when its synonym expansion is normal ground.
+-- Any canonical node already recorded with rawPk >= 0 in ktCanon was
+-- previously verified synonym-free, so expandSyn is skipped in O(log C).
 internGroundType :: Type -> KeyTable -> Maybe (PK, KeyTable)
-internGroundType t0 = internExpandedType (expandSyn t0)
+internGroundType t0 kt0@(KeyTable _ _ _ cmp)
+  | cid0 >= 0
+  , Just rawPk <- IM.lookup cid0 cmp
+  , rawPk >= 0 = Just (PK rawPk, kt0)
+  | otherwise = internExpandedType (expandSyn t0) kt0
+  where cid0 = typeCanonId t0
 
 -- The same for a type that the caller has already expanded.
 internExpandedType :: Type -> KeyTable -> Maybe (PK, KeyTable)
-internExpandedType = go
+internExpandedType t0 kt0 =
+  case internExpandedType' t0 kt0 of
+    (Just pk, kt1) -> Just (pk, kt1)
+    (Nothing, _)   -> Nothing
+
+internExpandedType' :: Type -> KeyTable -> (Maybe PK, KeyTable)
+internExpandedType' t kt@(KeyTable _ _ _ cmp) =
+  let cid = typeCanonId t
+  in  if cid >= 0
+      then case IM.lookup cid cmp of
+             Just rawPk
+               | rawPk >= 0 -> (Just (PK rawPk), kt)
+               | otherwise  -> (Nothing, kt)
+             Nothing ->
+               let (mpk, kt1) = step t kt
+                   val = case mpk of { Just (PK r) -> r; Nothing -> -1 }
+               in  (mpk, insertCanon cid val kt1)
+      else step t kt
   where
-    go (TCon tc) kt =
+    step (TCon tc) k =
       case tc of
-        TyCon i (Just k) sort
+        TyCon i (Just kd) sort
           | not (isUnqualId i) && not (isSynOrATF sort) && not (isPrimTFunName i) ->
-              Just (internNode (KTCon (getIdQual i) (getIdBase i) k) kt)
-        TyNum n _ -> Just (internNode (KTNum n) kt)
-        TyStr s _ -> Just (internNode (KTStr s) kt)
-        _ -> Nothing
-    go (TAp f a) kt = do
-      (kf, kt1) <- go f kt
-      (ka, kt2) <- go a kt1
-      return (internNode (KTAp kf ka) kt2)
-    go _ _ = Nothing
+              let (pk, k') = internNode (KTCon (getIdQual i) (getIdBase i) kd) k
+              in  (Just pk, k')
+        TyNum n _ ->
+          let (pk, k') = internNode (KTNum n) k
+          in  (Just pk, k')
+        TyStr s _ ->
+          let (pk, k') = internNode (KTStr s) k
+          in  (Just pk, k')
+        _ -> (Nothing, k)
+    step (TAp f a) k =
+      case internExpandedType' f k of
+        (Nothing, k1) -> (Nothing, k1)
+        (Just kf, k1) ->
+          case internExpandedType' a k1 of
+            (Nothing, k2) -> (Nothing, k2)
+            (Just ka, k2) ->
+              let (pk, k3) = internNode (KTAp kf ka) k2
+              in  (Just pk, k3)
+    step _ k = (Nothing, k)
 
 -- Specification of a determined output column in a PoolKey: either a
 -- normal ground type key or the first-occurrence rank of an unbound
@@ -254,9 +303,19 @@ isGAKVar GAKVar = True
 isGAKVar _      = False
 
 internGoalArg :: KeyTable -> Type -> (GoalArgKey, KeyTable)
-internGoalArg kt0 t0 = go kt0 (expandSyn t0)
+internGoalArg kt0@(KeyTable _ _ _ cmp0) t0
+  | cid0 >= 0
+  , Just rawPk <- IM.lookup cid0 cmp0
+  , rawPk >= 0 = (GAKKey (PK rawPk), kt0)
+  | otherwise = go kt0 (expandSyn t0)
   where
+    cid0 = typeCanonId t0
     go kt (TVar _) = (GAKVar, kt)
+    go kt t
+      | typeCanonId t >= 0 =
+          case internExpandedType' t kt of
+            (Just pk, kt') -> (GAKKey pk, kt')
+            (Nothing, kt') -> (GAKUnkeyed, kt')
     go kt (TCon tc) =
       case tc of
         TyCon i (Just k) sort
@@ -343,9 +402,18 @@ isGVKFreshGround GVKFreshGround = True
 isGVKFreshGround _              = False
 
 classifyGivenArg :: KeyTable -> Type -> GivenArgKey
-classifyGivenArg (KeyTable _ mp) t0 = go (expandSyn t0)
+classifyGivenArg (KeyTable _ _ mp cmp) t0
+  | cid0 >= 0
+  , Just rawPk <- IM.lookup cid0 cmp
+  , rawPk >= 0 = GVKKey (PK rawPk)
+  | otherwise = go (expandSyn t0)
   where
+    cid0 = typeCanonId t0
     go (TVar _) = GVKVar
+    go t
+      | let cid = typeCanonId t, cid >= 0
+      , Just rawPk <- IM.lookup cid cmp =
+          if rawPk >= 0 then GVKKey (PK rawPk) else GVKUnkeyed
     go (TCon tc) =
       case tc of
         TyCon i (Just k) sort
@@ -436,8 +504,7 @@ data RecEv
   | EvLookfor
   | EvTaintPerm
   | EvPkg Id
-  | EvATF Id [Type] Type
-  | EvChildEntry {-# UNPACK #-} !Int !(S.Set FString) !(S.Set Id) !(M.Map (Id, [Type]) Type)
+  | EvChildEntry {-# UNPACK #-} !Int !(S.Set FString) !(S.Set Id)
   | EvSub Summary
 
 data Summary = Summary {
@@ -445,8 +512,6 @@ data Summary = Summary {
     smGoalClasses :: !(S.Set FString),
     smChildren    :: !IS.IntSet,
     smPkgs        :: !(S.Set Id),
-    -- ground associated-type results, keyed like TIMonad's CATFCache
-    smATFs        :: !(M.Map (Id, [Type]) Type),
     smTaint       :: !Bool,
     smTaintPerm   :: !Bool
   }
@@ -457,7 +522,6 @@ emptySummary = Summary {
     smGoalClasses = S.empty,
     smChildren    = IS.empty,
     smPkgs        = S.empty,
-    smATFs        = M.empty,
     smTaint       = False,
     smTaintPerm   = False
   }
@@ -468,16 +532,9 @@ catSummary s1 s2 = Summary {
     smGoalClasses = S.union (smGoalClasses s1) (smGoalClasses s2),
     smChildren    = IS.union (smChildren s1) (smChildren s2),
     smPkgs        = S.union (smPkgs s1) (smPkgs s2),
-    -- the later result wins, as in TIMonad.recordATFResult
-    smATFs        = M.union (smATFs s2) (smATFs s1),
     smTaint       = smTaint s1 || smTaint s2,
     smTaintPerm   = smTaintPerm s1 || smTaintPerm s2
   }
-
-hasTVar :: Type -> Bool
-hasTVar (TVar _)  = True
-hasTVar (TAp l r) = hasTVar l || hasTVar r
-hasTVar _         = False
 
 summarize :: KeyTable -> [RecEv] -> (Summary, KeyTable)
 summarize kt0 evs0 = go emptySummary kt0 evs0
@@ -491,17 +548,11 @@ summarize kt0 evs0 = go emptySummary kt0 evs0
           go (sm { smTaint = True }) kt evs
         EvPkg pkg ->
           go (sm { smPkgs = S.insert pkg (smPkgs sm) }) kt evs
-        EvATF i args res ->
-          let ground = not (any hasTVar args || hasTVar res)
-              atfs' = if ground then M.insert (i, args) res (smATFs sm) else smATFs sm
-          in  go (sm { smATFs      = atfs',
-                       smTaint     = smTaint sm || not ground,
-                       smTaintPerm = smTaintPerm sm || not ground }) kt evs
         EvGoal gc gts ->
           let (gaks, kt') = internGoalList kt gts
           in  case addGoalToSum gc gaks (smOwnGoals sm) of
                 Just gs' ->
-                  go (sm { smOwnGoals    = gs',
+                  go (sm { smOwnGoals = gs',
                            smGoalClasses = S.insert (classBase gc) (smGoalClasses sm) })
                      kt' evs
                 Nothing ->
@@ -509,16 +560,15 @@ summarize kt0 evs0 = go emptySummary kt0 evs0
         EvPartial gc ->
           case addPartialClass gc (smOwnGoals sm) of
             Just gs' ->
-              go (sm { smOwnGoals    = gs',
+              go (sm { smOwnGoals = gs',
                        smGoalClasses = S.insert (classBase gc) (smGoalClasses sm) })
                  kt evs
             Nothing ->
               go (sm { smTaint = True, smTaintPerm = True }) kt evs
-        EvChildEntry eid cClasses cPkgs cATFs ->
+        EvChildEntry eid cClasses cPkgs ->
           go (sm { smGoalClasses = S.union cClasses (smGoalClasses sm),
                    smChildren    = IS.insert eid (smChildren sm),
-                   smPkgs        = S.union cPkgs (smPkgs sm),
-                   smATFs        = M.union cATFs (smATFs sm) })
+                   smPkgs        = S.union cPkgs (smPkgs sm) })
              kt evs
         EvSub sub ->
           go (catSummary sm sub) kt evs
@@ -544,17 +594,6 @@ data RecStep
   = RSBind !RecBind
   | RSSub !Id !Type !(Maybe Class) {-# UNPACK #-} !Int
 
--- A recorded derivation of a predicate.  It answers a later lookup of
--- the same predicate (TCMisc.hitGuards) when, at the place of the
--- lookup,
---   * the solver's stacks have room for the depth that the derivation
---     reached (eMaxSat, eMaxSuper);
---   * no given, proviso of an enclosing definition or predicate being
---     solved could answer one of the goals that the derivation visited
---     (goalsClear);
---   * the output variables of the lookup are numbered in the order that
---     they had when the derivation was recorded (eOutRank), and unify
---     with the types that the derivation found for them (eOutTypes).
 data Entry = Entry {
     eId          :: !Int,
     eSteps       :: ![RecStep],
@@ -566,7 +605,6 @@ data Entry = Entry {
     eGoalClasses :: !(S.Set FString),
     eChildren    :: ![Int],
     ePkgs        :: !(S.Set Id),
-    eATFs        :: !(M.Map (Id, [Type]) Type),
     eMaxSat      :: !Int,
     eMaxSuper    :: !Int,
     eRefused     :: !Int
@@ -577,9 +615,7 @@ data KeyState
   = KEntry !Entry
   | KNoRec !Int !Cnt
 
--- The counters of the -trace-tc-dict-pool report.  Each predicate that
--- reaches the pool adds to CLookup or to one of the three counters for
--- a predicate that has no key.
+-- The counters of the -trace-tc-dict-pool report.
 data Cnt
   = CLookup
   | CHit
@@ -605,26 +641,16 @@ data Cnt
   | CRecShape
   deriving (Eq, Ord, Show, Enum, Bounded)
 
--- The reasons that hold for every derivation of the predicate, so that
--- one failure is enough to stop trying.
 permanentCnts :: [Cnt]
 permanentCnts =
   [ CRecRecursive, CRecIncoherent, CRecNonGround, CRecShape ]
 
--- Watching a derivation costs time also when the derivation cannot be
--- recorded.  After this many failures the predicate is no longer
--- watched (CSkipNoRec).
 noRecTries :: Int
 noRecTries = 4
 
--- The context test costs time also when it refuses.  After this many
--- refusals the entry is no longer tested (CSkipRefused).
 refuseLimit :: Int
 refuseLimit = 8
 
--- The dictionaries that the definitions of a package have derived so
--- far.  TypeCheck.tiDefns hands the pool from one definition to the
--- next.
 data DictPool = DictPool {
     dpPkgName     :: !Id,
     dpNextEntry   :: !Int,

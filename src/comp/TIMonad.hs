@@ -3,7 +3,7 @@
 module TIMonad(
         TI,
         apSubTI,
-        TIResult(..), runTI, err, errs, twarn, handle,
+        TIResult(..), runTI, runTIWithPool, err, errs, rethrow, twarn, handle,
         getAllowIncoherent, maskAllowIncoherent,
         getFlags, setFlags, getSymTab,
         getSubst, clearSubst, extSubst, updSubst,
@@ -22,8 +22,9 @@ module TIMonad(
         literalCls, realLiteralCls, sizedLiteralCls, stringLiteralCls,
         numEqCls,
         updAssumpPos,
-        recordPackageUse,
-        incrementSatStack, decrementSatStack, getSatStack, mkTSSatElement, TSSatElement,
+        recordPackageUse, replayPoolEffects,
+        incrementSatStack, decrementSatStack, getSatStack, getSatStackSizes,
+        mkTSSatElement, TSSatElement,
               pushSatStackContext, popSatStackContext
         , tiRecoveringFromError
         , tiRecoveringFromErrorxx
@@ -53,7 +54,8 @@ import PreIds(idBits, idLiteral, idRealLiteral, idSizedLiteral,
 import Control.Monad(when)
 import Control.Monad.Except(ExceptT, runExceptT, throwError, catchError)
 import Control.Monad.State(State, StateT, runState, runStateT,
-                           lift, gets, get, put, modify)
+                           lift, gets, get, put, modify, modify')
+import qualified Data.Map as M
 import qualified Data.Set as S
 import Data.Maybe(fromMaybe)
 import Util(headOrErr)
@@ -88,7 +90,20 @@ data TStatePersistent = TStatePersistent {
    -- or only for marked typeclasses
    tsAllowIncoherent :: Bool,
    tsWarns :: [WMsg], -- accumulated warning messages
-   tsUsedPackages :: S.Set Id -- packages from which symbols were used
+   -- Force updates so repeated lookups do not leave chains of deferred
+   -- inserts for unused-import checking.
+   tsUsedPackages :: !(S.Set Id), -- packages from which symbols were used
+   -- the package dictionary pool, when the definition is checked with
+   -- one (runTIWithPool)
+   tsDictPool :: !(Maybe DictPool),
+   -- The derivations that are being recorded for the pool
+   -- (TCMisc.recordSolve), innermost first: how many there are, the
+   -- events of each, and the greatest sizes that the two solver stacks
+   -- have had during each.
+   tsRecDepth :: !Int,
+   tsRecLog :: ![[RecEv]],
+   tsRecMaxSat :: ![Int],
+   tsRecMaxSuper :: ![Int]
 }
 
 -- typechecking state that is restored in case of error
@@ -165,7 +180,12 @@ initPersistentState flags ai s = TStatePersistent {
     tsWarns = [],
     tsAllowIncoherent = ai,
     tsRecoveredErrors = [],
-    tsUsedPackages = S.empty
+    tsUsedPackages = S.empty,
+    tsDictPool = Nothing,
+    tsRecDepth = 0,
+    tsRecLog = [],
+    tsRecMaxSat = [],
+    tsRecMaxSuper = []
   }
 
 initRecoverState :: TStateRecover
@@ -202,8 +222,7 @@ runTIWithPool flags ai s dp0 m = (tires, dpFinal)
         tires = TIResult {
             tiResult       = mkFinalResult result rec_errors,
             tiWarnings     = tsWarns pState,
-            tiUsedPackages = tsUsedPackages pState,
-            tiATFCache     = tsATFCache pState
+            tiUsedPackages = tsUsedPackages pState
           }
         dpFinal = case tsDictPool pState of
                     Just dp' -> dp'
@@ -303,9 +322,78 @@ recordPackageUse :: Maybe Id -> TI ()
 recordPackageUse Nothing = return ()  -- no package to record
 recordPackageUse (Just pkg) = lift $ do
     d <- gets tsRecDepth
-    modify (\s -> s { tsUsedPackages = S.insert pkg (tsUsedPackages s),
+    modify' (\s -> s { tsUsedPackages = S.insert pkg (tsUsedPackages s),
                       tsRecLog = if d > 0 then logHead (EvPkg pkg) (tsRecLog s)
                                           else tsRecLog s })
+
+-- Add the package uses of a reused derivation to this definition's
+-- results.  Nothing is logged here: the caller hands the same set to
+-- an enclosing recording in one EvSub event.
+replayPoolEffects :: S.Set Id -> TI ()
+replayPoolEffects pkgs = lift $ modify' $ \s ->
+    s { tsUsedPackages = S.union pkgs (tsUsedPackages s) }
+
+logHead :: RecEv -> [[RecEv]] -> [[RecEv]]
+logHead ev ( cur : rest ) = (ev : cur) : rest
+logHead _  []             = []
+
+getDictPool :: TI (Maybe DictPool)
+getDictPool = lift (gets tsDictPool)
+
+setDictPool :: DictPool -> TI ()
+setDictPool dp = lift (modify (\s -> s { tsDictPool = Just $! dp }))
+
+-- The counters are read only by the -trace-tc-dict-pool report.
+countDP :: Cnt -> Int -> TI ()
+countDP c delta
+  | not traceDictPool = return ()
+  | otherwise = lift $ modify $ \s ->
+      case tsDictPool s of
+        Just dp -> s { tsDictPool = Just $! bumpCnt c delta dp }
+        Nothing -> s
+
+recActive :: TI Bool
+recActive = lift (gets (\s -> tsRecDepth s > 0))
+
+recLog :: RecEv -> TI ()
+recLog ev = lift $ modify $ \s ->
+  if tsRecDepth s > 0
+    then s { tsRecLog = logHead ev (tsRecLog s) }
+    else s
+
+openRecWindow :: TI ()
+openRecWindow = do
+  (satSz, superSz) <- getSatStackSizes
+  lift $ modify $ \s ->
+    s { tsRecDepth    = tsRecDepth s + 1,
+        tsRecLog      = [] : tsRecLog s,
+        tsRecMaxSat   = satSz : tsRecMaxSat s,
+        tsRecMaxSuper = superSz : tsRecMaxSuper s }
+
+closeRecWindow :: TI ([RecEv], Int, Int)
+closeRecWindow = lift $ do
+  s <- get
+  case (tsRecLog s, tsRecMaxSat s, tsRecMaxSuper s) of
+    (evs : restLog, msat : restSat, msuper : restSuper) -> do
+      let restSat' = bumpHead msat restSat
+          restSuper' = bumpHead msuper restSuper
+      put (s { tsRecDepth    = tsRecDepth s - 1,
+               tsRecLog      = restLog,
+               tsRecMaxSat   = restSat',
+               tsRecMaxSuper = restSuper' })
+      return (reverse evs, msat, msuper)
+    _ -> internalError "TIMonad.closeRecWindow: stack underflow"
+
+bumpRecMaxima :: Int -> Int -> TI ()
+bumpRecMaxima satPeak superPeak = lift $ modify $ \s ->
+  if tsRecDepth s > 0
+    then s { tsRecMaxSat   = bumpHead satPeak (tsRecMaxSat s),
+             tsRecMaxSuper = bumpHead superPeak (tsRecMaxSuper s) }
+    else s
+
+bumpHead :: Int -> [Int] -> [Int]
+bumpHead v (m : ms) = let m' = max m v in m' `seq` (m' : ms)
+bumpHead _ []       = []
 
 -- XXX maybe someday get rid of this function and replace with catchError
 handle :: TI a -> (EMsgs -> TI a) -> TI a
@@ -436,11 +524,11 @@ getTyVarNum = lift $ do
 newTVar :: HasPosition a => String -> Kind -> a -> TI Type
 newTVar msg k x = do
   let pos = getPosition x
-  bvs <- getBoundTVs
+  bvss <- gets tsBoundTyVarStack
   let loopVar = do
         n <- getTyVarNum
-        let v = TyVar (enumId "tctyvar" pos n) n k
-        if (v `elem` bvs) then loopVar
+        let v = mkGenTyVar pos n k
+        if any (v `elem`) bvss then loopVar
          else do
            when doVarTrace $ traceM ("newTVar: " ++ show n ++ " " ++ msg);
            return (TVar v)
@@ -457,9 +545,7 @@ newTVarId msg k x = do
 
 -- distinguish TyVars with generated names from those with user-given names
 isNewTVar :: TyVar -> Bool
-isNewTVar (TyVar i _ _) =
-    -- new tvars are created with "enumId" which marks the Id as bad
-    isBadId i
+isNewTVar = isBadTyVar
 
 newDict :: TI Id
 newDict = do

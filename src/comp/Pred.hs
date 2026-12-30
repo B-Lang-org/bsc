@@ -7,6 +7,7 @@ module Pred(
             getPredAncestors, mkPredAncestor, addPredAncestors,
             expandSyn, expandSynPred, predToType, qualToType, mkInst,
             resetExpandSynMemo,
+            Candidate(..), candidateInst, candidatesFromInsts,
             Instantiate(..),
             predToCPred, qualTypeToCQType,
             pureInputPositions,

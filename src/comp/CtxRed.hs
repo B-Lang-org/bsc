@@ -42,13 +42,10 @@ data SignProvisos = SignProvisos {
 --  * the context-reduced package
 --  * the set of Ids of packages whose symbols were used during reduction
 --    (folded into the unused-import warning check in bsc.hs)
---  * the cache of ATF (associated type function) resolutions recorded
---    while solving contexts (merged with the cache from typecheck in
---    bsc.hs and threaded through iConvPackage into elaboration)
 --  * the signature provisos of the top-level value definitions, when the
 --    Bool argument asks for them (for -warn-redundant-provisos)
 cCtxReduceIO :: ErrorHandle -> Flags -> SymTab -> Bool -> CPackage ->
-               IO (CPackage, S.Set Id, CATFCache, [SignProvisos])
+               IO (CPackage, S.Set Id, [SignProvisos])
 cCtxReduceIO errh flags s keep_provisos
              (CPackage mi exps imps impsigs fixs ds includes) = do
     -- The False argument to 'runTI' indicates that incoherent instances should not be matched at this time
@@ -61,7 +58,6 @@ cCtxReduceIO errh flags s keep_provisos
       Left emsgs -> bsError errh emsgs
       Right dps -> return (CPackage mi exps imps impsigs fixs (map fst dps) includes,
                            tiUsedPackages ti_res,
-                           tiATFCache ti_res,
                            [ sp | (_, Just sp) <- dps ])
 
 ctxRedTop :: CDefn -> TI (CDefn, Maybe SignProvisos)

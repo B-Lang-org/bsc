@@ -351,6 +351,11 @@ library
     Verilog
     Version
     Warmup
+    TCPatCheckTypes
+    TCPatCheck
+    RedundantProvisos
+    PatMatchCheck
+    DictPool
     GroundCType
     Wires
     Yices
