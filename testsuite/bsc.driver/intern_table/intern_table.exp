@@ -105,3 +105,31 @@ foreach mode {invalid late empty generated lazycount lazyentry spellings
               grow interrupted} {
     bluehs_run_pass RestoreReject.hs [list $mode] RestoreReject.hs.$mode.bluehs-out
 }
+
+# The table read back with InternRestore (a module of the bsc library)
+# restores in a fresh process, and the table that process then writes is
+# the same bytes: RestoreRoundTrip.hs compares the two files itself, as
+# compare_file ignores white space.  ReadInternTable.hs checks the reader's
+# strictness and writes two tables of awkward spellings for further round
+# trips.
+bluehs_run_pass RestoreRoundTrip.hs {InternTable.default.intern.json InternTable.restored.intern.json}
+set synthetic [bluehs_run_pass ReadInternTable.hs {InternTable.default.intern.json Awkward.intern.json Surrogates.intern.json}]
+if {$synthetic} {
+    foreach {name table} {awkward Awkward surrogates Surrogates} {
+        bluehs_run_pass RestoreRoundTrip.hs [list $table.intern.json $table.restored.intern.json] RestoreRoundTrip.hs.$name.bluehs-out
+    }
+}
+
+# After the restore, decoding the .bo of the compile that wrote the table
+# interns no string, as each name in it has its id of that compile; after
+# the restore of another table it interns the names that table lacks.
+bluehs_run_pass RestoreDecode.hs {same InternTable.env.intern.json InternTable.bo} RestoreDecode.hs.same.bluehs-out
+if {$synthetic} {
+    bluehs_run_pass RestoreDecode.hs {other Awkward.intern.json InternTable.bo} RestoreDecode.hs.other.bluehs-out
+}
+
+# A table that cannot be read or restored stops withRestoredInterns before
+# its action: RestoreTableReject.hs, one process for each case.
+foreach mode {missing malformed noncanonical invalid late} {
+    bluehs_run_pass RestoreTableReject.hs [list $mode InternTable.default.intern.json] RestoreTableReject.hs.$mode.bluehs-out
+}
