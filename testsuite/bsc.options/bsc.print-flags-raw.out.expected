@@ -20,6 +20,7 @@ Flags {
 	doICheck = True,
 	dumpAll = Nothing,
 	dumps = [],
+	eagerPackUnpack = False,
 	enablePoisonPills = False,
 	entry = Nothing,
 	expandATSlimit = 20,

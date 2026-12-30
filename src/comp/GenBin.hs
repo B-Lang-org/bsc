@@ -1,8 +1,10 @@
 {-# LANGUAGE FlexibleInstances #-}
 {-# OPTIONS_GHC -Werror -fwarn-incomplete-patterns #-}
-module GenBin(genBinFile, readBinFile) where
+module GenBin(genBinFile, readBinFile, checkBinFileFlags) where
 
 import Control.Monad(when)
+import qualified Control.Exception as CE
+import System.IO(IOMode(ReadMode), withBinaryFile)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import qualified Data.ByteString as B
@@ -31,20 +33,36 @@ header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-bo-20261114-1"
 headerBS :: B.ByteString
 headerBS = B.pack header
 
-genBinFile :: ErrorHandle ->
+genBinFile :: ErrorHandle -> Bool ->
               String -> CSignature -> CSignature -> IPackage a -> IO ()
-genBinFile errh fn bi_sig bo_sig ipkg =
-    writeBinaryFileCatch errh fn (header ++ encode (bi_sig, bo_sig, ipkg))
+genBinFile errh eager fn bi_sig bo_sig ipkg =
+    let flagByte = if eager then 1 else 0
+    in  writeBinaryFileCatch errh fn
+            (header ++ [flagByte] ++ encode (bi_sig, bo_sig, ipkg))
 
 readBinFile :: ErrorHandle -> String -> B.ByteString ->
                IO (CSignature, CSignature, IPackage a, String)
 readBinFile errh nm s =
     let hlen = B.length headerBS
-    in if B.take hlen s == headerBS
+    in if B.length s > hlen && B.take hlen s == headerBS
        then let ((bi_sig, bo_sig, ipkg), hash) =
-                    decodeWithHash $ B.drop hlen s
+                    decodeWithHash $ B.drop (hlen + 1) s
             in return (bi_sig, bo_sig, ipkg, hash)
        else bsError errh [(noPosition, EBinFileVerMismatch nm)]
+
+-- Check whether an existing .bo file matches the current format header
+-- and eager-coercion setting, reading only the prefix bytes so Depend (-u)
+-- avoids decoding the body.
+checkBinFileFlags :: FilePath -> Bool -> IO Bool
+checkBinFileFlags fn eager =
+    let hlen = B.length headerBS
+        expected = B.snoc headerBS (if eager then 1 else 0)
+        check h = do
+            bs <- B.hGet h (hlen + 1)
+            return (bs == expected)
+        onErr :: CE.IOException -> IO Bool
+        onErr _ = return False
+    in  CE.catch (withBinaryFile fn ReadMode check) onErr
 
 -- ----------
 -- Bin CSignature
@@ -650,6 +668,10 @@ instance Bin (IConInfo a) where
         internalError "GenBin.Bin(IConInfo).writeBytes: ICInout"
     writeBytes (ICLazyArray _ _ _) =
         internalError "GenBin.Bin(IConInfo).writeBytes: ICLazyArray"
+    writeBytes (ICLazyPack {}) =
+        internalError "GenBin.Bin(IConInfo).writeBytes: ICLazyPack"
+    writeBytes (ICLazyUnpack {}) =
+        internalError "GenBin.Bin(IConInfo).writeBytes: ICLazyUnpack"
     writeBytes (ICPred _ _) =
         internalError "GenBin.Bin(IConInfo).writeBytes: ICPred"
     writeBytes (ICHandle { }) =

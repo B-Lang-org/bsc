@@ -1,0 +1,63 @@
+package TypeFunArgs(mkTypeFunArgs) where
+
+-- A coercion reached through a small polymorphic wrapper whose type
+-- mentions type functions (SizeOf, a class's own type function) is
+-- treated as the direct coercion is.  The wrapper is inlined with the
+-- type functions not yet reduced.  The instances here are deliberately
+-- not lawful, so that a cancelled round trip and an evaluated one
+-- differ: a round trip wider than one bit cancels (a2, as a1), and a
+-- one-bit coercion is never held, so both methods run (b2, as b1).
+
+class HasElem c e | c -> e where
+    type Elem c = e
+    proxyOf :: c -> e
+
+struct NL = { v :: Bit 8 }
+
+instance Bits NL 8 where
+  pack x = x.v + 1
+  unpack w = NL { v = w + 1 }
+
+struct N1 = { b :: Bit 1 }
+
+instance Bits N1 1 where
+  pack x = x.b
+  unpack w = N1 { b = invert w }
+
+data NBox = NBox
+data OBox = OBox
+
+instance HasElem NBox NL where
+    proxyOf _ = NL { v = 0 }
+
+instance HasElem OBox N1 where
+    proxyOf _ = N1 { b = 0 }
+
+unpackElem :: (Bits (Elem c) (SizeOf (Elem c))) =>
+              c -> Bit (SizeOf (Elem c)) -> Elem c
+unpackElem _ = unpack
+
+packElem :: (Bits (Elem c) (SizeOf (Elem c))) =>
+            c -> Elem c -> Bit (SizeOf (Elem c))
+packElem _ = pack
+
+{-# verilog mkTypeFunArgs #-}
+mkTypeFunArgs :: Module Empty
+mkTypeFunArgs = module
+  a1 :: Reg (Bit 8) <- mkRegU
+  a2 :: Reg (Bit 8) <- mkRegU
+  b1 :: Reg (Bit 1) <- mkRegU
+  b2 :: Reg (Bit 1) <- mkRegU
+  let d8 :: NL
+      d8 = unpack (pack (NL { v = a1 }))
+      h8 :: NL
+      h8 = unpackElem NBox (pack (NL { v = a2 }))
+      d1 :: N1
+      d1 = unpack (pack (N1 { b = b1 }))
+      h1 :: N1
+      h1 = unpackElem OBox (packElem OBox (N1 { b = b2 }))
+  rules
+    "d8": when True ==> a1 := d8.v
+    "h8": when True ==> a2 := h8.v
+    "d1": when True ==> b1 := d1.b
+    "h1": when True ==> b2 := h1.b

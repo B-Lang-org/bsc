@@ -1,0 +1,47 @@
+package ContainerMuxGuard(MixPair(..), mkContainerMuxGuard) where
+
+import FIFO
+import Vector
+
+struct MixPair =
+  hi :: Bit 4
+  lo :: Bit 4
+
+instance Bits MixPair 8 where
+  pack x = (x.hi ++ x.lo) + 1
+  unpack w =
+    let z = w - 1
+    in  MixPair { hi = z[7:4]; lo = z[3:0] }
+
+-- Conditional and dynamically selected struct operands with distinct FIFOs
+-- per arm and a guarded dynamic index: pack unfolds eagerly rather than
+-- holding, preserving the conditional and indexed guards on each rule.
+{-# verilog mkContainerMuxGuard #-}
+mkContainerMuxGuard :: Module Empty
+mkContainerMuxGuard = module
+  fa :: FIFO (Bit 4) <- mkFIFO
+  fb :: FIFO (Bit 4) <- mkFIFO
+  fc :: FIFO (Bit 4) <- mkFIFO
+  cond :: Reg Bool <- mkRegU
+  gi :: Reg Bool <- mkRegU
+  idx :: Reg (UInt 1) <- mkRegU
+  r :: Reg (Bit 4) <- mkRegU
+  dst1 :: Reg (Bit 4) <- mkRegU
+  dst2 :: Reg (Bit 4) <- mkRegU
+
+  let vs :: Vector 2 MixPair
+      vs = MixPair { hi = r; lo = fb.first } :>
+           MixPair { hi = r; lo = fc.first } :>
+           nil
+
+  rules
+    "mux_if": when True ==>
+      let m = if cond
+              then MixPair { hi = r; lo = fa.first }
+              else MixPair { hi = r; lo = 0 }
+          q :: MixPair = unpack (pack m)
+      in  dst1 := q.hi
+    "dyn_sel": when True ==>
+      let s = select vs (_when_ gi idx)
+          q :: MixPair = unpack (pack s)
+      in  dst2 := q.hi

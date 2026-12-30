@@ -1,0 +1,7 @@
+checking package dependencies
+compiling TypeMismatch.bs
+code generation for mkTypeMismatch starts
+Compilation message: "TypeMismatch.bs", line 15, column 32: ENTERED-UNPACK-B
+Compilation message: "TypeMismatch.bs", line 10, column 36: ENTERED-PACK-A
+Verilog file created: mkTypeMismatch.v
+All packages are up to date.
