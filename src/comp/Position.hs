@@ -73,20 +73,22 @@ instance HasPosition Position where
 -- #############################################################################
 
 
+-- The first useful position, else the first one that is not noPosition,
+-- else noPosition.  This stops at the first useful position: the list is
+-- often built lazily from a walk over an expression (getIExprPosition),
+-- and looking further would walk the rest of the expression.
 firstPos :: [Position] -> Position
-firstPos ps = case filter (/= noPosition) ps of
-              []  -> noPosition
-              [p] -> p
-              psf -> firstPos2 psf
-
-firstPos2 :: [Position] -> Position
-firstPos2 [] = noPosition
-firstPos2 ps = case filter isUsefulPosition ps of
-              []  -> -- trace("none " ++ (show (length ps)) ++ "\n") $
-                     head ps
-              [p] -> p
-              filtered -> -- trace("first " ++ (show (length filtered)) ++ "\n") $
-                          head filtered
+firstPos [] = noPosition
+firstPos (p:ps)
+    | p == noPosition    = firstPos ps
+    | isUsefulPosition p = p
+    | otherwise          = go ps
+  where
+    -- Keep the first library position as the fallback throughout the scan.
+    go [] = p
+    go (q:qs)
+        | q /= noPosition && isUsefulPosition q = q
+        | otherwise = go qs
 
 -- #############################################################################
 -- #
