@@ -1,0 +1,7 @@
+TypeEqAlias PreludeBSV Prelude
+----------
+Typeclass {TypeEq#(type _v100, type _v101)} {dependencies {{_v100 determines _v101} {_v101 determines _v100}}} coherent {members {}}
+----------
+Typeclass {TypeEq#(string type _v100, string type _v101)} {dependencies {{_v100 determines _v101} {_v101 determines _v100}}} coherent {members {}}
+----------
+Alias TypeEqAlias::SatDict {TypeEq#("hello", "hello")} {position {TypeEqAlias.bs 4 5}}

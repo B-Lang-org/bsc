@@ -1,0 +1,19 @@
+package TypeEqResidualOrder2Neg where
+
+data Two a b = Two a b
+
+mkTwoRev :: Bit v -> Bit (TAdd v 1) -> Two (Bit v) (Bit (TAdd v 1))
+mkTwoRev y x = Two y x
+
+useTwo8Rev :: Two t (Bit 8) -> (t -> Bool) -> Bool
+useTwo8Rev (Two y _) k = k y
+
+struct Arm a =
+  runArm :: (TypeEq a Bool) => () -> Bool
+
+bad :: a -> Arm a
+bad _ =
+  letseq sink z = True
+         arm :: (TypeEq a Bool) => () -> Bool
+         arm _ = useTwo8Rev (mkTwoRev 0 0) sink
+  in Arm { runArm = arm }

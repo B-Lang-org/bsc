@@ -1,0 +1,18 @@
+package TypeEqGivenATF where
+
+-- The associated type of a proviso is replaced by the proviso's own
+-- parameter, whether or not the class has an instance or is coherent.
+class HasOut q o | q -> o where
+    type OutS q = o
+
+class incoherent HasOutI q o | q -> o where
+    type OutI q = o
+
+struct BoxB =
+    b :: Bool
+
+getFirst :: (HasOut q BoxB) => q -> OutS q -> Bool
+getFirst _ (BoxB { b = x }) = x
+
+getFirstI :: (HasOutI q BoxB) => q -> OutI q -> Bool
+getFirstI _ (BoxB { b = x }) = x

@@ -1,0 +1,8 @@
+package TypeEqPremiseOpaqueNeg where
+
+import TypeEqOpenSpecExport
+
+-- A proviso is not improved from an instance, so `b` is not known to be
+-- `Bool -> Bool` here (with or without `TypeEq (OutTy KeyTag) Bool`).
+bad :: (TypeEq a KeyTag, SealedPremise a b) => a -> b
+bad _ x = not x

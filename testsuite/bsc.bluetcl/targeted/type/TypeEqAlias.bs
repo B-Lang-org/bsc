@@ -1,0 +1,4 @@
+package TypeEqAlias where
+
+-- A synonym for TypeEq at the kind of strings.
+type SatDict = TypeEq "hello" "hello"

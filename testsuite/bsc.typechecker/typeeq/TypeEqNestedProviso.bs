@@ -1,0 +1,14 @@
+package TypeEqNestedProviso where
+
+-- A nested function with a context and no TypeEq context is not a local
+-- equality scope: the type of a register declared outside it can still be
+-- inferred from its uses inside the function.
+mkNestedBits :: (IsModule m c, Bits a sa) => a -> m (Reg a)
+mkNestedBits ini =
+  module
+    r <- mkReg 0
+    let upd :: (Bits b sa) => b -> Action
+        upd v = r := pack v
+    interface
+      _write x = upd x
+      _read = unpack r

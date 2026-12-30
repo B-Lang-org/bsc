@@ -1,0 +1,8 @@
+package TypeEqPrintNeg where
+
+data (Wrap :: ($ -> $ -> *) -> *) f = Wrap (Bit 8)
+
+-- The message names the class as written (TypeEq), not the class that the
+-- compiler uses internally for the string kind.
+badMismatch :: Wrap TypeEq -> Bool
+badMismatch x = x

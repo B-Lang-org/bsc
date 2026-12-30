@@ -1,0 +1,3 @@
+package TypeEqUserInstNeg where
+
+instance TypeEq Bool Bool where {}

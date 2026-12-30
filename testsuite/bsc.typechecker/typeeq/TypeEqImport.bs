@@ -1,0 +1,14 @@
+package TypeEqImport where
+
+import TypeEqExport
+
+sysTypeEqImport :: Module Empty
+sysTypeEqImport = module
+  rules
+    "run": when True ==> do
+      let v1 = expValEq (8'h10)
+          b1 = expConEq (Valid True)
+          s1 = expStrEq (TagStr :: TagStr "exported")
+          v2 = expNumEq (8'h20)
+      $display "v1=%0h b1=%0d s1=%s v2=%0h" v1 b1 s1 v2
+      $finish 0

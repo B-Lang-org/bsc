@@ -1,0 +1,9 @@
+package TypeEqGivenInstNeg where
+
+import TypeEqOpenWorldLib
+
+-- A proviso is not improved from an instance.  The caller builds the
+-- dictionary for `Rel a x`, and it may use an instance that this package
+-- cannot see, so `x` is not known to be Bool here.
+castBool :: (TypeEq a Bool, Rel a x) => a -> x -> Bool
+castBool _ x = x

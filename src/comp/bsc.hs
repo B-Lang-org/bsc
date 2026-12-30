@@ -90,7 +90,7 @@ import ISyntax(IPackage(..), IModule(..), IATFCache, mergeIATFCaches,
                IEFace(..), IDef(..), IExpr(..), fdVars)
 import ISyntaxUtil(iMkRealBool, iMkLitSize, iMkString{-, itSplit -}, isTrue)
 import InstNodes(getIStateLocs, flattenInstTree)
-import IConv(iConvPackage, iConvDef)
+import IConv(iConvPackage, iConvDef, iConvT)
 import FixupDefs(fixupDefs, updDef)
 import ISyntaxCheck(tCheckIPackage, tCheckIModule)
 import ISimplify(iSimplify)
@@ -410,7 +410,8 @@ compilePackage
 
     -- Reduce the contexts as far as possible
     start flags DFctxreduce
-    (mctx, pkgsUsedInCtxReduce, atfCacheFromCtxReduce) <- cCtxReduceIO errh flags symt11 mder
+    (mctx, pkgsUsedInCtxReduce, atfCacheFromCtxReduce, atfUnpublishedFromCtxReduce) <-
+        cCtxReduceIO errh flags symt11 mder
     t <- dump errh flags t DFctxreduce dumpnames mctx
 
     -- Rebuild the symbol table because CtxReduce has possibly changed
@@ -426,7 +427,8 @@ compilePackage
 
     -- Type check and insert dictionaries
     start flags DFtypecheck
-    (mod, tcErrors, pkgsUsedInCode, ctypeATFCache) <- cTypeCheck errh flags symt minst
+    (mod, tcErrors, pkgsUsedInCode, ctypeATFCache, ctypeATFUnpublished) <-
+        cTypeCheck errh flags symt minst
     --putStr (ppReadable mod)
     t <- dump errh flags t DFtypecheck dumpnames mod
 
@@ -530,8 +532,23 @@ compilePackage
     -- entries.  The union covers the full transitive closure because
     -- "binmods" does: each .bo's ipkg_depends records its writer's entire
     -- loaded closure (see ipkg_sigs in fixupDefs).
-    let elabATFCache = foldl' mergeIATFCaches (ipkg_atf_cache imods)
-                              [ ipkg_atf_cache m | (m, _) <- binmods ]
+    --
+    -- An imported entry was made in the instance environment of the package
+    -- that exports it.  It must not stand in for an application that this
+    -- package resolved itself, with an instance that the exporter may not
+    -- have seen.  This package's own entries come first for that reason.
+    -- For the applications that it resolved in a proof that does not
+    -- qualify for its cache, the imported entries are dropped, and
+    -- elaboration resolves them as it does on any cache miss.
+    let convT = iConvT flags internalSymt
+        unpublishedATFKeys =
+            [ (i, map convT ts)
+            | (i, ts) <- S.toList (S.union ctypeATFUnpublished atfUnpublishedFromCtxReduce) ]
+        importedATFCache =
+            foldl' (flip M.delete)
+                   (foldl' mergeIATFCaches M.empty [ ipkg_atf_cache m | (m, _) <- binmods ])
+                   unpublishedATFKeys
+        elabATFCache = mergeIATFCaches (ipkg_atf_cache imods) importedATFCache
 
     let orderGens :: IPackage HeapData -> [WrapInfo] -> [WrapInfo]
         orderGens (IPackage pid _ _ ds _) gs =
@@ -2199,11 +2216,11 @@ compileCDefToIDef errh flags dumpnames symt ipkg def =
     t <- getNow
 
     start flags DFwrapper_ctxreduce
-    (cpkg_ctx, _, _) <- cCtxReduceIO errh flags symt cpkg0
+    (cpkg_ctx, _, _, _) <- cCtxReduceIO errh flags symt cpkg0
     t <- dump errh flags t DFwrapper_ctxreduce dumpnames cpkg_ctx
 
     start flags DFwrapper_typecheck
-    (cpkg_chk, tcErrors, _usedPkgs, _wrapperATFCache) <- cTypeCheck errh flags symt cpkg_ctx
+    (cpkg_chk, tcErrors, _usedPkgs, _wrapperATFCache, _) <- cTypeCheck errh flags symt cpkg_ctx
     t <- dump errh flags t DFwrapper_typecheck dumpnames cpkg_chk
 
     start flags DFwrapper_simplified

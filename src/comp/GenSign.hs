@@ -15,7 +15,7 @@ import Error(internalError, EMsg, WMsg, ErrMsg(..),
 import Id
 import FStringCompat(FString, getFString)
 import PreStrings(fsEmpty)
-import PreIds(tmpTyVarIds, idPrelude, idPreludeBSV, mk_no)
+import PreIds(tmpTyVarIds, idPrelude, idPreludeBSV, mk_no, idTypeEq, isTypeEqDictId)
 import Position(noPosition)
 import Pragma
 import CSyntax
@@ -517,12 +517,14 @@ qualType s (TForall vs cqt) = TForall vs (qualCQType s cqt)
 qualType s t@(TDefMonad _) = internalError "qualType: TDefMonad"
 
 qualTId :: SymTab -> Id -> Id
-qualTId s i =
-    case findType s i of
-    Just (TypeInfo (Just i') _ _ _ _) -> i'
-    Just (TypeInfo Nothing _ _ _ _) ->
-        internalError ("qualTId: unexpected numeric type: " ++ ppReadable i)
-    Nothing -> i
+qualTId s i
+    | isTypeEqDictId i = setIdPosition (getPosition i) idTypeEq
+    | otherwise =
+        case findType s i of
+        Just (TypeInfo (Just i') _ _ _ _) -> i'
+        Just (TypeInfo Nothing _ _ _ _) ->
+            internalError ("qualTId: unexpected numeric type: " ++ ppReadable i)
+        Nothing -> i
 
 -- ---------------
 

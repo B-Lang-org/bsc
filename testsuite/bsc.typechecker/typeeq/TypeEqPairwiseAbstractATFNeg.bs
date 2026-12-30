@@ -1,0 +1,12 @@
+package TypeEqPairwiseAbstractATFNeg where
+
+-- A user class with an unrelated covered instance is still open-world on
+-- abstract input `t` (a downstream package can add an uncovered instance with
+-- warning T0160), so `TypeEq u t` with `D u x` and `D t y` must NOT equate `x` and `y`.
+class D a b | a -> b where
+  type Proj a = b
+
+instance D Bool Bool where {}
+
+bad :: (TypeEq u t, D u x, D t y) => u -> t -> x -> y
+bad _ _ v = v

@@ -1,0 +1,112 @@
+package TypeEqPhantomSyn where
+
+type (Phantom :: # -> *) n = Bool
+type Ignore a = Bool
+
+data Wrap a = Wrap a
+  deriving (Eq, Bits)
+
+data (ProxyN :: # -> *) n = ProxyN
+data Key a = Key
+
+class (HasNum :: * -> # -> *) a k | a -> k where
+    type AssocNum a = k
+    assocTag :: a -> Bit 1
+
+instance HasNum Bool 4 where
+    assocTag _ = 1
+
+instance HasNum (Bit 8) 9 where
+    assocTag _ = 0
+
+class PickFD k v | k -> v where
+    pickFD :: k -> v
+
+instance PickFD (Key Bool) Bool where
+    pickFD _ = True
+
+class AssocOut a e | a -> e where
+    type ElemOut a = e
+    elemVal :: a -> e
+
+instance AssocOut Bool (Bit 8) where
+    elemVal _ = 0x42
+
+-- Local TypeEq refinement across parameter-dropping numeric and stuck-ATF synonyms
+-- at distinct rigid type variables without demanding n ~ m or AssocNum a ~ AssocNum b.
+refineWrap :: (TypeEq x (Wrap (Phantom n))) => Phantom m -> x -> Wrap (Phantom m)
+refineWrap _ x = x
+
+refineStuckATF :: (HasNum a ka, HasNum b kb, TypeEq x (Wrap (Phantom (AssocNum a)))) =>
+                  a -> b -> x -> Wrap (Phantom (AssocNum b))
+refineStuckATF _ _ x = x
+
+-- Functional-dependency matching (matchFDRow) combined with local TypeEq refinement
+-- and parameter-dropping synonyms at distinct rigid numeric variables n and m,
+-- plus an unannotated outer numeric binding inside an ATF argument.
+matchFDPhantom :: (TypeEq u v, PickFD (Key u) (Phantom n)) =>
+                  ProxyN n -> ProxyN m -> Key u -> Key v -> ElemOut (Phantom m) -> ElemOut (Phantom n)
+matchFDPhantom _ _ _ kv ev =
+  let zeroK :: Bit k
+      zeroK = 0
+  in let outerBit = zeroK
+         mkP :: Bit k -> Phantom k
+         mkP _ = True
+         stepFD :: (PickFD (Key u) (Phantom n)) => Key v -> (Phantom m, ElemOut (Phantom n))
+         stepFD k =
+           let checkElem :: ElemOut (Phantom m) -> ElemOut (Phantom n)
+               checkElem x = x
+               r :: Phantom m
+               r = pickFD k
+               out = checkElem ev
+           in  (r && mkP outerBit, out)
+         (ok, res) = stepFD kv
+         fixedOuter :: Bit 4
+         fixedOuter = outerBit
+     in  if ok && fixedOuter == 0 then res else 0
+
+matchFDConcrete :: (PickFD (Key u) (Phantom n), TypeEq u v) =>
+                   Key v -> Phantom n -> Phantom m -> Ignore a -> Ignore b -> Phantom m
+matchFDConcrete kv _ _ _ _ =
+  let localPick :: (PickFD (Key u) (Phantom n)) => Key v -> Phantom m
+      localPick k = pickFD k
+  in  localPick kv
+
+sysTypeEqPhantomSyn :: Module Empty
+sysTypeEqPhantomSyn = module
+  rules
+    "run": when True ==> do
+      let p2 :: Phantom 2
+          p2 = True
+          p7 :: Phantom 7
+          p7 = True
+          p16 :: Phantom 16
+          p16 = True
+          wt3 :: Wrap (Phantom 3)
+          wt3 = Wrap True
+          wfBool :: Wrap (Phantom (AssocNum Bool))
+          wfBool = Wrap False
+          b8 :: Bit 8
+          b8 = 0x11
+          kb :: Key Bool
+          kb = Key
+          igBool :: Ignore Bool
+          igBool = True
+          igBit8 :: Ignore (Bit 8)
+          igBit8 = True
+          w1 :: Wrap (Phantom 16)
+          w1 = refineWrap p16 wt3
+          w2 :: Wrap (Phantom (AssocNum (Bit 8)))
+          w2 = refineStuckATF True b8 wfBool
+          b1 :: Phantom 7
+          b1 = matchFDConcrete kb p2 p7 igBool igBit8
+          n5 :: ProxyN 5
+          n5 = ProxyN
+          n9 :: ProxyN 9
+          n9 = ProxyN
+          e8 :: ElemOut (Phantom 9)
+          e8 = 0x3C
+          v1 :: Bit 8
+          v1 = matchFDPhantom n5 n9 kb kb e8
+      $display "w1=%0d w2=%0d b1=%0d v1=%0h" (pack w1) (pack w2) b1 v1
+      $finish 0

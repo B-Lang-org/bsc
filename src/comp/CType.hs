@@ -40,7 +40,7 @@ module CType(
   isKVar, getArgKinds, getResKind,
 
   -- ** Constructing Kinds
-  baseKVar, mkKFun,
+  baseKVar, mkKFun, typeEqDictId,
 
   -- * Type Classes
   CTypeclass(..),
@@ -72,7 +72,7 @@ import Id
 import IdPrint
 import PreIds(idArrow, idPrimPair, idPrimUnit, idBit, idString,
               idPrimAction, idAction, idActionValue_, idActionValue,
-              idTNumToStr)
+              idTNumToStr, idTypeEq, mkTypeEqDictId, isTypeEqDictId)
 import Util(itos)
 import ErrorUtil
 import Pragma(IfcPragma)
@@ -292,7 +292,10 @@ instance PPrint TyVar where
     pPrint d _ (TyVar i _ _) = ppVarId d i
 
 instance PPrint TyCon where
-    pPrint d _ (TyCon i _ _) = ppConId d i
+    pPrint d _ (TyCon i _ _)
+        | d /= PDDebug && isTypeEqDictId i =
+            ppConId d (setIdPosition (getPosition i) idTypeEq)
+        | otherwise = ppConId d i
     pPrint d _ (TyNum i _) = text (itos i)
     pPrint d _ (TyStr s _) = text (show s)
 
@@ -753,6 +756,18 @@ getResKind k = k
 mkKFun :: [Kind] -> Kind -> Kind
 mkKFun []     k = k
 mkKFun (a:as) k = Kfun a (mkKFun as k)
+
+-- Deterministic dictionary TyCon Id for TypeEq at kind k, preserving a
+-- one-(Kind, TISort)-per-Id invariant across non-* kinds.
+typeEqDictId :: Kind -> Id
+typeEqDictId KStar = idTypeEq
+typeEqDictId k     = mkTypeEqDictId (encKind k)
+  where
+    encKind KStar      = "*"
+    encKind KNum       = "#"
+    encKind KStr       = "$"
+    encKind (Kfun a b) = "(" ++ encKind a ++ "->" ++ encKind b ++ ")"
+    encKind (KVar n)   = "k" ++ itos n
 
 instance PPrint Kind where
     pPrint _ _ KStar = text "*"

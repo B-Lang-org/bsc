@@ -33,9 +33,10 @@ import CFreeVars(getFVC, getFTCC)
 import Util(separate, apFst, quote)
 
 cTypeCheck :: ErrorHandle -> Flags -> SymTab -> CPackage ->
-             IO (CPackage, Bool, S.Set Id, CATFCache)
+             IO (CPackage, Bool, S.Set Id, CATFCache, CATFKeys)
 cTypeCheck errh flags symtab (CPackage name exports imports impsigs fixs defns includes) = do
-    (typecheckedDefns, typeWarns, usedPkgs, haveErrors, atfCache) <- tiDefns errh symtab flags defns
+    (typecheckedDefns, typeWarns, usedPkgs, haveErrors, atfCache, atfUnpublished) <-
+        tiDefns errh symtab flags defns
 
     -- Issue type warnings
     when (not (null typeWarns)) $ bsWarning errh typeWarns
@@ -43,21 +44,24 @@ cTypeCheck errh flags symtab (CPackage name exports imports impsigs fixs defns i
     return (CPackage name exports imports impsigs fixs typecheckedDefns includes,
             haveErrors,
             usedPkgs,
-            atfCache)
+            atfCache,
+            atfUnpublished)
 
 
 -- type check top-level definitions in parallel (since they are independent)
 tiDefns :: ErrorHandle -> SymTab -> Flags -> [CDefn] ->
-           IO ([CDefn], [WMsg], S.Set Id, Bool, CATFCache)
+           IO ([CDefn], [WMsg], S.Set Id, Bool, CATFCache, CATFKeys)
 tiDefns errh s flags ds = do
   let ai = allowIncoherentMatches flags
-  let checkDef d = (defErr, warns, usedPkgs, atfCache)
+  let checkDef d = (defErr, warns, usedPkgs, (atfCache, atfUnpublished))
         where ti_res = runTI flags ai s $ tiOneDef d
               (warns, usedPkgs, atfCache) = (tiWarnings ti_res, tiUsedPackages ti_res, tiATFCache ti_res)
+              atfUnpublished = tiATFUnpublished ti_res
               defErr = case tiResult ti_res of
                           (Left emsgs)  -> Left emsgs
                           (Right cdefn) -> rmFreeTypeVars cdefn
-  let (checks, wss, pkgss, atfCaches) = unzip4 (map checkDef ds)
+  let (checks, wss, pkgss, atfResults) = unzip4 (map checkDef ds)
+      (atfCaches, atfUnpublisheds) = unzip atfResults
   let (errors, ds') = apFst concat $ separate checks
   let have_errors = not (null errors)
   let mkErrorDef (Left _)  (CValueSign (CDef i t _)) = Just (mkPoisonedCDefn i t)
@@ -71,11 +75,13 @@ tiDefns errh s flags ds = do
   -- Accumulate all used packages (only from the first round, poison pills don't use new symbols)
   let allUsedPkgs = S.unions pkgss
   let mergedATFCache = foldl mergeCATFCaches M.empty atfCaches
+  let mergedATFUnpublished = S.unions atfUnpublisheds
   -- XXX: we give up - some type signatures are bogus
   when ((not (null double_error_msgs)) || (have_errors && not (enablePoisonPills flags))) $
       bsError errh (nub errors) -- the underyling error should be in errors
   when (have_errors && enablePoisonPills flags) $ bsErrorNoExit errh errors
-  return (ds' ++ error_defs', concat wss, allUsedPkgs, have_errors, mergedATFCache)
+  return (ds' ++ error_defs', concat wss, allUsedPkgs, have_errors, mergedATFCache,
+          mergedATFUnpublished)
 
 nullAssump :: [Assump]
 nullAssump = []

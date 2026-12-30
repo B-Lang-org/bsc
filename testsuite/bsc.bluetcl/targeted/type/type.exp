@@ -7,3 +7,9 @@ bluetcl_run_compare_pass polyfield.tcl
 
 # ---------------
 
+# TypeEq at a kind other than * is analyzed as the class TypeEq
+
+bsc_compile TypeEqAlias.bs {-verilog -elab}
+bluetcl_run_compare_pass typeeq.tcl
+
+# ---------------

@@ -1,0 +1,17 @@
+package TypeEqSiblings where
+
+checkSiblings :: a -> Bool
+checkSiblings x =
+  let armBool :: (TypeEq a Bool) => () -> Bool
+      armBool _ = not x
+      armByte :: (TypeEq a (Bit 8)) => () -> Bit 8
+      armByte _ = x + 1
+  in True
+
+sysTypeEqSiblings :: Module Empty
+sysTypeEqSiblings = module
+  rules
+    "run": when True ==> do
+      let ok = checkSiblings (8'h42)
+      $display "ok=%0d" ok
+      $finish 0

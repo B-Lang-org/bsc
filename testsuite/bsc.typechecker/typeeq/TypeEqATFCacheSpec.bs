@@ -1,0 +1,24 @@
+package TypeEqATFCacheSpec where
+
+import TypeEqATFCacheSpecLib
+
+-- A more specific instance than the one behind the imported cache entry.
+instance Pick (OkTag, OkTag) 4 where
+  encodePick _ = 4'hA
+
+-- Every use here is under the explicit context of mkUse, so this package
+-- adds no cache entry of its own.  The uses follow the instance above.
+mkUse :: (IsModule m c, TypeEq t OkTag) => t -> m Empty
+mkUse x = module
+  rules
+    "run": when True ==> do
+      let e :: Encoded (t, t) = wrapPick (x, x)
+          w :: Integer = valueOf (PickWidth (t, t))
+          v :: Bit (PickWidth (t, t)) = case e of
+                                         Encoded b -> b
+      $display "w=%0d v=%b" w v
+      $finish 0
+
+{-# verilog sysTypeEqATFCacheSpec #-}
+sysTypeEqATFCacheSpec :: Module Empty
+sysTypeEqATFCacheSpec = mkUse OkTag

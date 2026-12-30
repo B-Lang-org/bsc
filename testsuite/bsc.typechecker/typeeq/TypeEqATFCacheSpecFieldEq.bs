@@ -1,0 +1,24 @@
+package TypeEqATFCacheSpecFieldEq where
+
+import TypeEqATFCacheSpecFieldLib
+
+-- A more specific instance than the one behind the imported cache entry.
+instance Pick (OkTag, OkTag) 4 where
+  encodePick _ = 4'hA
+
+-- Every use here is under the explicit context of mkUse, and the pair type
+-- is reached only through the type equality.
+mkUse :: (IsModule m c, TypeEq t OkTag) => t -> m Empty
+mkUse x = module
+  r :: Reg (Bit (PickWidth (t, t))) <- mkRegU
+  rules
+    "run": when True ==> do
+      case encUnknown (x, x) of
+        Encoded b -> r := b
+      case encOnes (x, x) of
+        Encoded b -> $display "w=%0d ones=%b" (encWidth (x, x)) b
+      $finish 0
+
+{-# verilog sysTypeEqATFCacheSpecFieldEq #-}
+sysTypeEqATFCacheSpecFieldEq :: Module Empty
+sysTypeEqATFCacheSpecFieldEq = mkUse OkTag

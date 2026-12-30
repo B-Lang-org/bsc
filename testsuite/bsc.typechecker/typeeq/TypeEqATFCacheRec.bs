@@ -1,0 +1,21 @@
+package TypeEqATFCacheRec where
+
+import TypeEqATFCacheRecLib
+
+-- This instance closes a cycle: RecPick RecTag needs RecPick (RecWrap RecTag),
+-- which needs RecPick RecTag again.  The proof built here for RecPick RecTag 8
+-- uses a recursive dictionary binding, so RecPickWidth RecTag = 8 must not
+-- enter the cache: elaboration has to miss and resolve it afresh.
+instance (RecPick a k) => RecPick (RecWrap a) 16 where
+  encodeRec _ = 0
+
+closedRecVal :: Integer
+closedRecVal = checkRecVal RecTag
+
+{-# verilog sysTypeEqATFCacheRec #-}
+sysTypeEqATFCacheRec :: Module Empty
+sysTypeEqATFCacheRec = module
+  rules
+    "run": when True ==> do
+      $display "wRec=%0d" closedRecVal
+      $finish 0

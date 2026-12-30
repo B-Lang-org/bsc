@@ -1,0 +1,9 @@
+package TypeEqOpenSpecGroundNeg where
+
+import TypeEqOpenSpecExport
+
+-- Even when the given input `Maybe Bool` is ground, the visible instance
+-- `Rel (Maybe t) Bool` still has a specializable input `Maybe t` (a client can
+-- declare `instance Rel (Maybe Bool) Integer`), so `x ~ Bool` is NOT proved.
+castGround :: (TypeEq a (Maybe Bool), Rel a x) => a -> x -> Bool
+castGround _ v = v

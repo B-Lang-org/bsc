@@ -38,7 +38,7 @@ doTraceCtxReduce = "-trace-ctxreduce" `elem` progArgs
 --    while solving contexts (merged with the cache from typecheck in
 --    bsc.hs and threaded through iConvPackage into elaboration)
 cCtxReduceIO :: ErrorHandle -> Flags -> SymTab -> CPackage ->
-               IO (CPackage, S.Set Id, CATFCache)
+               IO (CPackage, S.Set Id, CATFCache, CATFKeys)
 cCtxReduceIO errh flags s0 pkg@(CPackage mi exps imps impsigs fixs ds includes) = do
     s <- reducedInstHeadSymTab errh flags s0 pkg
     -- The False argument to 'runTI' indicates that incoherent instances should not be matched at this time
@@ -48,7 +48,8 @@ cCtxReduceIO errh flags s0 pkg@(CPackage mi exps imps impsigs fixs ds includes) 
     case tiResult ti_res of
       Left emsgs -> bsError errh emsgs
       Right ds' -> return (CPackage mi exps imps impsigs fixs ds' includes,
-                           tiUsedPackages ti_res, tiATFCache ti_res)
+                           tiUsedPackages ti_res, tiATFCache ti_res,
+                           tiATFUnpublished ti_res)
 
 -- The head of a derived Generic instance holds the type of each
 -- polymorphic field, and reducing the provisos of such a type can change

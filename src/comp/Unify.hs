@@ -1,11 +1,15 @@
 {-# LANGUAGE PatternGuards #-}
-module Unify(Unify(..), mayUnify, matchList) where
+module Unify(Unify(..), mayUnify, mayUnifyScoped, isUntouchable, isUnSatSyn, matchList) where
+import Data.List(foldl', genericLength, genericSplitAt)
 import Data.Maybe(isJust)
 import qualified Data.Set as S
+import Changed(Changed(..), changed2, changedOr, changedOrId)
+import Id(getIdPosition)
 import Type
 import Subst
 import CType
-import Pred(expandSyn)
+import Pred(Instantiate(..), expandSyn)
+import PreIds(idTStrCat, idTNumToStr)
 import ErrorUtil(internalError)
 import Util(fastNub)
 
@@ -19,10 +23,114 @@ doRTrace = elem "-trace-type" progArgs
 rtrace :: String -> a -> a
 rtrace s x = if doRTrace then traces s x else x
 
+mkBoundSet :: [TyVar] -> S.Set TyVar
+mkBoundSet [] = S.empty
+mkBoundSet vs = S.fromList vs
+
+-- An unsolved outer metavariable allocated before an active local-equality
+-- scope (tv_num < m, not a rigid bound variable) must not be unified or
+-- appear in deferred residual equalities inside that scope.
+isUntouchable :: Maybe Int -> [TyVar] -> TyVar -> Bool
+isUntouchable (Just m) bound_tyvars v =
+    tv_num v >= 0 && tv_num v < m && v `notElem` bound_tyvars
+isUntouchable Nothing _ _ = False
+
+isUntouchSet :: Maybe Int -> S.Set TyVar -> TyVar -> Bool
+isUntouchSet (Just m) boundSet v =
+    tv_num v >= 0 && tv_num v < m && S.notMember v boundSet
+isUntouchSet Nothing _ _ = False
+
+isFixedSet :: Maybe Int -> S.Set TyVar -> TyVar -> Bool
+isFixedSet mMark boundSet v =
+    tv_num v == boundTyVarNo || S.member v boundSet || isUntouchSet mMark boundSet v
+
+isStrTFunAp :: Type -> Bool
+isStrTFunAp (TAp f _) =
+    case leftCon f of
+      Just i -> i == idTStrCat || i == idTNumToStr
+      Nothing -> False
+isStrTFunAp _ = False
+
+splitTApFast :: Type -> (Type, [Type])
+splitTApFast t0 = walk t0 []
+  where
+    walk (TAp f a) acc = walk f (a : acc)
+    walk f         acc = (f, acc)
+
+isSatSyn :: Type -> Bool
+isSatSyn t =
+    case splitTApFast t of
+      (TCon (TyCon _ _ (TItype n _)), as) -> genericLength as >= n
+      _ -> False
+
+stepSatSynOrId :: Type -> Type
+stepSatSynOrId t =
+    case splitTApFast t of
+      (TCon (TyCon synId _ (TItype n body)), as)
+        | genericLength as >= n ->
+            let (as1, as2) = genericSplitAt n as
+                body' = setTypePosition (getIdPosition synId) body
+            in  foldl' TAp (inst as1 body') as2
+      _ -> t
+
+hasSatSyn :: Type -> Bool
+hasSatSyn t@(TAp _ _) =
+    let (f, as) = splitTApFast t
+    in  case f of
+          TCon (TyCon _ _ (TItype n _)) | genericLength as >= n -> True
+          _ -> hasSatSyn f || any hasSatSyn as
+hasSatSyn (TCon (TyCon _ _ (TItype 0 _))) = True
+hasSatSyn _ = False
+
+expandSatSyns :: Type -> Type
+expandSatSyns = changedOrId go
+  where
+    go (TCon (TyCon synId _ (TItype 0 body))) =
+        let stepped = setTypePosition (getIdPosition synId) body
+        in  Changed (changedOr stepped (go stepped))
+    go t@(TAp _ _) =
+        let (f, as) = splitTApFast t
+        in  case f of
+              TCon (TyCon synId _ (TItype n body))
+                | genericLength as >= n ->
+                    let (as1, as2) = genericSplitAt n as
+                        body' = setTypePosition (getIdPosition synId) body
+                        stepped = foldl' TAp (inst as1 body') as2
+                    in  Changed (changedOr stepped (go stepped))
+              _ -> changed2 (foldl' TAp) f as (go f) (goList as)
+    go _ = Unchanged
+    goList [] = Unchanged
+    goList (x : xs) = changed2 (:) x xs (go x) (goList xs)
+
+groundClashPair :: (Type, Type) -> Bool
+groundClashPair (TCon (TyNum n1 _), TCon (TyNum n2 _)) = n1 /= n2
+groundClashPair (TCon (TyStr s1 _), TCon (TyStr s2 _)) = s1 /= s2
+groundClashPair _ = False
+
+finalizeScopedSet :: Maybe Int -> S.Set TyVar -> (Subst, [(Type, Type)]) -> Maybe (Subst, [(Type, Type)])
+finalizeScopedSet _ _ res@(_, []) = Just res
+finalizeScopedSet mMark boundSet (s, eqs0) =
+    let isUntouch = isUntouchSet mMark boundSet
+        normOne (l, r) =
+            let l' = expandSyn (if isNullSubst s then l else apSub s l)
+                r' = expandSyn (if isNullSubst s then r else apSub s r)
+            in  (l', r')
+        normPairs = fastNub [ pr
+                            | raw <- eqs0
+                            , let pr@(l', r') = normOne raw
+                            , l' /= r' ]
+        untouchableHit (l', r') =
+            any isUntouch (tv l') || any isUntouch (tv r')
+    in  if isJust mMark && (any groundClashPair normPairs || any untouchableHit normPairs)
+        then Nothing
+        else Just (s, normPairs)
+
 class Unify t where
     mgu :: [TyVar] {- bound type vars: don't substitute -}
         -- result: list of substitutions and required type equalities
         -> t -> t -> Maybe (Subst, [(Type, Type)])
+    mguScoped :: Maybe Int -> [TyVar]
+              -> t -> t -> Maybe (Subst, [(Type, Type)])
     -- Variant for checks that ask "could these ever be equal under
     -- some instantiation?" rather than "unify these now": a bound
     -- variable may be bound to a type that is not a variable.  The
@@ -37,35 +145,82 @@ class Unify t where
     mguModal :: [TyVar] -> t -> t -> Maybe (Subst, [(Type, Type)])
     -- Conservative possibility probe with fixed enclosing bound variables:
     -- keeps bound_tyvars rigid while allowing pending residuals (including
-    -- quantified TForall residuals).  Call it through mayUnify, which
-    -- returns only a Bool, so that pending residuals cannot be consumed
-    -- as solved unifiers.
-    mguPending :: [TyVar] -> t -> t -> Maybe (Subst, [(Type, Type)])
+    -- quantified TForall residuals).  Call it through mayUnify or
+    -- mayUnifyScoped, which return only a Bool, so that pending residuals
+    -- cannot be consumed as solved unifiers.
+    mguPending :: Maybe Int -> [TyVar] -> t -> t -> Maybe (Subst, [(Type, Type)])
 
 mayUnify :: Unify t => [TyVar] -> t -> t -> Bool
-mayUnify bound_tyvars x y = isJust (mguPending bound_tyvars x y)
+mayUnify = mayUnifyScoped Nothing
+
+mayUnifyScoped :: Unify t => Maybe Int -> [TyVar] -> t -> t -> Bool
+mayUnifyScoped mMark bound_tyvars x y = isJust (mguPending mMark bound_tyvars x y)
 
 instance Unify Type where
-    mgu        = mguWork True True
-    mguModal   = mguWork False False
-    mguPending = mguWork True False
+    mgu bvs              = mguWork True  True  Nothing  (mkBoundSet bvs)
+    mguScoped mMark bvs  = mguWork True  True  mMark    (mkBoundSet bvs)
+    mguModal bvs         = mguWork False False Nothing  (mkBoundSet bvs)
+    mguPending mMark bvs = mguWork True  False mMark    (mkBoundSet bvs)
 
-mguWork :: Bool -> Bool -> [TyVar] -> Type -> Type -> Maybe (Subst, [(Type, Type)])
+-- Short-circuit reflexive equality first, and commit syntactic unification on
+-- type synonyms only when it succeeds with zero residual equalities (preserving
+-- touchable parameter inference on synonyms such as `RFIndex` and `TLMId`).
+-- Whenever syntactic unification fails or would emit deferred residual
+-- equalities (for example on a parameter-dropping or non-injective synonym at
+-- distinct rigid `KNum` or stuck-ATF arguments), expand saturated synonyms
+-- rather than demanding equality of the unexpanded synonym arguments.
+mguWork :: Bool -> Bool -> Maybe Int -> S.Set TyVar -> Type -> Type -> Maybe (Subst, [(Type, Type)])
+mguWork respectBVs rejectSkolEqs mMark boundSet t1 t2
+    | t1 == t2 = Just (nullSubst, [])
+    | otherwise =
+        case mguWorkSyntactic respectBVs rejectSkolEqs mMark boundSet t1 t2 of
+          res@(Just (_, [])) -> res
+          res
+            | isSatSyn t1 || isSatSyn t2 ->
+                let t1' = stepSatSynOrId t1
+                    t2' = stepSatSynOrId t2
+                in  mguWork respectBVs rejectSkolEqs mMark boundSet t1' t2'
+            | Nothing <- res
+            , hasSatSyn t1 || hasSatSyn t2 ->
+                mguWork respectBVs rejectSkolEqs mMark boundSet (expandSatSyns t1) (expandSatSyns t2)
+            | otherwise -> res
+
+mguWorkSyntactic :: Bool -> Bool -> Maybe Int -> S.Set TyVar -> Type -> Type -> Maybe (Subst, [(Type, Type)])
 -- an unreducable ATF application: identical types unify cleanly (reflexivity);
 -- different types generate a deferred equality constraint.
-mguWork _ _ bound_tyvars t1 t2
-    | isATFAp t1 || isATFAp t2 = atfUnify bound_tyvars t1 t2
-mguWork _ _ bound_tyvars t1 t2
+mguWorkSyntactic _ _ mMark boundSet t1 t2
+    | isATFAp t1 || isATFAp t2 = atfUnify mMark boundSet t1 t2
+mguWorkSyntactic respectBVs rejectSkolEqs mMark boundSet t1 t2
+    | isStrTFunAp t1 || isStrTFunAp t2 =
+        case sameFunArgs of
+          res@(Just _) -> res
+          Nothing      -> strTFunUnify mMark boundSet t1 t2
+  where
+    -- Equal arguments give equal results, so two applications of the same
+    -- function unify when their arguments do.  A residual equality alone
+    -- would leave the variables of an instantiated signature unbound.
+    sameFunArgs =
+        case (splitTAp t1, splitTAp t2) of
+          ((TCon c1, as1), (TCon c2, as2))
+            | c1 == c2 && length as1 == length as2 -> unifyArgs as1 as2
+          _ -> Nothing
+    unifyArgs (a : as) (b : bs) = do
+        (s1, eqs1) <- mguWork respectBVs rejectSkolEqs mMark boundSet a b
+        (s2, eqs2) <- unifyArgs (apSub s1 as) (apSub s1 bs)
+        finalizeScopedSet mMark boundSet (s2 @@ s1, eqs1 ++ eqs2)
+    unifyArgs _ _ = Just (nullSubst, [])
+mguWorkSyntactic _ _ mMark boundSet t1 t2
     | kind t1 == KNum =
   case kind t2 of
-    KNum -> numUnify bound_tyvars t1 t2
+    KNum -> numUnify mMark boundSet t1 t2
     _ -> internalError("unify kind mismatch: " ++ ppReadable(t1, kind t1, t2, kind t2))
-mguWork respectBVs rejectSkolEqs bound_tyvars (TAp l r) (TAp l' r') = do
-    (s1, eqs1) <- mguWork respectBVs rejectSkolEqs bound_tyvars l l'
-    (s2, eqs2) <- mguWork respectBVs rejectSkolEqs bound_tyvars (apSub s1 r) (apSub s1 r')
-    Just (s2 @@ s1, fastNub (eqs1 ++ eqs2))
+mguWorkSyntactic respectBVs rejectSkolEqs mMark boundSet (TAp l r) (TAp l' r') = do
+    (s1, eqs1) <- mguWork respectBVs rejectSkolEqs mMark boundSet l l'
+    (s2, eqs2) <- mguWork respectBVs rejectSkolEqs mMark boundSet (apSub s1 r) (apSub s1 r')
+    finalizeScopedSet mMark boundSet (s2 @@ s1, eqs1 ++ eqs2)
 -- don't substitute a variable for itself
-mguWork _ _ bound_tyvars tu@(TVar u) tv@(TVar v) = varUnify bound_tyvars u v tu tv
+mguWorkSyntactic _ _ mMark boundSet tu@(TVar u) tv@(TVar v) =
+    varUnify mMark boundSet u v tu tv
 -- A bound (rigid, signature-quantified) variable is never
 -- substituted during typechecking: its binder fixes it.
 -- At value kinds a rigid variable cannot equal any non-variable
@@ -77,13 +232,13 @@ mguWork _ _ bound_tyvars tu@(TVar u) tv@(TVar v) = varUnify bound_tyvars u v tu 
 -- CtxRed the signature's own variables are not yet in the bound
 -- set while it is being reduced, so they remain substitutable
 -- there, by design.)
-mguWork respectBVs _ bound_tyvars (TVar u) t
-    | tv_num u /= boundTyVarNo && (not respectBVs || u `notElem` bound_tyvars) = varBindWithEqs u t
-    | otherwise                                                                = Nothing
-mguWork respectBVs _ bound_tyvars t (TVar u)
-    | tv_num u /= boundTyVarNo && (not respectBVs || u `notElem` bound_tyvars) = varBindWithEqs u t
-    | otherwise                                                                = Nothing
-mguWork respectBVs rejectSkolEqs bound_tyvars tf1@(TForall vs1 q1@(CQType ps1 _)) tf2@(TForall vs2 q2@(CQType ps2 _))
+mguWorkSyntactic respectBVs _ mMark boundSet (TVar u) t
+    | tv_num u /= boundTyVarNo && (not respectBVs || not (isFixedSet mMark boundSet u)) = varBindWithEqs u t
+    | otherwise = Nothing
+mguWorkSyntactic respectBVs _ mMark boundSet t (TVar u)
+    | tv_num u /= boundTyVarNo && (not respectBVs || not (isFixedSet mMark boundSet u)) = varBindWithEqs u t
+    | otherwise = Nothing
+mguWorkSyntactic respectBVs rejectSkolEqs mMark boundSet tf1@(TForall vs1 q1@(CQType ps1 _)) tf2@(TForall vs2 q2@(CQType ps2 _))
     -- The variables of a quantifier are named by position (mkTForall), so
     -- the usual case of two equal types needs no instantiation.
     | tf1 == tf2 = Just (nullSubst, [])
@@ -91,7 +246,7 @@ mguWork respectBVs rejectSkolEqs bound_tyvars tf1@(TForall vs1 q1@(CQType ps1 _)
     , map tv_kind vs1 == map tv_kind vs2
     , length ps1 == length ps2
     , map cpred_tc ps1 == map cpred_tc ps2 = do
-        let avoidIds = S.unions [S.fromList (map getTyVarId bound_tyvars),
+        let avoidIds = S.unions [S.map getTyVarId boundSet,
                                  allTyVarIds tf1, allTyVarIds tf2]
             skols = freshForallSkolems avoidIds (map tv_kind vs1)
             skolSet = S.fromList skols
@@ -101,13 +256,13 @@ mguWork respectBVs rejectSkolEqs bound_tyvars tf1@(TForall vs1 q1@(CQType ps1 _)
             rhsTys = map expandSyn (b2' : concatMap cpred_args ps2')
             unifySeq _ [] [] = Just (nullSubst, [])
             unifySeq bnd (x:xs) (y:ys) = do
-                (s1, eqs1) <- mguWork respectBVs rejectSkolEqs bnd x y
+                (s1, eqs1) <- mguWork respectBVs rejectSkolEqs mMark bnd x y
                 let xs' = if isNullSubst s1 then xs else apSub s1 xs
                     ys' = if isNullSubst s1 then ys else apSub s1 ys
                 (s2, eqs2) <- unifySeq bnd xs' ys'
                 return (s2 @@ s1, fastNub (eqs1 ++ eqs2))
             unifySeq _ _ _ = Nothing
-        (s, eqs) <- unifySeq (skols ++ bound_tyvars) lhsTys rhsTys
+        (s, eqs) <- unifySeq (S.union skolSet boundSet) lhsTys rhsTys
         let eqs' = [ (l', r')
                    | (l, r) <- eqs
                    , let l' = expandSyn (if isNullSubst s then l else apSub s l)
@@ -121,59 +276,79 @@ mguWork respectBVs rejectSkolEqs bound_tyvars tf1@(TForall vs1 q1@(CQType ps1 _)
             -- to hold by instantiating another variable in it.  Without
             -- one it never holds.
             canBind v = tv_num v /= boundTyVarNo &&
-                        (not respectBVs || v `notElem` bound_tyvars)
+                        (not respectBVs || not (isFixedSet mMark boundSet v))
             neverHolds eq@(l', r') = mentionsSkol eq && not (any canBind (tv l' ++ tv r'))
             tf1' = if isNullSubst s then tf1 else apSub s tf1
             tf2' = if isNullSubst s then tf2 else apSub s tf2
         if substEscaped || (rejectSkolEqs && hasSkolEqs) || any neverHolds eqs'
           then Nothing
-          else Just (s, if hasSkolEqs then (tf1', tf2') : outerEqs else outerEqs)
-mguWork _ _ _ (TCon tc1) (TCon tc2) | tc1==tc2 = Just (nullSubst, [])
-mguWork _ _ _ _ _ = Nothing
+          else do
+            (sOut, checkedOuter) <- finalizeScopedSet mMark boundSet (s, outerEqs)
+            return (sOut, if hasSkolEqs then (tf1', tf2') : checkedOuter else checkedOuter)
+mguWorkSyntactic _ _ _ _ (TCon tc1) (TCon tc2) | tc1 == tc2 = Just (nullSubst, [])
+mguWorkSyntactic _ _ _ _ _ _ = Nothing
 
-atfUnify :: [TyVar] -> Type -> Type -> Maybe (Subst, [(Type, Type)])
-atfUnify bound_tyvars t1 t2
+emitResidualEq :: Maybe Int -> S.Set TyVar -> Type -> Type -> Maybe (Subst, [(Type, Type)])
+emitResidualEq mMark boundSet t1 t2 =
+    let t1' = expandSyn t1
+        t2' = expandSyn t2
+    in  if t1' == t2'
+        then Just (nullSubst, [])
+        else if isJust mMark && groundClashPair (t1', t2')
+             || any (isUntouchSet mMark boundSet) (tv t1')
+             || any (isUntouchSet mMark boundSet) (tv t2')
+        then Nothing
+        else Just (nullSubst, [(t1', t2')])
+
+atfUnify :: Maybe Int -> S.Set TyVar -> Type -> Type -> Maybe (Subst, [(Type, Type)])
+atfUnify _ _ t1 t2
     | t1 == t2 = Just (nullSubst, [])
 -- prefer an equality constraint to unifying a bound type variable
 -- or defining a variable in terms of itself
-atfUnify bound_tyvars (TVar u) t
-    | not (u `elem` (bound_tyvars ++ tv t)) = varBindWithEqs u t
-atfUnify bound_tyvars t (TVar u)
-    | not (u `elem` (bound_tyvars ++ tv t)) = varBindWithEqs u t
-atfUnify bound_tyvars t1 t2 = Just (nullSubst, [(t1,t2)])
+atfUnify mMark boundSet (TVar u) t
+    | not (isFixedSet mMark boundSet u) && u `notElem` tv t = varBindWithEqs u t
+atfUnify mMark boundSet t (TVar u)
+    | not (isFixedSet mMark boundSet u) && u `notElem` tv t = varBindWithEqs u t
+atfUnify mMark boundSet t1 t2 = emitResidualEq mMark boundSet t1 t2
 
-numUnify :: [TyVar] -> Type -> Type -> Maybe (Subst, [(Type, Type)])
-numUnify bound_tyvars t1 t2
+strTFunUnify :: Maybe Int -> S.Set TyVar -> Type -> Type -> Maybe (Subst, [(Type, Type)])
+strTFunUnify _ _ t1 t2
     | t1 == t2 = Just (nullSubst, [])
-numUnify bound_tyvars (TCon (TyNum n1 _)) (TCon (TyNum n2 _))
+strTFunUnify _ _ (TCon (TyStr s1 _)) (TCon (TyStr s2 _))
+    | s1 /= s2 = Nothing
+strTFunUnify mMark boundSet (TVar u) t
+    | not (isFixedSet mMark boundSet u) && u `notElem` tv t = varBindWithEqs u t
+strTFunUnify mMark boundSet t (TVar u)
+    | not (isFixedSet mMark boundSet u) && u `notElem` tv t = varBindWithEqs u t
+strTFunUnify mMark boundSet t1 t2 = emitResidualEq mMark boundSet t1 t2
+
+numUnify :: Maybe Int -> S.Set TyVar -> Type -> Type -> Maybe (Subst, [(Type, Type)])
+numUnify _ _ t1 t2
+    | t1 == t2 = Just (nullSubst, [])
+numUnify _ _ (TCon (TyNum n1 _)) (TCon (TyNum n2 _))
     | n1 /= n2 = Nothing
-numUnify bound_tyvars tu@(TVar u) tv@(TVar v) =
-    case (varUnify bound_tyvars u v tu tv) of
-      Nothing -> Just (nullSubst, [(tu,tv)])
+numUnify mMark boundSet tu@(TVar u) tv@(TVar v) =
+    case varUnify mMark boundSet u v tu tv of
+      Nothing -> emitResidualEq mMark boundSet tu tv
       res@(Just _) -> res
--- if the type we're unifying against has no type variables
--- (e.g. a number) then just do the substitution
--- should not be necessary because of bound variable handling in ctxreduce
--- numUnify bound_tyvars (TVar u) t | null (tv t) = varBind u t
--- numUnify bound_tyvars t (TVar u) | null (tv t) = varBind u t
 -- prefer an equality constraint to unifying a bound type variable
 -- or defining a variable in terms of itself
-numUnify bound_tyvars (TVar u) t
-    | not (u `elem` (bound_tyvars ++ tv t)) = varBindWithEqs u t
-numUnify bound_tyvars t (TVar u)
-    | not (u `elem` (bound_tyvars ++ tv t)) = varBindWithEqs u t
-numUnify bound_tyvars t1 t2 = Just (nullSubst, [(t1,t2)])
+numUnify mMark boundSet (TVar u) t
+    | not (isFixedSet mMark boundSet u) && u `notElem` tv t = varBindWithEqs u t
+numUnify mMark boundSet t (TVar u)
+    | not (isFixedSet mMark boundSet u) && u `notElem` tv t = varBindWithEqs u t
+numUnify mMark boundSet t1 t2 = emitResidualEq mMark boundSet t1 t2
 
-varUnify :: [TyVar] -> TyVar -> TyVar -> Type -> Type -> Maybe (Subst, [(Type, Type)])
-varUnify bound_tyvars u v tu tv
+varUnify :: Maybe Int -> S.Set TyVar -> TyVar -> TyVar -> Type -> Type -> Maybe (Subst, [(Type, Type)])
+varUnify _ _ u v _ _
     | u == v = Just (nullSubst, [])
-    | uFixed && vFixed = Nothing
-    | uFixed = varBindWithEqs v tu
-    | vFixed = varBindWithEqs u tv
-  where
-    uFixed = tv_num u == boundTyVarNo || u `elem` bound_tyvars
-    vFixed = tv_num v == boundTyVarNo || v `elem` bound_tyvars
-varUnify bound_tyvars u@(TyVar _ nu _) v@(TyVar _ nv _) tu tv
+varUnify mMark boundSet u v tu tv
+    -- don't substitute one bound or untouchable var for another
+    | isFixedSet mMark boundSet u, isFixedSet mMark boundSet v = Nothing
+    -- don't substitute a bound or untouchable var with a touchable var
+    | isFixedSet mMark boundSet u = varBindWithEqs v tu
+    | isFixedSet mMark boundSet v = varBindWithEqs u tv
+varUnify _ _ u@(TyVar _ nu _) v@(TyVar _ nv _) tu tv
     | (isGeneratedTVar u) && (isGeneratedTVar v) =
         case (compare nu nv) of
           GT -> varBindWithEqs u tv
@@ -182,29 +357,28 @@ varUnify bound_tyvars u@(TyVar _ nu _) v@(TyVar _ nv _) tu tv
 -- varUnify fall-throughs for ctxreduce
     | isGeneratedTVar u = varBindWithEqs u tv
     | isGeneratedTVar v = varBindWithEqs v tu
-varUnify bound_tyvars u v tu tv = varBindWithEqs u tv
-    {- traces ("varUnify fall-through (no generated): " ++
-            ppReadable (bound_tyvars, u, tv)) $ varBind u tv -}
+varUnify _ _ u _ _ tv = varBindWithEqs u tv
 
 instance (Types t, Unify t) => Unify [t] where
-    mgu bound_tyvars (x:xs) (y:ys) = do
-        (s1,eqs1) <- mgu bound_tyvars x y
-        (s2,eqs2) <- mgu bound_tyvars (apSub s1 xs) (apSub s1 ys)
-        return (s2 @@ s1, fastNub (eqs1 ++ eqs2))
-    mgu bound_tyvars []     []     = return (nullSubst, [])
-    mgu bound_tyvars _      _      = Nothing
+    mgu = mguScoped Nothing
+    mguScoped mMark bound_tyvars (x:xs) (y:ys) = do
+        (s1,eqs1) <- mguScoped mMark bound_tyvars x y
+        (s2,eqs2) <- mguScoped mMark bound_tyvars (apSub s1 xs) (apSub s1 ys)
+        finalizeScopedSet mMark (mkBoundSet bound_tyvars) (s2 @@ s1, eqs1 ++ eqs2)
+    mguScoped _ _ [] [] = return (nullSubst, [])
+    mguScoped _ _ _  _  = Nothing
     mguModal bound_tyvars (x:xs) (y:ys) = do
         (s1,eqs1) <- mguModal bound_tyvars x y
         (s2,eqs2) <- mguModal bound_tyvars (apSub s1 xs) (apSub s1 ys)
         return (s2 @@ s1, fastNub (eqs1 ++ eqs2))
-    mguModal bound_tyvars []     []     = return (nullSubst, [])
-    mguModal bound_tyvars _      _      = Nothing
-    mguPending bound_tyvars (x:xs) (y:ys) = do
-        (s1,eqs1) <- mguPending bound_tyvars x y
-        (s2,eqs2) <- mguPending bound_tyvars (apSub s1 xs) (apSub s1 ys)
-        return (s2 @@ s1, fastNub (eqs1 ++ eqs2))
-    mguPending _            []     []     = return (nullSubst, [])
-    mguPending _            _      _      = Nothing
+    mguModal _ [] [] = return (nullSubst, [])
+    mguModal _ _  _  = Nothing
+    mguPending mMark bound_tyvars (x:xs) (y:ys) = do
+        (s1,eqs1) <- mguPending mMark bound_tyvars x y
+        (s2,eqs2) <- mguPending mMark bound_tyvars (apSub s1 xs) (apSub s1 ys)
+        finalizeScopedSet mMark (mkBoundSet bound_tyvars) (s2 @@ s1, eqs1 ++ eqs2)
+    mguPending _ _ [] [] = return (nullSubst, [])
+    mguPending _ _ _  _  = Nothing
 
 varBindWithEqs :: TyVar -> Type -> Maybe (Subst, [(Type, Type)])
 varBindWithEqs u t = fmap no_eqs $ varBind u t
@@ -212,7 +386,7 @@ varBindWithEqs u t = fmap no_eqs $ varBind u t
 
 varBind :: TyVar -> Type -> Maybe Subst
 varBind u t | t == TVar u      = Just nullSubst
-            | isUnSatSyn t               = Nothing
+            | isUnSatSyn t     = Nothing
             | u `elem` tv t    = Nothing
             | kind u == kind t = Just (u +-> t)
             | otherwise        = Nothing

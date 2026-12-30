@@ -1,0 +1,11 @@
+package TypeEqOuterNumUntouchableNeg where
+
+idBit :: Bit k -> Bit k
+idBit x = x
+
+demo :: Bit n -> Bool
+demo v =
+  letseq z = idBit _
+         arm8 :: (TypeEq (Bit n) (Bit 8)) => () -> Bit 8
+         arm8 _ = z + v
+  in True

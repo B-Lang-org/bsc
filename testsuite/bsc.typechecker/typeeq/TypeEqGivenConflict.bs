@@ -1,0 +1,17 @@
+package TypeEqGivenConflict where
+
+class Pick x y | x -> y where
+  pick :: x -> y
+
+instance Pick (Maybe t) Bool where
+  pick _ = True
+
+useBoth :: (b -> Integer) -> b -> Integer
+useBoth f x = f x
+
+-- Written without TypeEq this compiles; the TypeEq form must behave the same.
+direct :: (Pick (Maybe Bool) Integer) => Integer
+direct = useBoth (\z -> pick (Valid z)) True
+
+viaTypeEq :: (Pick a Integer, TypeEq a (Maybe Bool)) => a -> Integer
+viaTypeEq _ = useBoth (\z -> pick (Valid z)) True

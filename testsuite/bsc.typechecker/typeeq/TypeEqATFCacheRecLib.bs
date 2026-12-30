@@ -1,0 +1,22 @@
+package TypeEqATFCacheRecLib where
+
+data RecTag = RecTag
+data RecWrap a = RecWrap
+
+class (RecPick :: * -> # -> *) a n | a -> n where
+  type RecPickWidth a = n
+  encodeRec :: a -> Bit n
+
+-- No instance for RecWrap exists here, so this context stays a premise.
+instance (RecPick (RecWrap RecTag) m) => RecPick RecTag 8 where
+  encodeRec _ = 8'h5A
+
+data EncodedRec a = EncodedRec (Bit (RecPickWidth a))
+
+wrapRec :: (RecPick a n) => a -> EncodedRec a
+wrapRec x = EncodedRec (encodeRec x)
+
+checkRecVal :: (RecPick a n) => a -> Integer
+checkRecVal x =
+  case wrapRec x of
+    EncodedRec b -> if msb b == 0 then valueOf (RecPickWidth a) else 0

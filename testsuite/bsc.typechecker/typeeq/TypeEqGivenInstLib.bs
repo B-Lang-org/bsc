@@ -1,0 +1,15 @@
+package TypeEqGivenInstLib where
+
+class SizeFor a n | a -> n where
+  szId :: a -> Bit n -> Bit n
+
+-- general instance for every Maybe type
+instance SizeFor (Maybe a) 8 where
+  szId _ x = x
+
+struct Fn k =
+  run :: (SizeFor k n) => k -> Bit n -> Bit 4
+
+-- the dictionary SizeFor (Maybe a) 8 is built here from the general instance
+applyFn :: Fn (Maybe a) -> Maybe a -> Bit 8 -> Bit 4
+applyFn f x v = f.run x v

@@ -1,0 +1,22 @@
+package TypeEqATFCacheSpecLib where
+
+data OkTag = OkTag
+
+class (Pick :: * -> # -> *) a n | a -> n where
+  type PickWidth a = n
+  encodePick :: a -> Bit n
+
+instance Pick OkTag 16 where
+  encodePick _ = 16'h1234
+
+instance (Pick a sa, Pick b sb) => Pick (a, b) (TAdd sa sb) where
+  encodePick (x, y) = encodePick x ++ encodePick y
+
+data Encoded a = Encoded (Bit (PickWidth a))
+
+wrapPick :: (Pick a n) => a -> Encoded a
+wrapPick x = Encoded (encodePick x)
+
+-- A closed use at the pair type: PickWidth (OkTag, OkTag) = 32 enters the cache.
+closedCoherent :: Encoded (OkTag, OkTag)
+closedCoherent = wrapPick (OkTag, OkTag)

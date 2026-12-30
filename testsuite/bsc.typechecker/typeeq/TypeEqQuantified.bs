@@ -1,0 +1,18 @@
+package TypeEqQuantified where
+
+-- `Rep PolyId` contains a quantified field type.  A TypeEq proviso with such
+-- a type on one side is kept through the internal passes.
+struct PolyId =
+    ident :: x -> x
+
+castTo :: (TypeEq a (Rep PolyId)) => Rep PolyId -> a
+castTo r = r
+
+castFrom :: (TypeEq a (Rep PolyId)) => a -> Rep PolyId
+castFrom x = x
+
+applyRepFn :: (TypeEq a (Rep PolyId -> Bool)) => a
+applyRepFn _ = True
+
+castSym :: (TypeEq (Rep PolyId) a) => a -> Rep PolyId
+castSym x = x

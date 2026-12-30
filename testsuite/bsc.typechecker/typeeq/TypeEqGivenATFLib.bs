@@ -1,0 +1,14 @@
+package TypeEqGivenATFLib where
+
+-- This package has no instance of HasView.  The context of useView alone
+-- says that View a is ViewS Bool, and the struct pattern needs that.
+
+class HasView a r | a -> r where
+    type View a = r
+
+struct ViewS t =
+    fn  :: b -> (b, t)
+    tag :: t
+
+useView :: (HasView a (ViewS Bool)) => a -> View a -> (Bit 8, Bool)
+useView _ (ViewS { fn = f }) = if (f True).fst then f 8'h5C else (0, False)

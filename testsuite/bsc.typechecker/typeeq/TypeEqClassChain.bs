@@ -1,0 +1,88 @@
+package TypeEqClassChain where
+
+-- Fourteen classes, each with an instance that has two premises of the class
+-- before it.  Deciding whether the functional dependency of the last class is
+-- covered must not walk the premises once per path (that took minutes).
+
+class C0 a x | a -> x where
+  type T0 a = x
+
+instance C0 Bool Bool where {}
+
+class C1 a x | a -> x where
+  type T1 a = x
+
+instance (C0 a x, C0 b y) => C1 (a, b) (x, y) where {}
+
+class C2 a x | a -> x where
+  type T2 a = x
+
+instance (C1 a x, C1 b y) => C2 (a, b) (x, y) where {}
+
+class C3 a x | a -> x where
+  type T3 a = x
+
+instance (C2 a x, C2 b y) => C3 (a, b) (x, y) where {}
+
+class C4 a x | a -> x where
+  type T4 a = x
+
+instance (C3 a x, C3 b y) => C4 (a, b) (x, y) where {}
+
+class C5 a x | a -> x where
+  type T5 a = x
+
+instance (C4 a x, C4 b y) => C5 (a, b) (x, y) where {}
+
+class C6 a x | a -> x where
+  type T6 a = x
+
+instance (C5 a x, C5 b y) => C6 (a, b) (x, y) where {}
+
+class C7 a x | a -> x where
+  type T7 a = x
+
+instance (C6 a x, C6 b y) => C7 (a, b) (x, y) where {}
+
+class C8 a x | a -> x where
+  type T8 a = x
+
+instance (C7 a x, C7 b y) => C8 (a, b) (x, y) where {}
+
+class C9 a x | a -> x where
+  type T9 a = x
+
+instance (C8 a x, C8 b y) => C9 (a, b) (x, y) where {}
+
+class C10 a x | a -> x where
+  type T10 a = x
+
+instance (C9 a x, C9 b y) => C10 (a, b) (x, y) where {}
+
+class C11 a x | a -> x where
+  type T11 a = x
+
+instance (C10 a x, C10 b y) => C11 (a, b) (x, y) where {}
+
+class C12 a x | a -> x where
+  type T12 a = x
+
+instance (C11 a x, C11 b y) => C12 (a, b) (x, y) where {}
+
+class C13 a x | a -> x where
+  type T13 a = x
+
+instance (C12 a x, C12 b y) => C13 (a, b) (x, y) where {}
+
+class C14 a x | a -> x where
+  type T14 a = x
+
+instance (C13 a x, C13 b y) => C14 (a, b) (x, y) where {}
+
+instance C14 Bool Bool where {}
+
+h :: T14 Bool -> Bool
+h v = v
+
+g :: (C14 q z) => q -> T14 q -> z
+g _ v = v

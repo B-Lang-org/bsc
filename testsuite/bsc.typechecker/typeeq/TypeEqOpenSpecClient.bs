@@ -1,0 +1,25 @@
+package TypeEqOpenSpecClient where
+
+import TypeEqOpenSpecExport
+
+-- Client owns Fresh and legally specializes `Rel (Maybe Fresh) Integer`, and
+-- also specializes `Rel (Maybe Bool) Integer` at a ground input.
+data Fresh = Fresh
+instance Rel (Maybe Fresh) Integer where {}
+instance Rel (Maybe Bool) Integer where {}
+
+-- Client supplies `HasOut KeyTag Bool`.
+instance HasOut KeyTag Bool where {}
+
+useRel :: (Rel a x) => a -> x -> x
+useRel _ v = v
+
+{-# verilog sysTypeEqOpenSpecClient #-}
+sysTypeEqOpenSpecClient :: Module Empty
+sysTypeEqOpenSpecClient = module
+  rules
+    "run": when True ==> do
+      let n :: Integer = useRel (Valid Fresh) 42 + useRel (Valid True) 0
+          b1 = projOut KeyTag True && (mkGuardedOk True).pingOk True
+      $display "n=%0d b1=%0d" n b1
+      $finish 0

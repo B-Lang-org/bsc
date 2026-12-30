@@ -1,0 +1,17 @@
+package TypeEqUnsafeATF1Neg where
+
+class incoherent UnsafeC a b | a -> b where
+  type UnsafeOut a = b
+
+struct Inner t x =
+  runInner :: (UnsafeC t y) => x -> y
+
+-- Order 1 without TypeEq: outer UnsafeC t x and inner UnsafeC t y must not equate x ~ y.
+bad :: (UnsafeC t x) => t -> Inner t x
+bad _ =
+  let inner :: (UnsafeC t y) => x -> y
+      inner v =
+        let mid :: UnsafeOut t
+            mid = v
+        in  mid
+  in  Inner { runInner = inner }

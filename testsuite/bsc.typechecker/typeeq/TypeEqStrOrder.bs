@@ -1,0 +1,21 @@
+package TypeEqStrOrder where
+
+data (StrProxy :: $ -> *) s = StrProxy
+
+-- The representative of the two sides must not depend on which string
+-- literal the compiler read first: here "zzz" comes before "aaa".
+struct (Runner :: $ -> *) a =
+  run :: (TypeEq (TStrCat a "zzz") (TStrCat a "aaa")) => () -> Bool
+
+class Gate a where {}
+class Need a where {}
+instance (Gate a) => Need (TStrCat a "aaa") where {}
+
+needIt :: (Need s) => StrProxy s -> Bool
+needIt _ = True
+
+catZ :: StrProxy a -> StrProxy (TStrCat a "zzz")
+catZ _ = StrProxy
+
+mk :: (Gate a) => StrProxy a -> Runner a
+mk p = Runner { run = \ _ -> needIt (catZ p) }
