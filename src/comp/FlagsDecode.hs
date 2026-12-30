@@ -692,6 +692,7 @@ defaultFlags bluespecdir = Flags {
         showSchedule = False,
         showStats = False,
         showUpds = True,
+        simFullSubtree = False,
         simLinkTopOnly = False,
         simplifyCSyntax = False,
         strictMethodSched = True,
@@ -1683,6 +1684,10 @@ externalFlags = [
          (Toggle (\f x -> f {tclShowHidden=x}) (showIfTrue tclShowHidden),
           "show hidden levels of instance hierarchy in bluetcl", Hidden)),
 
+        ("trace-sim-full-subtree",
+         (Toggle (\f x -> f {simFullSubtree=x}) (showIfTrue simFullSubtree),
+          "build the full descendant subtree under -sim -c -keep-fires", Hidden)),
+
         ("u",
          (Toggle (\f x -> f {updCheck=x}) (showIfTrue updCheck),
           "check and recompile packages that are not up to date", Visible)),
@@ -2004,6 +2009,7 @@ showFlagsRaw flags =
           ("showStats", show (showStats flags)),
           ("showUpds", show (showUpds flags)),
           ("showVersion", show (showVersion flags)),
+          ("simFullSubtree", show (simFullSubtree flags)),
           ("simLinkTopOnly", show (simLinkTopOnly flags)),
           ("simplifyCSyntax", show (simplifyCSyntax flags)),
           ("strictMethodSched", show (strictMethodSched flags)),

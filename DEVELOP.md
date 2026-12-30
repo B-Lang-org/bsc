@@ -188,6 +188,19 @@ the designs in the testsuite: after the link of a multi-module Bluesim test,
 it runs `-c` on each submodule that the test lists and compares the two
 files exactly with the ones the link generated.
 
+With `-keep-fires`, `-sim -c M` does not run the back end over the hierarchy
+below `M` (`simPruneSubtree` in `SimPackage.hs`).  It merges the schedules of
+`M` and its primitive instances only, and uses an empty block with the right
+name and instance list for each module below.  The output is the same as from
+the full hierarchy because `-keep-fires` keeps every `CAN_FIRE` and
+`WILL_FIRE` value in the module's class, so *member-vs-local* no longer
+depends on the schedule of the design.  Without `-keep-fires`, and for
+SystemC, the full hierarchy is used, and `-c M` then takes the time and
+memory of the back end for the whole design below `M`.  The hidden switch
+`-trace-sim-full-subtree` selects the full hierarchy under `-keep-fires` too;
+`block_codegen.exp` compares the two outputs.  The `.ba` file of each module
+below `M` is still read.
+
 ### Bluetcl
 
 * [Support for reflection in BSC](https://groups.io/g/b-lang-discuss/message/513)

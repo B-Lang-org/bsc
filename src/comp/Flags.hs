@@ -130,6 +130,9 @@ data Flags = Flags {
         showSchedule :: Bool,
         showStats :: Bool,
         showUpds :: Bool,
+        -- under -c -keep-fires, build the full descendant subtree instead
+        -- of pruning (for A/B comparison); omitted in .ba
+        simFullSubtree :: Bool,
         -- link-only partner of -c: write only the top block and model_
         -- schedule files, without compiling or linking; omitted in .ba
         simLinkTopOnly :: Bool,

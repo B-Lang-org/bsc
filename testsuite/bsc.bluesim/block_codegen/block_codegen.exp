@@ -239,6 +239,64 @@ find_regexp [make_bsc_ccomp_output_name mkBlockCodegen] \
 }
 
 # -------------------------
+# With -keep-fires, -c generates a module from its own rules and from stubs
+# of the modules below it; it does not merge their schedules.  The files are
+# the ones the full hierarchy gives, which -trace-sim-full-subtree still
+# generates.
+
+# Generate a module both ways and check that the files are the same
+proc gen_pruned_and_full { mod } {
+    gen_modules_pass [list $mod] {-keep-fires -simdir prune}
+    gen_modules_pass [list $mod] \
+        {-keep-fires -simdir prune_full -trace-sim-full-subtree}
+    compare_file_exact prune/$mod.cxx prune_full/$mod.cxx
+    compare_file_exact prune/$mod.h   prune_full/$mod.h
+}
+
+if { $ctest == 1 } {
+
+compile_object_pass Prune.bsv {} {-keep-fires}
+
+mkdir prune
+mkdir prune_full
+set prune_mods { mkPruneSrc mkPruneCross mkPruneMixed mkPruneClkSub \
+                 mkPruneClkMid module_prune_scramble }
+foreach mod $prune_mods {
+    gen_pruned_and_full $mod
+}
+# modules of the tests above: two levels, and an always_enabled interface
+foreach mod { mkMid mkTop2 mkAlwaysEnabled mkUsesEnabled } {
+    gen_pruned_and_full $mod
+}
+
+# The comparison cannot show which way a module was generated.  The dump of
+# the generated blocks can: a stub has no rule of the module below.
+mkdir prune_chk
+gen_modules_pass {mkPruneCross} {-keep-fires -simdir prune_chk -dsimMakeCBlocks}
+find_regexp_fail [make_bsc_ccomp_output_name mkPruneCross] {RL_src_count}
+gen_modules_pass {mkPruneCross} \
+    {-keep-fires -simdir prune_chk -dsimMakeCBlocks -trace-sim-full-subtree}
+find_regexp [make_bsc_ccomp_output_name mkPruneCross] {RL_src_count}
+# without -keep-fires the full hierarchy is always used
+gen_modules_pass {mkPruneCross} {-simdir prune_chk -dsimMakeCBlocks}
+find_regexp [make_bsc_ccomp_output_name mkPruneCross] {RL_src_count}
+
+# The objects of the files in prune/ link with a top that is generated the
+# normal way: the link reuses all of them, and the simulator runs.
+foreach mod $prune_mods {
+    compile_generated_cxx prune $mod
+}
+link_objects_pass {} sysPrune {-keep-fires -simdir prune -o prune/sim.cexe}
+foreach mod $prune_mods {
+    find_regexp [make_bsc_ccomp_output_name sysPrune] \
+        "Bluesim object reused: prune/$mod\\."
+}
+sim_output prune/sim
+compare_file prune/sim.out sysPrune.out.expected
+
+}
+
+# -------------------------
 # Command-line checks: -c is its own mode
 
 # -c cannot be combined with -e (linking is a separate step)
