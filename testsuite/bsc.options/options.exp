@@ -91,6 +91,15 @@ compile_verilog_pass DummyModule.bsv "" "-vdir vfiles"
 find_n_strings [make_bsc_vcomp_output_name DummyModule.bsv] \
                "Verilog file created: vfiles/mkDummyModule.v" 1
 files_exist vfiles/mkDummyModule.v
+# Redundant separators must not turn a relative name into an absolute one.
+erase DummyModule.bo
+compile_verilog_pass DummyModule.bsv "" "-vdir ./"
+find_n_strings [make_bsc_vcomp_output_name DummyModule.bsv] \
+               "Verilog file created: mkDummyModule.v" 1
+erase DummyModule.bo
+compile_verilog_pass DummyModule.bsv "" "-vdir .//vfiles"
+find_n_strings [make_bsc_vcomp_output_name DummyModule.bsv] \
+               "Verilog file created: vfiles/mkDummyModule.v" 1
 }
 
 if {$ctest == 1} {
@@ -114,6 +123,8 @@ files_exist { simfiles/mkDummyModule.cxx \
               simfiles/model_mkDummyModule.cxx \
               simfiles/model_mkDummyModule.h \
               simfiles/model_mkDummyModule.o }
+link_objects_pass bfiles/mkDummyModule mkDummyModule "-simdir ./"
+link_objects_pass bfiles/mkDummyModule mkDummyModule "-simdir .//simfiles"
 # It is a design choice whether linking with -e outputs to the simdir/vdir.
 # One could insist that the user use -o to direct the output somewhere else.
 # Thus, commenting out this test:

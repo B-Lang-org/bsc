@@ -182,9 +182,8 @@ getFullFilePath path = -- trace("JJJ" ++ path) $
        then start ++ (drop 2 rest)
        else start ++ "/" ++ (getFullFilePath (drop 1 rest))
 
--- If the path starts with ///, it is replaced with /,
--- else everything up through /// is dropped.  If there
--- is no ///, the path is returned unchanged.
+-- A leading /// marks an absolute path.  After an embedded ///, any
+-- extra slashes separate the directory from the file, even for "./".
 getRelativeFilePath :: FilePath -> FilePath
 getRelativeFilePath path =
     let prefix = take 3 path
@@ -199,7 +198,7 @@ getRelativeFilePathInternal path =
     let rest = dropWhile (/= '/') path
         prefix = take 3 rest
     in if (prefix == "///")
-       then drop 3 rest
+       then dropWhile (== '/') (drop 3 rest)
        else getRelativeFilePathInternal (drop 1 rest)
 
 -- =====
