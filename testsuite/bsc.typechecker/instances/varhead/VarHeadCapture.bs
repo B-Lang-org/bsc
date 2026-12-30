@@ -1,0 +1,18 @@
+package VarHeadCapture where
+
+-- The predicate C a of f has a type-variable head, so the lookup rules
+-- the first instance out.  That instance still captures C a when a is
+-- refined to a list, so the match of the catch-all is incoherent.
+-- The first instance names its variable "b", unlike the signature of f.
+
+class C a where
+  m :: a -> Bool
+
+instance C (List b) where
+  m _ = True
+
+instance C a where
+  m _ = False
+
+f :: a -> Bool
+f x = m x

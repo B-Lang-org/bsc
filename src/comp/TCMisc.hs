@@ -1283,17 +1283,41 @@ reducePred _eps dvs (VPred w pp@(PredWithPositions pr@(IsIn c ts) pos anc)) = do
                         | otherwise              -> Just i
                     _                            -> Nothing
 
+        pr_tvs = tv ts'
+
+        -- A RuledOut instance (constructor head at a pure-input position
+        -- where the predicate has a type-variable head) cannot match
+        -- one-way.  The walk passes it over without instantiating it, so
+        -- no type variables are drawn for it, and keeps the incoherence
+        -- capture check, taken on the declared head.  That is the head a
+        -- fresh copy would have, up to the names of its variables
+        -- (Pred.mkInst expands synonyms when the instance is built), so
+        -- the check only needs variables apart from the predicate's.
+        -- When they are not apart and the walk is not yet incoherent,
+        -- the instance is instantiated and tried like any other; it
+        -- does not match.
         -- "sel" holds the heads of the earlier instances that the
         -- predicate's inputs may yet select (see inputsMaySelect).
-        -- Without a determined position that is the whole-head check
-        -- that just failed, so "sel" is tracked only when it can differ.
+        -- Without a functional dependency it can add nothing to the
+        -- capture check, so "sel" is tracked only when it can differ.
         track_sel = any or (funDeps c) &&
                     not (outputFallThroughAllowed allow_incoh c)
-        f :: Bool -> [Pred] -> [Inst] -> TI (Maybe Reduction)
+        f :: Bool -> [Pred] -> [Candidate Inst] -> TI (Maybe Reduction)
         f incoherent sel [] = return Nothing
-        f incoherent sel (i@(Inst _ _ (_ :=> h_orig) _):is)
-          | useLegacyInstIndex && not (canMatch pr' h_orig) = f incoherent sel is
-        f incoherent sel (i:is) = do
+        f incoherent sel (cand : is)
+          | useLegacyInstIndex
+          , Inst _ _ (_ :=> h_orig) _ <- candidateInst cand
+          , not (canMatch pr' h_orig) = f incoherent sel is
+        f incoherent sel (RuledOut (Inst _ vs (_ :=> h_orig) _) : is)
+          | incoherent || all (`notElem` pr_tvs) vs =
+                -- recorded like an instance that was tried and did
+                -- not match
+                let chk  = earlierInstanceMayCapture pr' h_orig
+                    sel' | track_sel && not chk && inputsMaySelect pr' h_orig = h_orig : sel
+                         | otherwise = sel
+                in  f (incoherent || chk) sel' is
+        f incoherent sel (cand : is) = do
+                let i = candidateInst cand
                 (m_tv, i'@(Inst _ _ (_ :=> h) _)) <- newInst i (getVPredPositions v')
                 x <- byInst v' i'
                 case x of
@@ -1370,9 +1394,11 @@ reducePred _eps dvs (VPred w pp@(PredWithPositions pr@(IsIn c ts) pos anc)) = do
                          sb''  = sb' { solvedClass = Just c }
                      return $ Just (Reduction qs sb'' fd_subst minst mpkg)
 
-    let is' = genInsts c bound_tyvars dvs pr'
-    r <- f False [] is'
-    rpTrace ("reducePred " ++ ppReadable (dvs, pr', is', r)) $ return ()
+    let cands = genCandidates c bound_tyvars dvs pr'
+        isTry (Try _) = True
+        isTry _       = False
+    r <- if any isTry cands then f False [] cands else return Nothing
+    rpTrace ("reducePred " ++ ppReadable (dvs, pr', [ i | Try i <- cands ], r)) $ return ()
     popSatStackContext
     -- Numeric predicates that instance reduction cannot discharge are
     -- no longer sent to the proviso SAT solver here, one at a time
@@ -1413,13 +1439,9 @@ inputsMaySelect (IsIn c1 ts1) (IsIn c2 ts2)
             let nbs = map not bs
             in  isJust (mgu [] (boolCompress nbs ts1) (boolCompress nbs ts2))
 
--- What allows output-driven fall-through: the class's own
--- `incoherent' annotation, with
--- the global -legacy-defer-instances flag or the hidden
--- -incoherent-instance-matches default (the "ai" argument) as
--- fallbacks.  This is THE single statement of the exemption; the
--- walk, the reporting probe, and the reducibility probe all consult
--- it.
+-- Whether output-driven fall-through is allowed: under -legacy-defer-instances,
+-- or when the class permits incoherent matches (defaulting to "ai", from
+-- -incoherent-instance-matches).
 outputFallThroughAllowed :: Bool -> Class -> Bool
 outputFallThroughAllowed ai c =
     legacyDeferInstances || fromMaybe ai (allowIncoherent c)

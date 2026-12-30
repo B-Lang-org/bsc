@@ -219,6 +219,16 @@ data Class
             inputPositions :: [Int],      -- pure-input positions for PredTrie (pureInputPositions funDeps (length csig))
                                           -- empty when all positions are outputs: trie degenerates to a flat list
             genInsts :: [TyVar] -> Maybe [TyVar] -> Pred -> [Inst],
+            -- the instances of genInsts, in its order, each marked as one
+            -- to try or as one the lookup ruled out: an instance with a
+            -- constructor head at a pure-input position where the
+            -- predicate has a type-variable head, which a one-way match
+            -- of the predicate can never select (PredTrie.lookupCandidates);
+            -- reducePred walks this list and passes the ruled-out ones
+            -- over, without instantiating them when their variables are
+            -- apart from the predicate's; the list is empty when no
+            -- instance is left to try
+            genCandidates :: [TyVar] -> Maybe [TyVar] -> Pred -> [Candidate Inst],
             getInsts :: [Inst],           -- flat list for display/analysis
             allowIncoherent :: Maybe Bool, -- Just False = always coherent
                                            -- Just True  = always incoherent
@@ -266,7 +276,8 @@ instance NFData Class where
             rnf (tyConOf c)         `seq`
             rnf (funDeps c)         `seq`
             rnf (inputPositions c)  `seq`
-            -- funDeps2, genInsts, getInsts intentionally not forced
+            -- funDeps2, genInsts, genCandidates, getInsts
+            -- intentionally not forced
             rnf (allowIncoherent c) `seq`
             rnf (isComm c)          `seq`
             rnf (pkg_src c)         `seq`
@@ -311,6 +322,30 @@ mkInst e i pkg = Inst e (tv i) (ps :=> expandSynPred p) pkg
 
 expandSynPred :: Pred -> Pred
 expandSynPred (IsIn c ts) = IsIn c (map expandSyn ts)
+
+-- An instance as the walk of reducePred visits it: one to try
+-- (instantiate and match), or one the lookup ruled out, which cannot
+-- match the predicate one-way and is passed over without being
+-- instantiated.  Of what the walk did for it when it tried every
+-- instance, the capture check is kept; the fresh type variables are no
+-- longer drawn, so the generated names that follow (_tctyvar<n>,
+-- _tcdict<n>) carry lower numbers than before (see reducePred).
+data Candidate a = Try a | RuledOut a
+
+instance Functor Candidate where
+    fmap f (Try x)      = Try (f x)
+    fmap f (RuledOut x) = RuledOut (f x)
+
+candidateInst :: Candidate a -> a
+candidateInst (Try x)      = x
+candidateInst (RuledOut x) = x
+
+-- genCandidates for a class whose lookup rules nothing out: the numeric
+-- classes generate their instances from the predicate, and the legacy
+-- flat index tries every instance.
+candidatesFromInsts :: ([TyVar] -> Maybe [TyVar] -> Pred -> [Inst])
+                    -> [TyVar] -> Maybe [TyVar] -> Pred -> [Candidate Inst]
+candidatesFromInsts gen bvs dvs p = map Try (gen bvs dvs p)
 
 instance Types Inst where
     apSub s (Inst e _ i pkg) = Inst (apSub s e) [] (apSub s i) pkg
