@@ -474,19 +474,6 @@ addNumDecided proven refuted = modify (\ s ->
     s { tsNumProven = S.union (S.fromList proven) (tsNumProven s),
         tsNumRefuted = S.union (S.fromList refuted) (tsNumRefuted s) })
 
--- Run an action with the package dictionary pool hidden -- no consults,
--- no recordings.  Used when checking qualifiers and during
--- error-reporting reductions (so diagnostics display the full residual
--- predicates independently of earlier solve history).
-withoutSolvedPool :: TI a -> TI a
-withoutSolvedPool action = do
-    old_dp <- lift (gets tsDictPool)
-    lift (modify (\ s -> s { tsDictPool = Nothing }))
-    let restore = lift (modify (\ s -> s { tsDictPool = old_dp }))
-    r <- action `catchError` (\ es -> restore >> throwError es)
-    restore
-    return r
-
 mkEPred :: Pred -> TI EPred
 -- expandSynPred: givens must satisfy the same construction-time
 -- normalization invariant as goals (lookfor matches structurally, so
@@ -528,7 +515,7 @@ newTVar msg k x = do
   let loopVar = do
         n <- getTyVarNum
         let v = mkGenTyVar pos n k
-        if any (v `elem`) bvss then loopVar
+        if (v `elem` bvs) then loopVar
          else do
            when doVarTrace $ traceM ("newTVar: " ++ show n ++ " " ++ msg);
            return (TVar v)
