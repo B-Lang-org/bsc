@@ -1,0 +1,46 @@
+package ProvisoSearch where
+
+-- The evidence for a constraint can be a proviso of the function.  A
+-- proviso is found through one dependency of its class: the arguments
+-- on the left of that dependency are the same as in the constraint, and
+-- the arguments on its right can still be unknown.
+
+-- Two dependencies and no instance, so a proviso is the only evidence
+class Conv a b | a -> b, b -> a where
+    fwd :: a -> b
+    bwd :: b -> a
+
+-- The type of "bwd y" is not known when its constraint is solved, so
+-- the proviso is found through "b -> a" alone
+viaSecondDep :: (Conv a b) => b -> b
+viaSecondDep y = fwd (bwd y)
+
+-- The type of "fwd x" is not known when its constraint is solved, so
+-- the proviso is found through "a -> b" alone
+viaFirstDep :: (Conv a b) => a -> a
+viaFirstDep x = bwd (fwd x)
+
+class Sel a b | a -> b where
+    sel :: a -> b
+
+-- Each use of "sel" has its own proviso, and the search passes over the
+-- proviso of the other use
+twice :: (Sel a b, Sel b c) => a -> c
+twice x = sel (sel x)
+
+class (Sel a Bool) => HasBool a where
+    asBool :: a -> Bool
+
+class (Sel a (Bit 8)) => HasByte a where
+    asByte :: a -> Bit 8
+
+-- Each proviso brings a superclass constraint on "Sel a".  For each
+-- function one of the two has the wanted argument type and another
+-- result type, and the search goes on to the other one.  No type can
+-- satisfy both provisos: the pair is here only because one of the two
+-- is tried first and fails after its argument type matched.
+byte :: (HasBool a, HasByte a) => a -> Bit 8
+byte x = sel x
+
+bool :: (HasBool a, HasByte a) => a -> Bool
+bool x = sel x
