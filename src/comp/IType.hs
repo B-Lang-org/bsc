@@ -7,6 +7,10 @@ module IType(
   ,itArrow
   ,mkNumConT
   ,iTypeNodeId
+  ,iTypeAtfFree
+  ,iTypeTFunFree
+  ,iTypeGroundKind
+  ,sameITypeNode
   ,fTVars
   ,VarSet
   ,fTVarSet
@@ -22,6 +26,9 @@ import Prelude hiding ((<>))
 #endif
 
 import qualified Data.Map.Strict as M
+import qualified Data.IntMap.Strict as IM
+import Data.Bits(shiftL, (.|.), (.&.), finiteBitSize)
+import Data.Word(Word8)
 import qualified Data.Set as S
 import Data.IORef(IORef, newIORef, readIORef, atomicModifyIORef')
 import Data.Maybe(isJust, fromJust)
@@ -36,7 +43,7 @@ import ErrorUtil(internalError)
 import IOUtil(progArgs)
 import Id(Id, getIdBase, getIdQual, setIdPosition, setIdProps, setIdQual)
 import PreIds(idArrow, idId, idTNumToStr)
-import TypeOps(opNumT, opStrT)
+import TypeOps(isPrimTFunName, opNumT, opStrT)
 import CType(Type(..), CType, TyCon(..), TyVar(..), Kind(..),
              TISort(..), StructSubType(..),
              cTApplys, cTVar, cTCon, cTNum, cTStr)
@@ -47,7 +54,7 @@ import PPrint
 import PFPrint
 import Position(noPosition)
 import Util(itos)
-import FStringCompat(FString, mkNumFString)
+import FStringCompat(FString, mkNumFString, fstringId)
 import PreStrings(fsEmpty)
 
 -- ==============================
@@ -86,23 +93,23 @@ data IKind
 -- types all share the one vsEmpty.  The field is metadata only: it
 -- never serializes, never prints, and never participates in
 -- comparison or intern keys.
+-- Interior nodes also carry a strict two-bit summary (bit 0: no
+-- TIatf; bit 1: neither TIatf nor primitive type function) and a lazy
+-- ground-kind field read only by ISyntaxCheck.
 data IType
-        = ITForAll_ {-# UNPACK #-} !Int !VarSet !Id !IKind !IType
-        | ITAp_ {-# UNPACK #-} !Int !VarSet !IType !IType
+        = ITForAll_ {-# UNPACK #-} !Int !VarSet {-# UNPACK #-} !Word8 (Maybe IKind) !Id !IKind !IType
+        | ITAp_ {-# UNPACK #-} !Int !VarSet {-# UNPACK #-} !Word8 (Maybe IKind) !IType !IType
         | ITVar_ !Id
-        | ITCon_ !Id !IKind !TISort
+        | ITCon_ {-# UNPACK #-} !Int !Id !IKind !TISort
         | ITNum !Integer
         | ITStr !FString
-        -- (all fields are strict, and the smart constructors force
-        -- the kind and the sort deep: NFData relies on WHNF == deep NF
-        -- for every constructor)
 
 pattern ITForAll :: Id -> IKind -> IType -> IType
-pattern ITForAll i k t <- ITForAll_ _ _ i k t
+pattern ITForAll i k t <- ITForAll_ _ _ _ _ i k t
   where ITForAll i k t = mkITForAll i k t
 
 pattern ITAp :: IType -> IType -> IType
-pattern ITAp f a <- ITAp_ _ _ f a
+pattern ITAp f a <- ITAp_ _ _ _ _ f a
   where ITAp f a = mkITAp f a
 
 -- The Id-carrying leaves are sealed the same way: construction goes
@@ -115,7 +122,7 @@ pattern ITVar i <- ITVar_ i
   where ITVar i = mkITVar i
 
 pattern ITCon :: Id -> IKind -> TISort -> IType
-pattern ITCon i k s <- ITCon_ i k s
+pattern ITCon i k s <- ITCon_ _ i k s
   where ITCon i k s = mkITCon i k s
 
 {-# COMPLETE ITForAll, ITAp, ITVar, ITCon, ITNum, ITStr #-}
@@ -212,11 +219,11 @@ vsNull = S.null
 fTVarSet :: IType -> VarSet
 fTVarSet t0 | ftvCacheEnabled = cached t0
             | otherwise       = walk t0
-  where cached (ITForAll_ _ fvs _ _ _) = fvs
-        cached (ITAp_ _ fvs _ _) = fvs
+  where cached (ITForAll_ _ fvs _ _ _ _ _) = fvs
+        cached (ITAp_ _ fvs _ _ _ _) = fvs
         cached l = leaf l
-        walk (ITForAll_ _ _ i _ b) = vsDelete i (walk b)
-        walk (ITAp_ _ _ f a) = walk f `vsUnion` walk a
+        walk (ITForAll_ _ _ _ _ i _ b) = vsDelete i (walk b)
+        walk (ITAp_ _ _ _ _ f a) = walk f `vsUnion` walk a
         walk l = leaf l
         leaf (ITVar i) = vsSingleton i
         leaf _ = vsEmpty
@@ -233,10 +240,71 @@ fTVars = fTVarSet
 -- sharing-map keys in BinData -- and must never be serialized or
 -- otherwise influence anything observable.
 iTypeNodeId :: IType -> Int
-iTypeNodeId (ITForAll_ u _ _ _ _) = u
-iTypeNodeId (ITAp_ u _ _ _) = u
+iTypeNodeId (ITForAll_ u _ _ _ _ _ _) = u
+iTypeNodeId (ITAp_ u _ _ _ _ _) = u
 iTypeNodeId t =
     internalError ("IType.iTypeNodeId: not an interior node: " ++ show t)
+
+-- Bit 0: ATF-free (no TIatf).  Bit 1: type-function-free (neither
+-- TIatf nor primitive type function).
+tfBitATF, tfBitTFun, tfBitsAllFree :: Word8
+tfBitATF  = 1
+tfBitTFun = 2
+tfBitsAllFree = 3
+
+tFlags :: IType -> Word8
+tFlags (ITForAll_ _ _ tf _ _ _ _) = tf
+tFlags (ITAp_ _ _ tf _ _ _) = tf
+tFlags (ITCon_ _ _ _ (TIatf {})) = 0
+tFlags (ITCon_ _ i _ _) | isPrimTFunName i || i == idId = tfBitATF
+tFlags _ = tfBitsAllFree
+
+iTypeAtfFree :: IType -> Bool
+iTypeAtfFree t = (tFlags t .&. tfBitATF) /= 0
+
+iTypeTFunFree :: IType -> Bool
+iTypeTFunFree t = (tFlags t .&. tfBitTFun) /= 0
+
+-- True node identity (equal intern uniques), without cmpT's
+-- binder-kind skip.  For interior nodes only: False when either side
+-- is a leaf.
+sameITypeNode :: IType -> IType -> Bool
+sameITypeNode (ITAp_ u _ _ _ _ _) (ITAp_ u' _ _ _ _ _) = u == u'
+sameITypeNode (ITForAll_ u _ _ _ _ _ _) (ITForAll_ u' _ _ _ _ _ _) = u == u'
+sameITypeNode _ _ = False
+
+-- The kind of a ground interior node, computed lazily on first demand
+-- by ISyntaxCheck.  Only a node without free type variables carries
+-- it: the kind of an open node depends on its binders, so kindNode
+-- walks it again for each use under a binder.
+iTypeGroundKind :: IType -> Maybe IKind
+iTypeGroundKind (ITForAll_ _ _ _ mk _ _ _) = mk
+iTypeGroundKind (ITAp_ _ _ _ mk _ _) = mk
+iTypeGroundKind _ = Nothing
+
+groundKindOf :: IType -> Maybe IKind
+groundKindOf = kindNode M.empty
+
+kindIn :: M.Map Id IKind -> IType -> Maybe IKind
+kindIn _ (ITForAll_ _ fvs _ mk _ _ _) | groundNew fvs = mk
+kindIn _ (ITAp_ _ fvs _ mk _ _) | groundNew fvs = mk
+kindIn r t = kindNode r t
+
+kindNode :: M.Map Id IKind -> IType -> Maybe IKind
+kindNode r (ITForAll_ _ _ _ _ i k t) =
+    case kindIn (M.insert i k r) t of
+      Just kr -> kr `seq` Just (IKFun k kr)
+      Nothing -> Nothing
+kindNode r (ITAp_ _ _ _ _ f a) =
+    case kindIn r f of
+      Just (IKFun ka kr) -> case kindIn r a of
+                              Just ka' | ka' == ka -> kr `seq` Just kr
+                              _ -> Nothing
+      _ -> Nothing
+kindNode r (ITVar_ i) = M.lookup i r
+kindNode _ (ITCon_ _ _ k _) = Just k
+kindNode _ (ITNum _) = Just IKNum
+kindNode _ (ITStr _) = Just IKStr
 
 -- --------------------------------
 -- Id normalization for type embedding
@@ -355,7 +423,7 @@ mkITCon i k s
         -- HasCallStack to mkITCon and the ITCon pattern signature and
         -- render callStack here.
         internalError ("IType.mkITCon: unqualified tycon " ++
-                       show (ITCon_ i k s))
+                       show (ITCon_ 0 i k s))
     | otherwise = unsafePerformIO $ do
         let key = (getIdQual i, getIdBase i)
         TConTable m0 <- readIORef tconTable
@@ -364,21 +432,22 @@ mkITCon i k s
           Nothing -> do
               -- deep NF at construction (once per unique tycon; TISort
               -- can embed a whole CType), so NFData can stop at the
-              -- interned node.  The node is built and checked before
-              -- the table update: an exception raised inside the
-              -- update function (a broken payload, the assertion)
-              -- would be stored in the table and raised again by
-              -- every later access.
+              -- interned node.  The payload is forced before the table
+              -- update and the node is checked after it: an exception
+              -- raised inside the update function (a broken payload,
+              -- the assertion) would be stored in the table and raised
+              -- again by every later access.
               let ti = tidyTypeId i
                   ts = tidySort (getIdQual i) s
-              t <- return $! (ti `deepseq` k `deepseq` ts `deepseq`
-                              assertConstructedNF "mkITCon" (ITCon_ ti k ts))
-              atomicModifyIORef' tconTable (go (getIdQual i, getIdBase i) t)
+              t <- ti `deepseq` k `deepseq` ts `deepseq`
+                   atomicModifyIORef' tconTable (go key ti ts)
+              return $! assertConstructedNF "mkITCon" t
   where
-    go key t st@(TConTable m) =
+    go key ti ts st@(TConTable m) =
         case M.lookup key m of
-          Just t' -> (st, t')
-          Nothing -> (TConTable (M.insert key t m), t)
+          Just t  -> (st, t)
+          Nothing -> let t = ITCon_ (M.size m) ti k ts
+                     in  (TConTable (M.insert key t m), t)
 
 -- --------------------------------
 -- The intern table
@@ -421,18 +490,35 @@ data NodeKey
         deriving (Eq, Ord)
 
 tKey :: IType -> TKey
-tKey (ITForAll_ u _ _ _ _) = TKNode u
-tKey (ITAp_ u _ _ _)       = TKNode u
-tKey (ITCon_ i _ _)        = TKCon (getIdQual i) (getIdBase i)
-tKey (ITVar_ i)            = TKVar (getIdBase i)
-tKey (ITNum n)             = TKNum n
-tKey (ITStr s)             = TKStr s
+tKey (ITForAll_ u _ _ _ _ _ _) = TKNode u
+tKey (ITAp_ u _ _ _ _ _)       = TKNode u
+tKey (ITCon_ _ i _ _)          = TKCon (getIdQual i) (getIdBase i)
+tKey (ITVar_ i)                = TKVar (getIdBase i)
+tKey (ITNum n)                 = TKNum n
+tKey (ITStr s)                 = TKStr s
 
-data InternTable = InternTable !(M.Map NodeKey IType) {-# UNPACK #-} !Int
+data InternTable = InternTable !(IM.IntMap (IM.IntMap IType))
+                               !(M.Map NodeKey IType) {-# UNPACK #-} !Int
+
+tCode :: IType -> Int
+tCode (ITForAll_ u _ _ _ _ _ _) = tagged 0 u
+tCode (ITAp_ u _ _ _ _ _)       = tagged 0 u
+tCode (ITCon_ u _ _ _)          = tagged 1 u
+tCode (ITVar_ i)                = tagged 2 (fstringId (getIdBase i))
+tCode (ITStr s)                 = tagged 3 (fstringId s)
+tCode (ITNum n) | n >= 0 && n < toInteger codeLimit = tagged 4 (fromInteger n)
+                | otherwise = -1
+
+tagged :: Int -> Int -> Int
+tagged tag x | x >= 0 && x < codeLimit = (x `shiftL` 3) .|. tag
+             | otherwise = -1
+
+codeLimit :: Int
+codeLimit = 1 `shiftL` (finiteBitSize (0 :: Int) - 4)
 
 {-# NOINLINE internTable #-}
 internTable :: IORef InternTable
-internTable = unsafePerformIO $ newIORef (InternTable M.empty 0)
+internTable = unsafePerformIO $ newIORef (InternTable IM.empty M.empty 0)
 
 -- The hidden flag -hack-no-itype-ftv-cache (registered with the
 -- other progArgs-queried flags in FlagsDecode.traceflags, so the
@@ -455,60 +541,86 @@ internTable = unsafePerformIO $ newIORef (InternTable M.empty 0)
 ftvCacheEnabled :: Bool
 ftvCacheEnabled = not ("-hack-no-itype-ftv-cache" `elem` progArgs)
 
+groundNew :: VarSet -> Bool
+groundNew fvs = ftvCacheEnabled && vsNull fvs
+
 {-# NOINLINE internAp #-}
 internAp :: IType -> IType -> IType
-internAp f a = unsafePerformIO $ do
+internAp f a
+  | cf >= 0 && ca >= 0 = unsafePerformIO $ do
+    InternTable im0 _ _ <- readIORef internTable
+    case IM.lookup cf im0 >>= IM.lookup ca of
+      Just t  -> return t
+      Nothing -> do
+          t <- fvs `seq` tf `seq` atomicModifyIORef' internTable goFast
+          return $! assertConstructedNF "internAp" t
+  | otherwise = unsafePerformIO $ do
     let key = NKAp (tKey f) (tKey a)
-    InternTable m0 _ <- readIORef internTable
+    InternTable _ m0 _ <- readIORef internTable
     case M.lookup key m0 of
       Just t  -> return t
       Nothing -> do
-          -- deep NF at construction (children are already deep by
-          -- induction), so NFData can stop at interned nodes.  The set
-          -- needs no deepseq: its field is strict, a Set in WHNF holds
-          -- evaluated elements, and rnf of an Id stops at WHNF.  A
-          -- deepseq would walk the whole set for every new node, also
-          -- where the union returned an existing set by pointer.
-          -- The key and the set are evaluated before the table update
-          -- and the assertion runs after it, so the update function
-          -- forces nothing new: it looks the key up and allocates the
-          -- node (see mkITCon).
-          let fvs | ftvCacheEnabled = fTVarSet f `vsUnionCanon` fTVarSet a
-                  | otherwise       = vsEmpty
-          t <- key `seq` fvs `seq`
-               atomicModifyIORef' internTable (go key fvs)
+          t <- key `seq` fvs `seq` tf `seq`
+               atomicModifyIORef' internTable (go key)
           return $! assertConstructedNF "internAp" t
   where
-    go key fvs st@(InternTable m n) =
+    cf = tCode f
+    ca = tCode a
+    -- deep NF at construction (children are already deep by
+    -- induction), so NFData can stop at interned nodes.  The set
+    -- needs no deepseq: its field is strict, a Set in WHNF holds
+    -- evaluated elements, and rnf of an Id stops at WHNF.  A deepseq
+    -- would walk the whole set for every new node, also where the
+    -- union returned an existing set by pointer.
+    -- The key, the set and the flags are evaluated before the table
+    -- update and the assertion runs after it, so the update function
+    -- forces nothing new: it looks the key up and allocates the node
+    -- (see mkITCon).  The flags of a constructor leaf can build the
+    -- set of primitive type function names, which interns strings.
+    fvs | ftvCacheEnabled = fTVarSet f `vsUnionCanon` fTVarSet a
+        | otherwise       = vsEmpty
+    tf = tFlags f .&. tFlags a
+    {-# INLINE new #-}
+    new n = let raw | groundNew fvs = ITAp_ n fvs tf (groundKindOf raw) f a
+                    | otherwise     = ITAp_ n fvs tf Nothing f a
+            in  raw
+    goFast st@(InternTable im m n) =
+        case IM.lookup cf im >>= IM.lookup ca of
+          Just t  -> (st, t)
+          Nothing -> let !t = new n
+                         im' = IM.insertWith IM.union cf (IM.singleton ca t) im
+                     in  (InternTable im' m (n+1), t)
+    go key st@(InternTable im m n) =
         case M.lookup key m of
           Just t  -> (st, t)
-          Nothing -> let t = ITAp_ n fvs f a
-                     in  (InternTable (M.insert key t m) (n+1), t)
+          Nothing -> let t = new n
+                     in  (InternTable im (M.insert key t m) (n+1), t)
 
 {-# NOINLINE mkITForAll #-}
 mkITForAll :: Id -> IKind -> IType -> IType
 mkITForAll i k t = unsafePerformIO $ do
     let key = NKForAll ti k (tKey t)
-    InternTable m0 _ <- readIORef internTable
+    InternTable _ m0 _ <- readIORef internTable
     case M.lookup key m0 of
       Just t' -> return t'
       Nothing -> do
-          -- deep NF at construction: the binder, the kind, the key
-          -- and the set are forced before the table update, and the
-          -- assertion runs after it; see internAp
-          let fvs | ftvCacheEnabled = vsDeleteCanon ti (fTVarSet t)
-                  | otherwise       = vsEmpty
-          t' <- ti `deepseq` k `deepseq` key `seq` fvs `seq`
-                atomicModifyIORef' internTable (go key fvs)
+          -- deep NF at construction: the binder, the kind, the key,
+          -- the set and the flags are forced before the table update,
+          -- and the assertion runs after it; see internAp
+          t' <- ti `deepseq` k `deepseq` key `seq` fvs `seq` tf `seq`
+                atomicModifyIORef' internTable (go key)
           return $! assertConstructedNF "mkITForAll" t'
   where
-    -- binder Ids are type-embedded Ids like any other: normalized
     ti = tidyTypeId i
-    go key fvs st@(InternTable m n) =
+    fvs | ftvCacheEnabled = vsDeleteCanon ti (fTVarSet t)
+        | otherwise       = vsEmpty
+    tf = tFlags t
+    go key st@(InternTable im m n) =
         case M.lookup key m of
           Just t' -> (st, t')
-          Nothing -> let t' = ITForAll_ n fvs ti k t
-                     in  (InternTable (M.insert key t' m) (n+1), t')
+          Nothing -> let raw | groundNew fvs = ITForAll_ n fvs tf (groundKindOf raw) ti k t
+                             | otherwise     = ITForAll_ n fvs tf Nothing ti k t
+                     in  (InternTable im (M.insert key raw m) (n+1), raw)
 
 -- The smart constructor behind the ITAp pattern synonym.  It first
 -- performs the single-step type-function reduction that
@@ -525,13 +637,13 @@ mkITForAll i k t = unsafePerformIO $ do
 -- real constructors (ITAp_): the ITAp synonym's builder is this very
 -- function.
 mkITAp :: IType -> IType -> IType
-mkITAp (ITAp_ _ _ (ITCon op _ _) (ITNum x)) (ITNum y) | isJust (res) =
+mkITAp (ITAp_ _ _ _ _ (ITCon op _ _) (ITNum x)) (ITNum y) | isJust (res) =
     mkNumConT (fromJust res)
   where res = opNumT op [x, y]
 mkITAp (ITCon op _ _) (ITNum x) | isJust (res) =
     mkNumConT (fromJust res)
   where res = opNumT op [x]
-mkITAp (ITAp_ _ _ (ITCon op _ _) (ITStr x)) (ITStr y) | isJust (res) =
+mkITAp (ITAp_ _ _ _ _ (ITCon op _ _) (ITStr x)) (ITStr y) | isJust (res) =
     ITStr (fromJust res)
   where res = opStrT op [x, y]
 mkITAp (ITCon op _ _) (ITNum x) | op == idTNumToStr =
@@ -553,8 +665,7 @@ mkNumConT i =
 --
 -- rnf below trusts that every node leaving a smart constructor is
 -- already in deep normal form.  A build with -DDO_INTERNAL_CHECKS
--- (make install-src DO_INTERNAL_CHECKS=1 at the top of the tree, or
--- make DO_INTERNAL_CHECKS=1 in src/comp) verifies that invariant
+-- (make install-src DO_INTERNAL_CHECKS=1) verifies that invariant
 -- physically:
 -- when a node is built, the closure graphs of its components are
 -- walked with ghc-heap and any suspension found (thunk, ap, selector)
@@ -581,10 +692,10 @@ assertConstructedNF site t = unsafePerformIO $ do
     -- is as deep as rnf sees), so a walk over it would only cost its
     -- size again for every new node.
     let (deep, whnf) = case t of
-          ITForAll_ _ fvs i k b -> ([asBox i, asBox k], [asBox fvs, asBox b])
-          ITAp_ _ fvs f a       -> ([], [asBox fvs, asBox f, asBox a])
-          ITVar_ i              -> ([asBox i], [])
-          ITCon_ i k s          -> ([asBox i, asBox k, asBox s], [])
+          ITForAll_ _ fvs _ _ i k b -> ([asBox i, asBox k], [asBox fvs, asBox b])
+          ITAp_ _ fvs _ _ f a       -> ([], [asBox fvs, asBox f, asBox a])
+          ITVar_ i                  -> ([asBox i], [])
+          ITCon_ _ i k s            -> ([asBox i, asBox k, asBox s], [])
           ITNum n               -> ([asBox n], [])
           ITStr s               -> ([asBox s], [])
     mapM_ walk deep
@@ -600,12 +711,12 @@ assertConstructedNF site t = unsafePerformIO $ do
                    ("IType.assertConstructedNF: " ++ what
                     ++ " stored by " ++ site ++ " in " ++ node)
     node = case t of
-          ITForAll_ _ _ i _ _ -> "ITForAll " ++ getIdString i
-          ITAp_ {}            -> "ITAp"
-          ITVar_ i            -> "ITVar " ++ getIdString i
-          ITCon_ i _ _        -> "ITCon " ++ getIdString i
-          ITNum _             -> "ITNum"
-          ITStr _             -> "ITStr"
+          ITForAll_ _ _ _ _ i _ _ -> "ITForAll " ++ getIdString i
+          ITAp_ {}                -> "ITAp"
+          ITVar_ i                -> "ITVar " ++ getIdString i
+          ITCon_ _ i _ _          -> "ITCon " ++ getIdString i
+          ITNum _                 -> "ITNum"
+          ITStr _                 -> "ITStr"
     -- dereference indirections; reject suspensions
     whnfClosure :: Box -> IO (GenClosure Box)
     whnfClosure b = do
@@ -655,10 +766,10 @@ assertConstructedNF _ t = t
 -- intern uniques, matching what the derived instance printed before
 -- hash-consing (so debug dumps are unchanged).
 instance Show IType where
-    showsPrec d (ITForAll_ _ _ i k t) = showParen (d > 10) $
+    showsPrec d (ITForAll_ _ _ _ _ i k t) = showParen (d > 10) $
         showString "ITForAll " . showsPrec 11 i . showString " " .
         showsPrec 11 k . showString " " . showsPrec 11 t
-    showsPrec d (ITAp_ _ _ f a) = showParen (d > 10) $
+    showsPrec d (ITAp_ _ _ _ _ f a) = showParen (d > 10) $
         showString "ITAp " . showsPrec 11 f . showString " " .
         showsPrec 11 a
     showsPrec d (ITVar i) = showParen (d > 10) $
@@ -675,7 +786,10 @@ instance Show IType where
 -- NFData Instances
 -- Every constructor is brought to deep normal form when it is built
 -- (see internAp/mkITForAll/mkITCon/mkITVar), so rnf stops at the node.
--- DO_INTERNAL_CHECKS builds verify this at every construction; see
+-- The one exception is the lazy ground-kind field of the interior
+-- nodes: it is a memo computed on first demand, so rnf does not force
+-- it and the assertion does not look at it.  DO_INTERNAL_CHECKS builds
+-- verify the other fields at every construction; see
 -- assertConstructedNF above.
 instance NFData IType where
     rnf t = t `seq` ()
@@ -710,7 +824,7 @@ instance Ord IType where
 -- Interned interior nodes short-circuit on equal uniques (same unique
 -- means the same node, hence EQ).  Uniques are never used for LT/GT.
 cmpT :: IType -> IType -> Ordering
-cmpT (ITForAll_ u1 _ i1 _ t1) (ITForAll_ u2 _ i2 _ t2)  -- binder kind comparison skipped (see above)
+cmpT (ITForAll_ u1 _ _ _ i1 _ t1) (ITForAll_ u2 _ _ _ i2 _ t2)  -- binder kind comparison skipped (see above)
         | u1 == u2  = EQ
         | otherwise =
             case compare i1 i2 of
@@ -719,7 +833,7 @@ cmpT (ITForAll_ u1 _ i1 _ t1) (ITForAll_ u2 _ i2 _ t2)  -- binder kind compariso
 cmpT (ITForAll _  _  _ ) _                   = LT
 
 cmpT (ITAp _ _)          (ITForAll _  _  _)  = GT
-cmpT (ITAp_ u1 _ f1 a1)  (ITAp_ u2 _ f2 a2)
+cmpT (ITAp_ u1 _ _ _ f1 a1)  (ITAp_ u2 _ _ _ f2 a2)
         | u1 == u2  = EQ
         | otherwise =
             case cmpT f1 f2 of
