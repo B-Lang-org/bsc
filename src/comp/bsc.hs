@@ -11,7 +11,8 @@ import System.FilePath(takeDirectory)
 import System.IO(hFlush, stdout, hPutStr, stderr, hGetContents, hClose, hSetBuffering, BufferMode(LineBuffering))
 import System.IO(hSetEncoding, utf8)
 import System.Posix.Files(fileMode,  unionFileModes, ownerExecuteMode, groupExecuteMode, setFileMode, getFileStatus, fileAccess)
-import System.Directory(getDirectoryContents, doesFileExist, getCurrentDirectory)
+import System.Directory(getDirectoryContents, doesFileExist,
+                        doesDirectoryExist, getCurrentDirectory)
 import System.Time(getClockTime, ClockTime(TOD)) -- XXX: from old-time package
 import Data.Char(isSpace, toLower, ord)
 import Data.List(intersect, nub, partition, intersperse, sort,
@@ -36,7 +37,7 @@ import ParseOp
 import PFPrint
 import Util(headOrErr, fromJustOrErr, joinByFst, quote, fst3)
 import FileNameUtil(baseName, hasDotSuf, dropSuf, dirName, mangleFileName,
-                    mkAName, mkVName, mkVPICName,
+                    mkAName, mkVName, mkVPICName, getDPICName,
                     mkNameWithoutSuffix,
                     mkSoName, mkObjName, mkMakeName,
                     bscSrcSuffix, binSuffix,
@@ -131,7 +132,7 @@ import ABinUtil(readAndCheckABin, readAndCheckABinPathCatch, getABIHierarchy,
                 assertNoSchedErr)
 import GenABin(genABinFile)
 import ForeignFunctions(ForeignFunction(..), ForeignFuncMap,
-                        mkImportDeclarations)
+                        mkImportDeclarations, isPolyFF, isDPIMonoNameOf)
 import VPIWrappers(genVPIWrappers, genVPIRegistrationArray)
 import DPIWrappers(genDPIWrappers)
 import SimCCBlock
@@ -442,10 +443,12 @@ compilePackage
     start flags DFgenVPI
     blurb <- mkGenFileHeader flags
     let ffuncs = map snd foreign_func_info
+    -- Note: with DPI, wrapper generation happens later (in genModuleVerilog),
+    -- once the concrete widths of polymorphic imports are known; see there.
     vpi_wrappers <- if (backend flags /= Just Verilog)
                     then return []
                     else if (useDPI flags)
-                         then genDPIWrappers errh flags prefix blurb ffuncs
+                         then return []
                          else genVPIWrappers errh flags prefix blurb ffuncs
     t <- dump errh flags t DFgenVPI dumpnames vpi_wrappers
 
@@ -1195,6 +1198,16 @@ genModuleVerilog errh pprops flags dumpnames time0 prefix moduleName
                    else vprog0
        t <- dump errh flags t DFverilogDollar dumpnames vprog
 
+       -- Generate DPI wrapper C files for any polymorphic imports.  This is
+       -- done here (not in the early foreign-function pass) because the set of
+       -- concrete widths, and hence the monomorphized wrappers, is only known
+       -- from the generated Verilog's DPI import declarations.
+       when (useDPI flags) $ do
+           let VProgram _ vdpis _ = vprog
+           ff_blurb <- mkGenFileHeader flags
+           _ <- genDPIWrappers errh flags prefix ff_blurb vdpis
+           return ()
+
        -- Write the Verilog files
        start flags DFwriteVerilog
        vfilenames <- writeVerilog errh flags prefix
@@ -1560,6 +1573,25 @@ compileVPICFile errh flags incdirs cName = do
     compileFn errh flags (opts ++ switches) files
     let cNameRel = getRelativeFilePath cName
     let msg = "VPI object created: " ++
+              (mkObjName Nothing "" (dropSuf cNameRel))
+    unless (quiet flags) $ putStrLnF msg
+    return oName
+
+-- compile a generated DPI wrapper file, which includes no header
+-- returns the name of the object file created
+compileDPICFile :: ErrorHandle -> Flags -> String -> IO String
+compileDPICFile errh flags cName = do
+    let oName = mkObjName Nothing "" (dropSuf cName)
+        -- show is used for quoting
+        switches = [ "-fPIC"
+                   , "-c"
+                   , "-o"
+                   , show (mangleFileName oName)
+                   ]
+        opts = map show (cFlags flags)
+    cCompile errh flags (opts ++ switches) [show (mangleFileName cName)]
+    let cNameRel = getRelativeFilePath cName
+    let msg = "DPI object created: " ++
               (mkObjName Nothing "" (dropSuf cNameRel))
     unless (quiet flags) $ putStrLnF msg
     return oName
@@ -2109,7 +2141,35 @@ vGenFFuncs errh flags t prefix cfilenames_unique ffuncs = do
       t <- timestampStr flags "compile user-provided C files" t
 
       (t, ofiles3) <-
-        if (useDPI flags) then return (t, [])
+        if (useDPI flags)
+        then do
+          -- A polymorphic import has a generated DPI wrapper file for
+          -- each set of widths at which a module uses it
+          -- ("dpi_wrapper_<name>__w<n>....c").  Which of them the design
+          -- needs is not recorded, so link every wrapper of the function
+          -- that is in the search path (the first file of each name); one
+          -- that the design does not use is harmless.  There are none when
+          -- the Verilog backend has removed every call of the function.
+          let poly_names = [ getIdString (ff_name ff)
+                           | ff <- ffuncs, isPolyFF ff ]
+              isWrapperFile f =
+                  case getDPICName f of
+                    Just s  -> any (\n -> isDPIMonoNameOf n s) poly_names
+                    Nothing -> False
+              wrapperFilesIn dir = do
+                  isDir <- doesDirectoryExist dir
+                  fs <- if isDir then getDirectoryContents dir else return []
+                  return [ (f, dir ++ "/" ++ f) | f <- fs, isWrapperFile f ]
+          if (null poly_names)
+            then return (t, [])
+            else do
+              found <- mapM wrapperFilesIn (vPath flags)
+              let dpiwrapper_filenames =
+                      M.elems (M.fromListWith (\_ first -> first)
+                                              (concat found))
+              files <- mapM (compileDPICFile errh flags) dpiwrapper_filenames
+              t <- timestampStr flags "compile DPI wrapper files" t
+              return (t, files)
         else do
           -- compile all necessary vpi wrapper files
 
