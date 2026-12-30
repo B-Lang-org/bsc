@@ -45,6 +45,9 @@ module HTcl
     ,HTclCheckedCmdFn
     ,htclRegisterCommand
     ,htclRegisterCommandFull
+    ,withTclCallbacks
+    ,htclReleaseObjs
+    ,htclRetireObjs
     ,htclRegCommands
     ,htclCmdName
     ,htclFirstCmdElem
@@ -116,11 +119,16 @@ import Foreign.C.ConstPtr
 
 import Foreign.ForeignPtr
 import Foreign.ForeignPtr.Unsafe(unsafeForeignPtrToPtr)
+import qualified Foreign.Concurrent as FC
 
-import Control.Monad(foldM, mplus, msum, when)
+import Control.Monad(foldM, mplus, msum, replicateM_, when)
+import Control.Concurrent.MVar (MVar, newMVar, modifyMVar, modifyMVar_)
 import System.IO.Error
 import System.Exit(ExitCode(..))
+import System.IO.Unsafe (unsafePerformIO)
+import Data.IORef (IORef, newIORef, atomicModifyIORef')
 import Data.List(intersperse, nub, isPrefixOf)
+import qualified Data.Map.Strict as M
 
 import qualified Control.Exception as CE
 
@@ -235,19 +243,57 @@ foreign import capi "tcl.h Tcl_IncrRefCount"
  tcl_IncrRefCount :: PTclObj -> IO ()
 
 -- We do not need "capi" for wrappers that we have written
-foreign import ccall "&htcl_finalizeTclObj"
-  tcl_finalizeTclObj :: FunPtr (PTclObj -> IO ())
+foreign import ccall unsafe "htcl_finalizeTclObj"
+  htcl_finalizeTclObj :: PTclObj -> IO ()
 
-tclObjFinalizer :: FinalizerPtr XTclObj
-tclObjFinalizer = tcl_finalizeTclObj
+-- Tcl reference counts are not atomic and belong to the interpreter's
+-- thread, but the threaded RTS runs finalizers on whichever OS thread holds
+-- the capability, possibly while the interpreter runs.  A finalizer only
+-- queues its object; the interpreter's thread releases the queue.  When
+-- that thread's Tcl state ends, it releases every reference still held
+-- (htclRetireObjs); a finalizer that runs later finds its generation gone
+-- and does nothing, so no later thread touches the object.
+data TclObjRefs = TclObjRefs
+    !Int                    -- the generation of the references below
+    !(M.Map PTclObj Int)    -- held by Haskell values, with their counts
+    [PTclObj]               -- queued by finalizers
+
+{-# NOINLINE tclObjRefs #-}
+tclObjRefs :: IORef TclObjRefs
+tclObjRefs = unsafePerformIO (newIORef (TclObjRefs 0 M.empty []))
+
+-- Release the Tcl objects Haskell no longer references.  Call it only on
+-- the interpreter's thread, with no other interpreter running.  Masked: an
+-- exception between taking the queue and the last release would lose the
+-- rest of it.
+htclReleaseObjs :: IO ()
+htclReleaseObjs = CE.mask_ $ do
+  objs <- atomicModifyIORef' tclObjRefs $ \(TclObjRefs gen held pending) ->
+    (TclObjRefs gen held [], pending)
+  mapM_ htcl_finalizeTclObj objs
+
+-- Release every reference Haskell holds, queued or not.  Call it on the
+-- interpreter's thread once the interpreter is deleted and before the
+-- thread's Tcl state ends; Haskell values that still name these objects
+-- must not be used again.
+htclRetireObjs :: IO ()
+htclRetireObjs = CE.mask_ $ do
+  (held, pending) <- atomicModifyIORef' tclObjRefs $ \(TclObjRefs gen held pending) ->
+    (TclObjRefs (gen + 1) M.empty [], (held, pending))
+  mapM_ htcl_finalizeTclObj pending
+  mapM_ (\(obj, n) -> replicateM_ n (htcl_finalizeTclObj obj)) (M.toList held)
 
 -- Function to wrap tcl object into finalizer
 wrapPtrForExport :: PTclObj -> IO TclObj
 wrapPtrForExport pobj = do
   tcl_IncrRefCount pobj
-  fp <- newForeignPtr_  pobj
-  addForeignPtrFinalizer tclObjFinalizer fp
-  return fp
+  gen <- atomicModifyIORef' tclObjRefs $ \(TclObjRefs gen held pending) ->
+    (TclObjRefs gen (M.insertWith (+) pobj 1 held) pending, gen)
+  FC.newForeignPtr pobj $
+    atomicModifyIORef' tclObjRefs $ \refs@(TclObjRefs gen' held pending) ->
+      if gen' /= gen then (refs, ()) else
+        (TclObjRefs gen' (M.update (\n -> if n > 1 then Just (n - 1) else Nothing) pobj held)
+                    (pobj : pending), ())
 
 ---------------------------------------------------------
 -- A class to provide means to convert to tcl objects and
@@ -423,13 +469,51 @@ foreign import ccall "wrapper"
 foreign import ccall "wrapper"
  wrapHTclDeleteCommand :: TclCmdDeleteProc -> IO PTclCmdDeleteProc
 
+-- The callbacks made for each managed interpreter.  One table for the
+-- process: a command is registered through its interpreter alone, so the
+-- scope that owns a new callback is found by that address.
+{-# NOINLINE managedTclCallbacks #-}
+managedTclCallbacks :: MVar [(TclInterp, [FunPtr ()])]
+managedTclCallbacks = unsafePerformIO (newMVar [])
+
+-- Track callbacks registered with an interpreter and free them when the
+-- action finishes. The action must delete the interpreter, including on
+-- exceptions, before returning: deletion can itself invoke a callback.
+-- Callbacks for deleted or replaced commands remain allocated until then.
+withTclCallbacks :: TclInterp -> IO a -> IO a
+withTclCallbacks interp action = CE.bracket_ acquire release action
+  where
+    acquire = modifyMVar_ managedTclCallbacks $ \scopes ->
+      if any ((== interp) . fst) scopes
+      then ioError (userError "withTclCallbacks: interpreter already managed")
+      else return ((interp, []) : scopes)
+    release = do
+      callbacks <- modifyMVar managedTclCallbacks $ \scopes ->
+        let remaining = filter ((/= interp) . fst) scopes
+            callbacks = case lookup interp scopes of
+                          Just ps -> ps
+                          Nothing -> []
+        in return (remaining, callbacks)
+      mapM_ freeHaskellFunPtr callbacks
+
+-- Allocation and recording share a masked critical section, so partial
+-- command registration cannot lose a callback from a managed scope.
+allocateTclCallback :: TclInterp -> IO (FunPtr a) -> IO (FunPtr a)
+allocateTclCallback interp allocate = CE.mask_ $
+  modifyMVar managedTclCallbacks $ \scopes -> do
+    callback <- allocate
+    let record (owner, callbacks)
+          | owner == interp = (owner, castFunPtr callback : callbacks)
+          | otherwise = (owner, callbacks)
+    return (map record scopes, callback)
+
 -- Functions to deal with command registrations
 htclRegisterCommandFull :: TclInterp  -> String -> TclObjCmdProc -> TclClientData -> Maybe TclCmdDeleteProc -> IO TclCommand
-htclRegisterCommandFull interp cmdname hcmd cd hdelfun = do
-  cmd <- wrapHTclCommand hcmd
+htclRegisterCommandFull interp cmdname hcmd cd hdelfun = CE.mask_ $ do
+  cmd <- allocateTclCallback interp (wrapHTclCommand hcmd)
   dcmd <- case hdelfun of
             Nothing -> return nullFunPtr
-            Just df -> wrapHTclDeleteCommand df
+            Just df -> allocateTclCallback interp (wrapHTclDeleteCommand df)
   withCString cmdname (\s -> tcl_CreateObjCommand interp s cmd cd dcmd)
 
 htclRegisterCommand :: (TclObjCvt a) =>
@@ -748,7 +832,8 @@ htclCheckCmd grm fn interp args = do
 htclRawFnToTclCmd :: (TclObjCvt a) => (HTclCheckedCmdFn a) -> TclObjCmdProc
 htclRawFnToTclCmd f =
     (\cd interp objc objv ->
-        CE.catch (do -- process command arguments
+        CE.catch (do htclReleaseObjs
+                     -- process command arguments
                      args <- htclArgsToTcl interp objc objv
                      -- execute command function
                      res <- f interp args

@@ -80,6 +80,9 @@ The following dependencies are optional, though recommended:
  - To run the full test suite: the Icarus Verilog simulator, Perl,
    csh, and SystemC libraries. See the [testsuite
    README](testsuite/README.md) for details.
+ - To install the relocatable `bluehs` script runtime (`make install-bluehs`):
+   `python3`, `cpio`, and (on Linux) `patchelf`. See
+   [`util/bluehs/README.md`](util/bluehs/README.md) for details.
  - To build PDF documentation: a LaTeX installation, with extras and
    additional fonts.
  - To format release notes for publication, the [Asciidoctor] tool.
@@ -106,6 +109,9 @@ sudo apt-get install \
    flex \
    bison \
    iverilog \
+   cpio \
+   patchelf \
+   python3 \
    texlive-latex-base \
    texlive-latex-recommended \
    texlive-latex-extra \
@@ -156,6 +162,9 @@ sudo dnf install \
    tcl-devel \
    gmp-devel \
    gperf \
+   cpio \
+   patchelf \
+   python3 \
    latex \
    texlive-boxedminipage \
    texlive-dingbat \
@@ -443,6 +452,18 @@ and the [BSC Libraries Reference Guide].
 
 [BSC User Guide]: https://github.com/B-Lang-org/bsc/releases/latest/download/bsc_user_guide.pdf
 [BSC Libraries Reference Guide]: https://github.com/B-Lang-org/bsc/releases/latest/download/bsc_libraries_ref_guide.pdf
+
+The `bluehs` script runtime, which runs Haskell scripts against the compiled
+compiler library on a machine with no Haskell toolchain, is installed beside
+the compiler by
+
+```
+make install-bluehs
+```
+
+It compiles the library a second time, in a build directory of its own, and
+needs the additional tools listed under Requirements; see
+`util/bluehs/README.md`.
 
 ## Building a release
 
