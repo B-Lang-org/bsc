@@ -87,7 +87,8 @@ import Pragma
 import VModInfo(VPathInfo, VPort)
 import Deriving(derive)
 import SymTab
-import MakeSymTab(mkSymTab, cConvInst, getPackagesUsedInTypes)
+import MakeSymTab(mkSymTab, mkSymTabWithWarnings, mkSymTabBase, mkSymTabExtend, cConvInst,
+                  getPackagesUsedInTypes)
 import TypeCheck(cCtxReduceIO, cTypeCheck)
 import PoisonUtils(mkPoisonedCDefn)
 import GenSign(genUserSign, genEverythingSign)
@@ -430,15 +431,23 @@ compilePackage
     -- Generate a global symbol table
     --
     -- Later stages will introduce new symbols that will need to be added
-    -- to the symbol table.  Rather than worry about properly inserting
-    -- the new symbols, we just build the symbol table fresh each time.
-    -- So this is the first of several times that the table is built.
-    -- We can't delay the building of the table until after all symbols
-    -- are known, because these next stages need a table of the current
-    -- symbols.
+    -- to the symbol table.  We can't delay the building of the table
+    -- until after all symbols are known, because these next stages need
+    -- a table of the current symbols.  So this is the first of several
+    -- tables: the ones after GenWrap, Deriving and CtxReduce extend this
+    -- one's base (its imported layer).  -rebuild-symtab builds every
+    -- table fresh, for comparison.
     --
     start flags DFsyminitial
-    symt00 <- mkSymTab errh mop
+    (symt00, symBase) <-
+        if rebuildSymTab flags
+        then do s <- mkSymTabWithWarnings errh mop
+                return (s, Nothing)
+        else do (s, b) <- mkSymTabBase errh mop
+                return (s, Just b)
+    let mkSymTabNext p = case symBase of
+                           Just b  -> mkSymTabExtend errh b p
+                           Nothing -> mkSymTab errh p
     t <- dump errh flags t DFsyminitial dumpnames symt00
 
     -- whether we are doing code generation for modules
@@ -454,10 +463,10 @@ compilePackage
     (mwrp, gens) <- genWrap errh flags (genName flags) generating mfwrp symt0
     t <- dump errh flags t DFgenwrap dumpnames mwrp
 
-    -- Rebuild the symbol table because GenWrap added new types
+    -- Extend the symbol table because GenWrap added new types
     -- and typeclass instances for those types
     start flags DFsympostgenwrap
-    symt1 <- mkSymTab errh mwrp
+    symt1 <- mkSymTabNext mwrp
     t <- dump errh flags t DFsympostgenwrap dumpnames symt1
 
     -- Re-add function definitions for `noinline'
@@ -468,9 +477,9 @@ compilePackage
     mder <- derive errh flags symt1 mfawrp
     t <- dump errh flags t DFderiving dumpnames mder
 
-    -- Rebuild the symbol table because Deriving added new instances
+    -- Extend the symbol table because Deriving added new instances
     start flags DFsympostderiving
-    symt11 <- mkSymTab errh mder
+    symt11 <- mkSymTabNext mder
     t <- dump errh flags t DFsympostderiving dumpnames symt11
 
     -- Extract packages used in type constructors from the parsed package
@@ -482,10 +491,11 @@ compilePackage
     (mctx, pkgsUsedInCtxReduce) <- cCtxReduceIO errh flags symt11 mder
     t <- dump errh flags t DFctxreduce dumpnames mctx
 
-    -- Rebuild the symbol table because CtxReduce has possibly changed
-    -- the types of top-level definitions
+    -- Extend the symbol table because CtxReduce has possibly changed
+    -- the types of top-level definitions and the heads and contexts of
+    -- local instances.
     start flags DFsympostctxreduce
-    symt <- mkSymTab errh mctx
+    symt <- mkSymTabNext mctx
     t <- dump errh flags t DFsympostctxreduce dumpnames symt
 
     -- Turn instance declarations into ordinary definitions

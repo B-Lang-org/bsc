@@ -1,0 +1,27 @@
+package ExtDerived where
+
+-- The instances that this package derives for Color are added to the
+-- symbol table after the imported instances of ExtLib were converted.
+-- Each use below reaches a derived instance through the context of an
+-- imported instance.
+
+import Assert
+import ExtLib
+
+data Color = Red | Green | Blue | Black
+  deriving (Eq, Bits)
+
+-- SizeOf (Wrap a) at a = Color becomes a ground type only in the evaluator
+rawIsMax :: (Bits a sa) => a -> Bool
+rawIsMax x = case uncook (Wrap x) of
+               Raw b -> b == maxBound
+
+{-# verilog sysExtDerived #-}
+sysExtDerived :: Module Empty
+sysExtDerived =
+  module
+    -- Describe (Wrap Color) needs Eq Color
+    staticAssert (describe (Wrap Green) == 1) "derived Eq through an imported context"
+    -- Bits (Wrap Color) n needs Bits Color n
+    staticAssert (pack (Wrap Blue) == (2 :: Bit 2)) "derived Bits through an imported context"
+    staticAssert (rawIsMax Black && not (rawIsMax Blue)) "derived Bits through an imported context, by SizeOf"

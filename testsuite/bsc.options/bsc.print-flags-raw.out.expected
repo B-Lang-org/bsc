@@ -74,6 +74,7 @@ Flags {
 	printFlagsRaw = True,
 	promoteWarnings = SomeMsgs [],
 	readableMux = True,
+	rebuildSymTab = False,
 	redStepsMaxIntervals = 10,
 	redStepsWarnInterval = 100000,
 	relaxMethodEarliness = True,

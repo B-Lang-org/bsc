@@ -160,7 +160,11 @@ data Flags = Flags {
         warnMethodUrgency :: Bool,
         warnOverlappingPatterns :: Bool,
         warnRedundantProvisos :: Bool,
-        warnUndetPred :: Bool
+        warnUndetPred :: Bool,
+        -- build each of a compile's symbol tables from scratch instead
+        -- of extending the first (for A/B comparison); not stored in
+        -- .ba files, since it changes no output
+        rebuildSymTab :: Bool
         }
 -- don't derive Show -- it causes an optimized ghc build to take a long time
 --        deriving (Show)
