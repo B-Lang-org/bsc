@@ -117,7 +117,7 @@ import VModInfo(vPath, vFields, vArgs,
                 mkNamedEnable, mkNamedOutputs)
 import Pragma
 import Control.Monad(when)
-import Data.Maybe(isJust, isNothing, fromJust)
+import Data.Maybe(isNothing)
 import Data.List(partition, genericIndex, genericLength)
 import Id(unQualId, getIdBaseString)
 import Eval
@@ -982,24 +982,37 @@ aPathsPreSched errh flags apkg = do
   pathgraph' <- addEdgesWithNodes pathgraph rdy_to_en_edges
   let reachables = findReachables pathgraph' will_fire_nodes
 
+  -- Map each WF node's reachable CF and RDY targets to their paths once.
+  -- findReachables returns a DFS preorder in which each node appears at
+  -- most once, so building a Map drops no entry.
+  let isUrgencyTarget (PNCanFire _) = True
+      isUrgencyTarget (PNTopMethodReady _) = True
+      isUrgencyTarget _ = False
+
+      reachMap :: [(PathNode, [PathNode])] -> M.Map PathNode [PathNode]
+      reachMap rs = M.fromList [ (n, path) | (n, path) <- rs, isUrgencyTarget n ]
+
+      wf_reach_maps =
+          [ rmap `seq` (wf_rule_id, rmap)
+          | (PNWillFire wf_rule_id, rs) <- zip will_fire_nodes reachables
+          , let rmap = reachMap rs ]
+
   -- pairs of PathNode
   let urgency_pairs =
           -- edges from WF to CF of rule (or action/actionvalue method)
           [ (wf_rule_id, cf_rule_id, filtered_path) |
-                (PNWillFire wf_rule_id, rs) <- zip will_fire_nodes reachables,
+                (wf_rule_id, rmap) <- wf_reach_maps,
                 cf_node@(PNCanFire cf_rule_id) <- can_fire_nodes,
-                let mpath = lookup cf_node rs,
-                isJust mpath,
-                let filtered_path = reverse (filterPNDefs (fromJust mpath)) ]
+                Just path <- [M.lookup cf_node rmap],
+                let filtered_path = reverse (filterPNDefs path) ]
           ++
           -- edges from WF to RDY of value method
           [ (wf_rule_id, meth_id, filtered_path) |
-                (PNWillFire wf_rule_id, rs) <- zip will_fire_nodes reachables,
+                (wf_rule_id, rmap) <- wf_reach_maps,
                 (AIDef { aif_name = meth_id }) <- ifc,
                 let meth_node = (PNTopMethodReady meth_id),
-                let mpath = lookup meth_node rs,
-                isJust mpath,
-                let filtered_path = reverse (filterPNDefs (fromJust mpath)) ]
+                Just path <- [M.lookup meth_node rmap],
+                let filtered_path = reverse (filterPNDefs path) ]
 
 
   when trace_apaths $ do
@@ -1115,14 +1128,16 @@ aPathsPostSched flags pps apkg pathGraphInfo (ASchedule scheds _) = do
   -- ====================
   -- Find paths from inputs to outputs
 
+  -- (with paths, for the trace only)
   let reachables = findReachables pathgraph mod_inputs
 
   -- pairs of PathNode
+  -- (an output is paired with an input iff it is among the nodes
+  -- reachable from the input; we don't need to know the path)
+  reached_outputs <- findReachableTargetsIO pathgraph mod_inputs mod_outputs
   let pathpairs = [ (input, output) |
-                        -- we don't need to know the path
-                        (input, rs) <- zip mod_inputs reachables,
-                        output <- mod_outputs,
-                        isJust (lookup output rs) ]
+                        (input, outputs) <- zip mod_inputs reached_outputs,
+                        output <- outputs ]
 
   -- --------------------
   -- Convert the path ids from PathNode to VName
