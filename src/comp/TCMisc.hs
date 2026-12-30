@@ -44,7 +44,7 @@ import Pred
 import SATPred
 import TIMonad
 import PreIds
-import StdPrel(isPreClass, mkNumInstBody)
+import StdPrel(isPreClass, mkNumInstBody, clsTypeEq, isInjectiveTyCon)
 import CSyntax(CExpr(..), CPat(..), CQual(..), CLiteral(..),
                cTApply, cVApply)
 import Literal
@@ -393,7 +393,7 @@ expTFun t = return ([], t)
 -- so that we can handle more than one duplicate pred at once
 joinCtxs :: [TyVar] -> [VPred] -> Maybe ([VPred], Subst, SolvedBind)
 joinCtxs bound_tyvars vps = listToMaybe (mapMaybe matchBlobs joined_blob_list)
-  where blob_list = [((c, n, boolCompress (map not bs) ts), vp) |
+  where blob_list = [((tyConOf c, n, boolCompress (map not bs) ts), vp) |
                      vp@(VPred _ (PredWithPositions (IsIn c ts) _ _)) <- vps,
                      (n, bs) <- zip [0..] (funDeps c)]
         joined_blob_list = joinByFst blob_list
@@ -471,8 +471,9 @@ sat dvs ps p =
                                     ""
                                   )
                                   -}
-           -- if we satisfy numeric provisos recursively, we haven't proven it
-           (VPred vp (PredWithPositions (IsIn cl _) poss _)) | isPreClass cl ->
+           -- if we satisfy numeric or equality provisos recursively, we haven't proven them
+           (VPred vp (PredWithPositions (IsIn cl _) poss _))
+            | isPreClass cl || name cl == CTypeclass idTypeEq ->
                    return (SatResult [p] emptySBs nullSubst Unreduced)
            _ -> satTrace ("sat recursive: " ++ ppReadable (p, b, s)) $
                 let sb = mkSolvedBind b True -- Found on stack, recursive
@@ -1055,7 +1056,7 @@ reducePred _eps dvs (VPred w pp@(PredWithPositions pr@(IsIn c ts) pos anc)) = do
 
 predMayUnify :: [TyVar] -> Pred -> Pred -> Bool
 predMayUnify bound_tyvars (IsIn c1 ts1) (IsIn c2 ts2)
-    | c1 == c2 = mayUnify bound_tyvars ts1 ts2
+    | c1 == c2 && tyConOf c1 == tyConOf c2 = mayUnify bound_tyvars ts1 ts2
     | otherwise = False
 
 -- Check shared by the walk (reducePred) and the reducibility
@@ -1070,7 +1071,7 @@ predMayUnify bound_tyvars (IsIn c1 ts1) (IsIn c2 ts2)
 -- incoherence this check exists to detect.
 earlierInstanceMayCapture :: Pred -> Pred -> Bool
 earlierInstanceMayCapture (IsIn c1 ts1) (IsIn c2 ts2)
-    | c1 == c2 = isJust (mguModal [] ts1 ts2)
+    | c1 == c2 && tyConOf c1 == tyConOf c2 = isJust (mguModal [] ts1 ts2)
     | otherwise = False
 
 -- Could the predicate's inputs still select this instance under some
@@ -1081,7 +1082,7 @@ earlierInstanceMayCapture (IsIn c1 ts1) (IsIn c2 ts2)
 -- (that is a fundep conflict, not a reason to prefer a later instance).
 inputsMaySelect :: Pred -> Pred -> Bool
 inputsMaySelect (IsIn c1 ts1) (IsIn c2 ts2)
-    | c1 /= c2  = False
+    | c1 /= c2 || tyConOf c1 /= tyConOf c2 = False
     | otherwise = any inputs_unify (funDeps c1)
   where inputs_unify bs =
             let nbs = map not bs
@@ -1183,7 +1184,7 @@ matchFDRow bound_tyvars mtch ts1 ts2 bs =
 findFunDepConflict :: VPred -> TI (Maybe (Pred, Pred))
 findFunDepConflict (VPred _ (PredWithPositions (IsIn c ts) pos _)) = do
     ai <- getAllowIncoherent
-    if isPreClass c || outputFallThroughAllowed ai c
+    if isPreClass c || name c == CTypeclass idTypeEq || outputFallThroughAllowed ai c
       then return Nothing
       else do
         bound_tyvars <- getBoundTVs
@@ -1336,7 +1337,7 @@ matchTop :: [TyVar] ->
             ([Type] -> [Type] -> Maybe Subst) ->
             Pred -> Pred -> Match (Subst, (Subst, [(Type, Type)]))
 matchTop bound_tyvars mtch (IsIn c1 ts1) (IsIn c2 ts2)
-    | c1 /= c2  = NoMatch
+    | c1 /= c2 || tyConOf c1 /= tyConOf c2 = NoMatch
     | otherwise = firstMatch [ matchFDRow bound_tyvars mtch ts1 ts2 bs
                              | bs <- funDeps c1 ]
 
@@ -1514,9 +1515,7 @@ eqToPred poss (t1, t2) = do
           Nothing ->
             case kind t1 of
               KNum  -> do cls <- numEqCls; return $ IsIn cls [t1, t2]
-              k     -> internalError $
-                "eqToPred: required unexpected sort of type equality: " ++
-                ppReadable(t1, t2, k)
+              k     -> do symt <- getSymTab; return $ IsIn (clsTypeEq symt k) [t1, t2]
 
 -- | Given an ATF application type and a target type, try to build the
 -- corresponding class predicate.  For example, if atfType is @Elem x@
@@ -2214,6 +2213,20 @@ isReduciblePred (VPred i pp@(PredWithPositions p@(IsIn c ts) pos _)) |
     -- XXX for now, we don't consider Add, Max, Min, Log, Mul, Div, NumEq
     -- XXX (the "genInsts" of these classes doesn't handle "maybe reducible")
     (isPreClass c) = return True
+isReduciblePred (VPred _ (PredWithPositions (IsIn c [t1, t2]) _ _))
+    | name c == CTypeclass idTypeEq = do
+        t1' <- normT t1
+        t2' <- normT t2
+        let canPossiblyEqual a b
+                | a == b = True
+                | (TCon tc1, as1) <- splitTAp a
+                , (TCon tc2, as2) <- splitTAp b
+                , isInjectiveTyCon tc1
+                , isInjectiveTyCon tc2 =
+                    tc1 == tc2 && length as1 == length as2 &&
+                    and (zipWith canPossiblyEqual as1 as2)
+                | otherwise = True
+        return (canPossiblyEqual t1' t2')
 isReduciblePred (VPred i pp@(PredWithPositions p@(IsIn c ts) pos anc)) = do
     ts' <- mapM normT ts
     ai <- getAllowIncoherent
@@ -2291,7 +2304,7 @@ byInstIsReducible (VPred i p) ii = do
 -- the trial substitution before judging the determined positions.
 matchTopIsReducible :: [TyVar] -> Pred -> Pred -> TI (Match ())
 matchTopIsReducible bound_tyvars p1@(IsIn c1 ts1) p2@(IsIn c2 ts2) =
-  if c1 /= c2 then
+  if c1 /= c2 || tyConOf c1 /= tyConOf c2 then
       return NoMatch
   else
       let
@@ -2394,8 +2407,8 @@ byExplPredIsReducible (VPred _ p) (EPred _ ep) = do
 
 
 matchExplPred :: [TyVar] -> Pred -> Pred -> Match ()
-matchExplPred bound_tyvars (IsIn c1 ts1) (IsIn c2 ts2) =
-  if c1 /= c2 then
+matchExplPred bound_tyvars p1@(IsIn c1 ts1) p2@(IsIn c2 ts2) =
+  if c1 /= c2 || tyConOf c1 /= tyConOf c2 then
       NoMatch
   else
       case (matchList ts1 ts2) of
@@ -2467,7 +2480,16 @@ instantiateStructType _ tc =
 forallScheme :: [TyVar] -> CQType -> TI Scheme
 forallScheme vs (CQType cps body) = do
     let convCP (CPred c args) = do
-            cls <- findCls c
+            let cid = typeclassId c
+            cls <- if cid == idTypeEq || isTypeEqDictId cid
+                   then case args of
+                          (t1 : _) ->
+                            case kind t1 of
+                              KNum -> numEqCls
+                              k    -> do symt <- getSymTab
+                                         return (clsTypeEq symt k)
+                          [] -> internalError ("TCMisc.forallScheme: empty TypeEq args")
+                   else findCls c
             return (mkPredWithPositions [] (IsIn cls args))
     qs <- mapM convCP cps
     return (quantifyInOrder vs (qs :=> body))

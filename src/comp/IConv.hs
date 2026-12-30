@@ -26,6 +26,7 @@ import CFreeVars(getFVDl)
 import Id
 import PreStrings(fsTilde)
 import PreIds
+import StdPrel(clsTypeEq)
 
 import Scheme
 import Assump
@@ -248,7 +249,17 @@ iConvT' n flags s tf@(TForall vs (CQType ps body))
     | n >= maxTIStackDepth flags =
         bsErrorReallyUnsafe [(getPosition tf, ETypeStackOverflow)]
     | otherwise =
-        let dictTys = [ cTApplys (TCon (tyConOf (mustFindClass s c))) args
+        let predTyCon c args =
+                let cid = typeclassId c
+                in  if cid == idTypeEq || isTypeEqDictId cid
+                    then case args of
+                           (t1 : _) ->
+                             case kind t1 of
+                               KNum -> tyConOf (mustFindClass s (CTypeclass idNumEq))
+                               k    -> tyConOf (clsTypeEq s k)
+                           [] -> internalError ("IConv.iConvT': empty TypeEq args")
+                    else tyConOf (mustFindClass s c)
+            dictTys = [ cTApplys (TCon (predTyCon c args)) args
                       | CPred c args <- ps ]
             arrowTy = foldr fn body dictTys
             -- expandSynN does not go under a quantifier

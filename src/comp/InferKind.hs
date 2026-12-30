@@ -6,6 +6,7 @@ import qualified Data.Map as M
 import Util(map_insertMany)
 import Error(internalError, EMsg, ErrMsg(..))
 import Id
+import PreIds(idTypeEq, isTypeEqDictId)
 import CSyntax
 import CType(mkKFun)
 import CFreeVars(getFQTyVars, getCPTyVars)
@@ -45,8 +46,15 @@ inferKinds mi s ds = run $ do
               [(i, k) | (i, TypeInfo _ k _ _ _) <- getAllTypes s ] ++
               as ++
               map (\ (n,v) -> (qualId mi n, v)) as
+    let localDefs = S.fromList (map fst as ++ map (qualId mi . fst) as)
+        isPrelTypeEq i =
+            isTypeEqDictId i ||
+            (not (S.member i localDefs) &&
+             case findType s i of
+               Just (TypeInfo (Just qi) _ _ _ _) -> qi == idTypeEq
+               _ -> False)
     let as_map = M.fromList as'
-    mapM_ (inferKDefn as_map) ds
+    mapM_ (inferKDefn isPrelTypeEq as_map) ds
     s <- getKSubst
     --trace(ppReadable as') $ return ()
     return (fmap (groundK . apKSu s) as_map)
@@ -65,23 +73,23 @@ type Assumps = M.Map Id Kind
 makeAssump :: Id -> KI (Id, Kind)
 makeAssump i = do v <- newKVar (Just i); return (i, v)
 
-inferKDefn :: Assumps -> CDefn -> KI ()
-inferKDefn as (Ctype ik vs ct) = do
+inferKDefn :: (Id -> Bool) -> Assumps -> CDefn -> KI ()
+inferKDefn isPrelTE as (Ctype ik vs ct) = do
     let i = iKName ik
         con_k = mustFindK i as
     (as', mk) <- unifyDefArgs i con_k vs
-    ctk <- kcCType (map_insertMany as' as) ct
+    ctk <- kcCType isPrelTE (map_insertMany as' as) ct
     unifyDefAlias i con_k as' mk ct ctk
-inferKDefn as (Cdata { cd_name = ik,
-                       cd_type_vars = vs,
-                       cd_internal_summands = cs }) = do
+inferKDefn isPrelTE as (Cdata { cd_name = ik,
+                                cd_type_vars = vs,
+                                cd_internal_summands = cs }) = do
     let i = iKName ik
         con_k = mustFindK i as
     (as', mk) <- unifyDefArgs i con_k vs
     let as'' = map_insertMany as' as
-    mapM_ (\ summand -> kcCTypeStar as'' (cis_arg_type summand)) cs
+    mapM_ (\ summand -> kcCTypeStar isPrelTE as'' (cis_arg_type summand)) cs
     unifyDefStar i con_k as' mk
-inferKDefn as (Cstruct _ _ ik vs fs _) = do
+inferKDefn isPrelTE as (Cstruct _ _ ik vs fs _) = do
     let i = iKName ik
         con_k = mustFindK i as
     (as', mk) <- unifyDefArgs i con_k vs
@@ -89,10 +97,10 @@ inferKDefn as (Cstruct _ _ ik vs fs _) = do
         doField field = do
                 let vs' = getFQTyVarsL (cf_type field) \\ vs
                 as''' <- mapM makeAssump vs'
-                kcCQTypeStar (map_insertMany as''' as'') (cf_type field)
+                kcCQTypeStar isPrelTE (map_insertMany as''' as'') (cf_type field)
     mapM_ doField fs
     unifyDefStar i con_k as' mk
-inferKDefn as (Cclass _ ps ik vs _ ats fs) = do
+inferKDefn isPrelTE as (Cclass _ ps ik vs _ ats fs) = do
     let i = iKName ik
         con_k = mustFindK i as
     (v_as, mk) <- unifyDefArgs i con_k vs
@@ -104,19 +112,19 @@ inferKDefn as (Cclass _ ps ik vs _ ats fs) = do
         doField field = do
                 let fvs = getFQTyVarsL (cf_type field) \\ (vs ++ pvs)
                 fv_as <- mapM makeAssump fvs
-                kcCQTypeStar (map_insertMany fv_as as') (cf_type field)
+                kcCQTypeStar isPrelTE (map_insertMany fv_as as') (cf_type field)
     mapM_ doField fs
-    mapM_ (inferCPred as') ps
+    mapM_ (inferCPred isPrelTE as') ps
     -- Constrain the kind of each associated type function constructor
     let v_ks = map snd v_as
     mapM_ (inferKATF as vs v_ks) ats
     unifyDefStar i con_k v_as mk
-inferKDefn as (Cinstance qt@(CQType ps t) _) = do
+inferKDefn isPrelTE as (Cinstance qt@(CQType ps t) _) = do
     as' <- mapM makeAssump (getFQTyVarsL qt)
     let as'' = map_insertMany as' as
-    mapM_ (inferCPred as'') ps
-    kcCTypeStar as'' t
-inferKDefn _ _ = return ()
+    mapM_ (inferCPred isPrelTE as'') ps
+    kcCTypeStar isPrelTE as'' t
+inferKDefn _ _ _ = return ()
 
 -- Infer the kind of an associated type function from its parameters.
 -- The ATF params must be class type variables, so their kinds come from
@@ -130,42 +138,47 @@ inferKATF as class_vs v_ks (CAssocDepFun ca_name ca_params ca_rhs) = do
         expected_k = mkKFun param_ks result_k
     unifyDef ca_name atf_k expected_k
 
-inferCPred :: Assumps -> CPred -> KI ()
-inferCPred as (CPred (CTypeclass i) ts) = kcCTypeStar as (cTApplys (cTCon i) ts)
+inferCPred :: (Id -> Bool) -> Assumps -> CPred -> KI ()
+inferCPred isPrelTE as (CPred (CTypeclass i) ts) =
+    kcCTypeStar isPrelTE as (cTApplys (cTCon i) ts)
 
 
-kcCType :: Assumps -> CType -> KI Kind
-kcCType as (TVar (TyVar i _ _)) =
+kcCType :: (Id -> Bool) -> Assumps -> CType -> KI Kind
+kcCType _ as (TVar (TyVar i _ _)) =
     case M.lookup i as of
     Just k -> return k
     Nothing -> err (getPosition i, EUnboundTyVar (pfpString i))
-kcCType as (TCon (TyNum _ _)) = return KNum
-kcCType as (TCon (TyStr _ _)) = return KStr
-kcCType as (TCon (TyCon i _ _)) =
-    case M.lookup i as of
-    Just k -> return k
-    Nothing -> err (getPosition i, EUnboundTyCon (pfpString i))
-kcCType as ct@(TAp f a) = do
-    fk <- kcCType as f
-    ak <- kcCType as a
+kcCType _ _ (TCon (TyNum _ _)) = return KNum
+kcCType _ _ (TCon (TyStr _ _)) = return KStr
+kcCType isPrelTE as (TCon (TyCon i _ _))
+    | isPrelTE i = do
+        kv <- newKVar Nothing
+        return (Kfun kv (Kfun kv KStar))
+    | otherwise =
+        case M.lookup i as of
+          Just k -> return k
+          Nothing -> err (getPosition i, EUnboundTyCon (pfpString i))
+kcCType isPrelTE as (TAp f a) = do
+    fk <- kcCType isPrelTE as f
+    ak <- kcCType isPrelTE as a
     v <- unifyFunc f fk a ak
     return v
-kcCType as (TForall vs cqt) = do
+kcCType isPrelTE as (TForall vs cqt) = do
     let as' = foldr (\(TyVar i _ k) m -> M.insert i k m) as vs
-    kcCQTypeStar as' cqt
+    kcCQTypeStar isPrelTE as' cqt
     return KStar
-kcCType _ t@(TGen _ _) = internalError ("kcCType: TGen")
-kcCType _ t@(TDefMonad _) = internalError ("kcCType: TDefMonad")
+kcCType _ _ (TGen _ _) = internalError ("kcCType: TGen")
+kcCType _ _ (TDefMonad _) = internalError ("kcCType: TDefMonad")
 
-kcCTypeStar :: Assumps -> CType -> KI ()
-kcCTypeStar as t = do
-    k <- kcCType as t
+kcCTypeStar :: (Id -> Bool) -> Assumps -> CType -> KI ()
+kcCTypeStar isPrelTE as t = do
+    k <- kcCType isPrelTE as t
     unifyType t k KStar
 
-kcCQTypeStar :: Assumps -> CQType -> KI ()
-kcCQTypeStar as (CQType ps t) = do
-    mapM_ (inferCPred as) ps
-    kcCTypeStar as t
+kcCQTypeStar :: (Id -> Bool) -> Assumps -> CQType -> KI ()
+kcCQTypeStar isPrelTE as (CQType ps t) = do
+    mapM_ (inferCPred isPrelTE as) ps
+    kcCTypeStar isPrelTE as t
 
 
 getFQTyVarsL :: CQType -> [Id]
