@@ -13,8 +13,9 @@ module TIMonad(
         EPred(..), Infer2, CheckT, TaskCheckT,
         getBoundTVs, getTopBoundTVs, addBoundTVs, popBoundTVs,
         getExplPreds, getTopExplPreds, addExplPreds, popExplPreds, mkEPred,
-        GSeg(..), GTree(..), Givens, mkGivens, givensSegs, givensList, givensOnList,
+        GSeg(..), GTree(..), finiteSuperClosure, Givens, mkGivens, givensSegs, givensList, givensOnList,
         givensAppend,
+        ClassIdx, classIdxLookup, classIdxElems,
         classKey, getExplGivens, getTopExplSeg,
         withoutSolvedPool,
         getDictPool, setDictPool, countDP,
@@ -26,8 +27,8 @@ module TIMonad(
         numEqCls,
         updAssumpPos,
         recordPackageUse, replayPoolEffects,
-        incrementSatStack, decrementSatStack, getSatStack, getSatStackSizes,
-        mkTSSatElement, TSSatElement,
+        incrementSatStack, decrementSatStack, getSatStackIdx, getSatStackSizes,
+              mkTSSatElement, TSSatElement,
               pushSatStackContext, popSatStackContext
         , tiRecoveringFromError
         , tiRecoveringFromErrorxx
@@ -140,8 +141,16 @@ mkTSSatElement :: (Maybe [TyVar]) -> Givens -> VPred -> TSSatElement
 -- refer right back to this predicate.
 mkTSSatElement _ _ (VPred i (PredWithPositions p _ _)) = EPred (CVar i) p
 
-type TSSatStack = SizedStack TSSatElement
+-- One context of the sat stack: its depth, its goals by class (newest
+-- first within a class), and the context prior to the newest push.
+data TSSatStack = TSSatStack !Int !(ClassIdx TSSatElement) !(Maybe TSSatStack)
 type TSSuperSatStack = SizedStack TSSatStack
+
+emptySatStack :: TSSatStack
+emptySatStack = TSSatStack 0 (ClassIdx IM.empty) Nothing
+
+satElementKey :: TSSatElement -> Int
+satElementKey (EPred _ (IsIn c _)) = classKey c
 
 -- a stack that keeps track of its depth
 data SizedStack a = SizedStack Int [a]
@@ -204,7 +213,7 @@ initRecoverState = TStateRecover {
     tsCurSubst = nullSubst,
     tsBoundTyVarStack = [],
     tsExplPreds = [],
-    tsSatStack = mkSizedStack [mkSizedStack []],
+    tsSatStack = mkSizedStack [emptySatStack],
     tsNumProven = S.empty,
     tsNumRefuted = S.empty
   }
@@ -659,10 +668,23 @@ instance Types EPred where
 instance PPrint EPred where
     pPrint d p (EPred e q) = pparen (p>0) (pparen True (pPrint d 0 e) <> text":" <> pPrint d 10 q)
 
--- Givens with an index by class
--- The bucket is a cheap filter. Only a qualified class can justify
--- following a superclass edge, especially when that edge is recursive.
-data GTree = GTree { gtKey :: !CTypeclass, gtReach :: !(S.Set CTypeclass), gtSubs :: [GTree] }
+-- Indexes by class
+newtype ClassIdx a = ClassIdx (IM.IntMap [a])
+
+classIdxLookup :: ClassIdx a -> Int -> [a]
+classIdxLookup (ClassIdx m) k = IM.findWithDefault [] k m
+
+classIdxElems :: ClassIdx a -> [a]
+classIdxElems (ClassIdx m) = concat (IM.elems m)
+
+classIdxFromList :: [(Int, a)] -> ClassIdx a
+classIdxFromList kxs =
+    ClassIdx (IM.map reverse (IM.fromListWith (++) [ (k, [x]) | (k, x) <- kxs ]))
+
+classIdxPush :: Int -> a -> ClassIdx a -> ClassIdx a
+classIdxPush k x (ClassIdx m) = ClassIdx (IM.alter (Just . maybe [x] (x :)) k m)
+
+data GTree = GTree { gtKey :: !Int, gtReach :: !IS.IntSet, gtSubs :: [GTree] }
 
 classKey :: Class -> Int
 classKey = baseKey . name
@@ -713,15 +735,14 @@ classTree c0
 data GSeg = GSeg {
     gsList  :: [EPred],
     gsTrees :: Array Int GTree,
-    gsIdx   :: IM.IntMap [Int]
+    gsIdx   :: ClassIdx Int
   }
 
 mkGSeg :: [EPred] -> GSeg
 mkGSeg ps = GSeg ps trees idx
   where trees = listArray (0, length ps - 1) [ classTree c | EPred _ (IsIn c _) <- ps ]
-        idx = IM.map reverse $
-              IM.fromListWith (++) [ (k, [i]) | (i, t) <- assocs trees,
-                                                k <- reachKeys t ]
+        idx = classIdxFromList [ (k, i) | (i, t) <- assocs trees,
+                                          k <- IS.toList (gtReach t) ]
 
 newtype Givens = Givens [GSeg]
 
@@ -995,39 +1016,44 @@ updAssumpPos i (i' :>: s) = setIdPosition (getIdPosition i) i' :>: s
 incrementSatStack :: TSSatElement -> TI ()
 incrementSatStack x = do
   superstack <- gets tsSatStack
-  let oldstack = sizedStackPeek superstack
+  let old@(TSSatStack depth idx _) = sizedStackPeek superstack
   flags <- getFlags
-  case (sizedStackPush (maxTIStackDepth flags) oldstack x) of
-    Nothing -> (err(noPosition,ETypeStackOverflow))
-    Just newstack@(SizedStack newSatSz _) -> do
-        let SizedStack curSuperSz _ = superstack
-        modify (\ts -> ts { tsSatStack =
-                              sizedStackModify superstack (const newstack)})
+  if depth >= maxTIStackDepth flags
+    then err (noPosition, ETypeStackOverflow)
+    else do
+        let newSatSz = depth + 1
+            SizedStack curSuperSz _ = superstack
+            ctx = TSSatStack newSatSz (classIdxPush (satElementKey x) x idx) (Just old)
+        ctx `seq` modify (\ts -> ts { tsSatStack =
+                                        sizedStackModify superstack (const ctx)})
         bumpRecMaxima newSatSz curSuperSz
 
 getSatStackSizes :: TI (Int, Int)
 getSatStackSizes = do
   superstack@(SizedStack superSz _) <- gets tsSatStack
-  let SizedStack satSz _ = sizedStackPeek superstack
+  let TSSatStack satSz _ _ = sizedStackPeek superstack
   return (satSz, superSz)
 
 decrementSatStack :: TI ()
 decrementSatStack = do
   superstack <- gets tsSatStack
-  modify (\ts -> ts { tsSatStack =
-                        sizedStackModify superstack sizedStackPop })
+  let ctx = case sizedStackPeek superstack of
+              TSSatStack _ _ (Just below) -> below
+              _ -> internalError "decrementSatStack: stack underflow"
+  ctx `seq` modify (\ts -> ts { tsSatStack =
+                                  sizedStackModify superstack (const ctx)})
 
-getSatStack :: TI [EPred]
-getSatStack = do
+getSatStackIdx :: TI (ClassIdx EPred)
+getSatStackIdx = do
   superstack <- gets tsSatStack
   case (sizedStackPeek superstack) of
-    (SizedStack _ l) -> return l
+    TSSatStack _ idx _ -> return idx
 
 pushSatStackContext :: TI ()
 pushSatStackContext = do
   superstack <- gets tsSatStack
   flags <- getFlags
-  case (sizedStackPush (maxTIStackDepth flags) superstack (mkSizedStack [])) of
+  case (sizedStackPush (maxTIStackDepth flags) superstack emptySatStack) of
     Nothing -> err (noPosition, ETypeSuperStackOverflow)
     Just newstack@(SizedStack newSuperSz _) -> do
         modify (\ts -> ts { tsSatStack = newstack })

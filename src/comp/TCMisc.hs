@@ -517,18 +517,18 @@ joinPair bound_tyvars bs (VPred i pp@(PredWithPositions (IsIn c ts) pos anc))
 sat :: DVS -> Givens -> VPred -> TI SatResult
 sat dvs ps p =
     satTrace ("sat: trying " ++ ppReadable p ++ " in " ++ ppReadable (givensList ps)) $ do
-    whole_stack <- getSatStack
+    stack_idx <- getSatStackIdx
     bound_tyvars <- getBoundTVs
     let IsIn p_cl p_tys = toPred p
     rec_on <- recActive
     when rec_on $ recLog (EvGoal p_cl p_tys)
     let lookfor_result :: Maybe (Bind, (Subst, [(Type,Type)]))
-        -- I'm a little worried that matching against the whole_stack
+        -- I'm a little worried that matching against the stack
         -- will have lexical scoping issues where p will match against
         -- something very "old", that it should not be able to "see"
         -- due to shadowing or something.  We are probably OK because
         -- the TIMonad is reset for each top-level definition.
-        lookfor_result = lookfor bound_tyvars p whole_stack
+        lookfor_result = lookfor bound_tyvars p (classIdxLookup stack_idx (vpClassKey p))
     case lookfor_result of
       Just (b, (s, [])) -> do
          when rec_on $ recLog EvLookfor
@@ -631,7 +631,7 @@ sat dvs ps p =
           case mdp of
             Nothing -> fmap fst byInstances
             Just dp ->
-              poolSat dp dvs ps p whole_stack bound_tyvars byInstances
+              poolSat dp dvs ps p (classIdxElems stack_idx) bound_tyvars byInstances
        decrementSatStack
        return return_val
 
@@ -1744,7 +1744,7 @@ bySuperE (IsIn goal args) gs match overlap = do
     wanted = classKey goal
     roots = [ (gt, ep)
             | seg <- givensSegs gs,
-              (i, ep) <- pickAt (IM.findWithDefault [] wanted (gsIdx seg)) (gsList seg),
+              (i, ep) <- pickAt (classIdxLookup (gsIdx seg) wanted) (gsList seg),
               let gt = gsTrees seg ! i, S.member (name goal) (gtReach gt) ]
     try Nothing rest = rest
     try result _ = return result
@@ -1795,7 +1795,7 @@ pickAt is0 xs0 = go 0 is0 xs0
 directEntries :: Class -> Givens -> [EPred]
 directEntries c gv =
     [ ep | seg <- givensSegs gv,
-           (i, ep) <- pickAt (IM.findWithDefault [] k (gsIdx seg)) (gsList seg),
+           (i, ep) <- pickAt (classIdxLookup (gsIdx seg) k) (gsList seg),
            gtKey (gsTrees seg ! i) == name c ]
   where k = classKey c
 

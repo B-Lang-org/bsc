@@ -1,0 +1,21 @@
+package NestedSameClass where
+
+-- Solving Swap (Pair a b) needs Swap (Pair b a), which needs Swap (Pair a b)
+-- again.  The second goal is of the same class with other arguments, and
+-- the recursive use must be tied to the first goal, which lies below it.
+
+import Assert
+
+class Swap a where
+  swaps :: a -> Integer -> Integer
+
+data Pair a b = Pair a b
+
+instance (Swap (Pair b a)) => Swap (Pair a b) where
+  swaps (Pair x y) n = if n == 0 then 0 else 1 + swaps (Pair y x) (n - 1)
+
+{-# verilog sysNestedSameClass #-}
+sysNestedSameClass :: Module Empty
+sysNestedSameClass =
+  module
+    staticAssert (swaps (Pair True (0 :: Bit 8)) 5 == 5) "swaps"
