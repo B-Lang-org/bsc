@@ -71,9 +71,8 @@ module BinData ( Byte
    TISort table, so a key is a few bytes and each node costs one lookup.
    (Format 1 keys a Type by a structural key rebuilt at every nesting
    level, with each TyCon's whole sort inside it.)  Ids, Positions and
-   ITypes are keyed exactly as in format 1, except that an Id key and a
-   Position key include pos_is_stdlib.  The output is still a pure function
-   of the content.  The reader detects the format from the footer magic.
+   ITypes use the same keys as in format 1.  Both formats distinguish
+   library positions.  The reader detects the format from the footer magic.
    Format 1 is what .bo and .ba files hold; format 2 serves the
    artifacts that have no compatibility to keep.
 
@@ -2126,8 +2125,7 @@ encodeIO x = do
 -- made of numbers (FString ids, table indices, line and column numbers)
 -- and resolved to its index where it occurs, after its entry and its
 -- children's entries are written.  The keys identify exactly the
--- values that format 1's keys identify (id_key; an Id key and a Position
--- key add pos_is_stdlib), and a Type or TISort entry is keyed by its payload,
+-- values that format 1's keys identify.  A Type or TISort entry uses its payload,
 -- whose children are already indices.
 
 encodeV2 :: (Bin a) => a -> IO B.ByteString
@@ -2178,22 +2176,13 @@ finishTable2 t = do
   os <- wbFreeze (t2Offsets t)
   return (es, os, n)
 
--- The rest of an Id key: qualifier, position (file, line, column and
--- pos_is_stdlib, as in PosKey2) and properties.  The properties are
--- compared as format 1's id_key compares them, by their derived Eq: it
--- sees an Id inside a property by its name alone, and a Position there
--- without its pos_is_stdlib.
-data IdRest = IdRest {-# UNPACK #-} !Int {-# UNPACK #-} !Int {-# UNPACK #-} !Int
-                     {-# UNPACK #-} !Int !Bool [IdProp]
-  deriving (Eq, Ord)
-
--- A stored Position: file, line, column, pos_is_stdlib
-data PosKey2 = PosKey2 {-# UNPACK #-} !Int {-# UNPACK #-} !Int {-# UNPACK #-} !Int !Bool
+-- The base name selects the outer bucket.
+data IdRest = IdRest {-# UNPACK #-} !Int {-# UNPACK #-} !PosKey [PropKey]
   deriving (Eq, Ord)
 
 data W2 = W2
   { w2IdKeys   :: !(IORef (IM.IntMap (M.Map IdRest Int)))  -- by base name id
-  , w2PosKeys  :: !(IORef (M.Map PosKey2 Int))
+  , w2PosKeys  :: !(IORef (M.Map PosKey Int))
   , w2ApKeys   :: !(IORef (IM.IntMap Int))  -- TAp, by its children's indices
   , w2TyKeys   :: !(IORef (M.Map SBS.ShortByteString Int))  -- other Types, by payload
   , w2SortKeys :: !(IORef (M.Map SBS.ShortByteString Int))
@@ -2240,17 +2229,17 @@ payload2 w payload = inBuffer w payload $ \b -> do
 
 id2 :: W -> W2 -> Id -> IO Int
 id2 w st i = do
-  let Position f l c lib = getIdPosition i
+  let pos = getIdPosition i
       props = getIdProps i
       kb = fstringId (getIdBase i)
-      kr = IdRest (fstringId (getIdQual i)) (fstringId f) l c lib props
+      kr = IdRest (fstringId (getIdQual i)) (pos_key pos) (map prop_key props)
   m <- readIORef (w2IdKeys st)
   case IM.lookup kb m >>= M.lookup kr of
     Just n -> return n
     Nothing -> do
       -- the payload of writeBytes: position, qualifier, base, properties
       b <- if null props
-           then do np <- pos2 w st (getIdPosition i)
+           then do np <- pos2 w st pos
                    nq <- stringIdx w (getIdQual i)
                    nb <- stringIdx w (getIdBase i)
                    return (BS.pack (intBytes np ++ intBytes nq ++ intBytes nb ++ [0]))
@@ -2260,8 +2249,8 @@ id2 w st i = do
       return n
 
 pos2 :: W -> W2 -> Position -> IO Int
-pos2 w st p@(Position f l c lib) = do
-  let k = PosKey2 (fstringId f) l c lib
+pos2 w st p = do
+  let k = pos_key p
   m <- readIORef (w2PosKeys st)
   case M.lookup k m of
     Just n -> return n
@@ -2475,9 +2464,7 @@ samePragma (PIArgNames is) (PIArgNames is') = sameList sameId is is'
 samePragma p p' = p == p'
 
 sameId :: Id -> Id -> Bool
-sameId i i' = getIdBase i == getIdBase i' && getIdQual i == getIdQual i' &&
-              samePos (getIdPosition i) (getIdPosition i') &&
-              getIdProps i == getIdProps i'
+sameId i i' = id_key i == id_key i'
 
 samePos :: Position -> Position -> Bool
 samePos (Position f l c b) (Position f' l' c' b') = l == l' && c == c' && b == b' && f == f'
