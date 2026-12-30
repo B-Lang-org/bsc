@@ -1,0 +1,8 @@
+checking package dependencies
+compiling BadSplitInst_Noinline.bs
+code generation for module_swapFoo starts
+Error: "BadSplitInst_Noinline.bs", line 16, column 0: (S0015)
+  Bluespec evaluation-time error: SplitPorts: swapFoo_f of type
+  `BadSplitInst_Noinline.Foo' has 2 ports, but 3 port names were given
+  During elaboration of `module_swapFoo' at "BadSplitInst_Noinline.bs", line
+  16, column 0.
