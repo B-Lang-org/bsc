@@ -8,5 +8,5 @@ compile_object_pass TbWideGCD.bsv
 #testing that it errors out with -e sysTbWideGCD -sim and -remove-dollar
 link_objects_fail "sysTbWideGCD.ba mkWideGCD.ba mkWideGCDken.ba" sysTbWideGCD -remove-dollar
 
-#there is no test that it errors out with with -remove-dollar -verilog at link time.
-# XXX this is a bug, that is, in fact it does not error out.  (Bug 1272)
+#testing that it errors out with -remove-dollar -verilog at link time (Bug 1272)
+compile_no_source_fail_error "ver_link_remove_dollar" {-verilog -e sysTbWideGCD -remove-dollar} S0057

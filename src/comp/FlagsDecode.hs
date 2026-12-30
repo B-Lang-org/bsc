@@ -287,7 +287,7 @@ checkBSrcFlags flags filename =
 
 
 -- check that the flags are OK for linking generated files
--- filenames is guaranteed to be nonEmpty (and not contain .bs/.bsv files)
+-- filenames may be empty (when linking via -e) and never contains .bs/.bsv files
 checkLinkFlags :: Flags -> [String] -> Decoded
 checkLinkFlags flags names =
     let (anames, names') = partition isABinFile names
