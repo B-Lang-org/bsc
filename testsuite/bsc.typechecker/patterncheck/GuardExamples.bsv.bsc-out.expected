@@ -1,0 +1,12 @@
+checking package dependencies
+compiling GuardExamples.bsv
+Warning: "GuardExamples.bsv", line 6, column 12: (T0165)
+  Pattern matching in this case expression is not exhaustive. The following
+  pattern is not covered:
+    .*
+Warning: "GuardExamples.bsv", line 12, column 12: (T0165)
+  Pattern matching in this case expression is not exhaustive. The following
+  patterns are not covered:
+    C
+    A
+All packages are up to date.

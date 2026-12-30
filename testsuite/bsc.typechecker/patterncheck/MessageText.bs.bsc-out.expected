@@ -1,0 +1,24 @@
+checking package dependencies
+compiling MessageText.bs
+Warning: "MessageText.bs", line 13, column 5: (T0166)
+  This pattern in the clauses for `dup' can never match, because the preceding
+  patterns cover all of its cases:
+    (Just _) (Cons _ _) (_, _)
+Warning: "MessageText.bs", line 18, column 5: (T0165)
+  Pattern matching in the clauses for `both' is not exhaustive. The following
+  patterns are not covered:
+    Nil (Cons _ _)
+    (Cons _ _) Nil
+Warning: "MessageText.bs", line 23, column 7: (T0165)
+  Pattern matching in the clauses for `second' is not exhaustive. The
+  following pattern is not covered:
+    _ Invalid
+Warning: "MessageText.bs", line 27, column 13: (T0165)
+  Pattern matching in the clauses for `writeIfValid' is not exhaustive. The
+  following pattern is not covered:
+    _ Invalid
+Warning: "MessageText.bs", line 31, column 9: (T0165)
+  Pattern matching in the clauses for `wrapped' is not exhaustive. The
+  following pattern is not covered:
+    Wrap (MyS { a = False })
+All packages are up to date.

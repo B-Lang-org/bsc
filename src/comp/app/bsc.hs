@@ -499,6 +499,10 @@ compilePackage
     --putStr (ppReadable mod)
     t <- dump errh flags t DFtypecheck dumpnames mod
 
+    when (not tcErrors) $ do
+      let pm_warns = patternMatchWarnings flags symt minst mod
+      when (not (null pm_warns)) $ bsWarning errh pm_warns
+
     --when (early flags) $ return ()
     let prefix = dirName name ++ "/"
 

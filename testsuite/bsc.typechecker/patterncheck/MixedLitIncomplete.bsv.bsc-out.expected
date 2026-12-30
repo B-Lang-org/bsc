@@ -1,0 +1,14 @@
+checking package dependencies
+compiling MixedLitIncomplete.bsv
+Warning: "MixedLitIncomplete.bsv", line 2, column 12: (T0165)
+  Pattern matching in this case expression is not exhaustive. The following
+  patterns are not covered:
+    4'b???0
+    4'b0?01
+    4'b??11
+Warning: "MixedLitIncomplete.bsv", line 15, column 12: (T0165)
+  Pattern matching in this case expression is not exhaustive. The following
+  patterns are not covered:
+    tagged Other
+    tagged Payload 4'b0???
+All packages are up to date.

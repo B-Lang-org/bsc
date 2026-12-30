@@ -1,0 +1,10 @@
+checking package dependencies
+compiling GuardOrderA.bsv
+Warning: "GuardOrderA.bsv", line 9, column 12: (T0165)
+  Pattern matching in this case expression is not exhaustive. The following
+  patterns are not covered:
+    R
+    P
+    Q
+    ...
+All packages are up to date.

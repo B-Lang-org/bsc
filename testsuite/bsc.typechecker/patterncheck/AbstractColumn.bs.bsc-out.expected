@@ -1,0 +1,8 @@
+checking package dependencies
+compiling ./AbstractColumnA.bs
+compiling AbstractColumn.bs
+Warning: "AbstractColumn.bs", line 8, column 2: (T0165)
+  Pattern matching in the clauses for `f' is not exhaustive. The following
+  pattern is not covered:
+    _ Invalid
+All packages are up to date.

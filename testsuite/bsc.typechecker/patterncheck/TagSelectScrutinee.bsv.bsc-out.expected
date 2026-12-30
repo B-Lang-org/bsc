@@ -1,0 +1,11 @@
+checking package dependencies
+compiling TagSelectScrutinee.bsv
+Warning: "TagSelectScrutinee.bsv", line 9, column 12: (T0165)
+  Pattern matching in this case expression is not exhaustive. The following
+  pattern is not covered:
+    False
+Warning: "TagSelectScrutinee.bsv", line 17, column 15: (T0166)
+  This pattern in this case expression can never match, because the preceding
+  patterns cover all of its cases:
+    tagged True
+All packages are up to date.

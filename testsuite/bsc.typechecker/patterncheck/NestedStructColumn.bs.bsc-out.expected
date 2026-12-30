@@ -1,0 +1,7 @@
+checking package dependencies
+compiling NestedStructColumn.bs
+Warning: "NestedStructColumn.bs", line 59, column 2: (T0165)
+  Pattern matching in the clauses for `f' is not exhaustive. The following
+  pattern is not covered:
+    _ False
+All packages are up to date.

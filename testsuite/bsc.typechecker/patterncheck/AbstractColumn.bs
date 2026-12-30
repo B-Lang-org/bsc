@@ -1,0 +1,8 @@
+package AbstractColumn where
+
+import AbstractColumnA
+
+-- No clause can look inside the first argument, so the example does not
+-- either: it does not name fields that this package cannot see.
+f :: AbsT -> Maybe Bool -> Bool
+f _ (Valid b) = b
