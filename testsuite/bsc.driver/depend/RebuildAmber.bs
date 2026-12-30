@@ -1,0 +1,9 @@
+package RebuildAmber where
+
+import qualified List
+
+{-# synthesize mkRebuildAmber #-}
+mkRebuildAmber :: Module Empty
+mkRebuildAmber = module
+  rules
+    "done": when True ==> $finish 0
