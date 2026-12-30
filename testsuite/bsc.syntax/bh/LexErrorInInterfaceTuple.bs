@@ -1,0 +1,5 @@
+package LexErrorInInterfaceTuple where
+
+-- The lexical error should be reported, not a syntax error at x
+g :: Module Empty
+g = module { interface (x 'ab' }
