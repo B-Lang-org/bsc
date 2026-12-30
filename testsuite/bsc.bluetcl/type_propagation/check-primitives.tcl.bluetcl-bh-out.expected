@@ -1,0 +1,9 @@
+PASS mkUIntPlain: the physical intermediate sum has UInt#(16)
+PASS mkIntPlain: the physical intermediate sum has Int#(16)
+PASS mkUIntObserved: the physical intermediate sum has UInt#(16)
+PASS mkIntObserved: the physical intermediate sum has Int#(16)
+PASS: a CSE-shared sum retains both numeric interpretations
+PASS: physical logical predicate has Bool without explicit pack
+PASS: full-width raw multiplication never invents a signed result
+PASS: raw-bit controls and shift amounts remain separate; all modules reload
+PASS mkObservedBesidePrimitive: an observed type stays the single type beside a primitive interpretation

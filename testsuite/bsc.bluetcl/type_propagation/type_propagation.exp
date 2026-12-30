@@ -26,3 +26,10 @@ foreach candidate_flags [list {-verilog -elab} $mux_flags] {
     bsc_compile LateInlineTypes.bsv $candidate_flags 1
     bluetcl_run_compare_pass check-candidate-sets.tcl
 }
+
+# Numeric and Boolean candidates that primitive operations give, on the same
+# two sets of wires
+foreach primitive_flags [list {-verilog -elab} $mux_flags] {
+    bsc_compile PrimitiveTypes.bsv $primitive_flags 1
+    bluetcl_run_compare_pass check-primitives.tcl
+}

@@ -40,6 +40,14 @@ itBool, itBit :: IType
 itBool = ITCon idBool IKStar tiBool
 itBit = ITCon idBit (IKNum `IKFun` IKStar) tiBit
 
+-- The sorts are those of the Prelude declarations "data Int n" and
+-- "data UInt n".
+itInt, itUInt :: IType
+itInt = ITCon idInt (IKNum `IKFun` IKStar)
+            (TIdata { tidata_cons = [idInt], tidata_enum = False })
+itUInt = ITCon idUInt (IKNum `IKFun` IKStar)
+            (TIdata { tidata_cons = [idUInt], tidata_enum = False })
+
 aitBit :: IType -> IType
 aitBit t = ITAp itBit t
 
