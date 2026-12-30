@@ -1,8 +1,10 @@
 # Round trips through the format 2 encoding (-check-bin-roundtrip): the
 # signatures and the typechecked package of a full compile survive an
-# encode, decode and re-encode
+# encode, decode and re-encode, and encode to the same bytes without the
+# writer's memos
 compile_pass RoundTripSched.bsv "-check-bin-roundtrip"
 compile_pass RoundTripTower.bs "-check-bin-roundtrip"
 compile_pass RoundTripForms.bsv "-check-bin-roundtrip"
+compile_pass RoundTripMemo.bs "-check-bin-roundtrip"
 compile_pass RoundTrip.bs "-check-bin-roundtrip"
 compile_pass RoundTripBSV.bsv "-check-bin-roundtrip"

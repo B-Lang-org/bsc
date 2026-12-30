@@ -860,10 +860,16 @@ instance Bin CInclude where
 
 -- Encode in format 2, decode strictly and encode again: the encodings
 -- must agree byte for byte and the decoded value must equal the
--- original (CSyntax equality, which ignores positions).
+-- original (CSyntax equality, which ignores positions).  The decoded
+-- value cannot show an index that a writer memo got wrong, since it
+-- encodes the same way again, so the first encoding must also agree byte
+-- for byte with one made without the memos (encodeV2NoMemo).
 checkRoundTrip :: (Bin w, Eq a) => String -> (a -> w) -> (w -> a) -> a -> IO ()
 checkRoundTrip what wrap unwrap x = do
     bs <- BL.toStrict <$> encodeV2 (wrap x)
+    ref <- BL.toStrict <$> encodeV2NoMemo (wrap x)
+    when (ref /= bs) $
+        internalError ("GenBin.checkRoundTrip: " ++ what ++ " encodes differently without the memos")
     let y = unwrap (decodeStrict bs)
     bs' <- BL.toStrict <$> encodeV2 (wrap y)
     when (bs' /= bs) $
