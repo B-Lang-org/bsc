@@ -1,5 +1,4 @@
-module TypeCheck(cTypeCheck,
-                 cTypeCheckWrapper,
+module TypeCheck(cTypeCheck, typeChecksAlone,
                  cCtxReduceDef, cCtxReduceIO,
                  topExpr
                 ) where

@@ -38,13 +38,19 @@ data SignProvisos = SignProvisos {
     }
 
 -- Perform context reduction on the definitions in a package.
--- Returns a pair:
+-- Returns:
 --  * the context-reduced package
 --  * the set of Ids of packages whose symbols were used during reduction
 --    (folded into the unused-import warning check in bsc.hs)
-cCtxReduceIO :: ErrorHandle -> Flags -> SymTab -> CPackage ->
-               IO (CPackage, S.Set Id)
-cCtxReduceIO errh flags s (CPackage mi exps imps impsigs fixs ds includes) = do
+--  * the cache of ATF (associated type function) resolutions recorded
+--    while solving contexts (merged with the cache from typecheck in
+--    bsc.hs and threaded through iConvPackage into elaboration)
+--  * the signature provisos of the top-level value definitions, when the
+--    Bool argument asks for them (for -warn-redundant-provisos)
+cCtxReduceIO :: ErrorHandle -> Flags -> SymTab -> Bool -> CPackage ->
+               IO (CPackage, S.Set Id, CATFCache, [SignProvisos])
+cCtxReduceIO errh flags s keep_provisos
+             (CPackage mi exps imps impsigs fixs ds includes) = do
     -- The False argument to 'runTI' indicates that incoherent instances should not be matched at this time
     -- We want to preserve those contexts to be handled in typecheck (XXX why?)
     let ti_res = runTI flags False s
@@ -53,8 +59,21 @@ cCtxReduceIO errh flags s (CPackage mi exps imps impsigs fixs ds includes) = do
     when (not (null (tiWarnings ti_res))) $ bsWarning errh (tiWarnings ti_res)
     case tiResult ti_res of
       Left emsgs -> bsError errh emsgs
-      Right ds' -> return (CPackage mi exps imps impsigs fixs ds' includes,
-                           tiUsedPackages ti_res)
+      Right dps -> return (CPackage mi exps imps impsigs fixs (map fst dps) includes,
+                           tiUsedPackages ti_res,
+                           tiATFCache ti_res,
+                           [ sp | (_, Just sp) <- dps ])
+
+ctxRedTop :: CDefn -> TI (CDefn, Maybe SignProvisos)
+ctxRedTop (CValueSign d@(CDef i _ _)) = do
+    (d', (ws, rs)) <- ctxRedDef d
+    let t = case d' of
+              CDef _ (CQType _ t') _ -> t'
+              _ -> internalError "CtxRed.ctxRedTop"
+    return (CValueSign d', Just (SignProvisos i ws rs t))
+ctxRedTop d = do
+    d' <- ctxRed d
+    return (d', Nothing)
 
 cCtxReduceDef :: Flags -> SymTab -> CDefn -> Either [EMsg] CDefn
 cCtxReduceDef flags s def =
