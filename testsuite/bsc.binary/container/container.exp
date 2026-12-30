@@ -6,6 +6,11 @@
 compile_pass WriteBin.bs
 test_c_veri UseWriteBin
 
+bsc_initialize
+if { [file exists "$bluehs"] } {
+    bluehs_run_compare_pass BinaryMetadata.hs
+}
+
 # A damaged file gives an error message, not a crash.  compile_fail and
 # link_objects_fail also pass when the compiler dies from a signal, so
 # every case looks for the message as well.
