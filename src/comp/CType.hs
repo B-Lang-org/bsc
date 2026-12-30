@@ -496,10 +496,13 @@ leftTyCon (TAp f _) = leftTyCon f
 leftTyCon (TCon tc) = Just tc
 leftTyCon _ = Nothing
 
+-- The arguments of an applied tycon, in order.  The left-most must be a
+-- tycon.  They are accumulated on the way down (one cons per argument).
 tyConArgs :: CType -> [CType]
-tyConArgs (TAp f a) = tyConArgs f ++ [a]
-tyConArgs (TCon _) = []
-tyConArgs t = internalError("tyConArgs: " ++ show t)
+tyConArgs t0 = go t0 []
+  where go (TAp f a) as = go f (a:as)
+        go (TCon _) as = as
+        go t _ = internalError("tyConArgs: " ++ show t)
 
 allTyCons :: CType -> [TyCon]
 allTyCons (TCon c) = [c]
@@ -515,10 +518,12 @@ allTConNames :: CType -> [Id]
 allTConNames = mapMaybe getTConName . allTyCons
 
 -- like the above functions, but works even if the left-most is not a tycon
+-- The arguments are accumulated on the way down (one cons per argument),
+-- so the whole chain of TAps is evaluated before the pair is returned.
 splitTAp :: CType -> (CType, [CType])
-splitTAp (TAp f a) = let (l,as) = splitTAp f
-                     in  (l,as ++ [a])
-splitTAp t = (t,[])
+splitTAp t0 = go t0 []
+  where go (TAp f a) as = go f (a:as)
+        go t as = (t, as)
 
 -- Copied from normITAp
 normTAp :: Type -> Type -> Type
