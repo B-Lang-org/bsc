@@ -134,6 +134,34 @@ The runtime probe exercises these boundaries with the compiled package:
 
     util/bluehs/bluehs util/bluehs/tests/with-bluetcl.hs
 
+## Restoring a compile's intern table
+
+`SString`, the compiler's interned string, orders by interning order, not
+by spelling, so a script that decodes a compile's `.bo` or `.ba` files and
+runs passes over them orders names as that compile did only if it first
+restores that compile's intern table, which `bsc -trace-intern-table`
+writes as JSON when it exits. `InternRestore`, a module of the library,
+reads the table and restores it; restoring must come before anything in
+the script interns a string:
+
+```haskell
+import InternRestore (withRestoredInterns)
+
+main = withRestoredInterns "Top.intern.json" $ do
+    ...  -- decode the .ba and run passes
+```
+
+`readInternTable` accepts only the bytes `-trace-intern-table` writes, and
+every table it writes; an error names the line and the byte. The table
+must be the one that the compile of the decoded files wrote: no `.bo` or
+`.ba` names its table, and any other valid table restores as well and
+orders the names its own way. The restore is the process's, not the
+action's: the interner is global, and the table stays restored when the
+action ends. A restore is refused once any string is interned, so a script
+handles one compile in one process. The restore itself is
+`SpeedyString.restoreInternState`, in the same library, which takes a
+snapshot however it was obtained.
+
 ## Caveats and invariants
 
 * **Do not start `ghci` with cwd `src/comp`.** The `src/comp/.ghci` there

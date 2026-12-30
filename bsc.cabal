@@ -243,6 +243,7 @@ library
     InstNodes
     IntLit
     IntegerUtil
+    InternRestore
     Intervals
     KIMisc
     LambdaCalc
