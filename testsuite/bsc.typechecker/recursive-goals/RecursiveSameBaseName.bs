@@ -1,0 +1,27 @@
+package RecursiveSameBaseName where
+
+-- Two classes with one base name, from two packages, with instances that
+-- use each other: while a goal of one class is being solved, a goal of the
+-- other class for the same type is solved, and each recursive use must be
+-- tied to the goal of its own class.
+
+import Assert
+import RecA
+import RecB
+
+data Count = Count (Bit 8)
+
+instance (RecB.Rec Count) => RecA.Rec Count where
+  stepA (Count x) = if x == 0 then 0 else 1 + stepB (Count (x - 1))
+
+instance (RecA.Rec Count) => RecB.Rec Count where
+  stepB (Count x) = if x == 0 then 100 else 10 + stepA (Count (x - 1))
+
+{-# verilog sysRecursiveSameBaseName #-}
+sysRecursiveSameBaseName :: Module Empty
+sysRecursiveSameBaseName =
+  module
+    -- stepA 3 = 1 + stepB 2 = 1 + 10 + stepA 1 = 11 + 1 + stepB 0 = 112
+    staticAssert (stepA (Count 3) == 112) "stepA"
+    -- stepB 2 = 10 + stepA 1 = 10 + 1 + stepB 0 = 111
+    staticAssert (stepB (Count 2) == 111) "stepB"

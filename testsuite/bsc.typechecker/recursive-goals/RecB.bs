@@ -1,0 +1,4 @@
+package RecB where
+
+class Rec a where
+  stepB :: a -> Integer

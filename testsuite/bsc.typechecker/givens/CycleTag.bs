@@ -1,0 +1,7 @@
+package CycleTag where
+
+class (Tag a) => Tag a where
+  fromCycle :: a -> Integer
+
+class (Growing (Maybe a)) => Growing a where
+  fromGrowing :: a -> Integer

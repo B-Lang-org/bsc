@@ -1,0 +1,22 @@
+package StackDepth where
+
+-- The instance of each class needs the next class for the same type.
+-- Checking the instance of Chain1 solves Chain2 a, which needs Chain3 a,
+-- and so on to Chain6 a: five goals on the solver's stack at once.
+
+class Chain1 a where { chain1 :: a -> Integer }
+class Chain2 a where { chain2 :: a -> Integer }
+class Chain3 a where { chain3 :: a -> Integer }
+class Chain4 a where { chain4 :: a -> Integer }
+class Chain5 a where { chain5 :: a -> Integer }
+class Chain6 a where { chain6 :: a -> Integer }
+
+instance (Chain2 a) => Chain1 a where { chain1 x = 1 + chain2 x }
+instance (Chain3 a) => Chain2 a where { chain2 x = 1 + chain3 x }
+instance (Chain4 a) => Chain3 a where { chain3 x = 1 + chain4 x }
+instance (Chain5 a) => Chain4 a where { chain4 x = 1 + chain5 x }
+instance (Chain6 a) => Chain5 a where { chain5 x = 1 + chain6 x }
+instance Chain6 a where { chain6 _ = 1 }
+
+depth :: Integer
+depth = chain1 True

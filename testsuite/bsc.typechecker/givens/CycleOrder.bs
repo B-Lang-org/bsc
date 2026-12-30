@@ -1,0 +1,41 @@
+package CycleOrder where
+
+import CycleTag
+import TagB
+
+-- Keep the TagB constraint in the presence of its catch-all instance.
+data T = T Bool
+
+instance TagB.Tag T where
+  tagB _ = 2
+
+-- A cyclic namesake must not hide the other dictionary in either order.
+first :: (CycleTag.Tag a, TagB.Tag a) => a -> Integer
+first x = tagB x
+
+second :: (TagB.Tag a, CycleTag.Tag a) => a -> Integer
+second x = tagB x
+
+both :: (CycleTag.Tag a, CycleTag.Tag b) => a -> b -> Integer
+both x y = fromCycle x + fromCycle y
+
+class Target a where
+  selectTarget :: a -> Integer
+
+class (Branch a, Target a) => Branch a where {}
+
+later :: (Branch a) => a -> Integer
+later x = selectTarget x
+
+-- The same class with different arguments can still supply new evidence.
+class (Flip b a) => Flip a b where
+  pick :: a -> b -> Integer
+
+swapped :: (Flip a b) => a -> b -> Integer
+swapped x y = pick y x
+
+third :: (Growing a) => a -> Integer
+third x = fromGrowing (Just (Just (Just x)))
+
+siblings :: (Growing a, Growing b) => a -> b -> Integer
+siblings x y = fromGrowing x + fromGrowing y

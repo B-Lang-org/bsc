@@ -1,0 +1,7 @@
+package TagB where
+
+class Tag a where
+  tagB :: a -> Integer
+
+instance Tag a where
+  tagB _ = 0
