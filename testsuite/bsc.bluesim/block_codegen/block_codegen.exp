@@ -143,6 +143,79 @@ files_dont_exist { top_only/mkMid.cxx top_only/mkSub.cxx \
 }
 
 # -------------------------
+# -sim-link-top-only makes a link (-e) write the top's and the model's files
+# and stop there, as -c does for a module: it looks for nothing to reuse and
+# compiles and links nothing.  The four files are the ones a full link
+# writes; the other modules' files come from -c.
+
+if { $ctest == 1 } {
+
+# An empty directory: the top's C++ could not be compiled here (the other
+# modules' headers are missing), so a passing run also shows that nothing
+# is compiled.
+mkdir top_link
+link_objects_pass {} mkTop2 \
+    {-simdir top_link -o top_link/sim.cexe -sim-link-top-only}
+files_exist      { top_link/mkTop2.cxx top_link/mkTop2.h \
+                   top_link/model_mkTop2.cxx top_link/model_mkTop2.h }
+files_dont_exist { top_link/mkMid.cxx top_link/mkMid.h \
+                   top_link/mkSub.cxx top_link/mkSub.h \
+                   top_link/mkTop2.o top_link/model_mkTop2.o \
+                   top_link/sim.cexe top_link/sim.cexe.so }
+compare_file_exact top_link/mkTop2.cxx       hierB/mkTop2.cxx
+compare_file_exact top_link/mkTop2.h         hierB/mkTop2.h
+compare_file_exact top_link/model_mkTop2.cxx hierB/model_mkTop2.cxx
+compare_file_exact top_link/model_mkTop2.h   hierB/model_mkTop2.h
+
+# BSC_OPTIONS is decoded through the same Flags path.
+mkdir top_env
+set saved_bsc_options $::env(BSC_OPTIONS)
+set ::env(BSC_OPTIONS) "-sim-link-top-only $saved_bsc_options"
+link_objects_pass {} mkTop2 {-simdir top_env -o top_env/sim.cexe}
+set ::env(BSC_OPTIONS) $saved_bsc_options
+files_exist      { top_env/mkTop2.cxx top_env/mkTop2.h \
+                   top_env/model_mkTop2.cxx top_env/model_mkTop2.h }
+files_dont_exist { top_env/mkMid.cxx top_env/mkSub.cxx \
+                   top_env/mkTop2.o top_env/model_mkTop2.o \
+                   top_env/sim.cexe top_env/sim.cexe.so }
+
+# A directory that holds a full link's files and objects: a normal link
+# would reuse the top's object there and write no mkTop2.cxx.  The flag
+# writes its four files again.
+mkdir top_warm
+link_objects_pass {} mkTop2 {-simdir top_warm -o top_warm/sim.cexe}
+erase top_warm/mkTop2.cxx
+erase top_warm/model_mkTop2.cxx
+link_objects_pass {} mkTop2 \
+    {-simdir top_warm -o top_warm/sim2.cexe -sim-link-top-only}
+files_dont_exist { top_warm/sim2.cexe top_warm/sim2.cexe.so }
+compare_file_exact top_warm/mkTop2.cxx       hierB/mkTop2.cxx
+compare_file_exact top_warm/model_mkTop2.cxx hierB/model_mkTop2.cxx
+
+# End to end, as a build system uses it: the other modules from -c, the top
+# and the model from the flag, each compiled outside bsc.
+mkdir top_e2e
+gen_modules_pass {mkSub} {-simdir top_e2e}
+gen_modules_pass {mkMid} {-simdir top_e2e}
+link_objects_pass {} mkTop2 \
+    {-simdir top_e2e -o top_e2e/sim.cexe -sim-link-top-only}
+compile_generated_cxx top_e2e mkSub
+compile_generated_cxx top_e2e mkMid
+compile_generated_cxx top_e2e mkTop2
+compile_generated_cxx top_e2e model_mkTop2
+# A normal link in that directory then finds every module up to date (it
+# always writes the model again) ...
+link_objects_pass {} mkTop2 {-simdir top_e2e -o top_e2e/sim.cexe}
+find_regexp [make_bsc_ccomp_output_name mkTop2] {Bluesim object reused: top_e2e/mkSub}
+find_regexp [make_bsc_ccomp_output_name mkTop2] {Bluesim object reused: top_e2e/mkMid}
+find_regexp [make_bsc_ccomp_output_name mkTop2] {Bluesim object reused: top_e2e/mkTop2}
+# ... and the simulator prints what a full link's prints.
+sim_output top_e2e/sim
+compare_file top_e2e/sim.out mkTop2.out.expected
+
+}
+
+# -------------------------
 # -c output is block form; a link's top is generated in top form.  The
 # generation-options descriptor in the .h records the form, so a fresh
 # block-form artifact is never reused as the top of a link (and a

@@ -130,6 +130,9 @@ data Flags = Flags {
         showSchedule :: Bool,
         showStats :: Bool,
         showUpds :: Bool,
+        -- link-only partner of -c: write only the top block and model_
+        -- schedule files, without compiling or linking; omitted in .ba
+        simLinkTopOnly :: Bool,
         simplifyCSyntax :: Bool,
         strictMethodSched :: Bool,
         suppressWarnings :: MsgListFlag,

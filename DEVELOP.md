@@ -122,6 +122,16 @@ The following is a running list of those writings.
 * [How the Bluesim C API is imported into Bluetcl](https://groups.io/g/b-lang-discuss/message/554)
 * There is a template for making Bluesim standalone programs (without Tcl) in `bsc/util/bsim_standalone/`
 * `-c` (codegen mode): per-module byte-identity and object reuse (see below)
+* `-sim-link-top-only` (hidden) is the link-side partner of `-c` for a build
+  system that compiles and links the generated C++ itself.
+  `-sim -e top -sim-link-top-only` writes the two files of `top` and the two
+  `model_` files, with the bytes that a full link writes, and stops as `-c`
+  does: it does not look for objects to reuse, and it compiles and links
+  nothing.  For a design with imported functions it also writes the
+  deprecated `imported_BDPI_functions.h`, as every `-e` run does.  The files
+  of the modules below `top` come from `-c`.  `bsc` does not see the objects
+  that are linked later, so give every one of these runs the same
+  code-generation flags.
 
 #### `-c` (codegen mode): per-module byte-identity
 
