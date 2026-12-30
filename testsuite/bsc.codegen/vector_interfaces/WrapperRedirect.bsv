@@ -10,7 +10,9 @@ function Bit#(8) localAdd(Bit#(8) x);
    return (x == 0 || x < 4) ? x + seed(2) : x - 1;
 endfunction
 
+`ifndef ONLY_SECOND
 (* synthesize *)
+`endif
 module mkWrapperRedirect(BoolRegs);
    Vector#(2, Reg#(Bool)) rs <- replicateM(mkReg(False));
    interface regs = rs;

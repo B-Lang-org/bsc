@@ -79,9 +79,15 @@ proc check_unique_lifted_dict_names {source} {
 # serialized wrapper, before checking read/write behavior in both backends.
 foreach flags {{} {-no-lift-dicts}} {
     compile_backend_pass WrapperRedirectSeed.bsv "$flags -elab" 1
-    compile_backend_pass WrapperRedirect.bsv "$flags -elab -trace-lift-dicts" 1
+    if {$flags eq {}} {
+        compile_backend_pass WrapperRedirect.bsv \
+            {-elab -D ONLY_SECOND -dwrapper_liftdicts=alone.%m.out} 1
+    }
+    compile_backend_pass WrapperRedirect.bsv \
+        "$flags -elab -trace-lift-dicts -dwrapper_liftdicts=both.%m.out" 1
     if {$flags eq {}} {
         check_unique_lifted_dict_names WrapperRedirect.bsv
+        compare_file both.mkWrapperRedirectSecond.out alone.mkWrapperRedirectSecond.out
     }
     compile_backend_pass WrapperRedirectUse.bsv "$flags -elab" 1
     test_c_veri_bsv_modules_options WrapperRedirectUse \

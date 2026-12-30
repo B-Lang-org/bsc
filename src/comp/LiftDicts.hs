@@ -81,7 +81,7 @@ trace_lift_dicts = "-trace-lift-dicts" `elem` progArgs
 liftDictsPkg :: ErrorHandle -> Flags -> SymTab -> CPackage
              -> (CPackage, [IDef a])
 liftDictsPkg errh flags symt =
-    liftDictsWithContext errh flags symt [] (LiftDictsContext M.empty S.empty)
+    liftDictsWithContext "lifted_dict" errh flags symt [] (LiftDictsContext M.empty S.empty)
 
 -- Force the projections once, so keeping the context during elaboration
 -- does not also retain the host package's typechecked expression bodies.
@@ -112,23 +112,31 @@ reserveLiftDictsNames ids (LiftDictsContext insts names) =
 -- These instance definitions were added by convinst and are not in SymTab.
 liftDictsWrapper :: ErrorHandle -> Flags -> SymTab -> [Id] -> LiftDictsContext
                  -> CPackage -> (CPackage, [IDef a])
-liftDictsWrapper = liftDictsWithContext
+liftDictsWrapper errh fs st taken ctx pkg@(CPackage _ _ _ _ _ [def] _)
+  | Right owner <- getName def =
+      -- A wrapper may be compiled alone or after any subset of its siblings.
+      -- Length-prefix its name so the counter is private to this wrapper.
+      let name = getIdBaseString owner
+          prefix = "lifted_dict" ++ itos (length name) ++ "_" ++ name ++ "_"
+      in liftDictsWithContext prefix errh fs st taken ctx pkg
+liftDictsWrapper _ _ _ _ _ _ = internalError "liftDictsWrapper: expected one named definition"
 
-liftDictsWithContext :: ErrorHandle -> Flags -> SymTab -> [Id] -> LiftDictsContext
+liftDictsWithContext :: String -> ErrorHandle -> Flags -> SymTab -> [Id] -> LiftDictsContext
                      -> CPackage -> (CPackage, [IDef a])
-liftDictsWithContext errh flags symt taken (LiftDictsContext hostInsts hostNames)
+liftDictsWithContext prefix errh flags symt taken (LiftDictsContext hostInsts hostNames)
                     pkg@(CPackage mi exps imps impsigs fixs ds includes)
   = (CPackage mi exps imps impsigs fixs ds' includes, reverse (liftedDefs s'))
   where LiftDictsContext insts names = prepareLiftDictsContext [] pkg
         context = LiftDictsContext (M.union insts hostInsts)
                                    (S.union names hostNames)
-        s0 = initLState errh flags symt taken context mi
+        s0 = initLState prefix errh flags symt taken context mi
         (ds', s') = runState (liftDicts S.empty M.empty ds) s0
 
 data LState a = LState {
   errHandle :: ErrorHandle,
   flags :: Flags,
   -- source of unique numbers to append to top-level dict names
+  dictPrefix :: String,
   dictNo :: !Int,
   -- The lifted-dictionary pool: interned type -> lifted candidates, in
   -- lifting order.  A dictionary is reused only on a structural match
@@ -166,11 +174,12 @@ type L t a = State (LState t) a
 
 -- The context definitions supply instance types and reserved source names;
 -- taken additionally reserves definitions already emitted as ISyntax.
-initLState :: ErrorHandle -> Flags -> SymTab -> [Id] -> LiftDictsContext
+initLState :: String -> ErrorHandle -> Flags -> SymTab -> [Id] -> LiftDictsContext
            -> Id -> LState a
-initLState errh fs r taken (LiftDictsContext instInfo names) mi = LState {
+initLState prefix errh fs r taken (LiftDictsContext instInfo names) mi = LState {
   errHandle = errh,
   flags = fs,
+  dictPrefix = prefix,
   dictNo = 0,
   dictPool = M.empty,
   liftedDefs = [],
@@ -208,15 +217,16 @@ getTopNameInfo i = do
 
 newDictId :: Position -> L a Id
 newDictId pos = do
+  prefix <- gets dictPrefix
   n <- gets dictNo
   mi <- gets packageName
   taken <- gets topLevelBases
   -- skip any name a user definition already claims
-  let fresh k | getIdBase (enumId "lifted_dict" pos k) `S.member` taken = fresh (k + 1)
+  let fresh k | getIdBase (enumId prefix pos k) `S.member` taken = fresh (k + 1)
               | otherwise = k
       n' = fresh n
   modify (\s -> s { dictNo = n' + 1 })
-  return $ qualId mi $ addIdProps (enumId "lifted_dict" pos n') [IdPDict, IdPCAF]
+  return $ qualId mi $ addIdProps (enumId prefix pos n') [IdPDict, IdPCAF]
 
 isIncoherentDict :: Id -> Bool
 isIncoherentDict i = isDictId i && hasIdProp i IdPIncoherent
