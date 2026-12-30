@@ -397,8 +397,8 @@ specification. This step is comprised of three distinct stages:
 \end{enumerate}
 These stages are normally run by a single compile command, but code
 generation can also be run separately from saved \te{.ba} files
-(Section~\ref{sec-codegen-mode}), and the Bluesim linking stage
-generates the C++ code that is missing or out of date.
+(Section~\ref{sec-codegen-mode}), and the linking stage regenerates
+any generated code that is missing or out of date.
 \item  The compilation output is either linked into a simulation
 environment or processed by a synthesis tool.
 \end{enumerate}
@@ -1212,6 +1212,56 @@ simulation. Section~\ref{sec-vl-back-end} describes the Verilog
 output  in more
 detail.  The Verilog simulator is specified by  using the {\bf\tt
 -vsim} flag.
+
+When linking, BSC reads the design's \te{.ba} files (named on the
+command line, or found by module name on the search path) and
+regenerates the \te{.v} file of a module when it is missing or out of
+date, so a link can write \te{.v} files.  A regenerated file is what a
+\te{-c} command with the flags of the link command would write for the
+module (Section~\ref{sec-codegen-mode}), and is not always the same
+text as the file that the compile wrote.  When all the \te{.v} files
+of a design have to be written in the same way, compile the design
+again, or remove its \te{.v} files before the link.  The rules are:
+\begin{itemize}
+\item BSC writes generated Verilog to the first directory of the
+Verilog search path: the \te{-vdir} directory, or else the current
+directory.  A module's \te{.v} file in that directory is regenerated
+when it is older than the module's \te{.ba} file, and is reused
+otherwise; each reuse is reported.  If a regeneration does not
+complete (a file cannot be written, or a Verilog filter fails), BSC
+removes the files that it wrote, so that a later link does not reuse
+them.  Links that run at the same time in one directory can regenerate
+the same file; let one link, or \te{-c} commands, bring the files up
+to date first.
+\item A module that has no \te{.v} file in that directory, but has one
+in a later directory of the Verilog search path, is linked with that
+file as found, whatever its age, and no file is written.  This is how
+a link uses the Verilog of a compile in another directory, or edited
+files that are to replace the generated ones.  To have such files
+brought up to date, link with their directory as the \te{-vdir}.
+\item A module with no \te{.v} file on the Verilog search path has its
+file generated.
+\item A \te{.v} file named on the command line is the user's to
+provide: a module is never regenerated when its file is named there.
+The name can be a pattern for the shell (\te{*}, \te{?} and bracket
+expressions), so \te{*.v} covers every module.  Only the base name of
+the argument is compared with the name of the module's file, not its
+directory or its suffix.
+\item Verilog is regenerated only when every \te{.ba} file of the
+design was written by a Verilog compile.  Elaboration can depend on
+the back end, so the \te{.ba} file of a Bluesim compile can describe a
+different design.  When a \te{.ba} file of the design is missing,
+cannot be used, or was written for another back end, BSC regenerates
+nothing, issues a warning that gives the reason, and links with the
+\te{.v} files as found.  When the top module itself has no \te{.ba}
+file (a hand-written top module, or a design compiled with
+\te{-no-elab}), the link uses the \te{.v} files as found without a
+warning.
+\item The \te{.ba} file of an imported foreign function has to be on
+the search path for a module that calls the function to be
+regenerated, and the VPI wrapper files of the function are not
+regenerated.
+\end{itemize}
 
 \index{Verilog simulator!cvc}
 \index{Verilog simulator!cver}

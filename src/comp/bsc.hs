@@ -15,7 +15,7 @@ import System.Directory(getDirectoryContents, doesFileExist, getCurrentDirectory
 import System.Time(getClockTime, ClockTime(TOD)) -- XXX: from old-time package
 import Data.Char(isSpace, toLower, ord)
 import Data.List(intersect, nub, partition, intersperse, sort,
-            isPrefixOf, isSuffixOf, unzip5, intercalate, foldl')
+            isPrefixOf, isSuffixOf, unzip5, intercalate, foldl', tails)
 import Data.Time.Clock.POSIX(getPOSIXTime)
 import Data.Maybe(isJust, isNothing)
 import Numeric(showOct)
@@ -68,7 +68,7 @@ import FlagsDecode(
         exitWithUsage,
         exitWithHelp,
         exitWithHelpHidden)
-import Error(internalError, ErrMsg(..),
+import Error(internalError, ErrMsg(..), EMsgs(..),
              ErrorHandle, initErrorHandle, setErrorHandleFlags,
              bsError, bsWarning, bsMessage,
              exitFail, exitOK, exitFailWith)
@@ -143,6 +143,7 @@ import SimCOpt(simCOpt)
 import SimBlocksToC(simBlocksToC)
 import SystemCWrapper(checkSystemCIfc, wrapSystemC)
 import SimFileUtils(analyzeBluesimDependencies)
+import VFileUtils(partitionStaleVerilogMods, touchVFiles)
 import Verilog(VProgram(..), vGetMainModName, getVeriInsts)
 import Depend
 import Version(bscVersionStr, copyright, buildnum)
@@ -961,20 +962,21 @@ genModule
             getIOPropsA flags pps (Just sched_info'') amod_final
     t <- dump errh flags t DFAPackageIOproperties dumpnames aioprops
 
-    t <- if (backend flags == Just Verilog)
-         then do (t', _vfilenames)
-                     <- genModuleVerilog
-                           errh pps flags dumpnames t prefix modstr
-                           blurb methodConflictBlurb methodConflictBVI
-                           vPathInfo sched_info'' aioprops amod_final
-                 return t'
-         else return t
+    (t, vfilenames)
+        <- if (backend flags == Just Verilog)
+           then genModuleVerilog
+                    errh pps flags dumpnames t prefix modstr
+                    blurb methodConflictBlurb methodConflictBVI
+                    vPathInfo sched_info'' aioprops amod_final
+           else return (t, [])
 
     t <- if (genABin flags)
-         then writeABin errh pps flags dumpnames t prefix
-                  modstr srcName (orig_cqt wi)
-                  sched_info'' methodConflict vPathInfo
-                  amod_final
+         then do t' <- writeABin errh pps flags dumpnames t prefix
+                           modstr srcName (orig_cqt wi)
+                           sched_info'' methodConflict vPathInfo
+                           amod_final
+                 touchVFiles vfilenames
+                 return t'
          else return t
 
     -- Wrapper generation
@@ -1647,6 +1649,60 @@ simLink errh flags toplevel afilenames cfilenames = do
 
     return ()
 
+-- report that a generated Verilog file was reused rather than regenerated
+reuseVerilogFile :: Flags -> String -> IO ()
+reuseVerilogFile flags vNameRel =
+    unless (quiet flags) $ putStrLnF ("Verilog file reused: " ++ vNameRel)
+
+-- Does a file argument of a Verilog link name a file with this base
+-- name?  Both are without directory and suffix.  The arguments go to
+-- the simulator's shell unexpanded, so one can be a pattern; this is
+-- the matching that sh does for one file name: * and ?, and a bracket
+-- expression with ranges, negated by a leading ! or ^.  After a star,
+-- the earliest place where the next star-free part of the pattern
+-- matches is as good as any later one, so the cost stays bounded by
+-- the product of the two lengths.
+vFileArgMatch :: String -> String -> Bool
+vFileArgMatch pat0 s0 =
+    case (partMatch pat0 s0) of
+      Just ([], rest) -> null rest
+      Just (_:pat, rest) -> afterStar pat rest
+      Nothing -> False
+  where
+    -- after a star: the next part can start at any later position
+    afterStar pat s =
+        let results = [ r | t <- tails s, Just r <- [partMatch pat t] ]
+        in  case results of
+              ((_:pat', rest) : _) -> afterStar pat' rest
+              _ -> any (null . snd) results
+    -- match the pattern up to its next star (or to its end) at the start
+    -- of the string; returns what is left of both
+    partMatch [] s = Just ([], s)
+    partMatch pat@('*':_) s = Just (pat, s)
+    partMatch ('?':ps) (_:cs) = partMatch ps cs
+    partMatch ('[':ps) (c:cs)
+        | Just (member, ps') <- charClass ps
+        = if (member c) then partMatch ps' cs else Nothing
+    partMatch (p:ps) (c:cs) | (p == c) = partMatch ps cs
+    partMatch _ _ = Nothing
+    -- the text after an opening bracket, as a test of one character and
+    -- the pattern that follows the closing bracket (Nothing if there is
+    -- no closing bracket: the opening one is then an ordinary character)
+    charClass cs0 =
+        let (negated, cs1) = case cs0 of
+                               (n:rest) | (n == '!' || n == '^') -> (True, rest)
+                               _ -> (False, cs0)
+            -- a closing bracket right after the opening is a member
+            items (']':rest) acc@(_:_) = Just (acc, rest)
+            items (lo:'-':hi:rest) acc | (hi /= ']') = items rest ((lo, hi):acc)
+            items (ch:rest) acc = items rest ((ch, ch):acc)
+            items [] _ = Nothing
+            inRange c (lo, hi) = (lo <= c) && (c <= hi)
+        in  case (items cs1 []) of
+              Just (ranges, rest) ->
+                  Just (\ c -> negated /= any (inRange c) ranges, rest)
+              Nothing -> Nothing
+
 -- Reuse a Bluesim generated object file
 -- returns the name of the object file being reused
 reuseBluesimCFile :: Flags -> String -> IO String
@@ -2065,9 +2121,9 @@ vLink errh flags topmod_name vfilenames0 afilenames cfilenames = do
                         Right modinfos -> return $
                                           Right (a, b, c, d, e, f, modinfos)
 
-    (ffuncs, mod_abmis) <-
+    (ffuncs, mod_abmis, regen_abmis) <-
         case (mhier) of
-          Left _ -> do
+          Left (EMsgs hier_msgs) -> do
             -- this design doesn't exist as .ba file
             --traceM("Elaboration files not loaded for this design")
             -- resort to what we know from the command line
@@ -2098,17 +2154,35 @@ vLink errh flags topmod_name vfilenames0 afilenames cfilenames = do
                           [(cmdPosition,
                             EMultipleABinFilesForName link_name file_names)]
 
-            -- XXX Until we allow re-generation of Verilog files,
-            -- XXX the module .ba files are unused
+            -- Without the design's .ba hierarchy BSC does not know
+            -- which modules the design has, so no Verilog is regenerated
+            -- and the .v files are used as found, as before a link could
+            -- regenerate.  The module .ba files given on the command
+            -- line are then not used.
             when (not (null (mod_abis))) $
                 bsWarning errh
                     [(cmdPosition, WExtraABinFiles (map fst mod_abis))]
+
+            -- A design whose top module has no .ba file at all (a
+            -- hand-written top module, or a compile with -no-elab) is
+            -- linked without a message, as it always was.  In any other
+            -- case .ba files of the design exist and cannot be used: say
+            -- that, and why.
+            let top_has_no_abin =
+                    case hier_msgs of
+                      [(_, EMissingABinModFile m Nothing)] -> (m == topmod_name)
+                      _ -> False
+            when (not top_has_no_abin) $
+                bsWarning errh
+                    [(cmdPosition,
+                      WNoABinForVerilogRegen topmod_name
+                          (map snd hier_msgs) [])]
 
             let ffuncs = [ abffi_foreign_func abfi
                            | (_, (ABinForeignFunc abfi _)) <- ffunc_abis ]
                 abmis  = [ (filename, abmi)
                            | (filename, (ABinMod abmi _)) <- mod_abis ]
-            return (ffuncs, abmis)
+            return (ffuncs, abmis, [])
 
           Right (_, _, _, ffuncmap, filemap, _, mod_infos) -> do
             --traceM("Elaboration files loaded for this design")
@@ -2120,22 +2194,62 @@ vLink errh flags topmod_name vfilenames0 afilenames cfilenames = do
                                                 ppReadable m)
                 abmis = [ (findModFilename modname, abmi)
                           | (modname, (abmi, _)) <- mod_infos ]
-            return (user_ffuncs, abmis)
+                -- Verilog is regenerated only from the .ba files of a
+                -- Verilog compile.  Elaboration can depend on the back
+                -- end without leaving a mark in the file (the macros
+                -- __GENC__ and __GENVERILOG__, -opt-undetermined-vals),
+                -- so a .ba that a compile for Bluesim, or for no back
+                -- end, wrote in the same directory need not be the
+                -- design that the .v files hold.  Like a missing .ba,
+                -- one such file stops regeneration for the whole design.
+                others = [ (getIdString (unQualId (apkg_name (abmi_apkg abmi))),
+                            fmap ppString (backend (abmi_flags abmi)))
+                         | (_, abmi) <- abmis
+                         , backend (abmi_flags abmi) /= Just Verilog ]
+            if null others
+              then return (user_ffuncs, abmis, abmis)
+              else do
+                let vfile_pats = [ baseName (dropSuf (vfnString vfn))
+                                 | vfn <- vfilenames0 ]
+                    userProvides fbase = any (`vFileArgMatch` fbase) vfile_pats
+                (stale_others, _, _, _) <-
+                    partitionStaleVerilogMods flags prefix userProvides abmis
+                when (not (null stale_others)) $
+                    bsWarning errh
+                        [(cmdPosition,
+                          WNoABinForVerilogRegen topmod_name [] others)]
+                return (user_ffuncs, abmis, [])
 
     t <- dump errh flags t DFreadelab dumpnames
              (map (pfpString . ff_name) ffuncs ++ map fst mod_abmis)
 
-{-
-    -- generate Verilog for the module abis
-    -- XXX only if the verilog doesn't exist or is older
-    -- XXX print a message about reusing a file?
-    (t, gen_vfilenames) <-
-        if (updCheck flags)
-        then vGenMods t flags mod_abmis
-        else return (t, [])
-    let vfilenames = vfilenames0  ++ gen_vfilenames
--}
-    let vfilenames = vfilenames0
+    -- Regenerate any module .v that is missing or older than its .ba, and
+    -- reuse the rest, so a link is self-sufficient regardless of which
+    -- subset was pre-generated (with -c or an earlier compile).  A module
+    -- whose .v was given explicitly on the command line is the user's to
+    -- provide and is never regenerated.  File arguments can be glob
+    -- patterns (bsc forwards them to the simulator's shell unexpanded, so
+    -- "*.v" has always meant "the user provides every module"); match
+    -- the names of the modules' files against the patterns (see
+    -- vFileArgMatch) rather than comparing literally.
+    let vfile_pats = [ baseName (dropSuf (vfnString vfn))
+                     | vfn <- vfilenames0 ]
+        userProvides fbase = any (`vFileArgMatch` fbase) vfile_pats
+    (stale_abmis, reused_vs, own_vfilenames, discard_written) <-
+        partitionStaleVerilogMods flags prefix userProvides regen_abmis
+    mapM_ (reuseVerilogFile flags) reused_vs
+    -- (generation starts with checks that a link without any stale
+    -- module does not need, so it is not called for an empty list; if
+    -- it does not complete, the files that it wrote are removed, so
+    -- that the next link does not reuse them)
+    (t, _) <- if (null stale_abmis)
+              then return (t, [])
+              else vGenMods errh flags t stale_abmis
+                       `CE.onException` discard_written
+    -- the reused and the regenerated files are found by the simulator
+    -- on its search path; only those that it cannot find there are
+    -- passed (see partitionStaleVerilogMods)
+    let vfilenames = vfilenames0 ++ own_vfilenames
 
     -- generate files for the foreign functions
     start flags DFcompileVPI
