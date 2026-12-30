@@ -2,7 +2,20 @@ PWD := $(shell pwd)
 TOP := $(PWD)
 
 PREFIX   ?= $(TOP)/inst
+# Absolute, so every sub-make installs into the same directory whatever its
+# own is.
+override PREFIX := $(abspath $(PREFIX))
 BUILDDIR ?= $(TOP)/build
+
+# Stop when the directory that variable $(1) names is the source tree or a
+# directory above it: "rm -fr" would take the sources with it.
+define refuse-source-tree
+@[ -n "$($(1))" ] && d=`cd "$($(1))" 2>/dev/null && pwd -P` || exit 0; \
+t=`cd "$(TOP)" && pwd -P`; \
+case "$$t/" in "$${d%/}/"*) \
+    echo "$(1)=$($(1)) holds the source tree: not removed" >&2; exit 1 ;; \
+esac
+endef
 
 .PHONY: help
 help:
@@ -16,6 +29,8 @@ help:
 	@echo '    make  release      Build a release dir with the tools and docs'
 	@echo
 	@echo '    make  install-src  Build and install just the tools'
+	@echo '    make  install-solvers'
+	@echo '                       Build and install just the vendored solvers'
 	@echo '    make  install-doc  Build and install just the documentation'
 	@echo
 	@echo '    make  check-smoke  Run a quick smoke test'
@@ -34,7 +49,8 @@ help:
 
 .PHONY: rem_inst
 rem_inst:
-	rm -fr $(PREFIX)
+	$(call refuse-source-tree,PREFIX)
+	rm -fr "$(PREFIX)"
 
 .PHONY: rem_build
 rem_build:
@@ -45,6 +61,13 @@ rem_build:
 .PHONY: install-src
 install-src:
 	$(MAKE)  -C src  PREFIX=$(PREFIX)  install
+
+# The vendored solvers alone, built by their own Makefiles and installed under
+# $(PREFIX)/lib/SAT with their link names, so that a build may link the
+# installed copies by name. install-src does this first.
+.PHONY: install-solvers
+install-solvers:
+	$(MAKE)  -C src  PREFIX=$(PREFIX)  install-solvers
 
 .PHONY: install-doc
 install-doc:
