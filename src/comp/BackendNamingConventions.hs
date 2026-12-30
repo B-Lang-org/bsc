@@ -37,7 +37,7 @@ import Error
 import PPrint
 import Flags(Flags, removeReg, removeCross)
 
-import Position(Position, getPosition, noPosition)
+import Position(Position, getPosition, noPosition, bestPosition)
 
 import ASyntax
 import VModInfo
@@ -223,7 +223,10 @@ findPort errh lookupname avi@(AVInst { avi_vmi = vi, avi_iargs = es }) =
                       name == lookupname ]
     in  case (exprs) of
           [e] -> e
-          x ->let msg = (getPosition $ avi_type avi,
+          x ->let -- positioned at the import; a type's Id has no position
+                  pos = bestPosition (getIfcIdPosition vi)
+                                     (getPosition (avi_vname avi))
+                  msg = (pos,
                          (EPortNameErrorOnImport
                           (getVNameString $ vName vi)
                           (getVNameString lookupname)))

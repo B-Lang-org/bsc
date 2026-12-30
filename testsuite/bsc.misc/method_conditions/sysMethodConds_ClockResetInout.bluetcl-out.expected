@@ -1,0 +1,2 @@
+COND_RL_r_rg_write_1 {positions {MethodConds_ClockResetInout.bsv 31 13}} {rule RL_r} {instance rg} {method write}
+COND_RL_r_rg_write_2 {positions {MethodConds_ClockResetInout.bsv 33 13}} {rule RL_r} {instance rg} {method write}

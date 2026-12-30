@@ -54,7 +54,7 @@ compile_verilog_fail_error GetBufferingAfterClose.bsv S0085
 compare_file GetBufferingAfterClose.bsv.bsc-vcomp-out
 
 compile_verilog_fail_error SetBufferingAfterClose.bsv S0085
-compare_file_filter_prelude SetBufferingAfterClose.bsv.bsc-vcomp-out
+compare_file SetBufferingAfterClose.bsv.bsc-vcomp-out
 
 # test that failures for hGetLine/hGetChar are caught
 

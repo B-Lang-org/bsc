@@ -468,10 +468,6 @@ instance NFData AType where
     rnf (ATTuple typs) = rnf typs
     rnf (ATAbstract aid args) = rnf2 aid args
 
-instance HasPosition AType where
-    getPosition (ATAbstract {ata_id = id}) = getPosition id
-    getPosition _                          = noPosition
-
 
 aTZero, aTBool, aTNat :: AType
 aTZero = ATBit 0

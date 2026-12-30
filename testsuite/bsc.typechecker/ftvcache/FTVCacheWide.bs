@@ -1,0 +1,74 @@
+package FTVCacheWide where
+
+-- Types with more free type variables than a substitution has variables.
+--
+-- mkWide is polymorphic in n and m, and each field of its result is
+-- polymorphic in three more variables (c, d and e).  Using mkWide at one n
+-- and m substitutes two variables below type nodes that have up to five
+-- free ones: some hold both n and m, some one of them, some neither.
+--
+-- The last three fields return an unspecified value, so its type is all
+-- the compiler has to build the result from.
+
+struct Wide n m =
+    -- both n and m occur below c, d and e
+    wide  :: c -> d -> e -> Bit n -> Bit m -> (c, Bit n, d, Bit m, e)
+    -- only n occurs
+    left  :: c -> d -> e -> Bit n -> (e, d, Bit n, c)
+    -- only m occurs
+    right :: c -> d -> e -> Bit m -> (Bit m, c, e, d)
+    -- neither occurs
+    turn  :: (c, d, e) -> (e, c, d)
+    -- unspecified values: of a type with all five variables, and with
+    -- three of them
+    hole  :: c -> d -> e -> (c, Bit n, d, Bit m, e)
+    holeN :: c -> d -> e -> (d, Bit n, e)
+    holeM :: c -> d -> e -> (d, Bit m, e)
+
+turn3 :: (c, d, e) -> (e, c, d)
+turn3 (c, d, e) = (e, c, d)
+
+mkWide :: Wide n m
+mkWide = Wide {
+    wide  = \ c d e x y -> (c, x + 1, d, y - 1, e);
+    left  = \ c d e x -> (e, d, x + 2, c);
+    right = \ c d e y -> (y + 3, c, e, d);
+    turn  = turn3;
+    hole  = \ _ _ _ -> _;
+    holeN = \ _ _ _ -> _;
+    holeM = \ _ _ _ -> _ }
+
+interface FTVCacheWideIfc =
+    w  :: (Bool, Bit 3, Bit 2, Bit 5, Bit 4)
+    l  :: (Bit 4, Bit 2, Bit 3, Bool)
+    r  :: (Bit 5, Bool, Bit 4, Bit 2)
+    t  :: (Bit 4, Bool, Bit 2)
+    h  :: (Bool, Bit 3, Bit 2, Bit 5, Bit 4)
+    hn :: (Bit 2, Bit 3, Bit 4)
+    hm :: (Bit 2, Bit 5, Bit 4)
+
+sysFTVCacheWide :: Module FTVCacheWideIfc
+sysFTVCacheWide =
+    module
+        r3 :: Reg (Bit 3) <- mkReg 5
+        r5 :: Reg (Bit 5) <- mkReg 17
+        rb :: Reg Bool <- mkReg False
+        r2 :: Reg (Bit 2) <- mkReg 1
+        r4 :: Reg (Bit 4) <- mkReg 9
+        let k :: Wide 3 5
+            k = mkWide
+        rules
+            "step": when True ==> action
+                r3 := r3 + 1
+                r5 := r5 + 3
+                rb := not rb
+                r2 := r2 + 1
+                r4 := r4 + 5
+        interface
+            w  = k.wide rb r2 r4 r3 r5
+            l  = k.left rb r2 r4 r3
+            r  = k.right rb r2 r4 r5
+            t  = k.turn (rb, r2, r4)
+            h  = k.hole rb r2 r4
+            hn = k.holeN rb r2 r4
+            hm = k.holeM rb r2 r4
