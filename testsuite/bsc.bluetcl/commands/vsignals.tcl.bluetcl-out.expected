@@ -1,0 +1,15 @@
+vsigGet VSG_ADDR
+vsigGet VSG_DOUT
+vsigLoad vsigLoad
+vsigPeek VSK_DOUT_1
+vsigPeek VSK_DOUT_2
+vsigPeek VSK_DOUT_3
+vsigPeek VSK_SEL_1
+vsigPeek VSK_SEL_2
+vsigPeek VSK_SEL_3
+vsigPut VSP_DIN
+vsigPut VSP_EN
+vsigStep EN_vsigStep
+vsigStep vsigStep_val
+vsigStore EN_vsigStore
+vsigStore vsigStore_val

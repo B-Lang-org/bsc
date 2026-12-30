@@ -419,6 +419,30 @@ check_positions sysMethodConds_Function
 
 # -----
 
+# Test a design with an output clock, an output reset and an inout.
+# The wires of each refer back to the submodule that makes it, so the
+# evaluator must not follow them all the way when it removes the inlined
+# positions.
+
+if { $vtest == 1 } {
+
+compile_verilog_pass MethodConds_ClockResetInout.bsv {} $opts
+# Check that the conditions are in the Verilog
+find_regexp sysMethodConds_ClockResetInout.v \
+    {wire COND\_RL\_r\_rg\_write\_1\, COND\_RL\_r\_rg\_write\_2\;}
+find_regexp sysMethodConds_ClockResetInout.v \
+    {assign COND\_RL\_r\_rg\_write\_1 \= c1 \;}
+find_regexp sysMethodConds_ClockResetInout.v \
+    {assign COND\_RL\_r\_rg\_write\_2 \= \!c1 \&\& c2 \;}
+# And that the COND signals are not mingled with the actual design
+find_n_strings sysMethodConds_ClockResetInout.v {COND_RL_} 3
+# Check that bluetcl reports the appropriate positions
+check_positions sysMethodConds_ClockResetInout
+
+}
+
+# -----
+
 # Test for rule splitting
 
 # XXX ...
