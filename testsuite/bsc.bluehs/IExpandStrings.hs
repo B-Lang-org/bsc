@@ -100,7 +100,7 @@ compileStrings errh flags source = do
   internalSymt <- mkSymTab errh (replaceImportedSignatures mctx [s | (_, _, s, _, _) <- found])
   let redirects = mkDictRedirects (mkDictBuckets binmods) imod binmods
       (imodf, alldefsList) = fixupDefs redirects imod binmods
-      IPackage _ _ _ defs = iSimplify (iSimpDicts imodf)
+      IPackage _ _ _ defs = iSimplify flags (iSimpDicts imodf)
       alldefs = M.fromList [(i, e) | IDef i _ e _ <- alldefsList]
   pure (internalSymt, alldefs, defs)
 
