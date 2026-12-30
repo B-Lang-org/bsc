@@ -1,0 +1,23 @@
+package DiagnosticNoLeak where
+
+-- Verify that error-reporting context reduction (run under
+-- withoutSolvedPool) remains unaffected after an earlier definition
+-- populates the package dictionary pool.
+
+class NeedsInst a where
+  needsInst :: a -> Bit 8
+
+instance NeedsInst (UInt 8) where
+  needsInst x = pack x
+
+class PairNeeds a b where
+  pairNeeds :: a -> b -> Bit 8
+
+instance (NeedsInst a, NeedsInst b) => PairNeeds a b where
+  pairNeeds x y = needsInst x ^ needsInst y
+
+validFirst :: UInt 8 -> Bit 8
+validFirst x = needsInst x
+
+invalidSecond :: UInt 8 -> Bool -> Bit 8
+invalidSecond x flag = pairNeeds x flag

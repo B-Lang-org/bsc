@@ -1,4 +1,5 @@
 module TypeCheck(cTypeCheck,
+                 cTypeCheckWrapper,
                  cCtxReduceDef, cCtxReduceIO,
                  topExpr
                 ) where
@@ -20,6 +21,7 @@ import PoisonUtils
 import Type
 import Subst
 import SolvedBinds
+import DictPool(disableDictPool, formatPoolStats, initDictPool, traceDictPool)
 import TIMonad
 import TCMisc
 import TCheck
@@ -61,6 +63,12 @@ tiDefns errh s flags ds = do
       mkErrorDef (Left _)  d = internalError ("tiDefns - not CValueSign or Cclass: " ++ ppReadable d)
       mkErrorDef (Right _) _ = Nothing
   let error_defs = catMaybes (zipWith mkErrorDef checks ds)
+      (results2, mPoolFinal) =
+        case mPool1 of
+          Just dp1 | not (null error_defs) ->
+            let (rs, dp2) = stepPool dp1 error_defs
+            in  (rs, Just dp2)
+          _ -> (map checkDefNoPool error_defs, mPool1)
   let (double_error_msgs, error_defs') =
           apFst concat $ separate $ map (\(x,_,_) -> x) (map checkDef error_defs)
   -- Accumulate all used packages (only from the first round, poison pills don't use new symbols)
@@ -140,8 +148,7 @@ topExpr td e = do
   (ps', sbs0) <- satisfy [] ps
   sbs <- warnTransitiveIncoherent sbs0
   s <- getSubst
-  let rec_defls    = getRecursiveDefls sbs
-      nonrec_defls = getNonRecursiveDefls sbs
+  let (rec_defls, nonrec_defls) = getDefls sbs
   -- Generate code: nonrec outside (letseq), rec inside (letrec)
   return (apSub s (ps', cLetSeq nonrec_defls $ cLetRec rec_defls e'))
 

@@ -1,0 +1,28 @@
+package MethodNamedLikeDict where
+
+-- A class method may have any name, also one that looks like a name
+-- that the compiler made.  Reusing the Eq dictionary of the pair in the
+-- second function must not disturb the call of that method.
+
+class Ask a where
+  _pooled_dict0 :: a -> Bool
+
+instance Ask Bool where
+  _pooled_dict0 x = x
+
+same1 :: (Bit 8, Bool) -> (Bit 8, Bool) -> Bool
+same1 x y = x == y
+
+same2 :: (Bit 8, Bool) -> (Bit 8, Bool) -> Bool
+same2 x y = (x == y) && _pooled_dict0 True
+
+{-# verilog sysMethodNamedLikeDict #-}
+sysMethodNamedLikeDict :: Module Empty
+sysMethodNamedLikeDict =
+  module
+    r :: Reg (Bit 8) <- mkReg 0
+    rules
+      "go": when True ==> do
+        if same1 (r, True) (5, True) then $display "same1" else $display "differ1"
+        if same2 (r, True) (0, True) then $display "same2" else $display "differ2"
+        $finish 0

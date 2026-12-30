@@ -1,0 +1,16 @@
+package CommitmentPkgWarn where
+
+import CommitmentPkgHelper
+
+-- Both definitions use HelperCls (UInt 8), and the second takes the
+-- dictionary from the package dictionary pool.  The import must not be
+-- reported as unused (T0157).
+--
+-- This is a smoke test.  The first definition derives the dictionary
+-- from the instance, so the warning cannot appear here.
+
+firstHelper :: UInt 8 -> Bit 8
+firstHelper x = helperVal x
+
+secondHelper :: UInt 8 -> Bit 8
+secondHelper x = helperVal x + 1

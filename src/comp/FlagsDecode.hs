@@ -435,6 +435,7 @@ describeFlags showHidden =
 traceflags :: [String]
 traceflags = [
           "debug-eval-free-vars",
+          "no-tc-dict-pool",
           "no-use-layout",
           "trace-aopt",
           "trace-apaths",
@@ -491,6 +492,7 @@ traceflags = [
           "trace-smt-test",
           "trace-state-loc",
           "trace-syn",
+          "trace-tc-dict-pool",
           "trace-tcvar",
           "trace-tc-reducepred",
           "trace-tc-satisfy",

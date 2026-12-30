@@ -2228,13 +2228,23 @@ tiQuals as ps r (q:quals) = do
     (rs, as',q') <- tiQual as q
     tiQuals (as' ++ as) (rs++ps) (q':r) quals
 
+-- The implicit condition of a definition is emitted outside the
+-- definition's dictionary letseq (IConv evaluates it in the scope
+-- where the definition is bound), so its predicates must defer upward
+-- rather than being solved or recorded in the package dictionary pool.
+-- Rule conditions and clause guards are emitted inside the body and
+-- would not need this; the pool is hidden for every qualifier all the
+-- same, which is safe and only gives up reuse there.
 tiQual :: [Assump] -> CQual -> TI ([VPred], [Assump], CQual)
-tiQual as (CQGen _ p e) = do
+tiQual as q = withoutSolvedPool (tiQual' as q)
+
+tiQual' :: [Assump] -> CQual -> TI ([VPred], [Assump], CQual)
+tiQual' as (CQGen _ p e) = do
     t             <- newTVar "tiQual" KStar p
     (qs, e')      <- tiExpr as t e
     (ps, as', p') <- tiPat t p
     return (ps++qs, as', CQGen t p' e')
-tiQual as (CQFilter e) = do
+tiQual' as (CQFilter e) = do
     (ps, e') <- tiExpr as tBool e
     return (ps, [], CQFilter e')
 
@@ -2797,8 +2807,7 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
            -- XXX More comments and review needed beyond this point
            let
                 -- Convert SolvedBinds to CDefls, preserving categorization
-                rec_defls = getRecursiveDefls asbs
-                nonrec_defls = getNonRecursiveDefls asbs
+                (rec_defls, nonrec_defls) = getDefls asbs
 
             in
                if null nqs && null rec_defls && null nonrec_defls then
@@ -2982,6 +2991,9 @@ tiImpls recursive as ibs = do
     -- update the info we computed above
     s <- getSubst
     sbs_final <- warnTransitiveIncoherent (apSub s (sbs3 <++ sbs2 <++ sbs1))
+    -- Convert SolvedBinds to CDefls, preserving categorization (once
+    -- for the whole group)
+    let (rec_defls, nonrec_defls) = getDefls sbs_final
     let ts_final = apSub s ts'
         fs_final = tv (apSub s as) `union` bvs
         vss_final = map tv ts_final

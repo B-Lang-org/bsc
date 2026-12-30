@@ -13,6 +13,9 @@ module TIMonad(
         EPred(..), Infer2, CheckT, TaskCheckT,
         getBoundTVs, getTopBoundTVs, addBoundTVs, popBoundTVs,
         getExplPreds, getTopExplPreds, addExplPreds, popExplPreds, mkEPred,
+        withoutSolvedPool,
+        getDictPool, setDictPool, countDP,
+        recActive, recLog, openRecWindow, closeRecWindow, bumpRecMaxima,
         getNumProven, getNumRefuted, addNumDecided,
         errorAtId, findCons, findTyCon, findFields, findCls,
         bitCls,
@@ -41,6 +44,7 @@ import Error(internalError, EMsg, WMsg, EMsgs(..), ErrMsg(..))
 import Flags(Flags, maxTIStackDepth)
 import Subst
 import Pred
+import DictPool(DictPool, Cnt, RecEv(..), bumpCnt, traceDictPool)
 import Scheme
 import Assump
 import SymTab
@@ -189,6 +193,22 @@ runTI flags ai s m = TIResult {
   where (result, pState) = runTIState flags ai s m
         rec_errors = tsRecoveredErrors pState
 
+runTIWithPool :: Flags -> Bool -> SymTab -> DictPool -> TI a -> (TIResult a, DictPool)
+runTIWithPool flags ai s dp0 m = (tires, dpFinal)
+  where (result, pState) =
+          runState (runExceptT (runStateT m initRecoverState))
+                   ((initPersistentState flags ai s) { tsDictPool = Just dp0 })
+        rec_errors = tsRecoveredErrors pState
+        tires = TIResult {
+            tiResult       = mkFinalResult result rec_errors,
+            tiWarnings     = tsWarns pState,
+            tiUsedPackages = tsUsedPackages pState,
+            tiATFCache     = tsATFCache pState
+          }
+        dpFinal = case tsDictPool pState of
+                    Just dp' -> dp'
+                    Nothing  -> internalError "runTIWithPool: pool state lost"
+
 runTIState :: Flags -> Bool -> SymTab -> TI a ->
               (Either EMsgs (a, TStateRecover), TStatePersistent)
 runTIState flags ai s m = runState error_run (initPersistentState flags ai s)
@@ -224,6 +244,9 @@ err e = throwError (EMsgs [e])
 errs :: String -> [EMsg] -> TI a
 errs tag [] = internalError ("TIMonad errs: no errors - " ++ tag)
 errs tag es = throwError (EMsgs es)
+
+rethrow :: EMsgs -> TI a
+rethrow = throwError
 
 tiRecoveringFromError :: Types a => TI a -> TI a -> TI a
 tiRecoveringFromError = tiRecoveringFromError'
@@ -278,8 +301,11 @@ twarn w = lift (modify (addWarning w))
 -- Record that a symbol from a package was used
 recordPackageUse :: Maybe Id -> TI ()
 recordPackageUse Nothing = return ()  -- no package to record
-recordPackageUse (Just pkg) = lift (modify (addPackage pkg))
-  where addPackage pkg s = s { tsUsedPackages = S.insert pkg (tsUsedPackages s) }
+recordPackageUse (Just pkg) = lift $ do
+    d <- gets tsRecDepth
+    modify (\s -> s { tsUsedPackages = S.insert pkg (tsUsedPackages s),
+                      tsRecLog = if d > 0 then logHead (EvPkg pkg) (tsRecLog s)
+                                          else tsRecLog s })
 
 -- XXX maybe someday get rid of this function and replace with catchError
 handle :: TI a -> (EMsgs -> TI a) -> TI a
@@ -360,6 +386,19 @@ addNumDecided proven refuted = modify (\ s ->
     s { tsNumProven = S.union (S.fromList proven) (tsNumProven s),
         tsNumRefuted = S.union (S.fromList refuted) (tsNumRefuted s) })
 
+-- Run an action with the package dictionary pool hidden -- no consults,
+-- no recordings.  Used when checking qualifiers and during
+-- error-reporting reductions (so diagnostics display the full residual
+-- predicates independently of earlier solve history).
+withoutSolvedPool :: TI a -> TI a
+withoutSolvedPool action = do
+    old_dp <- lift (gets tsDictPool)
+    lift (modify (\ s -> s { tsDictPool = Nothing }))
+    let restore = lift (modify (\ s -> s { tsDictPool = old_dp }))
+    r <- action `catchError` (\ es -> restore >> throwError es)
+    restore
+    return r
+
 mkEPred :: Pred -> TI EPred
 -- expandSynPred: givens must satisfy the same construction-time
 -- normalization invariant as goals (lookfor matches structurally, so
@@ -432,6 +471,7 @@ newVar :: Position -> String -> TI Id
 newVar p str = do
     -- only make the name worse if tracing is on
     let varname = if doVarTrace then "tctemp_"++str++"_" else "tctemp"
+    recLog EvTaintPerm
     n <- getTyVarNum
     --traceM (ppReadable (p, n)) $
     return (enumId varname p n)
@@ -758,9 +798,17 @@ incrementSatStack x = do
   flags <- getFlags
   case (sizedStackPush (maxTIStackDepth flags) oldstack x) of
     Nothing -> (err(noPosition,ETypeStackOverflow))
-    Just newstack ->
+    Just newstack@(SizedStack newSatSz _) -> do
+        let SizedStack curSuperSz _ = superstack
         modify (\ts -> ts { tsSatStack =
                               sizedStackModify superstack (const newstack)})
+        bumpRecMaxima newSatSz curSuperSz
+
+getSatStackSizes :: TI (Int, Int)
+getSatStackSizes = do
+  superstack@(SizedStack superSz _) <- gets tsSatStack
+  let SizedStack satSz _ = sizedStackPeek superstack
+  return (satSz, superSz)
 
 decrementSatStack :: TI ()
 decrementSatStack = do
@@ -780,8 +828,9 @@ pushSatStackContext = do
   flags <- getFlags
   case (sizedStackPush (maxTIStackDepth flags) superstack (mkSizedStack [])) of
     Nothing -> err (noPosition, ETypeSuperStackOverflow)
-    Just newstack ->
+    Just newstack@(SizedStack newSuperSz _) -> do
         modify (\ts -> ts { tsSatStack = newstack })
+        bumpRecMaxima 0 newSuperSz
 
 popSatStackContext :: TI ()
 popSatStackContext = do

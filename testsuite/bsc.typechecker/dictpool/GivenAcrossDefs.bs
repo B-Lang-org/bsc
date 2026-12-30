@@ -1,0 +1,58 @@
+package GivenAcrossDefs where
+
+import Vector
+
+-- A dictionary that one definition recorded must not be reused in a
+-- later definition whose given can answer a goal of the recorded
+-- derivation: there the dictionary is built from the given.
+
+type Byte = Bit 8
+
+class incoherent Base a where
+  baseName :: a -> String
+
+instance Base (Vector n a) where
+  baseName _ = "generic vector instance"
+
+instance Base (Vector n Byte) where
+  baseName _ = "byte vector instance"
+
+-- Base is a superclass of Wrap.  The one instance of Wrap is generic,
+-- so the Base dictionary inside a Wrap dictionary is the generic one.
+class incoherent (Base t) => Wrap r t where
+  wrapName :: r -> t -> String
+
+instance Wrap Bool (Vector n a) where
+  wrapName _ _ = "wrap"
+
+-- D is solved through Base by an instance context.
+class incoherent D t where
+  dName :: t -> String
+
+instance (Base t) => D t where
+  dName x = baseName x
+
+v :: Vector 4 Byte
+v = replicate 0
+
+-- Records D (Vector 4 Byte), which uses the byte instance of Base.
+first :: String
+first = dName v
+
+-- The given has the superclass Base (Vector 4 Byte), so here
+-- D (Vector 4 Byte) is built from the given.
+underGiven :: (Wrap r (Vector 4 Byte)) => r -> String
+underGiven _ = dName v
+
+-- No given: the recorded dictionary is reused.
+again :: String
+again = dName v
+
+sysGivenAcrossDefs :: Module Empty
+sysGivenAcrossDefs = module
+  rules
+    "show": when True ==> do
+      $display "first: " first
+      $display "under a given: " (underGiven True)
+      $display "again: " again
+      $finish 0

@@ -1,0 +1,15 @@
+package QualifierPool where
+
+-- The implicit condition of a method is emitted outside the dictionary
+-- bindings of the method body, so the condition must not use a pooled
+-- dictionary and must not add one to the pool.
+
+interface Level =
+  level :: UInt 5
+
+{-# synthesize mkQualifierPool #-}
+mkQualifierPool :: Module Level
+mkQualifierPool = module
+  r :: Reg (UInt 5) <- mkReg 0
+  interface
+    level = (if r < 3 then r + 1 else r) when (r < 7)
