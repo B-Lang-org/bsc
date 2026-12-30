@@ -1143,7 +1143,11 @@ genModuleVerilog errh pprops flags dumpnames time0 prefix moduleName
        -- Rename submodule ports from the method-notation to the actual
        -- Verilog port names
        start flags DFrenameio
-       let armod = aRenameIO flags asmodNoCReg
+       -- Inlining exposes selections; renaming can join duplicate outputs.
+       -- Close their candidate sets before unused definitions disappear.
+       let armod0 = aRenameIO flags asmodNoCReg
+           armod | trackTypes = anchorASPackage (propagateConditionalTypes armod0)
+                 | otherwise  = armod0
        asCheck flags armod "renameio"
        t <- dump errh flags t DFrenameio dumpnames armod
        stats flags DFrenameio armod
@@ -1164,7 +1168,8 @@ genModuleVerilog errh pprops flags dumpnames time0 prefix moduleName
 
        -- Expand some primitives
        start flags DFsynthesize
-       let aomod' | trackTypes = anchorASPackage aomod
+       -- Optimization can expose further sharing and lower array selections.
+       let aomod' | trackTypes = anchorASPackage (propagateConditionalTypes aomod)
                   | otherwise  = aomod
            asynmod = aSynthesize flags aomod'
        asCheck flags asynmod "asynthesize"

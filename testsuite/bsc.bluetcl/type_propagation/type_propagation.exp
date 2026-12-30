@@ -17,3 +17,12 @@ bluetcl_run_compare_pass check-constant.tcl
 # Conditional alternatives take the layout of the result
 bsc_compile ConditionalTypes.bsv {-verilog -elab}
 bluetcl_run_compare_pass check-conditional.tcl
+
+# Candidate sets that selections, array elements and module outputs share,
+# on the default wires and on the wires that the mux flags keep
+foreach candidate_flags [list {-verilog -elab} $mux_flags] {
+    # no -u: the flags change, the sources do not
+    bsc_compile CandidateSetFlow.bsv $candidate_flags 1
+    bsc_compile LateInlineTypes.bsv $candidate_flags 1
+    bluetcl_run_compare_pass check-candidate-sets.tcl
+}
