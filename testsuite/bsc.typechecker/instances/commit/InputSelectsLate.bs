@@ -1,0 +1,31 @@
+package InputSelectsLate where
+
+-- The constraint TC (Maybe y) 6 is first solved while "y" is unknown
+-- and is then refined to TC (Maybe Bool) 6.  Its input selects the
+-- first instance, whose determined type is 5, so it must be rejected
+-- exactly as it is when the input is known from the start.
+
+class TC x n | x -> n where
+  tcVal :: x -> Bit n
+
+instance TC (Maybe Bool) 5 where
+  tcVal _ = 1
+
+instance TC (Maybe a) 6 where
+  tcVal _ = 2
+
+class Fix k r | k -> r where
+  fixr :: k -> r -> Bool
+
+data K = K
+
+instance Fix K Bool where
+  fixr _ _ = True
+
+need6 :: Bit 6 -> Bool -> Bit 6
+need6 x _ = x
+
+val :: Bit 6
+val = (\ y -> let inner :: Bit 6
+                  inner = tcVal (Just y)
+              in  need6 inner (fixr K y)) (unpack 0)
