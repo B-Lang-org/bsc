@@ -71,9 +71,9 @@ module BinData ( Byte
    TISort table, so a key is a few bytes and each node costs one lookup.
    (Format 1 keys a Type by a structural key rebuilt at every nesting
    level, with each TyCon's whole sort inside it.)  Ids, Positions and
-   ITypes are keyed exactly as in format 1, except that a Position key
-   includes pos_is_stdlib.  The output is still a pure function of the
-   content.  The reader detects the format from the footer magic.
+   ITypes are keyed exactly as in format 1, except that an Id key and a
+   Position key include pos_is_stdlib.  The output is still a pure function
+   of the content.  The reader detects the format from the footer magic.
    Format 1 is what .bo and .ba files hold; format 2 serves the
    artifacts that have no compatibility to keep.
 
@@ -122,7 +122,7 @@ import Data.Array.Unboxed
 import Data.Array.ST(STUArray, newArray)
 import Data.Array.Base(unsafeRead, unsafeWrite)
 import GHC.Arr(Array(..))
-import GHC.Exts(Int(I#), indexArray#, seq#)
+import GHC.Exts(Int(I#), indexArray#, seq#, isTrue#, reallyUnsafePtrEquality#)
 import Data.Bits
 import Data.Word
 import qualified Data.ByteString as BS
@@ -1110,6 +1110,8 @@ instance Bin Position where
     toBin p = orFormat2 (\w st -> pos2 w st p) (Out $ \w -> writePosition w p)
     fromBin = readShared
 
+-- id2 (format 2) writes the payload of an Id that has no properties by
+-- hand: a change of this layout must be made there too.
 instance Bin Id where
     writeBytes i = section "Id" $
                    do let (mfs,fs) = getIdFStrings i
@@ -2124,8 +2126,8 @@ encodeIO x = do
 -- made of numbers (FString ids, table indices, line and column numbers)
 -- and resolved to its index where it occurs, after its entry and its
 -- children's entries are written.  The keys identify exactly the
--- values that format 1's keys identify (id_key; a Position key adds
--- pos_is_stdlib), and a Type or TISort entry is keyed by its payload,
+-- values that format 1's keys identify (id_key; an Id key and a Position
+-- key add pos_is_stdlib), and a Type or TISort entry is keyed by its payload,
 -- whose children are already indices.
 
 encodeV2 :: (Bin a) => a -> IO B.ByteString
@@ -2176,10 +2178,13 @@ finishTable2 t = do
   os <- wbFreeze (t2Offsets t)
   return (es, os, n)
 
--- The rest of an Id key: qualifier, position (file, line, column, as
--- Position's Eq compares) and properties
+-- The rest of an Id key: qualifier, position (file, line, column and
+-- pos_is_stdlib, as in PosKey2) and properties.  The properties are
+-- compared as format 1's id_key compares them, by their derived Eq: it
+-- sees an Id inside a property by its name alone, and a Position there
+-- without its pos_is_stdlib.
 data IdRest = IdRest {-# UNPACK #-} !Int {-# UNPACK #-} !Int {-# UNPACK #-} !Int
-                     {-# UNPACK #-} !Int [IdProp]
+                     {-# UNPACK #-} !Int !Bool [IdProp]
   deriving (Eq, Ord)
 
 -- A stored Position: file, line, column, pos_is_stdlib
@@ -2235,10 +2240,10 @@ payload2 w payload = inBuffer w payload $ \b -> do
 
 id2 :: W -> W2 -> Id -> IO Int
 id2 w st i = do
-  let Position f l c _ = getIdPosition i
+  let Position f l c lib = getIdPosition i
       props = getIdProps i
       kb = fstringId (getIdBase i)
-      kr = IdRest (fstringId (getIdQual i)) (fstringId f) l c props
+      kr = IdRest (fstringId (getIdQual i)) (fstringId f) l c lib props
   m <- readIORef (w2IdKeys st)
   case IM.lookup kb m >>= M.lookup kr of
     Just n -> return n
@@ -2254,17 +2259,14 @@ id2 w st i = do
       modifyIORef' (w2IdKeys st) (IM.insertWith M.union kb (M.singleton kr n))
       return n
 
--- The file name is remapped as in format 1; the key is the stored
--- (remapped) position.
 pos2 :: W -> W2 -> Position -> IO Int
 pos2 w st p@(Position f l c lib) = do
   let k = PosKey2 (fstringId f) l c lib
-      p' = p
   m <- readIORef (w2PosKeys st)
   case M.lookup k m of
     Just n -> return n
     Nothing -> do
-      n <- payload2 w (writeBytes p') >>= addEntry2 (w2Pos st)
+      n <- payload2 w (writeBytes p) >>= addEntry2 (w2Pos st)
       modifyIORef' (w2PosKeys st) (M.insert k n)
       return n
 
@@ -2388,27 +2390,71 @@ sort2 w st i s = do
 
 -- Equality in every field that the writer stores (positions with
 -- pos_is_stdlib, Id properties, kinds and sorts included), so it implies
--- that the two values have the same payload.
+-- that the two values have the same payload.  A type is a shared graph
+-- and these comparisons walk it as a tree, so they are cut short in two
+-- ways: two references to one heap object are equal without a walk, and
+-- a walk gives up, with False, when it has visited sameFuel nodes.  A
+-- False only makes the caller resolve the value node by node, as on any
+-- memo miss, and that finds the same index.
 sameType :: Type -> Type -> Bool
-sameType (TAp f a) (TAp f' a') = sameType f f' && sameType a a'
-sameType (TCon c) (TCon c') = sameTyCon c c'
-sameType (TVar (TyVar i n k)) (TVar (TyVar i' n' k')) = n == n' && k == k' && sameId i i'
-sameType (TGen p n) (TGen p' n') = n == n' && samePos p p'
-sameType _ _ = False
+sameType t t' = sameTypeN sameFuel t t' >= 0
 
 sameTyCon :: TyCon -> TyCon -> Bool
-sameTyCon (TyCon i k s) (TyCon i' k' s') = sameId i i' && k == k' && sameSort s s'
-sameTyCon (TyNum n p) (TyNum n' p') = n == n' && samePos p p'
-sameTyCon (TyStr x p) (TyStr x' p') = x == x' && samePos p p'
-sameTyCon _ _ = False
+sameTyCon c c' = sameTyConN sameFuel c c' >= 0
 
 sameSort :: TISort -> TISort -> Bool
-sameSort (TItype n t) (TItype n' t') = n == n' && sameType t t'
-sameSort (TIdata cs e) (TIdata cs' e') = e == e' && sameList sameId cs cs'
-sameSort (TIstruct su fs) (TIstruct su' fs') = sameSub su su' && sameList sameId fs fs'
-sameSort TIabstract TIabstract = True
-sameSort (TIatf c ps r) (TIatf c' ps' r') = ps == ps' && r == r' && sameId c c'
-sameSort _ _ = False
+sameSort s s' = sameSortN sameFuel s s' >= 0
+
+sameFuel :: Int
+sameFuel = 256
+
+-- Whether two values are one heap object (False says nothing)
+samePtr :: a -> a -> Bool
+samePtr !x !y = isTrue# (reallyUnsafePtrEquality# x y)
+
+sameIf :: Int -> Bool -> Int
+sameIf n same = if same then n else -1
+
+-- The walks: the fuel that is left, or a negative number if the values
+-- differ or the fuel ran out
+sameTypeN :: Int -> Type -> Type -> Int
+sameTypeN n t t'
+  | n < 0 = n
+  | samePtr t t' = n
+  | otherwise =
+      case (t, t') of
+        (TAp f a, TAp f' a') -> sameTypeN (sameTypeN (n - 1) f f') a a'
+        (TCon c, TCon c') -> sameTyConN (n - 1) c c'
+        (TVar (TyVar i m k), TVar (TyVar i' m' k')) ->
+            sameIf n (m == m' && k == k' && sameId i i')
+        (TGen p m, TGen p' m') -> sameIf n (m == m' && samePos p p')
+        _ -> -1
+
+sameTyConN :: Int -> TyCon -> TyCon -> Int
+sameTyConN n c c'
+  | n < 0 = n
+  | samePtr c c' = n
+  | otherwise =
+      case (c, c') of
+        (TyCon i k s, TyCon i' k' s')
+            | sameId i i' && k == k' -> sameSortN n s s'
+        (TyNum v p, TyNum v' p') -> sameIf n (v == v' && samePos p p')
+        (TyStr x p, TyStr x' p') -> sameIf n (x == x' && samePos p p')
+        _ -> -1
+
+sameSortN :: Int -> TISort -> TISort -> Int
+sameSortN n s s'
+  | n < 0 = n
+  | samePtr s s' = n
+  | otherwise =
+      case (s, s') of
+        (TItype m t, TItype m' t') | m == m' -> sameTypeN n t t'
+        (TIdata cs e, TIdata cs' e') -> sameIf n (e == e' && sameList sameId cs cs')
+        (TIstruct su fs, TIstruct su' fs') ->
+            sameIf n (sameSub su su' && sameList sameId fs fs')
+        (TIabstract, TIabstract) -> n
+        (TIatf c ps r, TIatf c' ps' r') -> sameIf n (ps == ps' && r == r' && sameId c c')
+        _ -> -1
 
 sameSub :: StructSubType -> StructSubType -> Bool
 sameSub SStruct SStruct = True

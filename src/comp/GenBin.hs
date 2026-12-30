@@ -867,7 +867,8 @@ checkRoundTrip what wrap unwrap x = do
     when (y /= x) $
         internalError ("GenBin.checkRoundTrip: " ++ what ++ " decodes differently")
 
--- The scheduling annotations of an imported Verilog module are encoded as
+-- Scheduling annotations (of an imported Verilog module, and of the
+-- method_scheduling and internal_scheduling attributes) are encoded as
 -- bit matrices (BinData's MethodConflictInfo), which keep each conflict
 -- list as a set, so packages are compared with those lists sorted.
 class SortSched a where
@@ -890,6 +891,7 @@ instance SortSched CDefn where
     sortSched (Cinstance qt ds) = Cinstance qt (sortSched ds)
     sortSched (CValue i cs) = CValue i (sortSched cs)
     sortSched (CValueSign d) = CValueSign (sortSched d)
+    sortSched (CPragma (Pproperties i pps)) = CPragma (Pproperties i (map sortPProp pps))
     sortSched d = d
 
 instance SortSched CField where
@@ -965,7 +967,7 @@ instance SortSched CExpr where
             CmoduleVerilog (sortSched m) ui c r (onSnd as) fs (sortSchedInfo sch) ps
         Cdo b ss -> Cdo b (sortSched ss)
         Caction pos ss -> Caction pos (sortSched ss)
-        Crules ps rs -> Crules ps (sortSched rs)
+        Crules ps rs -> Crules (map sortSPragma ps) (sortSched rs)
         COper ops -> COper (sortSched ops)
         CCon1 i1 i2 b -> CCon1 i1 i2 (sortSched b)
         CSelectTT i1 b i2 -> CSelectTT i1 (sortSched b) i2
@@ -974,12 +976,23 @@ instance SortSched CExpr where
         CmoduleVerilogT t m ui c r as fs sch ps ->
             CmoduleVerilogT t (sortSched m) ui c r (onSnd as) fs (sortSchedInfo sch) ps
         CTApply f ts -> CTApply (sortSched f) ts
+        Cattributes pps -> Cattributes [ (pos, sortPProp pp) | (pos, pp) <- pps ]
         -- the rest hold no expressions
         _ -> e
       where onSnd xs = [ (a, sortSched x) | (a, x) <- xs ]
             sortSchedInfo (SchedInfo mci rms rbm ccm) =
                 SchedInfo (sortMCI mci) rms rbm ccm
-            sortMCI (MethodConflictInfo cfs sbs mes ps sbrs cs exts) =
-                MethodConflictInfo (asSet cfs) (asSet sbs) mes (asSet ps)
-                                   (asSet sbrs) (asSet cs) exts
-            asSet = S.toAscList . S.fromList
+
+sortMCI :: (Ord a) => MethodConflictInfo a -> MethodConflictInfo a
+sortMCI (MethodConflictInfo cfs sbs mes ps sbrs cs exts) =
+    MethodConflictInfo (asSet cfs) (asSet sbs) mes (asSet ps)
+                       (asSet sbrs) (asSet cs) exts
+  where asSet = S.toAscList . S.fromList
+
+sortPProp :: PProp -> PProp
+sortPProp (PPmethod_scheduling mci) = PPmethod_scheduling (sortMCI mci)
+sortPProp pp = pp
+
+sortSPragma :: CSchedulePragma -> CSchedulePragma
+sortSPragma (SPSchedule mci) = SPSchedule (sortMCI mci)
+sortSPragma sp = sp

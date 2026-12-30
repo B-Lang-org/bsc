@@ -767,6 +767,9 @@ compilePackage
     (bi_sig, pkgsUsedInExports) <- genUserSign errh symt msign
     -- Generate a type signature where everything is visible
     bo_sig <- genEverythingSign errh symt msign
+    when checkBinRoundTrip $ do
+        checkRoundTrip "user signature" id id bi_sig
+        checkRoundTrip "full signature" id id bo_sig
 
     -- Check for unused imports by combining packages from all three sources
     let (CPackage _ _ imports _ _ _ _) = mctx
