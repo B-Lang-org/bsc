@@ -194,3 +194,30 @@ compare_file ATFDeclParamMismatchBSV.bsv.bsc-out
 compile_pass ATFPairAddDecompose.bs
 
 # --------------------------------------------------
+# Test a class that is imported without (..), so its methods are hidden
+
+# The class can still be named, and its sort lists all of its members
+compile_pass ClassExportNoDotsUse.bs {-dsympostctxreduce=ClassExportNoDotsUse.symtab-out}
+find_n_strings ClassExportNoDotsUse.symtab-out \
+    {(TIstruct SClass [isRound, scale]) Just (ClassExportNoDotsLib)} 2
+# also the superclasses, after the methods
+find_n_strings ClassExportNoDotsUse.symtab-out \
+    {(TIstruct SClass [size, Eq]) Just (ClassExportNoDotsLib)} 2
+# and likewise for a class that the library does not export at all,
+# but which is in the type of an exported function
+find_n_strings ClassExportNoDotsUse.symtab-out \
+    {(TIstruct SClass [weight, heavier]) Just (ClassExportNoDotsLib)} 2
+
+# An instance cannot be declared
+compile_fail_error ClassExportNoDotsInst.bsv T0139 2
+compare_file ClassExportNoDotsInst.bsv.bsc-out
+
+# The methods cannot be reached as fields of the class's type
+compile_fail_error ClassExportNoDotsField.bs T0139 4
+compare_file ClassExportNoDotsField.bs.bsc-out
+
+# Nor when another type has a field with the name of a hidden method
+compile_fail_error ClassExportNoDotsFieldName.bs T0139
+compare_file ClassExportNoDotsFieldName.bs.bsc-out
+
+# --------------------------------------------------
