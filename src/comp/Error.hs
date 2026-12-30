@@ -1118,6 +1118,8 @@ data ErrMsg =
         | ETooManyBackends
         | EDollarNoVerilog
         | EDollarLink
+        | EElabOnlyNotSrcCompile
+        | EElabOnlyNoElab
         | EWrongBackend String String
         | ENoOptUndetNoXZ String
 
@@ -4542,6 +4544,18 @@ getErrorText (WNoABinForVerilogRegen topmod reasons others) =
                       Nothing -> "without a back end") ++
                    ", not by a Verilog compile; elaboration can depend " ++
                    "on the back end.")
+
+getErrorText EElabOnlyNotSrcCompile =
+    (System 100, empty,
+     s2par ("The flag -elab-only is only supported on the command line " ++
+            "of a source compile: not when linking, not when generating " ++
+            "code with -c, and not in the options attribute of a module."))
+
+getErrorText EElabOnlyNoElab =
+    (System 101, empty,
+     s2par ("The flag -elab-only cannot be combined with -no-elab: the " ++
+            ".ba files are all that an -elab-only compile writes, and " ++
+            "the later code generation starts from them."))
 
 -- Runtime errors
 getErrorText (EMutuallyExclusiveRulesFire r1 r2) =

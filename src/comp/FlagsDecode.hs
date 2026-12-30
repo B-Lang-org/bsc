@@ -176,6 +176,13 @@ decodeArgs prog args cdir =
                            else -- We allow the file names to be omitted if the
                                 -- backend and entry point are both specified
                                 case (entry flags) of
+                                  -- -elab-only applies to compiling source,
+                                  -- not linking (checkLinkFlags rejects it
+                                  -- when file names are given)
+                                  (Just e) | (elabOnly flags)
+                                    -> (warnings,
+                                        DError [(cmdPosition,
+                                                 EElabOnlyNotSrcCompile)])
                                   (Just e) | (backend flags == Just Verilog)
                                     -> (warnings, DVerLink flags e [] [] [])
                                   (Just e) | (backend flags == Just Bluesim)
@@ -263,6 +270,14 @@ checkBSrcFlags flags filename =
         if (removeVerilogDollar flags && (backend flags /= Just Verilog))
         then DError [(cmdPosition, EDollarNoVerilog)]
         else
+        -- -elab-only stops compilation at the .ba.  A Bluesim compile
+        -- stops there anyway, and without a backend no module is
+        -- generated at all, so the flag is accepted with any backend.
+        -- It turns the .ba on (see the flag); a later -no-elab would
+        -- leave nothing for the code generation to start from.
+        if (elabOnly flags && not (genABin flags))
+        then DError [(cmdPosition, EElabOnlyNoElab)]
+        else
         -- If the user hasn't allowed Bluesim/Verilog to diverge,
         -- then don't-cares can only be 2-state values
         if (not (optUndet flags) &&
@@ -297,6 +312,10 @@ checkLinkFlags flags names =
         else
         if (removeVerilogDollar flags)
         then DError [(cmdPosition, EDollarLink)]
+        else
+        -- -elab-only applies to compiling source, not linking
+        if (elabOnly flags)
+        then DError [(cmdPosition, EElabOnlyNotSrcCompile)]
         else
         -- Verilog backend
         if (backend flags == Just Verilog)
@@ -356,6 +375,10 @@ checkCodeGenFlags flags names =
             if (genSysC flags)
             then DError [(cmdPosition, EGenWithSystemC)]
             else
+            -- -elab-only suppresses exactly what -c generates
+            if (elabOnly flags)
+            then DError [(cmdPosition, EElabOnlyNotSrcCompile)]
+            else
             case (backend flags) of
               Nothing -> DError [(cmdPosition, ENoBackendCodeGen mods)]
               Just Bluesim ->
@@ -406,8 +429,21 @@ updateFlags errh mod_pos args0 flags = do
         let args = concatMap words args0
         let (_, warnings, errs, flags', unknown) = decodeFlags args ([], [], [], flags)
         let updPos (_, m) = (mod_pos, m)
+        -- Bluetcl applies the options in BSC_OPTIONS and BLUETCL_OPTIONS
+        -- with this function too, at cmdPosition: those are not an
+        -- options attribute, and the check on -elab-only leaves them alone.
+        let isAttr = (mod_pos /= cmdPosition)
         when ((not . null) warnings) $ bsWarning errh (map updPos warnings)
         case (errs, unknown) of
+          -- The stage at which a compile stops is chosen on the command
+          -- line: the -u check and the build that runs BSC expect the
+          -- same files from every module.  So an options attribute can
+          -- neither set nor clear -elab-only, and cannot take the .ba
+          -- away from an -elab-only compile.
+          ([], []) | isAttr && (elabOnly flags' /= elabOnly flags)
+                   -> bsError errh [(mod_pos, EElabOnlyNotSrcCompile)]
+          ([], []) | isAttr && (elabOnly flags' && not (genABin flags'))
+                   -> bsError errh [(mod_pos, EElabOnlyNoElab)]
           ([], []) -> return flags'
           ([], s:_) -> bsError errh [(mod_pos, EUnknownFlag s)]
           (msgs, _) -> bsError errh (map updPos msgs)
@@ -609,6 +645,7 @@ defaultFlags bluespecdir = Flags {
         doICheck = True,
         dumpAll = Nothing,
         dumps = [],
+        elabOnly = False,
         enablePoisonPills = False,
         entry = Nothing,
         expandATSlimit = 20,
@@ -1231,6 +1268,13 @@ externalFlags = [
         ("elab",
          (Toggle (\f x -> f {genABin=x}) (showIfTrue genABin),
           "generate a .ba file after elaboration and scheduling (on by default with -sim and -systemc; -no-elab suppresses)", Visible)),
+
+        ("elab-only",
+         -- the .ba is the output of an -elab-only compile, so the flag
+         -- turns it on (-vsim selects Verilog without doing so)
+         (Toggle (\f x -> f {elabOnly=x, genABin = x || genABin f})
+                 (showIfTrue elabOnly),
+          "stop after elaboration: write .ba files but no Verilog files (-c or linking generates them later)", Visible)),
 
         ("expand-ATS-limit",
          (Arg "n"
@@ -1922,6 +1966,7 @@ showFlagsRaw flags =
           ("doICheck", show (doICheck flags)),
           ("dumpAll", show (dumpAll flags)),
           ("dumps", show (dumps flags)),
+          ("elabOnly", show (elabOnly flags)),
           ("enablePoisonPills", show (enablePoisonPills flags)),
           ("entry", show (entry flags)),
           ("expandATSlimit", show (expandATSlimit flags)),

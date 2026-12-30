@@ -841,6 +841,32 @@ the \te{.ba} file.  Flags that a module sets for itself with the
 \te{options} attribute are not applied again by \te{-c}, so give them
 on the \te{-c} command line as well.
 
+\index{-elab-only@\te{-elab-only} (compiler flag)}
+Conversely, a Verilog compile can defer code generation entirely: with
+the \te{-elab-only} flag, \te{bsc -verilog -g mkFoo} stops after
+elaboration, writing the \te{.ba} file for each module and no \te{.v}
+file.  The Verilog is then produced from the \te{.ba} files by
+\te{-c} commands (for example, run in parallel by an external build
+system) or by the linking stage.  A \te{.v} file that an earlier
+compile or \te{-c} command wrote for the module is removed, because it
+does not belong to the new \te{.ba} file.  The files generated later
+describe the same modules as the files of a full compile, with the
+same ports and port properties, but their text can differ (for example
+in the order of the arms of a multiplexer), so a comparison of
+generated Verilog should compare files of the same flow.  Errors and
+warnings of the Verilog code generation are reported by the \te{-c}
+command or the link that runs it, not by the \te{-elab-only} compile.
+The wrapper files for imported C functions
+(\te{vpi\_wrapper\_}\emph{name}\te{.c} and \te{.h}) are not deferred:
+the compile writes them, and the link needs them.
+
+The flag turns the \te{.ba} files on, as \te{-elab} does, and cannot
+be followed by \te{-no-elab}.  It is accepted with any back end when
+compiling source, so a build system can pass it unconditionally: a
+Bluesim compile stops after elaboration anyway, and without a back end
+no module is elaborated at all.  The flag belongs on the command line;
+the \te{options} attribute of a module can neither set nor clear it.
+
 For Bluesim, the generated module is a reusable block for the designs
 in which each instance of the module has every clock input connected
 to a clock of its own, the same clocks for all instances.  The C++ can
@@ -1657,6 +1683,7 @@ The following flags are the common flags used by the compiler.
 \index{-e@\te{-e} (compiler flag)}
 \index{-o@\te{-o} (compiler flag)}
 \index{-elab@\te{-elab} (compiler flag)}
+\index{-elab-only@\te{-elab-only} (compiler flag)}
 \index{-c@\te{-c} (compiler flag)}
 \begin{centerboxverbatim}
 -g module             generate code for `module' (requires -sim or -verilog)
@@ -1668,7 +1695,9 @@ The following flags are the common flags used by the compiler.
 -e module             top-level module for simulation
 -o name               name of generated executable
 -elab                 generate a .ba file after elaboration and scheduling
-                      (on by default with -sim)
+                      (on by default with -sim and -systemc)
+-elab-only            stop after elaboration: write .ba files but
+                      no Verilog files (-c or linking generates them later)
 \end{centerboxverbatim}
 
 
@@ -1754,8 +1783,8 @@ When using Bluetcl (or applications built on Bluetcl) to analyze a compiled
 design, a \te{.ba} file is required (for each module in the design).
 These files are written by default when compiling with \te{-sim} or
 \te{-systemc}; when compiling with \te{-verilog}, add the \te{-elab}
-flag to write them.  The \te{-no-elab} flag suppresses them after
-\te{-sim} or \te{-systemc} on the command line.
+flag (or \te{-elab-only}) to write them.  The \te{-no-elab} flag
+suppresses them after \te{-sim} or \te{-systemc} on the command line.
 
 With the \te{-u} flag, a \te{.ba} file counts as up to date only for
 the back end whose compile wrote it, because elaboration can depend on
