@@ -1,6 +1,8 @@
 {-# LANGUAGE PatternGuards #-}
 module ASyntaxUtil where
 import ASyntax
+import ASourceTypes(anchorSourceTypes)
+import ISyntax(IType)
 
 import ErrorUtil(internalError)
 
@@ -493,10 +495,12 @@ mapMExprTypes f = mapM (\(e, ts) -> do e' <- f e; return (e', ts))
 -- removed definition only while it is another name for a value (a port, a
 -- parameter, a method value or one of its parts, another definition).  An
 -- observation that needs more of it describes no remaining signal and is
--- dropped.
-inlineDroppedExprTypes :: [ADef] -> [ADef] -> [(AExpr, t)] -> [(AExpr, t)]
+-- dropped.  The observations are anchored first, so the types of a value
+-- stay with every definition of it that remains.
+inlineDroppedExprTypes :: [ADef] -> [ADef] -> [(AExpr, S.Set IType)] -> [(AExpr, S.Set IType)]
+inlineDroppedExprTypes _ _ [] = []
 inlineDroppedExprTypes oldDefs newDefs ets =
-    [(e', ts) | (e, ts) <- ets, Just e' <- [rename e]]
+    [(e', ts) | (e, ts) <- anchorSourceTypes oldDefs ets, Just e' <- [rename e]]
   where kept = S.fromList (map adef_objid newDefs)
         dropped = M.fromList [(i, e) | ADef i _ e _ <- oldDefs,
                                        i `S.notMember` kept]
