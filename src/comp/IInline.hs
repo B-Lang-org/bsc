@@ -70,6 +70,8 @@ iInlineS True imod@(IModule { imod_local_defs = ds,
         simple _ = False
 
     in  imod { imod_local_defs  = ds',
+               imod_expr_types = [(iSubst smap dmap e, ts) |
+                                   (e, ts) <- imod_expr_types imod],
                imod_rules       = rs',
                imod_interface   = ifc',
                imod_state_insts = state_vars' }
@@ -136,11 +138,47 @@ iInlineUseLimit use_limit
                       | (name, sv@(IStateVar { isv_iargs = es }))
                             <- imod_state_insts imod,
                         let es' = map (iSubst onemap dmap) es ]
+        -- Observations must not keep otherwise dead hardware alive, and
+        -- must not copy it: a definition dropped without a use can head a
+        -- shared cone, which unfolding would write out as a tree.  Inline
+        -- what the hardware inlines.  Through an unused definition, follow
+        -- only another name for a value; an observation that needs more of
+        -- it describes no remaining signal and is dropped.
+        kept = S.fromList [i | IDef i _ _ _ <- ds'']
+        unused = M.fromList [(i, e) | IDef i _ e _ <- ds',
+                                      i `S.notMember` kept,
+                                      i `M.notMember` onemap]
         new_imod = imod { imod_local_defs = ds'',
+                          imod_expr_types =
+                              [(e', ts) | (e, ts) <- imod_expr_types imod,
+                                          Just e' <- [iRenameUnused unused
+                                                          (iSubst onemap dmap e)]],
                           imod_rules = rs',
                           imod_interface = ifc',
                           imod_state_insts = state_vars' }
     in new_imod
+
+-- Rewrite the references to unused definitions that only rename a value:
+-- a leaf, another definition, or a selection from one of those (a method
+-- value or one of its parts).  Nothing if the expression needs any other
+-- unused definition.
+iRenameUnused :: M.Map Id (IExpr a) -> IExpr a -> Maybe (IExpr a)
+iRenameUnused unused = go
+  where go (IAps f ts es) = do f' <- go f
+                               es' <- mapM go es
+                               return (IAps f' ts es')
+        go e@(ICon i (ICValue {})) =
+            case M.lookup i unused of
+              Nothing -> Just e
+              Just d | isName d -> go d
+                     | otherwise -> Nothing
+        go (ICon i (ICUndet t k (Just v))) =
+            do v' <- go v
+               return (ICon i (ICUndet t k (Just v')))
+        go e = Just e
+        isName (ICon _ _) = True
+        isName (IAps (ICon _ (ICSel {})) _ [e]) = isName e
+        isName _ = False
 
 iValVars :: IExpr a -> [Id]
 iValVars (IAps e _ es) = iValVars e ++ concatMap iValVars es

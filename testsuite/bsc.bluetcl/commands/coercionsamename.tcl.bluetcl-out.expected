@@ -1,0 +1,2 @@
+put_x Bit#(4)
+put_x CoercionSameName::Nibbles

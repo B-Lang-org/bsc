@@ -182,7 +182,7 @@ checkForeignInRules method rs =
 
 
 aDo :: IModule a -> M APackage
-aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcalNo cmap) = do
+aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts _ idefs rs ifc ffcalNo cmap) = do
         flags <- getFlags
 
         -- AVInst keeps the types of method ports
@@ -240,6 +240,28 @@ aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcal
         sequence_ [aEDef i e props | IDef i _ e props <- idefs,
                                      hasIdProp i IdP_keepEvenUnused ]
 
+        -- Translate observations against the existing CSE table, but do not
+        -- let metadata create hardware definitions or influence name choice.
+        -- The translation is a separate computation that runs only when the
+        -- observations are read: a lookup in the CSE table compares names,
+        -- and the order in which names are first compared decides the order
+        -- of the generated definitions in later passes.
+        runtimeState <- get
+        readerEnv <- ask
+        let trObservation (e, ts) = do e' <- aExpr e
+                                       return (e', ts)
+            stateDefs s = [ADef i t e [] | (_, (i,t,e)) <- M.toList (cseMap s)] ++
+                          [ADef i (aType e) e props |
+                           (i,(e,props)) <- M.toList (ieDefMap s),
+                           defPropsHasNoCSE props]
+            exprTypes =
+                case runStateT (runReaderT (mapM trObservation
+                                                 (imod_expr_types imod))
+                                           readerEnv) runtimeState of
+                  Left _ -> []
+                  Right (ets, metadataState) ->
+                      inlineDroppedExprTypes (stateDefs metadataState)
+                                             (stateDefs runtimeState) ets
         defMap <- getDA
         cseMap <- getMap
         -- traceM $ "defMap = " ++ ppReadable defMap
@@ -316,6 +338,8 @@ aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcal
                             apkg_inputs = map aAbstractInput its,
                             apkg_external_wires = wi,
                             apkg_external_wire_types = lookupInstPorts Nothing,
+                            apkg_expr_types = [(aSubst subst_map e, ts) |
+                                               (e, ts) <- exprTypes],
                             apkg_clock_domains = clock_domains,
                             apkg_reset_list = reset_list,
                             apkg_state_instances = aSubst subst_map aitvs,
