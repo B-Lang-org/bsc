@@ -2,11 +2,11 @@ package Letrecmodbool(sysLetrecmodbool) where
 
 import List
 
-seven :: Bool
-seven = let evens :: Bool -> List Bool
-            evens x = cons x odds
-            odds  :: List Bool = (evens True)
-        in odds !! 3
+fourth :: Bool
+fourth = let evens :: Bool -> List Bool
+             evens x = cons x (map not odds)
+             odds  :: List Bool = evens True
+         in odds !! 3
 
 sysLetrecmodbool :: Module Empty
 sysLetrecmodbool =
@@ -14,5 +14,5 @@ sysLetrecmodbool =
     rules
       when True ==>
          action
-            $display seven
+            $display fourth
             $finish 0

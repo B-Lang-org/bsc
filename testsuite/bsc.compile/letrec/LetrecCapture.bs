@@ -1,0 +1,63 @@
+package LetrecCapture(sysLetrecCapture) where
+
+-- Top-level bindings whose names match candidate tuple/wrapper binders.
+_letrec1 :: Bool
+_letrec1 = True
+
+_letrec2 :: Bool
+_letrec2 = True
+
+-- Joining the two operator names with '$' spells the enclosing parameter.
+probe :: (Bool -> Bool, Bool -> Bool) -> Bool
+probe (%%$%%$%%) =
+    let (%%) :: Bool -> Bool
+        (%%) x = if x then (%%$%%) False else True
+        (%%$%%) :: Bool -> Bool
+        (%%$%%) x = if x then (%%) False else True
+    in (%%) True && tpl_1 (%%$%%$%%) False
+
+-- Collide with both a generated pattern argument and a candidate tuple
+-- name bound as an outer parameter and used only in the body of the let.
+scrutinee :: Bool -> Bool -> Bool
+scrutinee _a1003 _letrec3 =
+    let f :: Bool -> Bool
+        f True = g False
+        f False = _a1003
+        g :: Bool -> Bool
+        g b = if b then f True else False
+    in f False && _letrec3
+
+-- Reference top-level _letrec1 and _letrec2 inside both a mutually recursive
+-- local definition and the body of the let.
+topCapture :: Bool -> Bool
+topCapture start =
+    let f :: Bool -> Bool
+        f True = g False
+        f False = _letrec1
+        g :: Bool -> Bool
+        g b = if b then False else f False
+    in f start && _letrec2
+
+-- Multi-clause outer function whose first clause names the parameter
+-- _letrec4 while the second clause refers to that parameter through x.
+aliasedOuter :: Maybe Bool -> Bool -> Bool
+aliasedOuter (Just _) _letrec4 = _letrec4
+aliasedOuter Nothing x =
+    let f :: Bool -> Bool
+        f True = g False
+        f False = x
+        g :: Bool -> Bool
+        g b = if b then f True else False
+    in f False && x
+
+sysLetrecCapture :: Module Empty
+sysLetrecCapture =
+  module
+    rules
+      when True ==>
+        action
+          $display (probe (const False, const False))
+          $display (scrutinee True True)
+          $display (topCapture True)
+          $display (aliasedOuter Nothing True)
+          $finish 0

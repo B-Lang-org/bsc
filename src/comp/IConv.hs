@@ -5,7 +5,7 @@ module IConv(
             ) where
 
 import Data.List(union, findIndex)
-import Data.Maybe(catMaybes)
+import Data.Maybe(catMaybes, isJust)
 import qualified Data.Map as M
 import qualified Data.IntMap.Strict as IM
 import Data.IORef(IORef, newIORef, readIORef, modifyIORef',
@@ -28,7 +28,7 @@ import Position
 import CSyntax
 import DictAliases(dictAlias)
 import CSyntaxTypes
-import CFreeVars(getFVDl)
+import CFreeVars(getFVDl, getFVE, getFVC)
 import Id
 import PreStrings(fsTilde)
 import PreIds
@@ -51,7 +51,7 @@ import ISyntaxUtil
 import Undefined
 import Prim
 import Pragma(CSchedulePragma, Pragma(..))
-import IConvLet(docycles, reorderDs, unpoly)
+import IConvLet(docycles, reorderDs, unpoly, clauseBindings)
 
 -- import Debug.Trace
 
@@ -373,19 +373,33 @@ iConvPs' flags r env cond bs n _ = internalError ("iConvPs'")
 
 iConvCs :: ErrorHandle -> Flags -> SymTab -> Env a ->
            IPVars a -> IType -> [CClause] -> IExpr a
-iConvCs errh flags r env pvs t cs@(CClause ps _ _ : _) =
+iConvCs errh flags r env pvs t cs@(CClause ps _ _ : rest) =
     foldr (uncurry ILam) (iConvCs' errh flags r env pos pvs' (map (IVar . fst) vts) ts rt cs) vts
-  where getArgs (_:ps) (ITAp (ITAp arr a) r) | arr == itArrow = a : getArgs ps r
+  where getArgs (_:ps) (ITAp (ITAp arr a) r) | arr == itArrow =
+            let (ts, rt) = getArgs ps r in (a:ts, rt)
         getArgs (_:_) t = internalError ("getArgs: " ++ ppReadable t)
-        getArgs [] rt = [rt]
-        tsrt = getArgs ps t
-        ts = init tsrt
-        rt = last tsrt
-        pickVar (CPVar v) _ = v
-        pickVar _ (IVar v) = v
-        pickVar p v = internalError ("iConvCs.pickVar: " ++ show (p, v))
-        vts = zipWith3 (\ p iv t -> (pickVar p iv, t)) ps pvs ts
-        pvs' = drop (length ps) pvs
+        getArgs [] rt = ([], rt)
+        (ts, rt) = getArgs ps t
+
+        -- One set of lambdas scopes over all clauses. A name shadowed in
+        -- the first pattern can still refer to an outer binding in another,
+        -- or stand for an outer pattern variable in env.
+        bound = clauseBindings cs
+        free_cs = S.unions [snd (getFVC c) | c <- cs]
+        env_targets = S.unions
+            [fVars ie | v <- S.toList free_cs, Just ie <- [M.lookup v env]]
+        in_outer v = M.member v env || isJust (findVar r v) || S.member v env_targets
+        pickVars :: [CPat] -> IPVars a -> ([Id], IPVars a)
+        pickVars [] vs = ([], vs)
+        pickVars (CPVar v:ps) (_:vs)
+            | S.notMember v env_targets && (null rest || not (in_outer v)) =
+                let (args, more) = pickVars ps vs in (v:args, more)
+        pickVars pats@(_:ps) (IVar v:vs)
+            | in_outer v || S.member v bound = pickVars pats vs
+            | otherwise = let (args, more) = pickVars ps vs in (v:args, more)
+        pickVars _ _ = internalError "iConvCs.pickVars"
+        (args, pvs') = pickVars ps pvs
+        vts = zip args ts
         pos = getPosition ps
 iConvCs errh flags r env pvs t [] = internalError "IConv.iConvCs: []"
 
@@ -488,9 +502,9 @@ iConvLetSeq _ _ _ _ _ _ = internalError "iConvLetSeq"
 
 -- convert definitions in a recursive let
 iConvLet :: forall a .
-            ErrorHandle -> Flags -> SymTab -> Env a -> IPVars a -> [CDefl] ->
+            ErrorHandle -> Flags -> SymTab -> Env a -> IPVars a -> S.Set Id -> [CDefl] ->
             (Env a, [(Id, IType, IExpr a)])
-iConvLet errh flags r env pvs ds = answer
+iConvLet errh flags r env pvs bodyFVs ds = answer
   where answer = case loop_test of
                    Left cycles -> -- trace "inloop" $
                                   deal_with_cycles cycles
@@ -547,8 +561,18 @@ iConvLet errh flags r env pvs ds = answer
                 non_cycle :: [CDefl]
                 non_cycle = reorderDs ds $
                             all_nodes List.\\ (concat cycle_nodes)
-            in iConvLet errh flags r env pvs
-                   (non_cycle ++ (docycles errh ds cycle_nodes))
+                free_in_let = bodyFVs `S.union` S.unions (map (snd . getFVDl) ds)
+                env_targets = S.unions
+                    [fVars ie | v <- S.toList free_in_let,
+                                Just ie <- [M.lookup v env]]
+                avoid = free_in_let `S.union`
+                        S.map unQualId free_in_let `S.union`
+                        env_targets
+                in_scope i = M.member i env ||
+                             isJust (findVar r i) ||
+                             S.member i avoid
+            in iConvLet errh flags r env pvs bodyFVs
+                   (non_cycle ++ (docycles errh in_scope ds cycle_nodes))
 
 iAddWhen :: ErrorHandle -> Flags -> SymTab -> Env a
          -> IPVars a -> [CQual] -> (Env a -> IPVars a -> (Id, IType, IExpr a))
@@ -569,7 +593,7 @@ iConvE :: ErrorHandle -> Flags -> SymTab -> Env a -> IPVars a ->
           CExpr -> IExpr a
 -- CLam
 iConvE errh flags r env pvs (Cletrec ds e) =
-        let (env', ites) = iConvLet errh flags r env pvs ds
+        let (env', ites) = iConvLet errh flags r env pvs (snd (getFVE e)) ds
         in  foldr (uncurry3 iLetSimp) (iConvE errh flags r env' pvs e) ites
 iConvE errh flags r env pvs (Cletseq defs body) =
         let (env', ites) = iConvLetSeq errh flags r env pvs defs
