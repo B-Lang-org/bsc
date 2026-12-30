@@ -111,8 +111,7 @@ loads those interfaces when a module first needs them. An incremental build
 does not compile `Warmup` again, so the first module that GHC recompiles
 loads the interfaces. A module compiled with `-O0` would then drop their
 unfoldings and rules for the rest of that run, unless its `OPTIONS_GHC`
-pragma also sets `-fno-ignore-interface-pragmas`, as
-`Parser/Classic/CParser.hs` does.
+pragma also sets `-fno-ignore-interface-pragmas`.
 
 `src/comp/update-build-version.sh` maintains `src/comp/BuildVersion.hs` as
 the version shared by the compiler and Bluesim. Make refreshes it before
