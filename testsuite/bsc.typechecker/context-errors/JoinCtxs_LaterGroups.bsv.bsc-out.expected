@@ -1,0 +1,30 @@
+checking package dependencies
+compiling JoinCtxs_LaterGroups.bsv
+Error: "JoinCtxs_LaterGroups.bsv", line 37, column 15: (T0030)
+  The provisos for this expression are too general.
+  Given type:
+    function Bool f(a x1)
+  The following provisos are needed:
+    JoinCtxs_LaterGroups::D#(a__)
+      Introduced at the following locations:
+	"JoinCtxs_LaterGroups.bsv", line 41, column 51
+	"JoinCtxs_LaterGroups.bsv", line 41, column 31
+	"JoinCtxs_LaterGroups.bsv", line 41, column 11
+    JoinCtxs_LaterGroups::C2#(a, a__)
+      Introduced at the following locations:
+	"JoinCtxs_LaterGroups.bsv", line 40, column 13
+	"JoinCtxs_LaterGroups.bsv", line 41, column 64
+	"JoinCtxs_LaterGroups.bsv", line 39, column 13
+	"JoinCtxs_LaterGroups.bsv", line 41, column 54
+	"JoinCtxs_LaterGroups.bsv", line 38, column 13
+	"JoinCtxs_LaterGroups.bsv", line 41, column 44
+	"JoinCtxs_LaterGroups.bsv", line 41, column 34
+	"JoinCtxs_LaterGroups.bsv", line 41, column 24
+	"JoinCtxs_LaterGroups.bsv", line 41, column 14
+    JoinCtxs_LaterGroups::E#(a__)
+      Introduced at the following locations:
+	"JoinCtxs_LaterGroups.bsv", line 41, column 61
+	"JoinCtxs_LaterGroups.bsv", line 41, column 41
+	"JoinCtxs_LaterGroups.bsv", line 41, column 21
+  The type variables are from the following positions:
+    "a__" at "JoinCtxs_LaterGroups.bsv", line 38, column 8

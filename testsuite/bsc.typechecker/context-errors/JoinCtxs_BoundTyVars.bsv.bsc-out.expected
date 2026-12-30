@@ -1,0 +1,15 @@
+checking package dependencies
+compiling JoinCtxs_BoundTyVars.bsv
+Error: "JoinCtxs_BoundTyVars.bsv", line 16, column 15: (T0030)
+  The provisos for this expression are too general.
+  Given type:
+    function Bool f(a x1, Bit#(sa) x2, Bit#(sb) x3)
+  The following provisos are needed:
+    Bits#(a, sa)
+      Introduced at the following locations:
+	"JoinCtxs_BoundTyVars.bsv", line 19, column 18
+	"JoinCtxs_BoundTyVars.bsv", line 17, column 18
+    Bits#(a, sb)
+      Introduced at the following locations:
+	"JoinCtxs_BoundTyVars.bsv", line 20, column 18
+	"JoinCtxs_BoundTyVars.bsv", line 18, column 18
