@@ -1,0 +1,20 @@
+checking package dependencies
+compiling JoinCtxs_MultiRow.bsv
+Error: "JoinCtxs_MultiRow.bsv", line 25, column 15: (T0030)
+  The provisos for this expression are too general.
+  Given type:
+    function Bool f(a x1, b x2, c x3)
+  The following provisos are needed:
+    JoinCtxs_MultiRow::C3#(a, b, c)
+      Introduced at the following locations:
+	"JoinCtxs_MultiRow.bsv", line 28, column 13
+	"JoinCtxs_MultiRow.bsv", line 30, column 28
+	"JoinCtxs_MultiRow.bsv", line 26, column 13
+	"JoinCtxs_MultiRow.bsv", line 30, column 15
+	"JoinCtxs_MultiRow.bsv", line 29, column 13
+	"JoinCtxs_MultiRow.bsv", line 27, column 13
+    Eq#(c)
+      Introduced at the following locations:
+	"JoinCtxs_MultiRow.bsv", line 31, column 21
+	"JoinCtxs_MultiRow.bsv", line 30, column 31
+	"JoinCtxs_MultiRow.bsv", line 30, column 18

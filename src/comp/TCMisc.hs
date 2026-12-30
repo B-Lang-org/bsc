@@ -397,6 +397,59 @@ expTFun (TAp f a) = do
         return (vfs++vas, TAp f' a')
 expTFun t = return ([], t)
 
+-- The first join of the predicates and the predicates after it
+-- (checkJoinCtxs uses it to check that no join is left)
+joinCtxs :: [TyVar] -> [VPred] -> Maybe ([VPred], Subst, SolvedBind)
+joinCtxs bound_tyvars vps =
+    fmap (\ (Join s sb p'' i i', _) ->
+              (p'' : [ vp | vp@(VPred j _) <- vps, j /= i && j /= i' ], s, sb))
+         (firstJoin bound_tyvars Nothing vps)
+
+-- The sort key of a predicate for one fundep row of its class: the class,
+-- the index of the row and the determining types of the predicate
+type JoinKey = (Class, Int, [Type])
+
+-- A goal of the join rounds.  A JGoal carries the sort keys of its predicate
+-- so that the rounds after the first join do not compute them again.  The
+-- keys depend only on the class and the types of the predicate: they are
+-- valid until a substitution changes the predicate, and apSubM then makes a
+-- new goal, with new keys, from the new predicate.
+class JoinGoal g where
+    goalPred :: g -> VPred
+    goalBlobs :: g -> [(JoinKey, VPred)]
+    toGoal :: VPred -> g
+
+instance JoinGoal VPred where
+    goalPred = id
+    goalBlobs = predBlobs
+    toGoal = id
+
+data JGoal = JGoal VPred [(JoinKey, VPred)]
+
+instance JoinGoal JGoal where
+    goalPred (JGoal vp _) = vp
+    goalBlobs (JGoal _ bs) = bs
+    toGoal vp = JGoal vp (predBlobs vp)
+
+instance Types JGoal where
+    apSub s g = fromMaybe g (apSubM s g)
+    apSubM s (JGoal vp _) = fmap toGoal (apSubM s vp)
+    tv (JGoal vp _) = tv vp
+
+{-# INLINE predBlobs #-}
+predBlobs :: VPred -> [(JoinKey, VPred)]
+predBlobs vp@(VPred _ (PredWithPositions (IsIn c ts) _ _)) =
+    [ ((c, n, boolCompress (map not bs) ts), vp) | (n, bs) <- zip [0..] (funDeps c) ]
+
+-- A join of two goals: the unifier of their determined types, the binding
+-- that defines the first goal's dictionary as the second goal's, the
+-- predicate that replaces both goals, and the dictionaries of the two goals
+data Join = Join Subst SolvedBind VPred Id Id
+
+-- The group of a join: its sort key, the fundep row of the group (True marks a
+-- determined argument) and its members, in the order of the goals
+type JoinGroup = (JoinKey, [Bool], [VPred])
+
 -- This is faster than the old joinCtxs in the pathological case
 -- where no contexts are found because we discover that with
 -- an O (n log n) sort, instead of an O(n^2) scan
@@ -407,27 +460,44 @@ expTFun t = return ([], t)
 -- XXX For efficiency, we should "join in parallel",
 -- i.e. attempt to merge possible substitutions
 -- so that we can handle more than one duplicate pred at once
-joinCtxs :: [TyVar] -> [VPred] -> Maybe ([VPred], Subst, SolvedBind)
-joinCtxs bound_tyvars vps = listToMaybe (mapMaybe matchBlobs joined_blob_list)
-  where blob_list = [((c, n, boolCompress (map not bs) ts), vp) |
-                     vp@(VPred _ (PredWithPositions (IsIn c ts) _ _)) <- vps,
-                     (n, bs) <- zip [0..] (funDeps c)]
+-- (joinBatch does that for the joins with a null substitution)
+--
+-- The result is the first join, in the order of the sorted groups and of
+-- the pairs inside a group, together with its group.  The groups up to the
+-- key "done" are not tried: the caller knows that no pair of them joins.
+{-# SPECIALIZE firstJoin :: [TyVar] -> Maybe JoinKey -> [VPred] -> Maybe (Join, JoinGroup) #-}
+{-# SPECIALIZE firstJoin :: [TyVar] -> Maybe JoinKey -> [JGoal] -> Maybe (Join, JoinGroup) #-}
+firstJoin :: JoinGoal g => [TyVar] -> Maybe JoinKey -> [g] -> Maybe (Join, JoinGroup)
+firstJoin bound_tyvars done vps = listToMaybe (mapMaybe matchBlobs groups)
+  where blob_list = [ b | g <- vps, b <- goalBlobs g ]
         joined_blob_list = joinByFst blob_list
-        matchPreds n (VPred i pp@(PredWithPositions (IsIn c ts) pos anc))
-                     (VPred i' pp'@(PredWithPositions (IsIn _ ts') pos' anc')) = do
-          let bs = funDeps c !! n
+        groups = case done of
+                   Nothing -> joined_blob_list
+                   Just k0 -> dropWhile ((<= k0) . fst) joined_blob_list
+        matchBlobs (k@(c, n, _), gvs) =
+            let bs = case (drop n (funDeps c)) of
+                       (row:_) -> row
+                       [] -> internalError "TCMisc.firstJoin: no such fundep row"
+            in  fmap (\ j -> (j, (k, bs, gvs))) (joinInGroup bound_tyvars bs gvs)
+
+-- uniquePairs because we need to try every possible pair of matching VPreds
+joinInGroup :: [TyVar] -> [Bool] -> [VPred] -> Maybe Join
+joinInGroup bound_tyvars bs gvs =
+    listToMaybe $ mapMaybe (uncurry (joinPair bound_tyvars bs)) $ uniquePairs gvs
+
+joinPair :: [TyVar] -> [Bool] -> VPred -> VPred -> Maybe Join
+joinPair bound_tyvars bs (VPred i pp@(PredWithPositions (IsIn c ts) pos anc))
+                         (VPred i' (PredWithPositions (IsIn _ ts') pos' anc')) = do
           -- we could try to capture and use numeric equalities here
           -- but that would require being on the TI monad,
           -- which doesn't seem worth it
+          -- (so a pair that unifies only up to such equalities is not joined)
           (s, []) <- mgu bound_tyvars (boolCompress bs ts) (boolCompress bs ts')
           let p'' = VPred i' (PredWithPositions (IsIn c ts') (pos' ++ pos) (anc' ++ anc))
-              rs  = p'':[ vp | vp@(VPred j _) <- vps, j /= i && j /= i']
               pr = removePredPositions pp
               b = (i, predToType (apSub s pr), CVar i')
               sb = mkSolvedBind b False -- Joining equivalent predicates, not recursive
-          return (rs, s, sb)
-        -- uniquePairs because we need to try every possible pair of matching VPreds
-        matchBlobs ((_,n,_), vps) = listToMaybe $ mapMaybe (uncurry (matchPreds n)) $ uniquePairs vps
+          return (Join s sb p'' i i')
 
 -- This function is successful if the list of VPred is empty, indicating
 -- that the pred was fully satisfied.  In which case, the bindings and subst
@@ -759,18 +829,74 @@ solveNumericResiduals es (SolveResult rs@(_:_) sbs s) = do
 solveNumericResiduals _ r = return r
 
 joinNeededCtxs :: [VPred] -> TI ([VPred], Subst, SolvedBinds)
-joinNeededCtxs = joinNeededCtxs' nullSubst emptySBs
-
-joinNeededCtxs' :: Subst -> SolvedBinds -> [VPred] -> TI ([VPred], Subst, SolvedBinds)
-joinNeededCtxs' s sbs ps = do
+joinNeededCtxs ps = do
   bvs <- getBoundTVs
-  case (joinCtxs bvs ps) of
+  case (firstJoin bvs Nothing ps) of
+    Nothing ->
+        return (ps, nullSubst, emptySBs)
+    Just found -> do
+        (ps', s, sbs) <- joinBatch bvs nullSubst emptySBs (map toGoal ps) found
+        return (map goalPred ps', s, sbs)
+
+joinNeededCtxs' :: Subst -> SolvedBinds -> Maybe JoinKey -> [JGoal]
+                -> TI ([JGoal], Subst, SolvedBinds)
+joinNeededCtxs' s sbs done ps = do
+  bvs <- getBoundTVs
+  case (firstJoin bvs done ps) of
     Nothing ->
         return (ps, s, sbs)
-    Just (ps', s', sb) ->
-        let (changed_rs, unchanged_rs) = split_rs s' ps'
-            rs' = (apSub s' changed_rs) ++ unchanged_rs
-        in joinNeededCtxs' (s' @@ s) (fromSB sb <++ sbs) rs'
+    Just found -> joinBatch bvs s sbs ps found
+
+-- The rounds from a join that a sort of the goals ps0 found, up to the next
+-- sort.  A join with a null substitution changes no sort key: the groups
+-- sorted before the joined group still have no pair that joins, and the
+-- joined predicate is the first goal, so a new stable sort would put it
+-- first in its group.  So retry that group directly, and sort all goals
+-- again when it has no pair left: the search then starts after
+-- that group.  A join with a substitution can change sort keys, so it ends
+-- the batch and all groups are tried again.
+-- The goals are built once, at the end of the batch: "js" holds the joined
+-- predicates that are left, newest first, and "os" the other members of the
+-- group that are left.  The first pair of the batch is dropped by comparing
+-- the goals with it, in the order of the lists, and "dead" holds the
+-- dictionaries of the later pairs, which have been compared by then.  That
+-- order matters: an identifier from newDict is interned when it is first
+-- compared, and Ord Id follows the intern order.
+joinBatch :: [TyVar] -> Subst -> SolvedBinds -> [JGoal] -> (Join, JoinGroup)
+          -> TI ([JGoal], Subst, SolvedBinds)
+joinBatch bvs s sbs0 ps0 (j0@(Join _ _ p0 i0 i0'), (k, bs, gm0)) =
+    go sbs0 S.empty j0 [p0] (filter live0 gm0)
+  where
+    live0 (VPred j _) = j /= i0 && j /= i0'
+    go sbs dead (Join s' sb _ _ _) js os =
+      let sbs1 = fromSB sb <++ sbs
+      in  if isNullSubst s'
+          then case (joinInGroup bvs bs (js ++ os)) of
+                 Just j1@(Join _ _ p'' i i') ->
+                     let isPair (VPred j _) = j == i || j == i'
+                         (js_pair, js') = partition isPair js
+                         os' = dropMatches (2 - length js_pair) isPair os
+                         dead1 = S.insert i (S.insert i' dead)
+                     in  dead1 `seq` go sbs1 dead1 j1 (p'' : js') os'
+                 Nothing -> joinNeededCtxs' s sbs1 (Just k) (goals dead js)
+          else let (changed_rs, unchanged_rs) = splitGoals s' (goals dead js)
+                   rs' = (apSub s' changed_rs) ++ unchanged_rs
+               in  joinNeededCtxs' (s' @@ s) sbs1 Nothing rs'
+    -- the joined predicates, then the goals that are left
+    goals dead js = map toGoal js ++ filter (live . goalPred) ps0
+      where live vp@(VPred j _) = live0 vp && not (S.member j dead)
+
+-- split_rs for the goals of the join rounds
+splitGoals :: Subst -> [JGoal] -> ([JGoal], [JGoal])
+splitGoals s' rs = partition affected rs
+  where affected r = not (substDomainDisjoint s' (vpredFVs (goalPred r)))
+
+-- xs without its first n elements that satisfy p; the list after the last
+-- of them is shared
+dropMatches :: Int -> (a -> Bool) -> [a] -> [a]
+dropMatches n p (x:xs) | n > 0 = if p x then dropMatches (n - 1) p xs
+                                 else x : dropMatches n p xs
+dropMatches _ _ xs = xs
 
 -- as we commit to substitutions, we extend the monad with them
 -- we preserve them this far so we can efficiently decide which

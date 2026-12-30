@@ -1,0 +1,15 @@
+checking package dependencies
+compiling JoinCtxs_AddChain.bsv
+Error: "JoinCtxs_AddChain.bsv", line 14, column 18: (T0065)
+  The provisos for this expression are too general.
+  Given type:
+    function Bit#(n) f(Bit#(m) x1, Bit#(n) x2)
+  The following proviso is needed:
+    Add#(a__, m, n)
+  This proviso was introduced by an extend or truncate operation, which
+  requires that the extended size be larger.
+  The extend or truncate occurs in or at the following locations:
+    "JoinCtxs_AddChain.bsv", line 15, column 17
+    "JoinCtxs_AddChain.bsv", line 18, column 17
+    "JoinCtxs_AddChain.bsv", line 17, column 17
+    "JoinCtxs_AddChain.bsv", line 16, column 17

@@ -1,0 +1,14 @@
+checking package dependencies
+compiling JoinCtxs_DeferredEquality.bsv
+Error: "JoinCtxs_DeferredEquality.bsv", line 10, column 15: (T0030)
+  The provisos for this expression are too general.
+  Given type:
+    function Bool f(Bit#(a) x1, Bit#(b) x2, Bit#(TAdd#(n, 1)) x3,
+    Bit#(TMul#(k, 2)) x4)
+  The following provisos are needed:
+    Add#(a, b, TMul#(k, 2))
+      Introduced at the following locations:
+	"JoinCtxs_DeferredEquality.bsv", line 12, column 27
+    Add#(a, b, TAdd#(n, 1))
+      Introduced at the following locations:
+	"JoinCtxs_DeferredEquality.bsv", line 11, column 27
