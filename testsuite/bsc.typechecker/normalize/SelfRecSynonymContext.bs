@@ -1,0 +1,27 @@
+package SelfRecSynonymContext where
+
+-- Self-recursive instances whose proviso is written with a synonym for
+-- a type of the instance head.
+
+type MyInt = Int 8
+
+class Walk a where
+  walk :: a -> Integer -> Integer
+
+instance (Walk MyInt) => Walk (Int 8) where
+  walk x n = if n == 0 then 0 else 1 + walk x (n - 1)
+
+class Walk2 a b where
+  walk2 :: a -> b -> Integer -> Integer
+
+instance (Walk2 a MyInt) => Walk2 a (Int 8) where
+  walk2 x y n = if n == 0 then 0 else 1 + walk2 x y (n - 1)
+
+{-# synthesize sysSelfRecSynonymContext #-}
+sysSelfRecSynonymContext :: Module Empty
+sysSelfRecSynonymContext = module
+  rules
+    when True ==> do
+      $display "%0d" (walk (0 :: Int 8) 3)
+      $display "%0d" (walk2 True (0 :: Int 8) 4)
+      $finish

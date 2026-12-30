@@ -1,11 +1,12 @@
 {-# LANGUAGE CPP #-}
 {-# LANGUAGE PatternGuards #-}
 module MakeSymTab(
-                  mkSymTab,
+                  mkSymTab, mkSymTabWithWarnings,
                   getPackagesUsedInTypes,
                   cConvInst,
                   convCQType, convCQTypeWithAssumps,
                   convCType,
+                  resetSynonymMemos,
                   ) where
 
 #if defined(__GLASGOW_HASKELL__) && (__GLASGOW_HASKELL__ >= 804)
@@ -20,7 +21,9 @@ import qualified Data.Map as M
 
 import Data.Either(partitionEithers)
 import PredTrie
-import FStringCompat(concatFString)
+import FStringCompat(concatFString, FString)
+import Data.IORef(IORef, newIORef, readIORef, atomicModifyIORef')
+import System.IO.Unsafe(unsafePerformIO)
 import PFPrint
 import PreStrings(fsTilde)
 import PreIds
@@ -28,7 +31,7 @@ import Id
 -- for PPrint and PVPrint Id instances
 import IdPrint()
 import Error(internalError, EMsg, EMsgs(..), ErrMsg(..),
-             ErrorHandle, bsError, bsErrorUnsafe)
+             ErrorHandle, bsError, bsErrorUnsafe, bsWarning)
 import CSyntax
 import CSyntaxUtil(isEnum)
 import SymTab
@@ -62,7 +65,17 @@ useLegacyInstIndex :: Bool
 useLegacyInstIndex = "-legacy-inst-index" `elem` progArgs
 
 mkSymTab :: ErrorHandle -> CPackage -> IO SymTab
-mkSymTab errh (CPackage mi _ imps impsigs _ ds _) =
+mkSymTab = mkSymTab' False
+
+-- Also emit instance-hygiene warnings (fundep coverage).  Used for the
+-- first symbol table built from the user-written package; the
+-- pipeline re-derives symbol tables from transformed packages several
+-- times, which must not repeat the warnings.
+mkSymTabWithWarnings :: ErrorHandle -> CPackage -> IO SymTab
+mkSymTabWithWarnings = mkSymTab' True
+
+mkSymTab' :: Bool -> ErrorHandle -> CPackage -> IO SymTab
+mkSymTab' warn errh (CPackage mi _ imps impsigs _ ds _) =
     let
         mmi = Just mi
 
@@ -173,6 +186,61 @@ mkSymTab errh (CPackage mi _ imps impsigs _ ds _) =
             | Cinstance (CQType _ t) _ <- ds
             , let c = fromJustOrErr "mkSymTab: leftCon" (leftCon t) ]
 
+        -- Warn when an instance of a coherent class leaves a
+        -- fundep-determined position underdetermined: a variable in a
+        -- determined position of the instance head that is not a
+        -- function of the input positions -- directly or through the
+        -- closure of the instance's proviso fundeps (numeric classes
+        -- included) -- means the same inputs can match with many
+        -- different results, so nothing premised on the dependency
+        -- can rely on that instance.
+        -- `incoherent' classes have declared exactly that and are
+        -- exempt.
+        covWarns =
+            [ (getPosition t,
+               WFunDepCoverage (pfpString t) (pfpString c)
+                               (map pfpString uncovered))
+            | Cinstance (CQType provisos t) _ <- ds
+            , Just c <- [leftCon t]
+            , Just cls <- [findSClass symT (CTypeclass c)]
+            , allowIncoherent cls /= Just True
+            , not (null (funDeps cls))
+              -- compare the expanded types: a synonym can drop some of
+              -- its parameters or hide the variables it expands to
+            , let norm = expandSyn . updTypes symT
+                  args = map norm (tyConArgs t)
+                  predAdds acc (CPred (CTypeclass pc) pts0) =
+                      let pts = map norm pts0
+                      in  case findSClass symT (CTypeclass pc) of
+                            Just pcls
+                              | not (null (funDeps pcls))
+                              , all ((== length pts) . length) (funDeps pcls)
+                              -> foldl' (rowAdd pts) acc (funDeps pcls)
+                            _ -> acc
+                  rowAdd pts acc prow =
+                      let p_in = S.fromList $ concat
+                              [ tv a | (a, d) <- zip pts prow, not d ]
+                          p_out = S.fromList $ concat
+                              [ tv a | (a, d) <- zip pts prow, d ]
+                      in  if p_in `S.isSubsetOf` acc
+                            then acc `S.union` p_out
+                            else acc
+                  closure vs =
+                      let vs' = foldl' predAdds vs provisos
+                      in  if vs' == vs then vs else closure vs'
+                  rowUncovered row =
+                      let sideVars det =
+                              concat [ tv a | (a, d) <- zip args row, d == det ]
+                          covered = closure (S.fromList (sideVars False))
+                      in  filter (`S.notMember` covered) (sideVars True)
+                  -- one warning for the instance, naming each variable
+                  -- once, in the order in which the instance writes them
+                  uncovered = stableOrdNub $ concatMap rowUncovered
+                                  [ row | row <- funDeps cls
+                                        , length row == length args ]
+            , not (null uncovered)
+            ]
+
         allClsErrs = instHeadCheck `seq` (impClsErrs ++ clsErrs)
 
         -- finally, add constructors, fields, and variables
@@ -205,7 +273,8 @@ mkSymTab errh (CPackage mi _ imps impsigs _ ds _) =
             bsError errh fundepErrs
         else if not (null allClsErrs) then
             bsError errh allClsErrs
-        else
+        else do
+            when (warn && not (null covWarns)) $ bsWarning errh covWarns
             -- report the kind inference error safely
             case miks of
                 Left msg -> bsError errh [msg]
@@ -304,8 +373,15 @@ orderInstHead ts1 ts2 =
           (False, False) -> Right True
   where vs1 = tv ts1
         vs2 = tv ts2
-        mu1 = mgu vs1 ts1 ts2
-        mu2 = mgu vs2 ts2 ts1
+        -- Overlap asks whether any type could satisfy both heads.
+        -- It is answered by unifying fully and then attributing
+        -- direction by inspecting whose variables the substitution
+        -- had to bind (okSubst).  mguModal keeps each head's own
+        -- variables substitutable -- the strict mgu would refuse the
+        -- binding outright and orthogonal overlaps (each head concrete
+        -- in a different position) would look disjoint.
+        mu1 = mguModal vs1 ts1 ts2
+        mu2 = mguModal vs2 ts2 ts1
         okSubst vs (s,eqs) = not (any (flip elem $ vs) (getSubstDomain s)) && null eqs
 
 cmpQInsts :: [[Bool]] -> QInst -> QInst -> Either EMsg (Maybe Ordering)
@@ -1001,7 +1077,9 @@ getCls errh mi src_pkg iks r incoh ps ik vs fds ats ifs msort qts =
           Class {
             name = CTypeclass qi,
             csig = tvs,
-            super = [ (c', IsIn (mustFindClass r c') (map conv ts)) | CPred c' ts <- ps ],
+            -- superclass preds are synonym-expanded for the same reason
+            -- as instance heads (see mkInst)
+            super = [ (c', IsIn (mustFindClass r c') (map (expandSyn . conv) ts)) | CPred c' ts <- ps ],
             genInsts  = genInsts',
             getInsts  = getInsts',
             tyConOf = TyCon qi (Just k)
@@ -1128,7 +1206,10 @@ trCType' r as ct@(TAp f a) = do
     (f', fk) <- trCType' r as f
     (a', ak) <- trCType' r as a
     v <- K.unifyFunc f fk a ak
-    let t' = TAp f' a'
+    -- Fold a literal application of a primitive type function (TAdd 1 2,
+    -- TNumToStr 42) where the written type is converted: apSub rebuilds,
+    -- and so folds, only the nodes that a substitution changes.
+    let t' = normTAp f' a'
     return $ (t', v)
 trCType' _ _ t@(TGen _ _) = return (t, KStar)
 trCType' _ _ t@(TDefMonad _) = internalError "trCTypeN: TDefMonad"
@@ -1136,14 +1217,53 @@ trCType' _ _ t@(TDefMonad _) = internalError "trCTypeN: TDefMonad"
 -- Check type synonym applications in the input type.
 -- The tricky thing is that we have to expand synonyms before checking
 -- to implement LiberalTypeSynonyms correctly.
+-- A nullary synonym that kind-checked clean is remembered
+-- process-wide by qualified name.  chkTAp re-expands synonym
+-- applications once per path, exponentially on synonym towers, and
+-- runs once per symbol-table construction.  The check is context-free
+-- and pure validation, so a clean name never needs re-checking; a
+-- failing name is never recorded and re-errors at every occurrence,
+-- as before.  Recursive nullary synonyms are rejected earlier in
+-- mkSymTab.
+{-# NOINLINE chkSynSeen #-}
+chkSynSeen :: IORef (S.Set (FString, FString))
+chkSynSeen = unsafePerformIO $ newIORef S.empty
+
+-- Empty the two memos that are keyed by synonym name (this one and
+-- Pred's expansion memo).  Bluetcl calls this from "bpackage clear":
+-- the next load can bring a package of the same name in which a
+-- synonym has another body.
+resetSynonymMemos :: IO ()
+resetSynonymMemos = do
+    resetExpandSynMemo
+    atomicModifyIORef' chkSynSeen (const (S.empty, ()))
+
 chkTAp :: Type -> K.KI ()
-chkTAp = uncurry (chkTAp' [])  . splitTAp
+-- a canonical node is a ground normal form that contains no synonym,
+-- so every clause of this walk is vacuous on it
+chkTAp t | isCanonType t = return ()
+chkTAp t = (uncurry (chkTAp' []) . splitTAp) t
   where -- f and as should be the outputs of splitTAp, so there should be no remaining TAps
         chkTAp' _ f@(TAp _ _) as = internalError $ "chkTAp' unexpected TAp: " ++ ppReadable (f, as)
         chkTAp' syns (TCon (TyCon i _ (TItype n t))) as
           | i `elem` syns = K.err (getPosition syns, ETypeSynRecursive (map pfpString syns))
           | let numArgs = genericLength as,
             numArgs < n = K.err (getPosition i, EPartialTypeApp (pfpString i) n numArgs)
+          | n == 0, null as, consCTypeEnabled, not (isUnqualId i) =
+              let key = (getIdQual i, getIdBase i)
+              in if unsafePerformIO (S.member key <$> readIORef chkSynSeen)
+                 then return ()
+                 else do -- the body check keeps the (i:syns) stack, so
+                         -- ETypeSynRecursive still fires on anything
+                         -- past the SCC gate
+                         let (f', as') =
+                               splitTAp (setTypePosition (getIdPosition i) t)
+                         chkTAp' (i:syns) f' as'
+                         -- reached only when the check succeeded
+                         unsafePerformIO
+                           (atomicModifyIORef' chkSynSeen
+                              (\ s -> (S.insert key s, ())))
+                           `seq` return ()
           | otherwise = let (as1, as2) = genericSplitAt n as
                             t' = setTypePosition (getIdPosition i) t
                             (f', as') = splitTAp $ inst as1 t'

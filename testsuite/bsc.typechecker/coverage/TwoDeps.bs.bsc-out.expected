@@ -1,0 +1,10 @@
+checking package dependencies
+compiling TwoDeps.bs
+Warning: "TwoDeps.bs", line 9, column 9: (T0160)
+  The instance `E (Maybe x) y z' does not cover the functional dependencies of
+  class `E': `y' and `z' appear in a dependent (determined) position without
+  being determined by the input positions, directly or through the instance's
+  context. The same inputs can then be satisfied with many different results.
+  If the class's resolution is intentionally not a function of its inputs,
+  declare the class `incoherent'.
+All packages are up to date.

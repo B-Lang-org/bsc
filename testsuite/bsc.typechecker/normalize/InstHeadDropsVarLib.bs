@@ -1,0 +1,9 @@
+package InstHeadDropsVarLib where
+
+type Ph a = Bit 8
+
+class C t where
+  cv :: t -> Integer
+
+instance C (Ph a) where
+  cv _ = 7

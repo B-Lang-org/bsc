@@ -1,0 +1,55 @@
+package TNumToStrLiteral where
+
+-- TNumToStr of a numeric literal is the string literal, wherever the
+-- application is written: in a type, behind a synonym or under TStrCat.
+
+data (WrapStr :: $ -> *) s = WrapStr
+
+cast :: WrapStr (TNumToStr 42) -> WrapStr "42"
+cast x = x
+
+castRev :: WrapStr "42" -> WrapStr (TNumToStr 42)
+castRev x = x
+
+castCat :: WrapStr (TStrCat "x" (TNumToStr 42)) -> WrapStr "x42"
+castCat x = x
+
+type NumName n = WrapStr (TNumToStr n)
+
+castSyn :: NumName 42 -> WrapStr "42"
+castSyn x = x
+
+-- With a specific and a general instance, the literal selects the
+-- specific one.
+class TagVal s where
+  tagVal :: WrapStr s -> Bit 8
+
+instance TagVal "42" where
+  tagVal _ = 0xAA
+
+instance TagVal s where
+  tagVal _ = 0x55
+
+type Str42 = TNumToStr 42
+
+-- The same through a dependency from the string to a width.
+class WidthOf s w | s -> w where
+  mk :: WrapStr s -> Bit w
+
+instance WidthOf "42" 8 where
+  mk _ = 0xAA
+
+instance WidthOf s 16 where
+  mk _ = 0x5555
+
+{-# synthesize sysTNumToStrLiteral #-}
+sysTNumToStrLiteral :: Module Empty
+sysTNumToStrLiteral = module
+  rules
+    when True ==> do
+      $display "%h" (tagVal ((WrapStr) :: WrapStr (TNumToStr 42)))
+      $display "%h" (tagVal ((WrapStr) :: WrapStr (TStrCat "4" (TNumToStr 2))))
+      $display "%h" (tagVal ((WrapStr) :: WrapStr Str42))
+      $display "%h" (tagVal ((WrapStr) :: WrapStr "43"))
+      $display "%h" (mk ((WrapStr) :: WrapStr (TNumToStr 42)))
+      $finish

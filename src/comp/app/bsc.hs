@@ -81,7 +81,8 @@ import Pragma
 import VModInfo(VPathInfo, VPort)
 import Deriving(derive)
 import SymTab
-import MakeSymTab(mkSymTab, cConvInst, getPackagesUsedInTypes)
+import MakeSymTab(mkSymTab, mkSymTabWithWarnings, cConvInst,
+                  getPackagesUsedInTypes)
 import TypeCheck(cCtxReduceIO, cTypeCheck, mergeCATFCaches)
 import PoisonUtils(mkPoisonedCDefn)
 import GenSign(genUserSign, genEverythingSign)
@@ -183,7 +184,18 @@ main = do
     hSetEncoding stderr utf8
     args <- getArgs
     -- bsc can raise exception,  catch them here  print the message and exit out.
-    bsCatch (hmain args)
+    bsCatch (hmain args) `finally` ctypeStatsDump
+
+-- -trace-ctype-stats: the construction, interning and conversion-memo
+-- counters, on every exit path so that a failing compile still reports
+-- what it built
+ctypeStatsDump :: IO ()
+ctypeStatsDump =
+    when ("-trace-ctype-stats" `elem` progArgs) $ do
+      stats <- concat <$> sequence [cTypeConsStats, groundCTypeStats,
+                                    iConvTStats, binTypeStats]
+      mapM_ (\ (k, v) -> putStrLnF ("CTYPE-STAT " ++ k ++ " " ++ show v))
+            stats
 
 -- Use with hugs top level
 hmain :: [String] -> IO ()
@@ -375,7 +387,7 @@ compilePackage
     -- symbols.
     --
     start flags DFsyminitial
-    symt00 <- mkSymTab errh mop
+    symt00 <- mkSymTabWithWarnings errh mop
     t <- dump errh flags t DFsyminitial dumpnames symt00
 
     -- whether we are doing code generation for modules

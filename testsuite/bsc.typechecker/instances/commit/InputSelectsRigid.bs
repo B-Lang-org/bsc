@@ -1,0 +1,19 @@
+package InputSelectsRigid where
+
+-- Inside "helper" the input of TC x 6 is a type variable of the
+-- definition.  A caller may instantiate it to a Maybe type, and the
+-- first instance would then be the selected one, so the constraint is
+-- not resolved against the second instance here: it has to be given
+-- in the signature.
+
+class TC x n | x -> n where
+  tcVal :: x -> Bit n
+
+instance TC (Maybe a) 5 where
+  tcVal _ = 1
+
+instance TC x 6 where
+  tcVal _ = 2
+
+helper :: x -> Bit 6
+helper v = tcVal v
