@@ -1,0 +1,9 @@
+package TyAppForeign where
+
+foreign resizeWord :: Bit a -> Bit b
+
+narrow :: Bit 12 -> Bit 5
+narrow x = resizeWord @12 @5 x
+
+widen :: Bit 5 -> Bit 12
+widen x = resizeWord @5 @12 x

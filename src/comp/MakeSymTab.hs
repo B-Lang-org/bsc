@@ -806,8 +806,9 @@ chkTopDef r mi src_pkg isDep (CIValueSign i ct) = do
     sc <- mkSchemeWithSymTab r ct
     return [(i, VarInfo VarDefn (i :>: sc) (isDep i) src_pkg)]
 chkTopDef r mi src_pkg isDep (Cforeign i qt on ops ni) = do
-    sc@(Forall _ (_ :=> t)) <- mkSchemeWithSymTab r qt
-    let name = case on of
+    sc <- mkSchemeWithSymTab r qt
+    let Forall _ (_ :=> t) = sc
+        name = case on of
                 Just s -> s
                 Nothing -> getIdString i
         -- We accept functions whose arguments are bits/string and whose

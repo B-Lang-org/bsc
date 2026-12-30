@@ -1,0 +1,6 @@
+package TyAppForeignTooManyNeg where
+
+foreign resizeWord :: Bit a -> Bit b
+
+bad :: Bit 12 -> Bit 5
+bad x = resizeWord @12 @5 @1 x

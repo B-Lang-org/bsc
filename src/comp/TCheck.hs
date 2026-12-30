@@ -2852,7 +2852,8 @@ tiRefinedArm as resTy scrutExpr scrutTy0 pat0 rpi restQuals bodyExpr = do
     -- Inspect evidence field schemes at hdrProbes ++ es' to identify which
     -- header indices are constrained, and at us ++ es' to build given Preds.
     let lookupEvField evQf = do
-            (_ :>: Forall _ (_ :=> fnTy), _, _) <- findFields payloadProbeTy (setInternal evQf)
+            (_ :>: sc, _, _) <- findFields payloadProbeTy (setInternal evQf)
+            let Forall _ (_ :=> fnTy) = sc
             return fnTy
         payloadTyCon   = TyCon qPayloadTc (Just payloadKind) payloadSort
         probeArgs      = map TVar hdrProbes ++ map TVar es'
@@ -4054,7 +4055,8 @@ tiLetseqDef type_env (CLMatch pat (CSelectTT ti v f)) = do
                                        [CClause [] [] v']) []
         return (v_ps, [], [d_chk])
       CPVar x -> do
-        (_, eq_ps, fsc@(Forall fscKs fscQt), f', _) <- polyFieldScheme x structTy f
+        (_, eq_ps, fsc, f', _) <- polyFieldScheme x structTy f
+        let Forall fscKs fscQt = fsc
         -- The binders of the generated definition are fresh, so that they
         -- cannot capture a type variable of the enclosing signature.
         fscTys <- mapM (\ fk -> newTVar "tiLetseqDef" fk x) fscKs
