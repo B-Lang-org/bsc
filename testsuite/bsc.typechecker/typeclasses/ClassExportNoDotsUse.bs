@@ -1,0 +1,16 @@
+package ClassExportNoDotsUse where
+
+-- Test that a class imported without (..) can still be named in a
+-- context and that its instances are found.
+
+import ClassExportNoDotsLib
+
+test :: (Shape a) => a -> Bool
+test x = describe x
+
+testBool :: Bool
+testBool = describe True
+
+-- A class with a superclass
+testSized :: (Sized a) => a -> Bit 8
+testSized x = measure x

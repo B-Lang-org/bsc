@@ -631,8 +631,9 @@ findFields struct_ty0 field_id = do
         getSortInfo qtc (TIstruct _ []) =
             -- XXX we can't tell if its fields are visible
             (True, Just [])
-        getSortInfo qtc (TIstruct _ fs@(f:_)) =
+        getSortInfo qtc (TIstruct ss fs@(f:_)) =
             case (findField symt f) of
+              Nothing | isHiddenClass -> (False, Just fs)
               Nothing -> internalError ("getSortInfo findField: " ++
                                         ppReadable (qtc, f))
               Just fis ->
@@ -640,8 +641,13 @@ findFields struct_ty0 field_id = do
                                                fi_visible = v }) <- fis,
                                    i == qtc ] of
                     [(_, v)] -> (v, Just fs)
+                    [] | isHiddenClass -> (False, Just fs)
                     _ -> internalError ("getSortInfo findField2: " ++
                                         ppReadable (qtc, f, fis))
+          where
+            -- a class imported without its methods still lists them in
+            -- its sort, but there is no field info for them
+            isHiddenClass = (ss == SClass)
 
     s <- getSubst
     let struct_ty = apSub s struct_ty0
