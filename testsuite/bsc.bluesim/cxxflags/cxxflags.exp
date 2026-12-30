@@ -1,0 +1,81 @@
+# Test the environment variables that supply the C++ compiler flags when
+# linking for Bluesim: TOP_CXXFLAGS is used in place of CXXFLAGS for the
+# model/schedule file and for no other file
+
+# -------------------------
+
+if { $ctest == 1 } {
+
+# The top module is named "model_top", so that the file for the module
+# (model_top.cxx) and its SystemC wrapper (model_top_systemc.cxx) have
+# names that start like the model/schedule file (model_model_top.cxx)
+compile_object_pass ModelTop.bsv model_top
+
+# Save the user's settings, to restore them at the end
+foreach var {CXXFLAGS TOP_CXXFLAGS} {
+    if [info exists ::env($var)] {
+        set saved_env($var) $::env($var)
+    }
+}
+
+set ::env(CXXFLAGS) "-DBASE_FLAGS"
+set ::env(TOP_CXXFLAGS) "-DTOP_FLAGS"
+
+# Check which flags were used to compile each file
+proc check_top_cxxflags { out } {
+    # The model/schedule file is compiled with TOP_CXXFLAGS,
+    # instead of (not in addition to) CXXFLAGS
+    find_regexp $out {exec: .* -DTOP_FLAGS .*"model_model_top\.cxx"}
+    find_regexp_fail $out {exec: .* -DBASE_FLAGS .*"model_model_top\.cxx"}
+    # The file for the module is compiled with CXXFLAGS
+    find_regexp $out {exec: .* -DBASE_FLAGS .*"model_top\.cxx"}
+    # and nothing else is compiled or linked with TOP_CXXFLAGS
+    find_n_regexp $out {exec: .* -DTOP_FLAGS } 1
+}
+
+# Serial compilation
+link_objects_pass {} model_top {-v}
+move model_top.bsc-ccomp-out model_top-serial.bsc-ccomp-out
+check_top_cxxflags model_top-serial.bsc-ccomp-out
+
+# Parallel compilation (remove the objects, so that they are recompiled)
+erase_many {*.o}
+link_objects_pass {} model_top {-v -parallel-sim-link 2}
+move model_top.bsc-ccomp-out model_top-parallel.bsc-ccomp-out
+find_regexp model_top-parallel.bsc-ccomp-out {exec\: make}
+check_top_cxxflags model_top-parallel.bsc-ccomp-out
+
+# SystemC
+if { $systemctest == 1 } {
+    create_systemc_objects_pass {} model_top {-v}
+    move model_top.bsc-ccomp-out model_top-systemc.bsc-ccomp-out
+    check_top_cxxflags model_top-systemc.bsc-ccomp-out
+    find_regexp model_top-systemc.bsc-ccomp-out \
+        {exec: .* -DBASE_FLAGS .*"model_top_systemc\.cxx"}
+}
+
+# If TOP_CXXFLAGS is not set, the model/schedule file is compiled
+# with CXXFLAGS
+unset ::env(TOP_CXXFLAGS)
+link_objects_pass {} model_top {-v}
+move model_top.bsc-ccomp-out model_top-notop.bsc-ccomp-out
+find_regexp model_top-notop.bsc-ccomp-out \
+    {exec: .* -DBASE_FLAGS .*"model_model_top\.cxx"}
+
+# If CXXFLAGS is also not set, it is compiled with the default flags
+unset ::env(CXXFLAGS)
+link_objects_pass {} model_top {-v}
+move model_top.bsc-ccomp-out model_top-default.bsc-ccomp-out
+find_regexp model_top-default.bsc-ccomp-out \
+    {exec: .* -O3 .*"model_model_top\.cxx"}
+
+# Restore the user's settings
+foreach var {CXXFLAGS TOP_CXXFLAGS} {
+    if [info exists saved_env($var)] {
+        set ::env($var) $saved_env($var)
+    }
+}
+
+}
+
+# -------------------------

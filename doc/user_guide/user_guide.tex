@@ -834,6 +834,10 @@ Also generated are the files \te{model\_}{\em topmodule}\te{.h} and
 the individual modules into a single model,
 implementing a global schedule computed by combining the schedules from
 all the individual modules in the design.
+The \te{model\_}{\em topmodule}\te{.cxx} file is compiled in the same
+way, except that if the {\bf\tt TOP\_CXXFLAGS} environment variable is
+set, its value is used in place of {\bf\tt CXXFLAGS} for that one
+file (see Appendix \ref{app-cxx}).
 Once compiled to {\bf\tt .o} files, these objects are linked with
 the Bluesim library files to produce an {\bf\tt .so} shared object
 file.  This shared object file can be dynamically loaded into Bluetcl
@@ -4781,6 +4785,7 @@ compiler picks an available simulator.
 % -------------------------
 
 \subsection{C/C++ variables}
+\label{app-cxx}
 \index{CXX@\te{CXX}}
 \index{environment variables!\te{CXX}}
 \index{CC@\te{CC}}
@@ -4789,6 +4794,8 @@ compiler picks an available simulator.
 \index{environment variables!\te{BSC\_CXXFLAGS}}
 \index{BSC\_CFLAGS@\te{BSC\_CFLAGS}}
 \index{environment variables!\te{BSC\_CFLAGS}}
+\index{TOP\_CXXFLAGS@\te{TOP\_CXXFLAGS}}
+\index{environment variables!\te{TOP\_CXXFLAGS}}
 
 
 \begin{codebox}
@@ -4798,6 +4805,7 @@ BSC_CXXFLAGS            Bluespec C++ compiler flags
 BSC_CFLAGS              Bluespec C compiler flags
 CFLAGS                  C compiler flags
 CXXFLAGS                C++ compiler flags                        
+TOP_CXXFLAGS            C++ compiler flags for the Bluesim model file
 \end{codebox}
 
 If either \te{CXX} or \te{CC} are not specified, the compiler will run
@@ -4807,6 +4815,20 @@ The variables \te{BSC\_CXXFLAGS} and \te{BSC\_CFLAGS} are alternatives
 to using the \te{-Xc++} and \te{-Xc} compiler flags (Section
 \ref{flags-c}).   BSC also uses the general C
 environment variables \te{CFLAGS} and \te{CXXFLAGS}.
+
+When linking for Bluesim (Section \ref{sec-link}), the variable
+\te{TOP\_CXXFLAGS}, if set, is used in place of \te{CXXFLAGS} when
+compiling the \te{model\_}{\em topmodule}\te{.cxx} file; all other
+C++ files are compiled with \te{CXXFLAGS}.  If \te{CXXFLAGS} is not
+set, the default is \te{-O3}.
+The \te{model\_}{\em topmodule}\te{.cxx} file can be slow to compile
+at a high optimization level, so a lower level can be given for it
+alone (for example, \te{-O1}).  This shortens the link, but it can
+make the simulation slower.
+Since \te{TOP\_CXXFLAGS} replaces \te{CXXFLAGS} rather than adding to
+it, flags that every file needs should be given with \te{-Xc++} or in
+\te{BSC\_CXXFLAGS}, which are added to the command line for every
+file, after either variable.
 
 % -------------------------
 
