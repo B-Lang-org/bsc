@@ -1,0 +1,17 @@
+package VarHeadCaptureClash2 where
+
+-- Two parameters, no dependency.  With fresh instance variables the
+-- first instance unifies with E a b; with the variables as declared
+-- (the same names as in the signature of g, crosswise) it does not.
+
+class E x y where
+  e :: x -> y -> Bool
+
+instance E (List b) (List a) where
+  e _ _ = True
+
+instance E x y where
+  e _ _ = False
+
+g :: a -> b -> Bool
+g p q = e p q

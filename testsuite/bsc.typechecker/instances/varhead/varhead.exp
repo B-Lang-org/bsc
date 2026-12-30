@@ -1,0 +1,38 @@
+# The instance lookup for a predicate whose head is a type variable:
+# only an instance with a variable at that position can match it, so the
+# constructor-headed instances are not tried (see VarHeadLookup.bs).
+
+# The resolution: pack, unpack, defaultValue and == of the two ground
+# instantiations behave as derived.
+test_c_veri_bs_modules_options VarHeadLookup {} {-trace-tc-reducepred -trace-tcvar} sysVarHeadLookup.out.expected
+
+# The trace checks read the output of the Verilog compile.
+if { $vtest == 1 } {
+# The reducePred trace lists the instances the lookup left every
+# predicate to try, and -trace-tcvar adds a newInst line for every
+# instance the walk instantiates.  Nothing in the package asks for a K*
+# type, so a K* instance can be in either kind of line only for a
+# variable-headed predicate, as every one of them was before the lookup
+# was narrowed.  The separator in an instance name is matched as a
+# class of two characters, so that the checks hold for either way of
+# writing instance names.
+find_n_regexp VarHeadLookup.bs.bsc-vcomp-out {[(]Inst VarHeadLookup[.]Prelude[.]Bits[~`]VarHeadLookup[.]K} 0
+find_n_regexp VarHeadLookup.bs.bsc-vcomp-out {[(]Inst VarHeadLookup[.]Prelude[.]DefaultValue[~`]VarHeadLookup[.]K} 0
+# Such predicates are asked: a Bits predicate on two type variables is
+# left with no instance to try,
+find_regexp VarHeadLookup.bs.bsc-vcomp-out {^reducePred [(]Nothing, Prelude[.]Bits _[a-z0-9]+ _[a-z0-9]+, [[][]], Nothing[)]$}
+# and a DefaultValue predicate on a type variable is left with the
+# Literal catch-all instance as the first one to try.
+find_regexp VarHeadLookup.bs.bsc-vcomp-out { Prelude[.]DefaultValue _[a-z0-9]+,[[:space:]]+[[][(]Inst Prelude[.]Prelude[.]DefaultValue[~`]t[[:space:]]}
+}
+
+# An instance that the lookup rules out can still capture the predicate
+# once its type variable is refined, so the match of a later catch-all
+# instance must not be taken as coherent: each source is rejected, with
+# the instance index and with the flat list of -legacy-inst-index.
+foreach src {VarHeadCapture VarHeadCaptureClash VarHeadCaptureClash2} {
+    compile_fail_error $src.bs T0030
+    compile_fail_error $src.bs T0030 1 {-legacy-inst-index}
+}
+compile_fail_error VarHeadTwoInputs.bs T0030 2
+compile_fail_error VarHeadTwoInputs.bs T0030 2 {-legacy-inst-index}

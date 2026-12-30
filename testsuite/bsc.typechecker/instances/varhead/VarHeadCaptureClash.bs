@@ -1,0 +1,17 @@
+package VarHeadCaptureClash where
+
+-- As VarHeadCapture, but the first instance names its variable "a",
+-- like the signature of f: the declared head cannot be compared with
+-- the predicate as it is.
+
+class C a where
+  m :: a -> Bool
+
+instance C (List a) where
+  m _ = True
+
+instance C a where
+  m _ = False
+
+f :: a -> Bool
+f x = m x

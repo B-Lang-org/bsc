@@ -1,0 +1,27 @@
+package VarHeadTwoInputs where
+
+-- A class with two input positions.  Each predicate below has a
+-- constructor head at one position and a type-variable head at the
+-- other, so one of the first two instances is ruled out at the variable
+-- position while it still captures the predicate once the variable is
+-- refined to a list: neither match of the catch-all is coherent.
+
+class E x y where
+  e :: x -> y -> Bool
+
+instance E Bool (List a) where
+  e _ _ = True
+
+instance E (List a) Bool where
+  e _ _ = True
+
+instance E x y where
+  e _ _ = False
+
+-- E Bool b
+g :: b -> Bool
+g q = e True q
+
+-- E b Bool
+h :: b -> Bool
+h p = e p True
