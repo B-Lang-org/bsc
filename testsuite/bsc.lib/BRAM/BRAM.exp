@@ -7,11 +7,9 @@
 # - prove each primitive creates BRAMs
 #   - test standard sizes , odd sizes and for byte enabled BRAMs test every size that is valid
 
-# Test for various data widths (for Bluesim)
+# Only Bluesim warns on out-of-bounds reads and writes with 65 enables (#1095).
 test_veri_only_bsv BRAMWidthTest
-# Bluesim fails to link (Bug 1731)
-compile_object_pass BRAMWidthTest.bsv
-link_objects_pass_bug {} sysBRAMWidthTest 1731
+test_c_only_bsv BRAMWidthTest sysBRAMWidthTest.c.out.expected
 
 if { $ctest == 1 } {
 compile_object_fail_error BRAMBE1Test.bsv S0015
