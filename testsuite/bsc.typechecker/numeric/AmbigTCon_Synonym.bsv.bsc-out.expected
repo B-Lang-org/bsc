@@ -1,0 +1,11 @@
+checking package dependencies
+compiling AmbigTCon_Synonym.bsv
+Error: "AmbigTCon_Synonym.bsv", line 6, column 34: (T0079)
+  The following type variables:
+    u, b
+  are not uniquely determined by the following provisos:
+    Div#(u, 8, a__)
+    Bits#(b, u)
+  and do not appear in the base type:
+    Bit#(a__)
+  Rewrite the provisos so that there are no ambiguous variables.

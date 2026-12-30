@@ -1,0 +1,27 @@
+package SelfRecSynonymCtx where
+
+-- Self-recursive instances whose context is written with a type synonym.
+-- The context is the instance head once the synonym is expanded.
+
+type MyInt = Int 8
+
+-- no type variable in the context
+class Walk1 a where
+  walk1 :: a -> Integer -> Integer
+
+instance (Walk1 MyInt) => Walk1 (Int 8) where
+  walk1 x n = if n == 0 then 0 else 1 + walk1 x (n - 1)
+
+-- a type variable before the synonym
+class Walk2 a b where
+  walk2 :: a -> b -> Integer -> Integer
+
+instance (Walk2 a MyInt) => Walk2 a (Int 8) where
+  walk2 x y n = if n == 0 then 0 else 1 + walk2 x y (n - 1)
+
+-- a type variable after the synonym
+class Walk3 a b where
+  walk3 :: a -> b -> Integer -> Integer
+
+instance (Walk3 MyInt b) => Walk3 (Int 8) b where
+  walk3 x y n = if n == 0 then 0 else 2 + walk3 x y (n - 1)

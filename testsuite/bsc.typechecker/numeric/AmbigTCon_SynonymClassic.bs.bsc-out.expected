@@ -1,0 +1,11 @@
+checking package dependencies
+compiling AmbigTCon_SynonymClassic.bs
+Error: "AmbigTCon_SynonymClassic.bs", line 6, column 0: (T0079)
+  The following type variables:
+    u, b
+  are not uniquely determined by the following contexts:
+    Prelude.Div u 8 a__
+    Prelude.Bits b u
+  and do not appear in the base type:
+    Prelude.Bit a__
+  Rewrite the provisos so that there are no ambiguous variables.
