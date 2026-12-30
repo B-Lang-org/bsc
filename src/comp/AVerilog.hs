@@ -144,7 +144,7 @@ aVerilog' errh flags pps aspack ffmap defaultSizeMap =
         scan_decl_group = vGroupWithComment False (mergeCommonDecl scan_decls)
                                             ["test scan declaration"]
 
-        scan_def_group = vGroupWithComment False (sort scan_others)
+        scan_def_group = vGroupWithComment False (sortBy compareVMItem scan_others)
                                            ["test scan definitions"]
 
     -- ----------
@@ -162,7 +162,7 @@ aVerilog' errh flags pps aspack ffmap defaultSizeMap =
             vGroupWithComment False (mergeCommonDecl blast_decls)
                               ["bit blast declarations"]
         blast_def_group =
-            vGroupWithComment False (sort blast_others)
+            vGroupWithComment False (sortBy compareVMItem blast_others)
                               ["bit blast definitions"]
 
     -- ----------
@@ -506,7 +506,7 @@ aVerilog' errh flags pps aspack ffmap defaultSizeMap =
             vGroupWithComment False (mergeCommonDecl other_decls_filtered)
                               ["remaining internal signals"]
         other_defs_group =
-            vGroupWithComment False (sort other_defs)
+            vGroupWithComment False (sortBy compareVMItem other_defs)
                               ["remaining internal signals"]
 
     -- ----------
@@ -2051,7 +2051,7 @@ getArgIds args = concatMap getio args
 {-
 -- Move the declarations to the front of the list
 declsFirst :: [VMItem] -> [VMItem]
-declsFirst vss = (mergeCommonDecl ds) ++ (sort ss)
+declsFirst vss = (mergeCommonDecl ds) ++ (sortBy compareVMItem ss)
   where (ds,ss) = partition isDecl vss
 -}
 
@@ -2061,7 +2061,7 @@ mergeCommonDecl ins =
     -- group decls with common types and merge them
     map mergeOneDecl groupss
   where
-    sins    = sort ins  -- is this sort needed?
+    sins    = sortBy compareVMItem ins  -- is this sort needed?
     groupss = groupBy commonTypes sins
 
     -- two decls are the same if they are decls without assignment,

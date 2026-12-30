@@ -353,6 +353,14 @@ vcdcheck: $(SOURCES)
 	$(BUILDCOMMAND) -main-is Main_$@ $(BUILDFLAGS) $(RTSFLAGS)
 	$(POSTBUILDCOMMAND)
 
+.PHONY: test-generate-ord
+test-generate-ord: GHCMAKEFLAGS = --make tests/GenerateOrdTest.hs -j$(GHCJOBS)
+test-generate-ord: $(SOURCES) tests/GenerateOrdTest.hs
+	$(PREBUILDCOMMAND)
+	$(BUILDCOMMAND) -main-is Main_generateordtest -o $(BUILDDIR)/generateordtest $(BUILDFLAGS) $(RTSFLAGS)
+	$(BUILDDIR)/generateordtest
+	$(POSTBUILDCOMMAND)
+
 .PHONY: showrules
 showrules: $(SOURCES)
 	$(PREBUILDCOMMAND)

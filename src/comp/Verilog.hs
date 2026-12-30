@@ -11,7 +11,7 @@ module Verilog(
                VFunction(..),
                VId(..),
                VLValue(..),
-               VMItem(..),
+               VMItem(..), compareVMItem,
                VModule(..),
                VOp(..),
                VProgram(..),
@@ -324,35 +324,36 @@ data VMItem
         | VMGenerateFor { vgf_var :: VId, vgf_lo, vgf_hi :: VExpr, vgf_label :: VId, vgf_body :: [VMItem] }
         | VMGenerateIf { vgi_cond :: VExpr, vgi_then_label :: VId, vgi_then_body :: [VMItem],
                          vgi_else_label :: Maybe VId, vgi_else_body :: [VMItem] }
-        deriving (Eq, Show, Generic.Data, Generic.Typeable)
+        deriving (Eq, Ord, Show, Generic.Data, Generic.Typeable)
 
-stripVMWrap :: VMItem -> VMItem
-stripVMWrap (VMComment _ x)      = stripVMWrap x
-stripVMWrap (VMRegGroup _ _ _ x) = stripVMWrap x
-stripVMWrap x                    = x
+-- Source order matters within a group of statements or instances. The
+-- printer uses a stable sort on this coarser key, separate from Ord.
+data VMItemOrder
+    = GenvarOrder VId
+    | DeclOrder VVDecl
+    | InstOrder
+    | AssignOrder VLValue
+    | StmtOrder
+    | GenerateForOrder VId VId
+    | GenerateIfOrder VId
+    | FunctionOrder
+    | GroupOrder
+    deriving (Eq, Ord)
 
-vmItemRank :: VMItem -> Int
-vmItemRank (VMGenvar _)       = 1
-vmItemRank (VMDecl _)         = 2
-vmItemRank (VMInst {})        = 3
-vmItemRank (VMAssign _ _)     = 4
-vmItemRank (VMStmt {})        = 5
-vmItemRank (VMGenerateFor {}) = 6
-vmItemRank (VMGenerateIf {})  = 7
-vmItemRank (VMFunction _)     = 8
-vmItemRank (VMGroup {})       = 9
-vmItemRank x                  = vmItemRank (stripVMWrap x)
-
-instance Ord VMItem where
-         compare x0 y0 = case (stripVMWrap x0, stripVMWrap y0) of
-           (VMGenvar l, VMGenvar r)       -> compare l r
-           (VMDecl dl, VMDecl dr)         -> compare dl dr
-           (VMAssign vl _, VMAssign vr _) -> compare vl vr
-           (VMGenerateFor { vgf_var = v1, vgf_label = l1 }, VMGenerateFor { vgf_var = v2, vgf_label = l2 }) ->
-               compare (l1, v1) (l2, v2)
-           (VMGenerateIf { vgi_then_label = l1 }, VMGenerateIf { vgi_then_label = l2 }) -> compare l1 l2
-           (x, y)                         -> compare (vmItemRank x) (vmItemRank y)
-
+compareVMItem :: VMItem -> VMItem -> Ordering
+compareVMItem x y = compare (key x) (key y)
+  where
+    key (VMComment _ item) = key item
+    key (VMRegGroup _ _ _ item) = key item
+    key (VMGenvar i) = GenvarOrder i
+    key (VMGenerateFor { vgf_label = l, vgf_var = v }) = GenerateForOrder l v
+    key (VMGenerateIf { vgi_then_label = l }) = GenerateIfOrder l
+    key (VMDecl d) = DeclOrder d
+    key VMInst{} = InstOrder
+    key (VMAssign l _) = AssignOrder l
+    key VMStmt{} = StmtOrder
+    key (VMFunction _) = FunctionOrder
+    key VMGroup{} = GroupOrder
 
 instance PPrint VMItem where
         pPrint d p (VMDecl dcl) = pPrint d p dcl
@@ -485,7 +486,7 @@ vGroupWithComment True  vmis comment =
 
 
 data VFunction = VFunction VId (Maybe VRange) [VFDecl] VStmt
-        deriving (Eq, Show, Generic.Data, Generic.Typeable)
+        deriving (Eq, Ord, Show, Generic.Data, Generic.Typeable)
 
 instance NFData VFunction where
     rnf (VFunction name range decls stmt) = rnf4 name range decls stmt
@@ -522,7 +523,7 @@ data VStmt
         | VTask VId [VExpr] -- calling a verilog system task as a Bluespec foreign function of type Action
         | VAssert VEventExpr [VExpr]
         | VZeroDelay -- injecting an explicit (0-tick) delay for synchronization purposes
-        deriving (Eq, Show, Generic.Data, Generic.Typeable)
+        deriving (Eq, Ord, Show, Generic.Data, Generic.Typeable)
 
 
 instance PPrint VStmt where
@@ -638,14 +639,7 @@ data VLValue
         | VLConcat [VLValue]
         | VLSub VLValue VExpr
         | VLIndexedPartSelect VLValue VExpr VExpr
-        deriving (Eq, Show, Generic.Data, Generic.Typeable)
-
-instance Ord VLValue where
-         compare (VLId lid) (VLId rid)               = compare lid rid
-         compare (VLSub vvl _) (VLSub vvr _)         = compare vvl vvr
-         compare (VLIndexedPartSelect vvl b1 w1) (VLIndexedPartSelect vvr b2 w2) =
-             compare (vvl, b1, w1) (vvr, b2, w2)
-         compare _ _                                 = EQ
+        deriving (Eq, Ord, Show, Generic.Data, Generic.Typeable)
 
 instance PPrint VLValue where
         pPrint d p (VLId i) = pPrint d p i
@@ -663,7 +657,7 @@ instance NFData VLValue where
 data VCaseArm
         = VCaseArm [VExpr] VStmt
         | VDefault VStmt
-        deriving (Eq, Show, Generic.Data, Generic.Typeable)
+        deriving (Eq, Ord, Show, Generic.Data, Generic.Typeable)
 
 instance PPrint VCaseArm where
         pPrint d p (VCaseArm es s) =
@@ -818,7 +812,7 @@ data VEventExpr
         | VEEnegedge VExpr
         | VEE VExpr
         | VEEMacro String VExpr
-        deriving (Eq, Show, Generic.Data, Generic.Typeable)
+        deriving (Eq, Ord, Show, Generic.Data, Generic.Typeable)
 
 instance PPrint VEventExpr where
         pPrint d p (VEEOr e1 e2) =
