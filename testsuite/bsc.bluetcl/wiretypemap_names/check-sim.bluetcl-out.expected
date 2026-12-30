@@ -1,0 +1,2 @@
+PASS: sim mkDeclaredByteSink declared types match the emitted names and survive reload
+PASS: sim mkDeclaredOnlyTypes declared types match the emitted names and survive reload

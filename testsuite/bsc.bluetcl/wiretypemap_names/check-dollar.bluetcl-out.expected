@@ -1,0 +1,2 @@
+PASS: dollar mkDeclaredByteSink declared types match the emitted names and survive reload
+PASS: dollar mkDeclaredOnlyTypes declared types match the emitted names and survive reload

@@ -1,0 +1,2 @@
+PASS: staged mkDeclaredByteSink declared types match the emitted names and survive reload
+PASS: staged mkDeclaredOnlyTypes declared types match the emitted names and survive reload
