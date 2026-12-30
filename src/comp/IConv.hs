@@ -1,12 +1,18 @@
 {-# LANGUAGE RankNTypes, ScopedTypeVariables, PatternGuards #-}
 module IConv(
              iConvPackage, iConvT, iConvK, iConvExpr, iConvSc, iConvDef,
-             lookupSelType
+             lookupSelType, iConvTStats
             ) where
 
 import Data.List(union, findIndex)
 import Data.Maybe(catMaybes)
 import qualified Data.Map as M
+import qualified Data.IntMap.Strict as IM
+import Data.IORef(IORef, newIORef, readIORef, modifyIORef',
+                  atomicModifyIORef')
+import Control.Monad(when)
+import IOUtil(progArgs)
+import System.IO.Unsafe(unsafePerformIO)
 import qualified Data.Set as S
 import qualified Data.List as List
 
@@ -20,6 +26,7 @@ import Error(internalError, ErrorHandle)
 import Flags(Flags)
 import Position
 import CSyntax
+import DictAliases(dictAlias)
 import CSyntaxTypes
 import CFreeVars(getFVDl)
 import Id
@@ -31,11 +38,13 @@ import Assump
 import Pred
 import SymTab
 import Type(tPrimPair, tBit, HasKind(..))
-import CType(cTVarKind, typeclassId, cTVarNum)
-import TIMonad(CATFCache)
+import CType(cTVarKind, typeclassId, cTVarNum, typeCanonId)
 import VModInfo(mkVModInfo, VName(..), VFieldInfo(..))
 import Type(tString, fn, tName, tAttributes)
 import TCMisc(expandSynN)
+import ATFRules(buildATFRules, atfReduceInType)
+import IType(iTypeAtfFree)
+import GroundCType(internGroundCType)
 import ISyntax
 import ISyntaxSubst
 import ISyntaxUtil
@@ -52,23 +61,24 @@ import IConvLet(docycles, reorderDs, unpoly)
 
 type Env a = M.Map Id (IExpr a)
 
+-- The lifted dictionaries accumulated by LiftDicts arrive as ready
+-- IDefs; they are appended to the package's definitions, and (through
+-- the env knot below) references to them from the ordinary definitions
+-- resolve exactly like references to any other top-level definition.
 iConvPackage :: ErrorHandle -> Flags -> SymTab ->
-               CATFCache -> CPackage -> IO (IPackage a)
-iConvPackage errh flags r ctypeATFCache (CPackage pi _ _ _ _ ds _) =
-    return (IPackage pi [] ps ds' itypeATFCache)
-  where ds' = concatMap (iConvD errh flags pi r env pvs) ds
+               [IDef a] -> CPackage -> IO (IPackage a)
+iConvPackage errh flags r liftedDefs (CPackage pi _ _ _ _ ds _) =
+    return (IPackage pi [] ps ds')
+  where ds' = concatMap (iConvD errh flags pi r env pvs) ds ++ liftedDefs
         env = M.fromList ([(i, ICon i (ICDef t e)) | IDef i t e _ <- ds'])
         pvs = map IVar tmpVarIds
         ps = [ qualP p | CPragma p <- ds ]
         qualP (Pproperties i ps) = Pproperties (qualId pi i) ps
         qualP (Pnoinline is)     = Pnoinline (map (qualId pi) is)
-        convT = iConvT flags r
-        itypeATFCache = M.mapKeys (\(i, ts) -> (i, map convT ts))
-                                  (M.map convT ctypeATFCache)
 
 
 iConvDef :: ErrorHandle -> Flags -> SymTab -> IPackage a -> CDefn -> IDef a
-iConvDef errh flags r (IPackage pi _ _ ds _) def =
+iConvDef errh flags r (IPackage pi _ _ ds) def =
     let env = M.fromList ([(i, ICon i (ICDef t e)) | IDef i t e _ <- ds])
         pvs = map IVar tmpVarIds
     in  case iConvD errh flags pi r env pvs def of
@@ -170,18 +180,127 @@ iConvVS errh flags r env pvs i vs (CQType _ t) cs =
         in  --trace ("iConvCs: " ++ ppReadable vs)
             (i, t'', e')
 
--- expandSynN resolves ATFs before conversion to IType, so the resulting
--- IType contains no ATF applications and does not need the ATF cache.
+-- A ground ATF application is reduced during the conversion: from the
+-- instance equations (ATFRules), or by expandSynN when they leave it
+-- open.  Only an application over type variables stays in the result;
+-- it is dormant until elaboration makes it ground.
+-- Conversions of internable ground types are memoized process-wide by
+-- GroundCType node id, so a repeated large type argument costs one
+-- IntMap probe instead of a normalization and a re-conversion.  The
+-- memo bridges the two intern tables: its keys are interned CType
+-- nodes and its values interned ITypes.  A type that the walk interns
+-- is ground and expands purely, so its conversion does not depend on
+-- the Flags or SymTab arguments, and one process-wide entry serves
+-- every package.
+{-# NOINLINE convTMemo #-}
+convTMemo :: IORef (IM.IntMap IType)
+convTMemo = unsafePerformIO $ newIORef IM.empty
+
+-- recorded only under -trace-ctype-stats, so the conversion path
+-- carries no IORef traffic by default
+{-# NOINLINE iconvStatsEnabled #-}
+iconvStatsEnabled :: Bool
+iconvStatsEnabled = "-trace-ctype-stats" `elem` progArgs
+
+iconvBump :: IORef Int -> IO ()
+iconvBump r = when iconvStatsEnabled (modifyIORef' r (+1))
+
+{-# NOINLINE cnConvTHit #-}
+cnConvTHit :: IORef Int
+cnConvTHit = unsafePerformIO $ newIORef 0
+
+{-# NOINLINE cnConvTMiss #-}
+cnConvTMiss :: IORef Int
+cnConvTMiss = unsafePerformIO $ newIORef 0
+
+{-# NOINLINE cnConvTBypass #-}
+cnConvTBypass :: IORef Int
+cnConvTBypass = unsafePerformIO $ newIORef 0
+{-# NOINLINE cnConvTCanon #-}
+cnConvTCanon :: IORef Int
+cnConvTCanon = unsafePerformIO $ newIORef 0
+
+-- | Counter snapshot for the -trace-ctype-stats dump.
+iConvTStats :: IO [(String, Int)]
+iConvTStats = do
+    h <- readIORef cnConvTHit
+    m <- readIORef cnConvTMiss
+    b <- readIORef cnConvTBypass
+    c <- readIORef cnConvTCanon
+    return [ ("iconvt.memo_hit", h)
+           , ("iconvt.memo_miss", m)
+           , ("iconvt.not_internable", b)
+           , ("iconvt.canon_direct", c)
+           ]
+
 iConvT :: Flags -> SymTab -> Type -> IType
-iConvT flags s t = iConvT' (expandSynN flags s t)
+iConvT flags s t
+  -- A canonical type is its own normal form (expandSynN returns it
+  -- unchanged), and iConvT' has a memo that is keyed by its id, so
+  -- the second intern table is not asked about it.
+  | typeCanonId t >= 0 =
+      if iconvStatsEnabled
+      then unsafePerformIO $ do modifyIORef' cnConvTCanon (+1)
+                                return (iConvT' t)
+      else iConvT' t
+  | Just (nid, tc) <- internGroundCType t =
+      unsafePerformIO $ do
+        m0 <- readIORef convTMemo
+        case IM.lookup nid m0 of
+          Just it -> do iconvBump cnConvTHit
+                        return it
+          Nothing -> do
+            iconvBump cnConvTMiss
+            -- already in normal form, so expandSynN has nothing to do
+            let it = iConvTUncached flags s tc
+            _ <- return $! it
+            atomicModifyIORef' convTMemo (\ m -> (IM.insert nid it m, ()))
+            return it
+  | iconvStatsEnabled =
+      unsafePerformIO $ do
+        modifyIORef' cnConvTBypass (+1)
+        return (iConvTUncached flags s t)
+  | otherwise = iConvTUncached flags s t
+
+-- Ground ATF applications are reduced purely from the instance equations.
+-- Types still carrying a dormant ATF application fall back to expandSynN.
+iConvTUncached :: Flags -> SymTab -> Type -> IType
+iConvTUncached flags s t =
+    let it = iConvT' (expandSyn t)
+    in  if iTypeAtfFree it then it
+        else case atfReduceInType (buildATFRules flags s) it of
+               Just it' -> it'
+               Nothing  -> iConvT' (expandSynN flags s t)
+
+-- Per-canonical-node conversion memo: iConvT' is a function of
+-- structure alone, and a canonical CType may be a shared DAG that the
+-- recursion below would otherwise convert once per path.  Keyed by
+-- cons id, a different id space from convTMemo's GroundCType node
+-- ids, so the two tables must stay separate.
+{-# NOINLINE convCanonMemo #-}
+convCanonMemo :: IORef (IM.IntMap IType)
+convCanonMemo = unsafePerformIO $ newIORef IM.empty
 
 iConvT' :: Type -> IType
-iConvT' (TVar (TyVar i _ _)) = ITVar i
-iConvT' (TCon (TyCon i (Just k) s)) = ITCon i (iConvK k) s
-iConvT' (TCon (TyNum n _)) = ITNum n
-iConvT' (TCon (TyStr s _)) = ITStr s
-iConvT' (TAp t1 t2) = ITAp (iConvT' t1) (iConvT' t2)
-iConvT' t = internalError("iConvT': " ++ ppReadable t)
+iConvT' t | i >= 0 = unsafePerformIO $ do
+    m0 <- readIORef convCanonMemo
+    case IM.lookup i m0 of
+      Just it -> return it
+      Nothing -> do
+        let it = iConvT'' t
+        _ <- return $! it
+        atomicModifyIORef' convCanonMemo (\ m -> (IM.insert i it m, ()))
+        return it
+  where i = typeCanonId t
+iConvT' t = iConvT'' t
+
+iConvT'' :: Type -> IType
+iConvT'' (TVar (TyVar i _ _)) = ITVar i
+iConvT'' (TCon (TyCon i (Just k) s)) = ITCon i (iConvK k) s
+iConvT'' (TCon (TyNum n _)) = ITNum n
+iConvT'' (TCon (TyStr s _)) = ITStr s
+iConvT'' (TAp t1 t2) = ITAp (iConvT' t1) (iConvT' t2)
+iConvT'' t = internalError("iConvT'': " ++ ppReadable t)
 
 iConvK :: Kind -> IKind
 iConvK KStar = IKStar
@@ -348,6 +467,14 @@ iConvQs' errh flags r env pvs cond bs (CQGen ct p e:qs) =
 iConvLetSeq :: ErrorHandle -> Flags -> SymTab -> Env a ->
                IPVars a -> [CDefl] -> (Env a, [(Id, IType, IExpr a)])
 iConvLetSeq errh flags symtab env ipvars [] = (env, [])
+iConvLetSeq errh flags symtab env ipvars (def : rest_defs)
+    | Just (name, target) <- dictAlias def =
+        -- SolvedBinds emits non-recursive dictionaries in dependency order.
+        -- A bare dictionary-to-dictionary binding is only forwarding, so keep
+        -- it in the conversion environment instead of emitting an I-level let
+        -- and substituting that let through the already-converted expression.
+        let env_with_alias = addVar name (iConvVar flags symtab env target) env
+        in  iConvLetSeq errh flags symtab env_with_alias ipvars rest_defs
 iConvLetSeq errh flags symtab env ipvars
         (CLValueSign (CDefT name genvars qualtype clauses) quals : rest_defs) =
     let env_with_def = addVar name (IVar name) env

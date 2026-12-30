@@ -1,0 +1,8 @@
+checking package dependencies
+compiling HREscapeTemp.bs
+Warning: "HREscapeTemp.bs", line 10, column 23: (P0223)
+  Definition of `y' is not used.
+Error: "HREscapeTemp.bs", line 10, column 13: (T0161)
+  A type variable that is quantified at this definition would escape its
+  scope. A value whose type mentions a locally quantified variable cannot be
+  used or bound outside the quantifier's scope.

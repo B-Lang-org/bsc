@@ -1,23 +1,21 @@
 module TypeCheck(cTypeCheck,
                  cCtxReduceDef, cCtxReduceIO,
-                 topExpr,
-                 qualifyClassDefaults,
-                 CATFCache, mergeCATFCaches
+                 topExpr
                 ) where
 
 import Data.List
 import Data.Maybe(catMaybes)
 import Control.Monad(when)
-import qualified Data.Map as M
 import qualified Data.Set as S
 
 import PFPrint
 import Id
 import Error(internalError, EMsg, WMsg, ErrMsg(..),
-             ErrorHandle, bsError, bsErrorNoExit, bsErrorUnsafe, bsWarning)
+             ErrorHandle, bsError, bsErrorNoExit, bsWarning)
 import ContextErrors
 import Flags(Flags, enablePoisonPills, allowIncoherentMatches)
 import CSyntax
+import CType(isCanonType)
 import PoisonUtils
 import Type
 import Subst
@@ -28,36 +26,33 @@ import TCheck
 import CtxRed
 import SymTab
 import Assump
-import CSubst(cSubstN)
-import CFreeVars(getFVC, getFTCC)
-import Util(separate, apFst, quote)
+import Util(separate, apFst)
 
 cTypeCheck :: ErrorHandle -> Flags -> SymTab -> CPackage ->
-             IO (CPackage, Bool, S.Set Id, CATFCache)
+             IO (CPackage, Bool, S.Set Id)
 cTypeCheck errh flags symtab (CPackage name exports imports impsigs fixs defns includes) = do
-    (typecheckedDefns, typeWarns, usedPkgs, haveErrors, atfCache) <- tiDefns errh symtab flags defns
+    (typecheckedDefns, typeWarns, usedPkgs, haveErrors) <- tiDefns errh symtab flags defns
 
     -- Issue type warnings
     when (not (null typeWarns)) $ bsWarning errh typeWarns
 
     return (CPackage name exports imports impsigs fixs typecheckedDefns includes,
             haveErrors,
-            usedPkgs,
-            atfCache)
+            usedPkgs)
 
 
 -- type check top-level definitions in parallel (since they are independent)
 tiDefns :: ErrorHandle -> SymTab -> Flags -> [CDefn] ->
-           IO ([CDefn], [WMsg], S.Set Id, Bool, CATFCache)
+           IO ([CDefn], [WMsg], S.Set Id, Bool)
 tiDefns errh s flags ds = do
   let ai = allowIncoherentMatches flags
-  let checkDef d = (defErr, warns, usedPkgs, atfCache)
+  let checkDef d = (defErr, warns, usedPkgs)
         where ti_res = runTI flags ai s $ tiOneDef d
-              (warns, usedPkgs, atfCache) = (tiWarnings ti_res, tiUsedPackages ti_res, tiATFCache ti_res)
+              (warns, usedPkgs) = (tiWarnings ti_res, tiUsedPackages ti_res)
               defErr = case tiResult ti_res of
                           (Left emsgs)  -> Left emsgs
                           (Right cdefn) -> rmFreeTypeVars cdefn
-  let (checks, wss, pkgss, atfCaches) = unzip4 (map checkDef ds)
+  let (checks, wss, pkgss) = unzip3 (map checkDef ds)
   let (errors, ds') = apFst concat $ separate checks
   let have_errors = not (null errors)
   let mkErrorDef (Left _)  (CValueSign (CDef i t _)) = Just (mkPoisonedCDefn i t)
@@ -67,15 +62,14 @@ tiDefns errh s flags ds = do
       mkErrorDef (Right _) _ = Nothing
   let error_defs = catMaybes (zipWith mkErrorDef checks ds)
   let (double_error_msgs, error_defs') =
-          apFst concat $ separate $ map (\(x,_,_,_) -> x) (map checkDef error_defs)
+          apFst concat $ separate $ map (\(x,_,_) -> x) (map checkDef error_defs)
   -- Accumulate all used packages (only from the first round, poison pills don't use new symbols)
   let allUsedPkgs = S.unions pkgss
-  let mergedATFCache = foldl mergeCATFCaches M.empty atfCaches
   -- XXX: we give up - some type signatures are bogus
   when ((not (null double_error_msgs)) || (have_errors && not (enablePoisonPills flags))) $
       bsError errh (nub errors) -- the underyling error should be in errors
   when (have_errors && enablePoisonPills flags) $ bsErrorNoExit errh errors
-  return (ds' ++ error_defs', concat wss, allUsedPkgs, have_errors, mergedATFCache)
+  return (ds' ++ error_defs', concat wss, allUsedPkgs, have_errors)
 
 nullAssump :: [Assump]
 nullAssump = []
@@ -112,7 +106,8 @@ tiOneDef d@(Cclass incoh cps ik is fd ats fs) = do
     -- XXX * typecheck the rest of the pkg (which may use those defaults)
     -- XXX   and have "tiExpl" of structs not re-typecheck defaults
     -- XXX * have "genSign" use the symt containing the typechecked defaults
-    -- XXX Until then, "genSign" inserts qualifiers, to preserve the scope
+    -- XXX Until then, signature generation qualifies identifiers to preserve
+    -- XXX the defining scope.
     -- traceM ("Cclass: " ++ ppReadable fs')
     return d
 tiOneDef d@(CValue i s) = errorAtId ENoTopTypeSign i
@@ -149,60 +144,6 @@ topExpr td e = do
       nonrec_defls = getNonRecursiveDefls sbs
   -- Generate code: nonrec outside (letseq), rec inside (letrec)
   return (apSub s (ps', cLetSeq nonrec_defls $ cLetRec rec_defls e'))
-
-------
-
-qualifyClassDefaults :: ErrorHandle -> SymTab -> [CDefn] -> [CDefn]
-qualifyClassDefaults errh symt ds =
-    let
-        mkCQual c =
-            case (findCon symt c) of
-              Just [ConInfo { ci_assump = (qc :>: _) }] -> (c, qc)
-              Just ds ->
-                  let msg = "The signature file generation for typeclass " ++
-                            "defaults cannot disambiguate the constructor " ++
-                            quote (getIdString c) ++ ".  Perhaps adding " ++
-                            "a package qualifier will help."
-                  in  bsErrorUnsafe errh [(getPosition c, EGeneric msg)]
-              Nothing ->
-                  -- it could be a struct/interface (or an alias of one?)
-                  case (findType symt c) of
-                    Just (TypeInfo (Just qc) _ _ _ _) -> (c, qc)
-                    _ -> internalError ("qualifyClassDefaults: " ++
-                                        "constructor not found: " ++
-                                        ppReadable c)
-        mkTQual t =
-            case (findType symt t) of
-              Just (TypeInfo (Just qt) _ _ _ _) -> (t, qt)
-              Just (TypeInfo Nothing _ _ _ _) ->
-                  internalError ("qualifyClassDefaults: " ++
-                                 "unexpected numeric or string type: " ++ ppReadable t)
-              Nothing -> internalError ("qualifyClassDefaults: " ++
-                                        "type not found: " ++ ppReadable t)
-        mkVQual v =
-            case (findVar symt v) of
-              Just (VarInfo _ (qv :>: _) _ _) -> (v, CVar qv)
-              Nothing -> internalError ("qualifyClassDefaults: " ++
-                                        "var not found: " ++ ppReadable v)
-        qualDef (Cclass incoh cps ik is deps ats fs) =
-            let qualField (CField fi fps fqt fdefaults foqt) =
-                    let (csets, vsets) = unzip $ map getFVC fdefaults
-                        cset = S.unions csets
-                        vset = S.unions vsets
-                        tset = S.unions (map getFTCC fdefaults)
-                        -- make the mappings
-                        cmap = M.fromList (map mkCQual (S.toList cset))
-                        vmap = M.fromList (map mkVQual (S.toList vset))
-                        tmap = M.fromList (map mkTQual (S.toList tset))
-                        -- substitute into the clauses
-                        fdefaults' = cSubstN (tmap,cmap,vmap,M.empty) fdefaults
-                    in  (CField fi fps fqt fdefaults' foqt)
-            in  (Cclass incoh cps ik is deps ats (map qualField fs))
-        qualDef d = d
-    in
-        map qualDef ds
-
-------
 
 -- remove free type variables from toplevel definitions:
 --  - substitute vars of kind * with ()
@@ -275,6 +216,8 @@ getFreeD vs (CLValueSign (CDefT i vs' qt cs) qs) =
 getFreeD vs _ = internalError "TypeCheck.getFreeD: not CLValueSign"
 
 getFreeT :: [TyVar] -> CType -> [TyVar]
+-- canonical nodes are ground
+getFreeT vs t | isCanonType t = []
 getFreeT vs (TVar v) | v `notElem` vs = [v]
 getFreeT vs (TAp t1 t2) = getFreeT vs t1 ++ getFreeT vs t2
 getFreeT vs t = []

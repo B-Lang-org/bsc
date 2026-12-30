@@ -15,7 +15,9 @@ import Position
 import Id
 import PreIds
 import ISyntax
-import ISyntaxSubst(tSubst)
+import IType(iTypeAtfFree, iTypeGroundKind, sameITypeNode)
+import ISyntaxSubst(tSubst, tSubstBatch)
+import ATFRules(ATFRules, buildATFRules)
 import ISyntaxUtil
 import Changed(changedOrId)
 import IExpandUtils
@@ -38,6 +40,10 @@ trace_icheck = tracep doTraceICheck
 -----
 
 eqType :: Flags -> SymTab -> Env -> IType -> IType -> Bool
+-- The same interned node.  Not `t == t'`: equality on IType skips the
+-- kinds of ITForAll binders, which the next clause compares.
+eqType _ _ _ t t' | sameITypeNode t t' =
+    trace_icheck ("eqType: same node: " ++ ppReadable t) True
 eqType flags symt r (ITForAll i k t) (ITForAll i' k' t') =
     k == k' &&
     eqType flags symt (addK i k r) t (tSubst i' (ITVar i) t')
@@ -146,24 +152,32 @@ eqTypeNum _ _ _ _ _ = False
 
 -------
 
+-- Inlined, so that a caller builds the payload (e, t) only on the
+-- failure path; assertFailed holds the message code once.
+{-# INLINE assert #-}
 assert :: (PPrint e, Show t) => Bool -> String -> e -> t -> a -> a
-assert True  s e t x = x
-assert False s e t x = internalError ("assert failed: " ++ s ++ "\n" ++ ppReadable e ++ "\n" ++ (show t))
---assert False s e x = internalError ("assert failed: " ++ s ++ "\n" ++ ppDebug e)
+assert ok s e t x = if ok then x else assertFailed s e t
+
+{-# NOINLINE assertFailed #-}
+assertFailed :: (PPrint e, Show t) => String -> e -> t -> a
+assertFailed s e t = internalError ("assert failed: " ++ s ++ "\n" ++ ppReadable e ++ "\n" ++ (show t))
 
 type EqTy = Env -> IType -> IType -> Bool
 
-tCheck :: Flags -> SymTab -> IATFCache -> Env -> EqTy -> IExpr a -> IType
-tCheck flags symt cache r eqTy ec@(ILam i t e) =
+tCheck :: Flags -> SymTab -> ATFRules -> Env -> EqTy -> IExpr a -> IType
+tCheck flags symt rules r eqTy ec@(ILam i t e) =
     -- assert (kCheckErr r t == IKStar) "ILam" (ec, kCheckErr r t) $
         trace_icheck ("tCheck ILam: " ++ ppReadable i ++ " :: " ++ ppReadable t) $
-        itFun t (tCheck flags symt cache (addT symt i t r) eqTy e)
-tCheck flags symt cache r eqTy ec@(IAps f0 ts [a]) =
+        itFun t (tCheck flags symt rules (addT symt i t r) eqTy e)
+tCheck flags symt rules r eqTy ec@(IAps f0 ts [a]) =
         let f = iAps f0 ts []
-            norm = changedOrId $ fullTypeNormalizer flags symt cache
-            at = norm $ tCheck flags symt cache r eqTy a
+            -- fullTypeNormalizer rewrites applications of associated type
+            -- functions only: without one, the type is already normal
+            norm t | iTypeAtfFree t = t
+                   | otherwise = changedOrId (fullTypeNormalizer rules) t
+            at = norm $ tCheck flags symt rules r eqTy a
             (rt, at') =
-                case norm $ tCheck flags symt cache r eqTy f of
+                case norm $ tCheck flags symt rules r eqTy f of
                     ITAp (ITAp arr at') rt | arr == itArrow -> (rt, at')
                     tt -> internalError ("tCheck IAp: " ++ ppReadable(ec, f, tt))
             eq_result = eqTy r at at'
@@ -172,13 +186,13 @@ tCheck flags symt cache r eqTy ec@(IAps f0 ts [a]) =
                           ++ " eq=" ++ show eq_result) $
             assert eq_result "IAp"
                (r, ec, a, (at, at') {-, (f,ft),(a,at)-}) (at, at') rt
-tCheck flags symt cache r eqTy (IAps f ts (e:es)) =
-    tCheck flags symt cache r eqTy (IAps (IAps f ts [e]) [] es)
+tCheck flags symt rules r eqTy (IAps f ts (e:es)) =
+    tCheck flags symt rules r eqTy (IAps (IAps f ts [e]) [] es)
 tCheck _ _ _ r _ (IVar i) = findT i r
-tCheck flags symt cache r eqTy (ILAM i k e) =
-    ITForAll i k (tCheck flags symt cache (addK i k r) eqTy e)
-tCheck flags symt cache r eqTy ec@(IAps e [t] []) =
-        case tCheck flags symt cache r eqTy e of
+tCheck flags symt rules r eqTy (ILAM i k e) =
+    ITForAll i k (tCheck flags symt rules (addK i k r) eqTy e)
+tCheck flags symt rules r eqTy ec@(IAps e [t] []) =
+        case tCheck flags symt rules r eqTy e of
         ITForAll i k rt ->
             let kt = kCheckErr r t
                 rt'= tSubst i t rt
@@ -186,14 +200,49 @@ tCheck flags symt cache r eqTy ec@(IAps e [t] []) =
                               ++ " k=" ++ ppReadable k ++ " kt=" ++ ppReadable kt) $
                 assert (k == kt) "IAP" (ec, (i,k,rt), kt) (k, kt) rt'
         tt -> internalError ("tCheck IAP: " ++ ppReadable (ec, tt))
-tCheck flags symt cache r eqTy (IAps f (t:ts) []) =
-    tCheck flags symt cache r eqTy (IAps (IAps f [t] []) ts [])
+-- Several type arguments: instantiate all binders with one substitution, or
+-- one at a time when a binder repeats or could capture an argument's free
+-- variable.
+tCheck flags symt rules r eqTy ec@(IAps f ts@(_:_:_) []) =
+    instTypes r ec (tCheck flags symt rules r eqTy f) ts
 tCheck _ _ _ _ _ (ICon c ic) = iConType ic
-tCheck flags symt cache r eqTy (IAps f [] []) =
+tCheck flags symt rules r eqTy (IAps f [] []) =
     trace_icheck ("tCheck IAps []: " ++ show f) $
-    tCheck flags symt cache r eqTy f
+    tCheck flags symt rules r eqTy f
 tCheck _ _ _ _ _ (IRefT t _ _ _) = t
 --tCheck _ _ _ _ e = internalError ("no match in tCheck: " ++ ppReadable e)
+
+-- Instantiate a polymorphic type with type arguments, checking kinds in order.
+instTypes :: Env -> IExpr a -> IType -> [IType] -> IType
+instTypes r ec ft ts
+    | Just (bks, body) <- peelForAlls (length ts) ft
+    , let is = map fst bks
+          argVs = S.unions (map fTVars ts)
+    , S.size (S.fromList is) == length is
+    -- argVs is only computed if the search meets a binder
+    , not (any (bindsAny argVs) (body : ts)) =
+        foldr checkKind (tSubstBatch (M.fromList (zip is ts)) body)
+              (zip ts bks)
+    | otherwise = foldl instOne ft ts
+  where checkKind (t, (i, k)) x =
+            let kt = kCheckErr r t
+            in  assert (k == kt) "IAP" (ec, (i, k), kt) (k, kt) x
+        instOne rt t =
+            case rt of
+              ITForAll i k rt' -> checkKind (t, (i, k)) (tSubst i t rt')
+              tt -> internalError ("tCheck IAP: " ++ ppReadable (ec, tt))
+
+peelForAlls :: Int -> IType -> Maybe ([(Id, IKind)], IType)
+peelForAlls 0 t = Just ([], t)
+peelForAlls n (ITForAll i k t) = do (bks, body) <- peelForAlls (n - 1) t
+                                    return ((i, k) : bks, body)
+peelForAlls _ _ = Nothing
+
+-- whether the type binds any of the given variables
+bindsAny :: S.Set Id -> IType -> Bool
+bindsAny vs (ITForAll i _ t) = i `S.member` vs || bindsAny vs t
+bindsAny vs (ITAp f a) = bindsAny vs f || bindsAny vs a
+bindsAny _ _ = False
 
 kCheck :: Env -> IType -> Maybe IKind
 kCheck r (ITForAll i k t) = do
@@ -214,16 +263,40 @@ kCheck r (ITStr _) = return IKStr
 iGetKind :: IType -> Maybe IKind
 iGetKind = kCheck emptyEnv
 
+-- a kind error is an internal error
 kCheckErr :: Env -> IType -> IKind
-kCheckErr r t = fj $ kCheck r t
-  where fj = fromJustOrErr ("findK: " ++ ppReadable (r, t))
+kCheckErr r t =
+    -- A closed type has one kind in every environment, and its node keeps
+    -- that kind.  Nothing: an open type, an ill-kinded one, or the
+    -- free-variable cache is off; the walk finds the kind or the error.
+    case iTypeGroundKind t of
+      Just k  -> k
+      Nothing -> kCheckErrNode r t
+
+kCheckErrNode :: Env -> IType -> IKind
+kCheckErrNode r (ITForAll i k t) = let kr = kCheckErr (addK i k r) t
+                                   in  kr `seq` IKFun k kr
+kCheckErrNode r tc@(ITAp f a) =
+  case kCheckErr r f of
+    kf@(IKFun ka kr) ->
+        let ka' = kCheckErr r a
+        in  assert (ka' == ka) "ITAp" (tc, (f, kf), (ka', ka)) (ka', ka) kr
+    k -> internalError ("kCheck " ++ ppReadable (tc, k))
+kCheckErrNode r t@(ITVar i) =
+    case findK i r of
+      Just k -> k
+      Nothing -> internalError ("findK: " ++ ppReadable (r, t))
+kCheckErrNode _ (ITCon _ k _) = k
+kCheckErrNode _ (ITNum _) = IKNum
+kCheckErrNode _ (ITStr _) = IKStr
 
 tCheckIPackage :: Flags -> SymTab -> IPackage a -> Bool
-tCheckIPackage flags symt (IPackage pi _ _ ds atf_cache) =
+tCheckIPackage flags symt (IPackage pi _ _ ds) =
     let r  = emptyEnv
+        rules = buildATFRules flags symt
         defOK (IDef i t e _) =
             trace_icheck ("=== tCheckIPackage defOK: " ++ ppReadable i ++ " :: " ++ ppReadable t) $
-            let t' = tCheck flags symt atf_cache r (eqType flags symt) e
+            let t' = tCheck flags symt rules r (eqType flags symt) e
             in  assert (eqType flags symt r t' t) "defOK1"
                     (i,e,(t,t')) (t, t') True
     in  all defOK ds
@@ -234,9 +307,10 @@ tCheckIModule flags symt (IModule { imod_type_args  = iks,
                                     imod_rules      = rs,
                                     imod_interface  = ifc }) =
         let eqTy _ = (==) -- Just direct equality, no other manipulations.
+            rules = buildATFRules flags symt
             r = foldr (\ (i, k) r -> addK i k r) emptyEnv iks
             defOK (IDef i t e _) =
-                let t' = tCheck flags symt M.empty r eqTy e
+                let t' = tCheck flags symt rules r eqTy e
                 in  assert (t == t') "defOK2"
                         (i,e,(t,t')) (t, t') True
             ifcOK (IEFace i _ maybe_e maybe_r _ _) =
@@ -250,8 +324,8 @@ tCheckIModule flags symt (IModule { imod_type_args  = iks,
 
             rulesOK (IRules sps rs) = all ruleOK rs
             ruleOK (IRule { irule_pred = p , irule_body = a }) =
-                let tp = tCheck flags symt M.empty r eqTy p
-                    ta = tCheck flags symt M.empty r eqTy a
+                let tp = tCheck flags symt rules r eqTy p
+                    ta = tCheck flags symt rules r eqTy a
                 in
                     assert (tp == itBit1) "ruleOK p"
                         (p, tp) (p, tp) True &&

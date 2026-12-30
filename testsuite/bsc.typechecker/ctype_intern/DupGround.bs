@@ -1,0 +1,13 @@
+package DupGround where
+
+class Foo a where
+  foo :: a -> Action
+
+instance Foo (Maybe Bool) where
+  foo i = $display "first"
+
+x :: Maybe Bool
+x = Invalid
+
+instance Foo (Maybe Bool) where
+  foo i = $display "second"

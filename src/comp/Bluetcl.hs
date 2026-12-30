@@ -68,6 +68,7 @@ import ISyntaxUtil(itBool, itClock, itReset)
 import ASyntax
 import ASyntaxUtil
 import Pragma
+import DefProp
 import AScheduleInfo
 import AUses(MethodId(..))
 import VModInfo
@@ -724,7 +725,7 @@ tclPackage ("load":args) = do
 
   -- update the CImports and symbol table
   let (CPackage pid exps cimps impsigs cf defs incs) = tp_cpack g
-      mkCImp (_, _, bo_sig, (IPackage iid _ _ _ _), _) =
+      mkCImp (_, _, bo_sig, (IPackage iid _ _ _), _) =
           -- XXX is False OK here?
           CImpSign (getIdString iid) False bo_sig
       impsigs' = sortImportedSignatures ((map mkCImp bininfos) ++ impsigs)
@@ -765,6 +766,7 @@ tclPackage ["clear"] = do
                                      tp_hashmap = M.empty,
                                      tp_symtab  = emptySymtab,
                                      tp_cpack   = clrCPkg (tp_cpack gv) })
+  resetSynonymMemos
   return $ TLst []
 ---------
 tclPackage ["types",pkg] = do
@@ -831,7 +833,7 @@ addNewImports ims (CPackage pid exps imps impsigs cf defs incs) =
     (CPackage pid exps imps impsigs' cf defs incs)
     where impsigs' = impsigs ++ map addOneImport ims
           addOneImport :: (CSignature, IPackage a, String, String) -> CImportedSignature
-          addOneImport (cs, (IPackage iid _ _ _ _), _, _) =
+          addOneImport (cs, (IPackage iid _ _ _), _, _) =
               -- XXX Bool var for qual names?
               CImpSign (getIdString iid) False cs
 
@@ -863,7 +865,7 @@ tclDefs ("module":args) =
   let getOneMods :: String -> IO [Id]
       getOneMods pnm = do
         imp <- lookupImport pnm
-        let (IPackage _ _ pragmas _ _) = ip_ipkg imp
+        let (IPackage _ _ pragmas _) = ip_ipkg imp
             getMods (Pnoinline fs) = fs
             getMods (Pproperties m pps) = if (PPverilog `elem` pps)
                                           then [m]
@@ -1238,6 +1240,10 @@ tclModule ["methodconditions", modname] = do
            doProp (DefP_Method i) = [ tagStr "method" (getIdBaseString i) ]
            doProp (DefP_Instance i) = [ tagStr "instance" (getIdBaseString i) ]
            doProp DefP_NoCSE = []
+           -- lifted-dictionary evidence props live on IDefs, not ADefs
+           doProp (DefP_DictRendering {}) = []
+           doProp (DefP_DictKids {}) = []
+           doProp (DefP_DictTypes {}) = []
            convert :: ADef -> HTclObj
            convert (ADef i _t e ps) =
                 TLst $ [ TStr (getIdBaseString i)

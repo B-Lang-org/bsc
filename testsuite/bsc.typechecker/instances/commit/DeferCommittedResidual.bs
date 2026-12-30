@@ -1,0 +1,61 @@
+package DeferCommittedResidual where
+
+-- a class with a type function: tag -> output type
+class (TagVal :: * -> * -> *) tag tp | tag -> tp where
+  type ValOf tag = tp
+
+data TagB = TagB
+
+instance TagVal TagB Bool where { }
+
+-- a class with a two-parameter type function: kind + payload -> box type
+class (Boxing :: * -> * -> * -> *) s a ts | s a -> ts where
+  type BoxOf s a = ts
+
+data KindB = KindB
+
+struct (Boxed :: * -> *) i = {
+  value :: i ;
+  extra :: (UInt 2)
+ }
+ deriving (DefaultValue)
+
+instance Boxing KindB a (Boxed a) where { }
+
+struct (Pr :: * -> * -> *) i p = {
+  iv :: i ;
+  pv :: p
+ }
+ deriving (DefaultValue)
+
+-- innermost struct: has a type-function-typed field
+struct (Rec1 :: * -> *) l = {
+  num :: (UInt 4) ;
+  flag :: ValOf (l)
+ }
+ deriving (DefaultValue)
+
+-- mid struct: field type uses BOTH type functions
+struct (Rec2 :: * -> * -> *) s l = {
+  boxed :: BoxOf (s) (Pr (Rec1 (l)) (ValOf (l)))
+ }
+ deriving (DefaultValue)
+
+struct (Rec3 :: * -> * -> *) s l = {
+  rec2 :: Rec2 (s) (l)
+ }
+ deriving (DefaultValue)
+
+-- higher-order synonym hiding the tag
+type ApTags t = t KindB TagB
+type TopRec = ApTags Rec3
+
+mkBoxed :: i -> Boxed i
+mkBoxed i = Boxed { value = i; extra = 0 }
+
+mkPr :: i -> Pr i Bool
+mkPr i = Pr { iv = i; pv = True }
+
+t4 :: TopRec
+t4 = defaultValue { rec2 = defaultValue { boxed = mkBoxed $ mkPr $
+       defaultValue { flag = False } } }

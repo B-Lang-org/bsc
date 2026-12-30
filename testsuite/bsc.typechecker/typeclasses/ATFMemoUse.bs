@@ -1,0 +1,25 @@
+package ATFMemoUse where
+
+-- This package adds an instance for Foo, so here SzOf Foo is 7.  A
+-- reduction made while ATFMemoDef was compiled in the same bsc process
+-- must not be used for this package.
+
+import ATFMemoDef
+
+instance Sz Foo 7 where
+  szval _ = 100
+
+bx :: Box Foo
+bx = Box 100
+
+unB :: Box Foo -> Bit 7
+unB (Box b) = b
+
+{-# verilog sysATFMemoUse #-}
+sysATFMemoUse :: Module Empty
+sysATFMemoUse = module
+  rules
+    "test": when True ==>
+      action
+        $display "B %b" (unB bx)
+        $finish 0

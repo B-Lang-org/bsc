@@ -1,0 +1,91 @@
+# Strings that are read back from .bo and .ba files
+
+# ReaderStrings.bsv is written by this script, so that every file of this
+# directory is plain ASCII. Its second string has characters of two, three
+# and four bytes in UTF-8 (U+00E9, U+03B1, U+2192 and U+1D538, with a blank
+# between them), given here as bytes in hex.
+set f [open [file join [absolute $srcdir] $subdir ReaderStrings.bsv] wb]
+puts $f {package ReaderStrings;}
+puts $f {}
+puts $f {// Strings for reader.exp: a marker that it finds in the .bo and .ba files,}
+puts $f {// a string with characters of two, three and four bytes in UTF-8, and an}
+puts $f {// empty string}
+puts $f {}
+puts $f {String marker = "reader_marker_string";}
+puts $f {}
+puts -nonewline $f {String multibyte = "}
+puts -nonewline $f [binary format H* c3a920ceb120e2869220f09d94b8]
+puts $f {";}
+puts $f {}
+puts $f {String empty = "";}
+puts $f {}
+puts $f {endpackage}
+close $f
+
+# The multi-byte string and the empty string come back from
+# ReaderStrings.bo unchanged: the output shows their lengths and code points
+compile_pass ReaderStrings.bsv "" 1
+test_c_veri_bsv Reader
+
+# A damaged .bo or .ba file gives an error message, not a crash.
+# compile_fail and link_objects_fail also pass when the compiler dies from
+# a signal, so every case looks for the message as well.
+
+set eof_msg {unexpected end of byte stream}
+
+# Replace the bytes of a file by the result of a script over them ($data)
+proc rewrite_bytes { file body } {
+    global srcdir
+    global subdir
+    set path [file join [absolute $srcdir] $subdir $file]
+    set f [open $path rb]
+    set data [read $f]
+    close $f
+    set data [apply [list data $body] $data]
+    set f [open $path wb]
+    puts -nonewline $f $data
+    close $f
+}
+
+# Overwrite the length of the string $marker, and as many of the bytes
+# after it as needed, with the bytes $hex. The file keeps its size.
+# A number is stored as base 254 digits, most significant first, and then
+# the byte 254, or 255 for a negative number.
+proc set_length { data marker hex } {
+    set field [binary format cc [string length $marker] 254]
+    set pos [string first $field$marker $data]
+    if { $pos < 0 } { error "length of `$marker' not found" }
+    set bytes [binary format H* $hex]
+    set last [expr {$pos + [string length $bytes] - 1}]
+    return [string replace $data $pos $last $bytes]
+}
+
+# Each damage and the message that it gives: the last byte is missing (the
+# footer is then not where the reader looks for it), a string has the length
+# 2^63-1, a string has the length -1
+set damages {}
+lappend damages {string range $data 0 end-1} {malformed container (footer)}
+lappend damages {set_length $data reader_marker_string 8738e2378988047ffe} $eof_msg
+lappend damages {set_length $data reader_marker_string 01ff} $eof_msg
+
+# Reader.bsv displays the marker, so a reader that decodes a definition
+# only when it is used reaches the damaged string too
+copy ReaderStrings.bo ReaderStringsGood.bo
+foreach {damage msg} $damages {
+    copy ReaderStringsGood.bo ReaderStrings.bo
+    rewrite_bytes ReaderStrings.bo $damage
+    compile_fail Reader.bsv "-verilog" 1
+    find_n_strings [make_bsc_output_name Reader.bsv] $msg 1
+}
+copy ReaderStringsGood.bo ReaderStrings.bo
+
+if { $ctest == 1 } {
+    copy sysReader.ba sysReaderGood.ba
+    foreach {damage msg} $damages {
+        copy sysReaderGood.ba sysReader.ba
+        rewrite_bytes sysReader.ba $damage
+        link_objects_fail {sysReader} sysReader
+        find_n_strings [make_bsc_ccomp_output_name sysReader] $msg 1
+    }
+    copy sysReaderGood.ba sysReader.ba
+}

@@ -1,0 +1,10 @@
+first | RelP::Inner | Alias RelP::Inner Bit#(8) {position {relv1/RelP.bsv 3 17}}
+first | RelP::Outer | Alias RelP::Outer Bit#(8) {position {relv1/RelP.bsv 4 15}}
+first | RelP::MOuter | Alias RelP::MOuter Maybe#(Bit#(8)) {position {relv1/RelP.bsv 5 23}}
+first | RelP::SR | Struct RelP::SR {members {{Bit#(8) f {width 8}} {Bool g {width 1}}}} {width 9} {position {relv1/RelP.bsv 6 37}}
+first | bitify | ALIAS Bit#(8) 0 {} {}
+second | RelP::Inner | Alias RelP::Inner Bit#(16) {position {relv2/RelP.bsv 3 18}}
+second | RelP::Outer | Alias RelP::Outer Bit#(16) {position {relv2/RelP.bsv 4 15}}
+second | RelP::MOuter | Alias RelP::MOuter Maybe#(Bit#(16)) {position {relv2/RelP.bsv 5 23}}
+second | RelP::SR | Struct RelP::SR {members {{Bit#(16) f {width 16}} {Bool g {width 1}}}} {width 17} {position {relv2/RelP.bsv 6 37}}
+second | bitify | ALIAS Bit#(16) 0 {} {}

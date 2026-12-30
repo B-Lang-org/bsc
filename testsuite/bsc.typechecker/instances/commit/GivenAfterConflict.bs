@@ -1,0 +1,15 @@
+package GivenAfterConflict where
+
+-- The catch-all instance conflicts with the Bit 8 result, but the
+-- given of "f" discharges the constraint once the argument type of
+-- "encode" is known to be "t": a conflict with the instances must not
+-- be reported while a given may still apply.
+
+class Encode a b | a -> b where
+  encode :: a -> b
+
+instance Encode a Bool where
+  encode _ = True
+
+f :: (Encode t (Bit 8)) => t -> Bit 8
+f x = encode $ x

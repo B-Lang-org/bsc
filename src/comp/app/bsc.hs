@@ -15,7 +15,7 @@ import System.Directory(getDirectoryContents, doesFileExist, getCurrentDirectory
 import System.Time(getClockTime, ClockTime(TOD)) -- XXX: from old-time package
 import Data.Char(isSpace, ord)
 import Data.List(intersect, nub, partition, intersperse, sort,
-            isPrefixOf, isSuffixOf, unzip5, intercalate, foldl')
+            isPrefixOf, isSuffixOf, unzip5, intercalate)
 import Data.Time.Clock.POSIX(getPOSIXTime)
 import Data.Maybe(isJust, isNothing)
 import Numeric(showOct)
@@ -88,16 +88,25 @@ import VModInfo(VPathInfo, VPort)
 import Deriving(derive)
 import SymTab
 import MakeSymTab(mkSymTab, cConvInst, getPackagesUsedInTypes)
-import TypeCheck(cCtxReduceIO, cTypeCheck, mergeCATFCaches)
+import TypeCheck(cCtxReduceIO, cTypeCheck)
 import PoisonUtils(mkPoisonedCDefn)
 import GenSign(genUserSign, genEverythingSign)
+import CQualifyClassDefaults(qualifyClassDefaults)
 import Simplify(simplify)
-import ISyntax(IPackage(..), IModule(..), IATFCache, mergeIATFCaches,
+import ISyntax(IPackage(..), IModule(..),
                IEFace(..), IDef(..), IExpr(..), fdVars)
 import ISyntaxUtil(iMkRealBool, iMkLitSize, iMkString{-, itSplit -}, isTrue)
 import InstNodes(getIStateLocs, flattenInstTree)
-import IConv(iConvPackage, iConvDef)
-import FixupDefs(fixupDefs, updDef)
+import IConv(iConvPackage, iConvDef, iConvTStats)
+import CType(cTypeConsStats)
+import GroundCType(groundCTypeStats)
+import BinData(binTypeStats)
+import LiftDicts(liftDictsPkg, liftDictsWrapper,
+                 LiftDictsContext, prepareLiftDictsContext,
+                 reserveLiftDictsNames)
+import ISimpDicts(iSimpDicts)
+import FixupDefs(fixupDefs, updDef, mkDictBuckets, DictEvMap, DictRedirects,
+                 mkDictEvMapAndRedirects, extendDictRedirects)
 import ISyntaxCheck(tCheckIPackage, tCheckIModule)
 import ISimplify(iSimplify)
 import BinUtil(BinMap, HashMap, readImports, replaceImportedSignatures)
@@ -183,7 +192,7 @@ main = do
     hSetEncoding stderr utf8
     args <- getArgs
     -- bsc can raise exception,  catch them here  print the message and exit out.
-    bsCatch (hmain args `CE.catch` dumpInternTable)
+    bsCatch (hmain args `CE.catch` dumpInternTable) `CE.finally` ctypeStatsDump
 
 -- Hidden flag -trace-intern-table: a bsc that ends with status 0 writes its
 -- whole table, interning nothing, to $BSC_INTERN_DUMP or else to
@@ -222,6 +231,19 @@ dumpInternTable status = do
 {-# NOINLINE internDumpFile #-}
 internDumpFile :: IORef (Maybe FilePath)
 internDumpFile = unsafePerformIO (newIORef Nothing)
+
+-- -trace-ctype-stats: the construction, interning and conversion-memo
+-- counters, on every exit path so that a failing compile still reports
+-- what it built
+ctypeStatsDump :: IO ()
+ctypeStatsDump =
+    when ("-trace-ctype-stats" `elem` progArgs) $ do
+      stats <- concat <$> sequence [cTypeConsStats, groundCTypeStats,
+                                    iConvTStats, binTypeStats]
+      mapM_ (\ (k, v) -> putStrLnF ("CTYPE-STAT " ++ k ++ " " ++ show v))
+            stats
+
+-- Use with hugs top level
 
 
 -- Use with hugs top level
@@ -457,7 +479,7 @@ compilePackage
 
     -- Reduce the contexts as far as possible
     start flags DFctxreduce
-    (mctx, pkgsUsedInCtxReduce, atfCacheFromCtxReduce) <- cCtxReduceIO errh flags symt11 mder
+    (mctx, pkgsUsedInCtxReduce) <- cCtxReduceIO errh flags symt11 mder
     t <- dump errh flags t DFctxreduce dumpnames mctx
 
     -- Rebuild the symbol table because CtxReduce has possibly changed
@@ -473,7 +495,7 @@ compilePackage
 
     -- Type check and insert dictionaries
     start flags DFtypecheck
-    (mod, tcErrors, pkgsUsedInCode, ctypeATFCache) <- cTypeCheck errh flags symt minst
+    (mod, tcErrors, pkgsUsedInCode) <- cTypeCheck errh flags symt minst
     --putStr (ppReadable mod)
     t <- dump errh flags t DFtypecheck dumpnames mod
 
@@ -503,12 +525,28 @@ compilePackage
     t <- dump errh flags t DFsimplified dumpnames mod'
     stats flags DFsimplified mod'
 
+    -- Lift dictionaries to top level (constructed directly as IDefs
+    -- over interned types; iConvPackage splices them into the package)
+    start flags DFliftdicts
+    let (mod_lifted, lifted_defs) =
+            if liftDicts flags then liftDictsPkg errh flags symt mod'
+            else (mod', [])
+    t <- dump errh flags t DFliftdicts dumpnames mod_lifted
+    stats flags DFliftdicts mod_lifted
+
+    -- Retain only local instance types and reserved names for wrapper lifting,
+    -- allowing the typechecked source bodies to be released after IConv.
+    let !wrapper_dict_context =
+            if liftDicts flags && not (null gens)
+            then Just $! prepareLiftDictsContext
+                            [i | IDef i _ _ _ <- lifted_defs] mod_lifted
+            else Nothing
+
     --------------------------------------------
     -- Convert to internal abstract syntax
     --------------------------------------------
     start flags DFinternal
-    let combinedATFCache = mergeCATFCaches ctypeATFCache atfCacheFromCtxReduce
-    imod <- iConvPackage errh flags symt combinedATFCache mod'
+    imod <- iConvPackage errh flags symt lifted_defs mod_lifted
     t <- dump errh flags t DFinternal dumpnames imod
     when (showISyntax flags) (putStrLnF (show imod))
     iPCheck flags symt imod "internal"
@@ -530,9 +568,9 @@ compilePackage
             [(String, IExpr a)] ->
             (IPackage a) ->
             (IPackage a)
-        adjEnv env (IPackage i lps ps ds atfCache)
+        adjEnv env (IPackage i lps ps ds)
                             | getIdString i == "Prelude" =
-                    IPackage i lps ps (map adjDef ds) atfCache
+                    IPackage i lps ps (map adjDef ds)
             where
                 adjDef (IDef i t x p) =
                     case lookup (getIdString (unQualId i)) env of
@@ -545,7 +583,21 @@ compilePackage
         -- so they can be put into the current IPackage for linking info
         binmods = zip (map (adjEnv env) binmods0) pkgsigs
 
-    t <- dump errh flags t DFbinary dumpnames binmods
+        -- The lifted-dictionary buckets used by "fixupDefs" and
+        -- "updDef" depend only on the imported packages ("binmods"),
+        -- which are fixed for the entire compile; so build them once
+        -- here and thread them through, rather than rebuilding them on
+        -- every call (once per compile plus once per synthesized
+        -- module, via "updDef").
+        dictBuckets = mkDictBuckets binmods
+
+    -- The imported packages' def bodies are decoded lazily (GenBin);
+    -- "dump" deepseqs its argument, which would decode every body of
+    -- every import here.  Force and print them only when -dbinary asks
+    -- for the dump; otherwise just record the phase.
+    t <- if hasDump flags DFbinary
+         then dump errh flags t DFbinary dumpnames binmods
+         else dumpStr errh flags t DFbinary dumpnames ""
 
     -- For "genModule" we construct a symbol table that includes all defs,
     -- not just those that are user visible.
@@ -559,29 +611,30 @@ compilePackage
     t <- dump errh flags t DFsympostbinary dumpnames mint
 
     start flags DFfixup
-    let (imodf, alldefsList) = fixupDefs imod binmods
+    -- the canonical-dictionary redirect map, computed once for the
+    -- whole compile (see mkDictRedirects); "updDef" reuses it per
+    -- synthesized module instead of rebuilding the evidence map over
+    -- every imported def each time
+    let (dictEvMap, dictRedirects) = mkDictEvMapAndRedirects dictBuckets imod binmods
+    let (imodf, alldefsList) = fixupDefs dictRedirects imod binmods
     let alldefs = M.fromList [(i, e) | IDef i _ e _ <- alldefsList]
     iPCheck flags symt imodf "fixup"
     t <- dump errh flags t DFfixup dumpnames imodf
 
+    start flags DFisimpdicts
+    let imodsd = iSimpDicts imodf
+    iPCheck flags symt imodsd "isimpdicts"
+    t <- dump errh flags t DFisimpdicts dumpnames imodsd
+
     start flags DFisimplify
     let imods :: IPackage HeapData
-        imods = iSimplify imodf
+        imods = iSimplify imodsd
     iPCheck flags symt imods "isimplify"
     t <- dump errh flags t DFisimplify dumpnames imods
     stats flags DFisimplify imods
 
-    -- The ATF cache used during elaboration: this package's entries unioned
-    -- with the entries of every (transitively) loaded import.  This union is
-    -- only ever held in memory; each .bo file stores just its own package's
-    -- entries.  The union covers the full transitive closure because
-    -- "binmods" does: each .bo's ipkg_depends records its writer's entire
-    -- loaded closure (see ipkg_sigs in fixupDefs).
-    let elabATFCache = foldl' mergeIATFCaches (ipkg_atf_cache imods)
-                              [ ipkg_atf_cache m | (m, _) <- binmods ]
-
     let orderGens :: IPackage HeapData -> [WrapInfo] -> [WrapInfo]
-        orderGens (IPackage pid _ _ ds _) gs =
+        orderGens (IPackage pid _ _ ds) gs =
                 --trace (ppReadable (gis, g, os)) $
                                               map get os
           where gis = [ qualId pid i
@@ -606,7 +659,7 @@ compilePackage
                     "\n")
 
     let getDef :: IPackage a -> Id -> IDef a
-        getDef (IPackage _ _ _ ds _) i =
+        getDef (IPackage _ _ _ ds) i =
            case [ d | d@(IDef i' _ _ _) <- ds, unQualId i == unQualId i' ] of
                 [ d ] -> d
                 _ -> internalError ("No definition for " ++ pfpString i)
@@ -617,9 +670,11 @@ compilePackage
     --   doesn't update "alldefs"; this is likely OK because it is only used
     --   to build undefined values (in IExpand) and to insert RWires
     --   (in AAddSchedAssumps)
-    let gen :: (IPackage HeapData, Bool) -> [WrapInfo] -> IO (IPackage HeapData, Bool)
-        gen (im, !success) []  = return (im, success)
-        gen (im, !success) (wi@(WrapInfo { mod_nm = i, wrapped_mod = i' }) : xs) = do
+    let gen :: Maybe LiftDictsContext -> DictEvMap -> DictRedirects ->
+               (IPackage HeapData, Bool) -> [WrapInfo] ->
+               IO (IPackage HeapData, Bool)
+        gen _ _ _ (im, !success) []  = return (im, success)
+        gen dict_context dict_evmap dict_redirects (im, !success) (wi@(WrapInfo { mod_nm = i, wrapped_mod = i' }) : xs) = do
             let (mfile, mpkg, _) = dumpnames
                 dumpnames' = (mfile, mpkg, Just (getIdString (unQualId i)))
                 fwrapper = i `elem` map (\ (i, _, _, _, _) -> i) funcs
@@ -631,7 +686,7 @@ compilePackage
                 def_comp = do
                   def <- genModule errh wi fwrapper flags dumpnames'
                              prefix (getIdBaseString pkgId)
-                             internalSymt alldefs elabATFCache (getDef im i')
+                             internalSymt alldefs (getDef im i')
                   return (def, True)
                 ex_comp s = do
                   hFlush stdout >> hPutStr stderr s
@@ -656,33 +711,54 @@ compilePackage
             -- but multiple-error-reporting chose to keep going;
             -- since it will already appear as a user error, no need for
             -- an internal error
-            (idef, ok2) <- compileCDefToIDef errh flags dumpnames' symt imods def
+            -- Use the accumulated package so names emitted by the main pass
+            -- and earlier wrappers remain reserved.  The host context
+            -- supplies local instance types that are absent from SymTab.
+            (idef, wrap_lifted_defs, ok2)
+                <- compileCDefToIDef errh flags dumpnames' symt
+                                    dict_context im def
 
             t <- getNow
             start flags DFwrapper_fixup
+            -- Keep the auxiliary definitions in the package before fixup
+            -- ties their references and those of the replacement wrapper.
+            let im_lifted = if null wrap_lifted_defs then im
+                            else im { ipkg_defs = ipkg_defs im ++ wrap_lifted_defs }
             -- Replace the pre-synthesis definition for a module with its
             -- post-synthesis definition, and update the package's cyclic
             -- references
             -- XXX Note that alldefs is not updated here.  This works
             -- XXX because the defs we use from it will not have changed.
-            let im' = updDef idef im binmods
+            let (dict_evmap', dict_redirects') =
+                    extendDictRedirects dictBuckets dict_evmap
+                                        wrap_lifted_defs dict_redirects
+                im' = updDef dict_redirects' idef im_lifted binmods
             t <- dump errh flags t DFwrapper_fixup dumpnames' im'
 
             t <- dump errh flags tStartWrapper DFwrappercomp dumpnames' idef
+            -- Reserve names even when fixup removed their definitions.  Force
+            -- the projection so the context does not retain dictionary bodies.
+            let !dict_context' = case dict_context of
+                    Nothing -> Nothing
+                    Just context -> Just $! reserveLiftDictsNames
+                        [i | IDef i _ _ _ <- wrap_lifted_defs] context
             -- recurse for each module in [WrapInfo]
-            gen (im', success && ok && ok2) xs
+            gen dict_context' dict_evmap' dict_redirects' (im', success && ok && ok2) xs
 
 
-    (imodr, success) <- gen (imods, True) ordgens
+    (imodr, success) <- gen wrapper_dict_context dictEvMap dictRedirects (imods, True) ordgens
 
     t <- getNow
     -- Finally, generate interface files
     start flags DFwriteBin
 
+    -- Class defaults remain source templates in signatures, so record their
+    -- defining scope once before generating either view of the signature.
+    let msign = qualifyClassDefaults errh symt mctx
     -- Generate the user-visible type signature
-    (bi_sig, pkgsUsedInExports) <- genUserSign errh symt mctx
+    (bi_sig, pkgsUsedInExports) <- genUserSign errh symt msign
     -- Generate a type signature where everything is visible
-    bo_sig <- genEverythingSign errh symt mctx
+    bo_sig <- genEverythingSign errh symt msign
 
     -- Check for unused imports by combining packages from all three sources
     let (CPackage _ _ imports _ _ _ _) = mctx
@@ -721,7 +797,6 @@ genModule ::
     String -> -- source package name
     SymTab ->
     M.Map Id (IExpr HeapData) ->
-    IATFCache ->
     IDef HeapData ->
     IO (CDefn)
 
@@ -736,7 +811,6 @@ genModule
     srcName
     symt
     alldefs
-    atf_cache
     def  =
 
   do
@@ -753,7 +827,7 @@ genModule
 
     -- "run" it
     start flags DFexpanded
-    imod0 <- iExpand errh flags symt alldefs atf_cache fwrapper pps def
+    imod0 <- iExpand errh flags symt alldefs fwrapper pps def
     iMCheck flags symt imod0 "expanded"
     t <- dump errh flags t DFexpanded dumpnames imod0
     when (showIESyntax flags) (putStrLnF (show imod0))
@@ -2243,33 +2317,49 @@ missingUserFiles flags cSrcFiles = filterM cantFind cSrcFiles
 -- ===============
 
 compileCDefToIDef :: ErrorHandle -> Flags -> DumpNames -> SymTab ->
-                     IPackage a -> CDefn -> IO (IDef a, Bool)
-compileCDefToIDef errh flags dumpnames symt ipkg def =
+                     Maybe LiftDictsContext -> IPackage a -> CDefn ->
+                     IO (IDef a, [IDef a], Bool)
+compileCDefToIDef errh flags dumpnames symt host_context ipkg def =
  do
     let pkgid = ipkg_name ipkg
     let cpkg0 = CPackage pkgid (Left []) [] [] [] [def] []
+        taken_ids = [ i | IDef i _ _ _ <- ipkg_defs ipkg ]
     t <- getNow
 
     start flags DFwrapper_ctxreduce
-    (cpkg_ctx, _, _) <- cCtxReduceIO errh flags symt cpkg0
+    (cpkg_ctx, _) <- cCtxReduceIO errh flags symt cpkg0
     t <- dump errh flags t DFwrapper_ctxreduce dumpnames cpkg_ctx
 
     start flags DFwrapper_typecheck
-    (cpkg_chk, tcErrors, _usedPkgs, _wrapperATFCache) <- cTypeCheck errh flags symt cpkg_ctx
+    (cpkg_chk, tcErrors, _usedPkgs) <- cTypeCheck errh flags symt cpkg_ctx
     t <- dump errh flags t DFwrapper_typecheck dumpnames cpkg_chk
 
     start flags DFwrapper_simplified
     let cpkg_simp = simplify flags cpkg_chk
-        def' = case cpkg_simp of
-                 (CPackage _ _ _ _ _ [d] _) -> d
-                 _ -> internalError "compileCDefToIDef: unexpected number of defs"
     t <- dump errh flags t DFwrapper_simplified dumpnames cpkg_simp
 
+    -- Match the package pipeline: share dictionary evidence before IConv
+    -- expands it at each use in the wrapper.
+    start flags DFwrapper_liftdicts
+    let (cpkg_lift, lifted_defs) =
+            case host_context of
+                Just context ->
+                    liftDictsWrapper errh flags symt taken_ids context cpkg_simp
+                Nothing -> (cpkg_simp, [])
+        def' = case cpkg_lift of
+                 (CPackage _ _ _ _ _ [d] _) -> d
+                 _ -> internalError "compileCDefToIDef: unexpected number of defs"
+    t <- dump errh flags t DFwrapper_liftdicts dumpnames cpkg_lift
+
     start flags DFwrapper_internal
-    let idef = iConvDef errh flags symt ipkg def'
+    -- Resolve the rewritten wrapper against both existing and newly lifted
+    -- definitions; the caller retains the new definitions in the package.
+    let ipkg_lifted = if null lifted_defs then ipkg
+                      else ipkg { ipkg_defs = ipkg_defs ipkg ++ lifted_defs }
+        idef = iConvDef errh flags symt ipkg_lifted def'
     t <- dump errh flags t DFwrapper_internal dumpnames idef
 
-    return (idef, not tcErrors)
+    return (idef, lifted_defs, not tcErrors)
 
 -- ===============
 

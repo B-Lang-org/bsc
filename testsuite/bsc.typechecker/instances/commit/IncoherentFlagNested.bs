@@ -1,0 +1,57 @@
+package IncoherentFlagNested where
+
+-- With -incoherent-instance-matches, Which (Maybe y) o can be matched
+-- by the first-written instance while "y" is unknown.  That match is
+-- not final, so the match for Par (T y) o above it must not be
+-- committed with it: once "y" is known to be Bool both expressions
+-- select the Maybe Bool instance, whatever the order of their
+-- arguments.
+
+class Which a o | a -> o where
+  which :: a -> o
+
+instance (Bits a n) => Which (Maybe a) (Bit 8) where
+  which _ = 1
+
+instance Which (Maybe Bool) (Int 8) where
+  which _ = 2
+
+data T x = T x
+
+class Par a o | a -> o where
+  par :: a -> o
+
+instance (Which (Maybe x) o) => Par (T x) o where
+  par (T x) = which (Just x)
+
+class Fix k r | k -> r where
+  fixr :: k -> r -> Bool
+
+data K = K
+
+instance Fix K Bool where
+  fixr _ _ = True
+
+pickL :: a -> Bool -> a
+pickL x _ = x
+
+pickR :: Bool -> a -> a
+pickR _ x = x
+
+show8 :: (Bits a 8) => a -> Bit 8
+show8 = pack
+
+valA :: Bit 8
+valA = (\ y -> show8 (pickL (par (T y)) (fixr K y))) (unpack 0)
+
+valB :: Bit 8
+valB = (\ y -> show8 (pickR (fixr K y) (par (T y)))) (unpack 0)
+
+{-# verilog sysIncoherentFlagNested #-}
+sysIncoherentFlagNested :: Module Empty
+sysIncoherentFlagNested =
+  module
+    rules
+      when True ==> do
+        $display "%d %d" valA valB
+        $finish 0

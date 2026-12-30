@@ -194,6 +194,16 @@ proc which_showrules {} {
     return $showrules
 }
 
+# bluehs is optional, and its tests run only if it exists
+proc which_bluehs {} {
+    global env
+
+    if [info exists env(BLUEHS)] then {
+        return [absolute_filename $env(BLUEHS)]
+    }
+    return ""
+}
+
 proc which_os {} {
     global env
     if {! [info exists env(OSTYPE)]} {
@@ -984,6 +994,11 @@ proc make_vexe_name { file } {
 }
 proc make_syscexe_name { file } {
     set filename [format "%s.syscexe" $file ]
+    return $filename
+}
+
+proc make_bluehs_output_name { script } {
+    set filename "$script.bluehs-out"
     return $filename
 }
 
@@ -3558,6 +3573,7 @@ proc bsc_initialize {} {
     global ghc_version
     global bsdir
     global showrules
+    global bluehs
 
     global DO_INTERNAL_CHECKS
 
@@ -3586,6 +3602,9 @@ proc bsc_initialize {} {
 
         # Find the showrules tool
         set showrules [which_showrules]
+
+        # Find bluehs, if it is installed
+        set bluehs [which_bluehs]
 
         # Add the test prelude to the BSC_OPTIONS
 	# XXX This may no longer be necessary, now that the tools

@@ -17,3 +17,47 @@ compare_file UninitializedStruct.bs.bsc-vcomp-out
 
 # We can still piecewise-define members of a higher-rank member of a struct
 test_c_veri_bsv UninitializedStructBSV
+
+# Polymorphic fields: a field value that forces
+# the field's quantified variable to a concrete type, to another
+# quantified variable, or to a rigid variable of the enclosing
+# signature must be rejected at the offending expression.
+compile_fail_error HRBadRet.bs T0020
+compile_fail_error HRConfuse.bs T0020
+compile_fail_error HREscape.bs T0020
+
+# A proviso'd polymorphic field: the field's given discharges the
+# body's wanted at construction, and selection instantiates freshly
+# at each use.
+compile_pass HRProviso.bs
+
+# Struct update re-checks the new value against the field's scheme;
+# the updated value still instantiates at two different types.
+compile_pass HRUpdate.bs
+
+# An outward escape through an enclosing METAVARIABLE (an unannotated
+# binder): previously accepted and failed as an elaboration internal
+# error; the scope check reports it at the field.
+compile_fail_error HREscape2.bs T0161
+compare_file HREscape2.bs.bsc-out
+
+# ... also when only the default type of a literal completes the inputs
+# of a functional dependency whose result is the outer variable
+compile_fail_error HREscapeDefault.bs T0161
+compile_pass HRDefaultNoEscape.bs
+
+# each escaping variable is reported with its own capturers, and a
+# temporary of the typechecker is not named
+compile_fail_error HREscapeTwoVars.bs T0161
+compare_file HREscapeTwoVars.bs.bsc-out
+compile_fail_error HREscapeTemp.bs T0161
+compare_file HREscapeTemp.bs.bsc-out
+
+# a variable that the implicit condition of a method binds is bound
+# outside the method's type variables
+compile_fail_error HREscapeGuard.bs T0161
+
+# the development check of the invariant finds nothing in these
+erase HRUpdate.bo
+compile_pass HRUpdate.bs {-check-subst-bound}
+compile_fail_error HREscape2.bs T0161 1 {-check-subst-bound}

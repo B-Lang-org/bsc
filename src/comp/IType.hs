@@ -385,9 +385,7 @@ mkITVar :: Id -> IType
 mkITVar i
     | getIdQual i /= fsEmpty =
         internalError ("IType.mkITVar: qualified type variable: " ++ show i)
-    | otherwise =
-        let ti = tidyTypeId i
-        in  ti `deepseq` assertConstructedNF "mkITVar" (ITVar_ ti)
+    | otherwise = ITVar_ (tidyTypeId i)
 
 -- ITCon leaves are interned by qualified name.  Soundness rests on
 -- the one-tycon-per-qualified-name invariant (front-end enforced,

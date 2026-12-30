@@ -1,0 +1,35 @@
+package ATFCtxTFun where
+
+-- The instance context has a numeric type function in a result
+-- position: Bits (UInt 5) gives 5, and TAdd k 1 = 5 has to be solved
+-- for k.  The application PeelOf (W (UInt 5)) first exists at
+-- elaboration, when chkP is elaborated at W (UInt 5).
+
+data W a = W a
+
+class Peel a k | a -> k where
+  type PeelOf a = k
+  peel :: a -> Bit k
+
+instance (Bits a (TAdd k 1)) => Peel (W a) k where
+  peel (W x) = truncate (pack x)
+
+data Boxed a = Boxed (Bit (PeelOf a))
+
+wrapP :: (Peel a k) => a -> Boxed a
+wrapP x = Boxed (peel x)
+
+chkP :: (Peel a k) => a -> Bool
+chkP x = case wrapP x of
+           Boxed b -> msb b == 1
+
+{-# verilog sysATFCtxTFun #-}
+sysATFCtxTFun :: Module Empty
+sysATFCtxTFun = module
+  r :: Reg (UInt 5) <- mkReg 12
+  rules
+    "test": when True ==>
+      action
+        let result = chkP (W r)
+        $display "result: %b" (pack result)
+        $finish 0

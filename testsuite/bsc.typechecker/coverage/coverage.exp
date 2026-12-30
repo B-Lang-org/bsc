@@ -1,0 +1,43 @@
+# Tests for the fundep coverage condition (T0160) and the
+# coherence-annotation surface syntax.
+
+# an instance whose determined position is an uncovered variable:
+# the same inputs can be satisfied with many different results
+# (erase first: `bsc -u' prints no warning for a package whose output
+# from a previous run is up to date)
+erase Uncov.bo
+compile_pass_warning Uncov.bsv T0160
+
+# the incoherent annotation declares the relational intent: no warning
+compile_pass_no_warning UncovInc.bsv
+
+# determined positions covered through the instance's provisos: quiet
+compile_pass_no_warning Covered.bsv
+
+# the annotations are soft keywords: still usable as identifiers
+compile_pass SoftKeyword.bsv
+
+# type synonyms in the instance head are expanded before the check: a
+# parameter that a synonym drops is not covered by that position
+erase SynonymDropsParam.bo
+compile_pass_warning SynonymDropsParam.bs T0160
+
+# ... and a variable that occurs only in a dropped synonym parameter of
+# a determined position needs no coverage
+compile_pass_no_warning SynonymHidesNoVar.bs
+
+# one warning per instance, naming each variable once, in the order in
+# which the instance writes them
+erase TwoVars.bo
+compile_pass_warning TwoVars.bs T0160
+compare_file TwoVars.bs.bsc-out
+erase TwoDeps.bo
+compile_pass_warning TwoDeps.bs T0160
+compare_file TwoDeps.bs.bsc-out
+
+# the annotations are printed in the syntax that the parser accepts
+erase CoherencePrint.bo
+compile_pass CoherencePrint.bsv {-dparsed}
+find_n_strings CoherencePrint.bsv.bsc-out {typeclass incoherent Which} 1
+find_n_strings CoherencePrint.bsv.bsc-out {typeclass coherent Other} 1
+find_n_strings CoherencePrint.bsv.bsc-out {typeclass Plain} 1

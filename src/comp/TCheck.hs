@@ -5,13 +5,12 @@ import Data.List
 import Control.Monad(when, unless)
 import qualified Data.Map as M
 import qualified Data.Set as S
-import qualified GraphWrapper as GW
 import Data.Ix(range)
 
 import ListMap(lookupWithDefaultBy)
 import SCC(scc)
 import Util(findDup, concatMapM,
-            headOrErr, initOrErr, lastOrErr, fromJustOrErr)
+            headOrErr, initOrErr, lastOrErr)
 import Util(fst3)
 import IntLit
 import IntegerUtil(mask)
@@ -35,10 +34,11 @@ import Assump
 import TIMonad
 import TCPat
 import TCMisc
+import StdPrel(isPreClass)
 import CtxRed
 import CSyntax
 import CSyntaxUtil
-import CFreeVars(getFVDl, getFVE, fvSetToFreeVars)
+import CFreeVars(getFVDl)
 import CType(noTyVarNo, getTyVarId, getArrows, isTConArrow, leftTyCon,
              isTypeBit, isTypeString, isTypeUnit, isTypePrimAction, isTVar, isUpdateable,
              isTypeActionValue, isTypeActionValue_, getActionValueArg,
@@ -47,7 +47,6 @@ import VModInfo(VSchedInfo, VFieldInfo(..), VArgInfo(..), VPort)
 import SchedInfo(SchedInfo(..), MethodConflictInfo(..))
 import SymTab
 import Pragma(PProp(..))
-import CSubst
 import ForeignFunctions(toAVId)
 import CFreeVars(getFQTyVarsT)
 -------
@@ -510,10 +509,11 @@ tiExpr as td (CBinOp e1 op e2) = tiExpr as td (cVApply op [e1, e2])
 tiExpr as td (CHasType (CAny {}) qt@(CQType [_] nt)) | nt == noType = do
     qual_type <- mkQualType qt
     case qual_type of
-      [PredWithPositions p poss] :=> _ -> do
+      [PredWithPositions p poss _] :=> _ -> do
           -- poss is probably a list of only one position
-          VPred i pwp <- mkVPredFromPred poss p
-          let pwp' = addPredPositions pwp poss
+          vp <- mkVPredFromPred poss p
+          let VPred i pwp = vp
+              pwp' = addPredPositions pwp poss
           return ([VPred i pwp'], CVar i)
       _ -> internalError ("tiExpr: unexpected mkQualType result")
 
@@ -2453,7 +2453,9 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     -- from the given constraints "eqs"
     -- ps' = the unsolved constraints
     -- sbs2 = new bindings (new dictionaries defined from given dictionaries)
-    (ps', sbs2)     <- satisfy eqs (apSub s0 ps)
+    -- ("Stream" variant: the numeric residuals are decided once for
+    -- this definition, below, not at the end of every satisfy pass)
+    (ps', sbs2)     <- satisfyStream eqs (apSub s0 ps)
 
     satTraceM ("tiExpl " ++ ppReadable i ++ " ps'(satisfy): " ++ ppReadable ps')
 
@@ -2494,7 +2496,7 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     -- for the tyvars "dvs".
     -- ps' = the remaining unsolved constraints
     -- sbs3 = new bindings for the solved constraints
-    (ps', sbs3)     <- satisfyFV dvs eqs (apSub s rs1)
+    (ps', sbs3)     <- satisfyFVStream dvs eqs (apSub s rs1)
 
     satTraceM ("tiExpl " ++ ppReadable i ++ " ps'(satisfyFV) " ++ ppReadable ps')
 
@@ -2536,9 +2538,60 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
         -- from an enclosing binding will be deferred, to be solved by
         -- the enclosing binding.  Contexts which have no vars at all
         -- may also appear in this list and are handled below as "uds".
-        ds  = ds2 ++ ds3
+        ds0 = ds2 ++ ds3
 
     ---- End: Section which Lennart marked with XXXX
+
+    -- ORDER of the remaining stages: the solver batch below only
+    -- discharges predicates (the solver decides, it does not bind type
+    -- variables), and the final "uds" solve reduces only ground
+    -- predicates.  Defaulting, between the two, does extend the
+    -- substitution; the numeric residuals of its candidates are
+    -- decided inside "defaultClasses".  If the solver ever binds
+    -- variables, or the final solve is given non-ground predicates,
+    -- these stages have to be repeated until nothing changes.
+
+    -- The one solver batch of this definition: the satisfy passes
+    -- above leave their numeric residuals unsolved (see the
+    -- satisfy/satisfyStream contract in TCMisc); prove them now, in
+    -- one batch, before defaulting sees them.  Retained preds (rs2)
+    -- and deferred preds (ds0) are both included: a deferred pred
+    -- that is only provable at an enclosing binding comes back from
+    -- the batch unchanged and is deferred as before, while a ground
+    -- one must be proven here or it is misreported as unsatisfiable
+    -- (uds).
+    s_stl <- getSubst
+    -- A non-ground deferred pred (its variables are fixed by an
+    -- enclosing binding) is passed up without a query and is decided
+    -- once, at the binding that fixes its variables -- otherwise
+    -- every nesting level asks again about the preds it inherits
+    -- (measured: the desugared _theResult__ locals dominated the
+    -- session count).  Two kinds of deferred pred are decided here:
+    --   * ground preds -- no enclosing binding asks about them; the
+    --     uds check would misreport them as unsatisfiable instances;
+    --     and
+    --   * when this binding HAS givens -- a deferred pred may be
+    --     SAT-entailed by this signature's provisos (e.g. Add b a c
+    --     from a given Add a b c), a proof the parent cannot redo
+    --     because here the proviso is a given and there it is a
+    --     sibling wanted.  Only NUMERIC-class givens count: they are
+    --     the only assumptions the solver can assert, so without one
+    --     SAT-provability here is plain validity, which the
+    --     enclosing binding proves identically -- deferring loses
+    --     nothing, and the desugared locals without givens are where
+    --     most of the sessions came from.
+    let ds0' = apSub s_stl ds0
+        (ds_ground, ds_open) = partition (null . tv) ds0'
+        has_num_givens = any (\ (EPred _ (IsIn c _)) -> isPreClass c) eqs
+        ds_here | has_num_givens = ds_ground ++ ds_open
+                | otherwise      = ds_ground
+        ds_up   | has_num_givens = []
+                | otherwise      = ds_open
+        dsh_ids = S.fromList [ w | VPred w _ <- ds_here ]
+    (stl_out, sbs_stl) <- batchSolveNumericPreds (apSub s_stl eqs)
+                              (apSub s_stl rs2 ++ ds_here)
+    let (ds_h', rs2') = partition (\ (VPred w _) -> w `S.member` dsh_ids) stl_out
+        ds = ds_h' ++ ds_up
 
     ---- Begin: Added for defaulting
 
@@ -2546,15 +2599,15 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     -- rs  = remaining unsolved constraints
     -- sbs4 = bindings for any constraints solved by defaulting
     (rs, sbs4, amb_vars)
-        <- if (null rs2)  -- whether there are any unresolved contexts
-           then return (rs2, emptySBs, [])  -- don't do work if not necessary
-           else defaultClasses avs eqs rs2
+        <- if (null rs2')  -- whether there are any unresolved contexts
+           then return (rs2', emptySBs, [])  -- don't do work if not necessary
+           else defaultClasses avs eqs rs2'
 
     -- defaulting extends the substitution
     s <- getSubst
 
     -- Consolidate the bindings under one final name
-    let sbs1 = sbs4 <++ sbs23
+    let sbs1 = sbs4 <++ sbs_stl <++ sbs23
 
     -- The final remaining constraints are now named "rs"
     --trace ("tiExpl''': rs, rs2: " ++ ppReadable (rs,rs2)) $ return ()
@@ -2576,10 +2629,62 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
         -- The intermediate type is ambiguous.
         (rs_amb, rs_unamb) = partition (any (`elem` amb_vars) . tv) rs
 
+    -- A ground context may have become satisfiable only after the
+    -- last satisfy pass: the residual of a committed instance
+    -- reduction is grounded by whatever later unification or fundep
+    -- improvement fixes its variables.  Solve them with a final
+    -- "satisfy" and report only the survivors.  The solved ones are
+    -- bound here ("sbs_uds") rather than deferred: a top-level
+    -- definition has no enclosing binding that could solve them.
+    (uds_unsat, sbs_uds) <- if null uds
+                            then return ([], emptySBs)
+                            else satisfy eqs uds
+
+    -- Escape check: a type variable quantified at this definition
+    -- must not leak into the type of anything bound outside it.
+    -- The unifier never substitutes such a variable, but an outer
+    -- type variable may be bound TO a type that mentions it.  If
+    -- such a binding survives to here, an enclosing binding would
+    -- generalize or instantiate this definition's quantified
+    -- variable, which is unsound.  The check comes after the last
+    -- solve of this definition and reads the substitution anew: a
+    -- defaulted type can complete the inputs of a functional
+    -- dependency, and the improvement can bind an outer variable;
+    -- the solve of the ground contexts above can extend the
+    -- substitution as well.
+    -- The assumptions include what the implicit condition binds
+    -- ("as", not "as0"): those variables are bound outside the
+    -- definition's type variables.  No type is traversed for a
+    -- definition that binds no type variable.
+    s_esc <- getSubst
+    let escaped_vs
+          | null vs_bound_here = []
+          | otherwise =
+              let as_tvs = S.fromList (tv (apSub s_esc as))
+              in  filter (`S.member` as_tvs) vs_bound_here
+    case escaped_vs of
+      [] -> return ()
+      (esc_v : _) ->
+        let -- a generated name means nothing to the user: the
+            -- quantified variable of a field or method is freshly
+            -- instantiated, and the typechecker names temporaries
+            esc_name  = if isNewTVar esc_v then "" else pfpString esc_v
+            -- a set: each name once, in a fixed order
+            capturers = S.toList $ S.fromList
+                            [ pfpString ai
+                            | (ai :>: asc) <- as
+                            , not (isBadId ai)
+                            , S.member esc_v (S.fromList (tv (apSub s_esc asc))) ]
+        in  err (getPosition i, EBoundTyVarEscape esc_name capturers)
+
     -- Apply the substitution to the code fragments
     let alts'' = apSub s alts'                  -- new alternatives
         me''   = apSub s me'                    -- update guards
-    asbs <- warnTransitiveIncoherent (apSub s sbs1)  -- new dict bindings
+    -- new dict bindings (the earlier bindings may refer to "sbs_uds").
+    -- If a context is left unsatisfied, an error is reported below and
+    -- the bindings of the final solve are not needed, so not built.
+    let sbs_new = if null uds_unsat then sbs_uds <++ sbs1 else sbs1
+    asbs <- warnTransitiveIncoherent (apSub s sbs_new)
 
     -- Determine the generic variables and produce the inferred type scheme
     let
@@ -2649,8 +2754,10 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     -- The predicates which will be returned, to be handled by the
     -- enclosing binding.  It includes the deferred predicates "ds"
     -- and the predicates for the interface method ready expression
-    -- "mps" (if this is in an interface).
-    let rds = mps ++ ds
+    -- "mps" (if this is in an interface).  The contexts with no vars
+    -- ("uds") are left out: on the success path below they were all
+    -- solved and bound above.
+    let rds = mps ++ filter (not . null . tv) ds
 
     -- Does the expected type scheme match the given scheme?
     if xsc /= nsc then
@@ -2674,9 +2781,9 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
         handleAmbiguousContext (getPosition i) amb_vars rs_amb
      else
      -- Were any contexts without variables left unsatisfied?
-     if not (null uds) then
+     if not (null uds_unsat) then
         -- Report reduction errors
-        handleContextReduction Nothing (getPosition i) uds
+        handleContextReduction Nothing (getPosition i) uds_unsat
      else
         -- No ambiguous variables, so...
         -- Produce the return values (deferred preds, CDefl)
@@ -2693,92 +2800,28 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
                 rec_defls = getRecursiveDefls asbs
                 nonrec_defls = getNonRecursiveDefls asbs
 
-                -- Inline simple bindings in both categories
-                (vmap_rec, rem_rec) = simplifyDictBindings rec_defls
-                (vmap_nonrec, rem_nonrec) = simplifyDictBindings nonrec_defls
-                vmap = M.union vmap_rec vmap_nonrec
-
-                -- we're only substituting variables, not constructors
-                s :: CSEnv
-                s = (M.empty, M.empty, vmap, M.empty)
-                alts''' = cSubstN s alts''
-                me''' = cSubstQualsN s me''
-                rem_rec' = cSubstN s rem_rec
-                rem_nonrec' = cSubstN s rem_nonrec
-            in --traces (ppReadable s) $
-               if null nqs && null rem_rec' && null rem_nonrec' then
+            in
+               if null nqs && null rec_defls && null nonrec_defls then
                    -- simplify special case (no context, no new bindings)
                    let ldef = CLValueSign
-                                 (CDefT i ngs (CQType [] nt) alts''') me'''
+                                 (CDefT i ngs (CQType [] nt) alts'') me''
                    in  return (rds, ldef)
                else do
                   --posCheck "G" i
                   ii <- newVar (getPosition i) "tiExpl"
                   let ldef = CLValueSign
-                                 (CDefT ii [] (CQType [] nt) alts''') []
+                                 (CDefT ii [] (CQType [] nt) alts'') []
                       -- Generate code: nonrec outside (letseq), rec inside (letrec)
                       -- Local binding is separate to maintain the separation of
                       -- dictionary and non-dictionary binding groups.
                       body = CClause (map CPVar vs) []
-                               (cLetSeq rem_nonrec'
-                                 (cLetRec rem_rec'
+                               (cLetSeq nonrec_defls
+                                 (cLetRec rec_defls
                                    (cLetSeq [ldef] (CVar ii))))
                   --traceM ("tiExpl''' " ++ ppReadable (i, ii, asbs))
                   return (rds, CLValueSign
                                  (CDefT i ngs (CQType [] (qualToType nqt))
-                                     [body]) me''')
-
-
--- The way we typecheck, sub-expr checking doesn't know what bindings
--- exist, so a fresh dict binding is made for each predicate even if a
--- dict already exists for it.  This leads to "silly bindings" (as
--- Lennart said in rev 2901) like this:
---    _tcdict1002 = _tcdict1001
--- This leads to problems for IConv when it substs these away.
---
--- In rev 2901, Lennart added an optimization, but was unsure of the
--- benefit.  In rev 2904, he commented it out, due to a bug.  In his
--- code, a simple binding included functions.  We don't include those,
--- and thus don't have to deal with recursive bindings.
-simplifyDictBindings :: [CDefl] -> (M.Map Id CExpr, [CDefl])
-simplifyDictBindings all_bs =
-    let
-        (simple_bs, rem_bs0) = partition simpleD all_bs
-
-        simpleD (CLValueSign (CDefT _ [] (CQType [] _)
-                                  [CClause [] [] e]) []) = simpleE e
-        simpleD _ = False
-
-        simpleE (CTApply e _) = simpleE e
-        simpleE (CVar _) = True
-        -- Lennart included this
-        --simpleE (CApply f es) = all simpleE (f:es)
-        simpleE _ = False
-
-        -- sort the simple bindings in usage order
-        -- (so that we can apply the subst once)
-        defpairs =
-            [ (i, e)
-              | (CLValueSign (CDefT i _ _ [CClause _ _ e]) _) <- simple_bs ]
-        defmap = M.fromList defpairs
-        isdef i = i `M.member` defmap
-        usegraph = [ (i, is) | (i, e) <- defpairs,
-                               let is0 = fvSetToFreeVars (getFVE e),
-                               let is = filter isdef is0 ]
-        ordered_def_ids =
-            case (GW.tSort usegraph) of
-              Right is -> is
-              Left sccs ->
-                  internalError ("ordered_def_ids: " ++ ppReadable sccs)
-
-        mkEnv vm = (M.empty, M.empty, vm, M.empty)
-
-        vmap = let fn accum_map i =
-                      let e0 = fromJustOrErr "vmap" (M.lookup i defmap)
-                      in  M.insert i (cSubst (mkEnv accum_map) e0) accum_map
-               in  foldl fn M.empty ordered_def_ids
-    in
-       (vmap, cSubstN (mkEnv vmap) rem_bs0)
+                                     [body]) me'')
 
 
 {-
@@ -2875,6 +2918,10 @@ tiImpls recursive as ibs = do
     -- provisos when we re-type-check with tiExpl
 
     eqsFV <- getExplPreds
+    -- Not the "Stream" variant: the numeric residuals must be decided
+    -- here, with the enclosing givens.  The aggressive reduction below
+    -- gets no givens, and it must not discharge a predicate that this
+    -- call left (see the internalError below).
     (ps', sbs1) <- satisfyFV bvs eqsFV ps
 
     when (not . null $ ps) $ do
@@ -2890,7 +2937,7 @@ tiImpls recursive as ibs = do
     -- be resolved).  so we do that reduction here.
 
     let eqs = []
-    (ps'', sbs2, s_agg) <- reducePredsAggressive Nothing eqs ps'
+    SolveResult ps'' sbs2 s_agg <- reducePredsAggressive Nothing eqs ps'
 
     when (not . null $ ps') $ do
       if (not . null $ ps'') then
@@ -3021,37 +3068,28 @@ tiImpls recursive as ibs = do
                     let getTyVar (TVar v) = v
                         getTyVar _ = internalError "TCheck.tiImpls: vts_bound_here getTyVar"
                     in  map getTyVar vs_bound_here
-              -- a mapping from the old names to the new names
-              -- (need to apply this subst to everything -- types and exprs)
-              -- (CSubst was extended to support TVar specifically for this)
+              -- A mapping from the old names to the new names, applied to the
+              -- inferred type and every embedded type in the checked syntax.
               let gs_map = zip gs_used_here vs_bound_here
+                  type_subst = mkSubst gs_map
 
               -- the new type for this let-binding
-              let nqt@(_ :=> nt) = apSub (mkSubst gs_map) oqt
+              let nqt@(_ :=> nt) = apSub type_subst oqt
 
               -- the variable names for the dictionary arguments
               let dict_vs = let getVPredId (VPred i _) = i
                             in  map getVPredId rs_final
 
               let
-                  -- Convert SolvedBinds to CDefls, preserving categorization
-                  rec_defls = getRecursiveDefls sbs_final
-                  nonrec_defls = getNonRecursiveDefls sbs_final
-
-                  -- Inline simple dictionary bindings in both categories
-                  (vmap_rec, rem_rec) = simplifyDictBindings rec_defls
-                  (vmap_nonrec, rem_nonrec) = simplifyDictBindings nonrec_defls
-                  vmap = M.union vmap_rec vmap_nonrec
-
-                  -- substitute for the simple dict bindings (vmap)
-                  -- and for the new generic variable names (gs_map)
-                  csenv :: CSEnv
-                  csenv = (M.empty, M.empty, vmap, M.fromList gs_map)
-                  alts' = cSubstN csenv alts
-                  me' = cSubstQualsN csenv me
-                  -- the dict bindings can refer to "gs"
-                  rem_rec' = cSubstN csenv rem_rec
-                  rem_nonrec' = cSubstN csenv rem_nonrec
+                  -- Rename the generalized type variables with the ordinary
+                  -- type substitution machinery.  Exact dictionary aliases
+                  -- remain explicit until the existing LiftDicts traversal
+                  -- consumes them (or IConv does when LiftDicts is disabled).
+                  alts' = apSub type_subst alts
+                  me' = apSub type_subst me
+                  sbs_here = apSub type_subst sbs_final
+                  rec_defls = getRecursiveDefls sbs_here
+                  nonrec_defls = getNonRecursiveDefls sbs_here
 
               inner_i <- newVar (getPosition i) "tiImpl"
               let ldef = CLValueSign
@@ -3060,8 +3098,8 @@ tiImpls recursive as ibs = do
                   -- Local binding is separate to maintain the separation of
                   -- dictionary and non-dictionary binding groups.
                   body = CClause (map CPVar dict_vs) []
-                           (cLetSeq rem_nonrec'
-                             (cLetRec rem_rec'
+                           (cLetSeq nonrec_defls
+                             (cLetRec rec_defls
                                (cLetSeq [ldef] (CVar inner_i))))
               return (CLValueSign
                           (CDefT i vts_bound_here (CQType [] (qualToType nqt))

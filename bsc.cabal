@@ -136,6 +136,7 @@ library
     AState
     ASyntax
     ASyntaxUtil
+    ATFRules
     ATaskSplice
     AUses
     AVeriQuirks
@@ -160,7 +161,7 @@ library
     CCSyntax
     CFreeVars
     CPPLineDirectives
-    CSubst
+    CQualifyClassDefaults
     CSyntax
     CSyntaxTypes
     CSyntaxUtil
@@ -174,8 +175,10 @@ library
     CtxRed
     DOT
     DPIWrappers
+    DefProp
     Depend
     Deriving
+    DictAliases
     DisjointTest
     DynamicMap
     EquivalenceClass
@@ -218,6 +221,7 @@ library
     IOMutVar
     IOUtil
     IPrims
+    ISimpDicts
     ISimplify
     ISplitIf
     IStateLoc
@@ -244,6 +248,7 @@ library
     LambdaCalc
     LambdaCalcUtil
     Lex
+    LiftDicts
     ListMap
     ListUtil
     Literal
@@ -346,6 +351,7 @@ library
     Verilog
     Version
     Warmup
+    GroundCType
     Wires
     Yices
     YicesFFI
