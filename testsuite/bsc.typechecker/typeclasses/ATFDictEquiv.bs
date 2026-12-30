@@ -1,0 +1,16 @@
+package ATFDictEquiv where
+
+-- Test the equivalences that the internal typecheck derives from a class
+-- dictionary when the class has a type function.  With -trace-icheck,
+-- adding the dictionary "Container f e" must report exactly one
+-- equivalence for Elem, on its qualified tycon:
+--   [(ATFDictEquiv.Elem f, e)]
+-- The class is declared in this package, so the symbol table knows Elem
+-- under both its qualified and its unqualified name.
+
+class Container f e | f -> e where
+  type Elem f = e
+  extract :: f -> e
+
+get :: (Container f e) => f -> Elem f
+get x = extract x
