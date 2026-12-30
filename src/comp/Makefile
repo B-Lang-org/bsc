@@ -223,6 +223,17 @@ ifeq ($(OSTYPE), Linux)
 GHCFLAGS += -lpthread
 endif
 
+# 'make DO_INTERNAL_CHECKS=1' in this directory, or
+# 'make install-src DO_INTERNAL_CHECKS=1' at the top of the tree,
+# compiles in expensive internal consistency assertions (e.g. IType's
+# deep-NF construction check).  Only the value 1 selects them: the
+# testsuite reads a variable of the same name with the values 0 and 1.
+# ghc-heap is a GHC boot library, needed only by those assertions.
+ifeq ($(DO_INTERNAL_CHECKS),1)
+GHCFLAGS += -DDO_INTERNAL_CHECKS
+PACKAGES += ghc-heap
+endif
+
 # Get Haskell runtime to parse and filter +RTS ... -RTS args
 # from command line arguments at program start
 RTSFLAGS += -rtsopts
