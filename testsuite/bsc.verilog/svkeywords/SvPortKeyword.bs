@@ -1,0 +1,15 @@
+package SvPortKeyword(mkSvPortKeyword, SvPortKeywordIfc(..)) where
+
+-- A port may not be named after a Verilog-2001 or Verilog-2005 reserved
+-- word: bsc reports an error (G0105) instead of escaping the name.
+
+interface SvPortKeywordIfc =
+  use :: Bit 8
+
+{-# verilog mkSvPortKeyword #-}
+mkSvPortKeyword :: Module SvPortKeywordIfc
+mkSvPortKeyword =
+  module
+    r :: Reg (Bit 8) <- mkReg 0
+    interface
+      use = r

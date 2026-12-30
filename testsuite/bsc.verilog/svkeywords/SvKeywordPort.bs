@@ -1,0 +1,30 @@
+package SvKeywordPort(sysSvKeywordPort, mkSvKeywordPortSub,
+                     SvKeywordPortIfc(..)) where
+
+-- A port may be named after a word that only SystemVerilog reserves.
+-- bsc emits it as an escaped identifier (G0131), both in the module that
+-- declares the port and in the connection made by the module that
+-- instantiates it.
+
+interface SvKeywordPortIfc =
+  priority :: Bit 8
+
+{-# verilog mkSvKeywordPortSub #-}
+mkSvKeywordPortSub :: Module SvKeywordPortIfc
+mkSvKeywordPortSub =
+  module
+    r :: Reg (Bit 8) <- mkReg 5
+    interface
+      priority = r
+
+{-# verilog sysSvKeywordPort #-}
+sysSvKeywordPort :: Module Empty
+sysSvKeywordPort =
+  module
+    s :: SvKeywordPortIfc <- mkSvKeywordPortSub
+
+    rules
+      "done": when True ==>
+        action
+          $display "value %0d" s.priority
+          ($finish 0)
