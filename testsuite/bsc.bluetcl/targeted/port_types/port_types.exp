@@ -27,3 +27,10 @@ bsc_compile SplitPortTypes.bs {-verilog -elab}
 bluetcl_run_compare_pass split_port_types.tcl
 
 # ---------------
+# Test that the result port of an imported ActionValue method has the type
+# of the value, as the same method of a synthesized module has
+
+bsc_compile ImportActionValue.bsv {-verilog -elab}
+bluetcl_run_compare_pass import_actionvalue.tcl
+
+# ---------------

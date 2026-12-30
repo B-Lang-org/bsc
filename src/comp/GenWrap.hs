@@ -688,7 +688,7 @@ fixCModuleVerilog n (ss,ts,ps)
          let rt = ret_type finf
          isAV <- isActionValue rt
          output_type <- if isAV then getAVType "fixCModVer" rt else return rt
-         let output_stmt = map ((flip mStmtSPT) rt) outs
+         let output_stmt = map ((flip mStmtSPT) output_type) outs
          -- we let the type-checker error on mismatches
          return (output_stmt ++ (zipWith mStmtSPT (concat inps) (arg_types finf)))
        saveFieldTypes finf (Inout { vf_inout = vn }) = do

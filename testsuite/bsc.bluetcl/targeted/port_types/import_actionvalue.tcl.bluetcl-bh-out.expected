@@ -1,0 +1,26 @@
+-verilog
+mkImportActionValue_Sub sysImportActionValue
+----------
+m1 MOD
+  RST Prelude.Reset
+  CLK Prelude.Clock
+  CLK_GATE Prelude.Bool
+  TEST_OUT Prelude.Bool
+  EN_TEST Prelude.Bool
+  PEEK_OUT Prelude.Bool
+  TAKE_N {Prelude.Bit 3}
+  TAKE_OUT {Prelude.Bit 5}
+  EN_TAKE Prelude.Bool
+m2 mkImportActionValue_Sub
+  CLK Prelude.Clock
+  RST_N Prelude.Reset
+  test Prelude.Bool
+  EN_test Prelude.Bool
+  RDY_test Prelude.Bool
+  peek Prelude.Bool
+  RDY_peek Prelude.Bool
+  take_n {Prelude.Bit 3}
+  take {Prelude.Bit 5}
+  EN_take Prelude.Bool
+  RDY_take Prelude.Bool
+----------
