@@ -6,6 +6,8 @@ module CSubst (
               ) where
 
 import CSyntax
+import CType(mkTForall, freshForallSkolems, allTyVarIds, replaceTyVarsCQ, getTyVarId)
+import Subst(Types(tv))
 import Util(mapSnd)
 import Id(Id)
 import CFreeVars (getPV, getLDefs)
@@ -23,6 +25,9 @@ rmVarId (ctmap, cmap, vmap, vtmap) i = (ctmap, cmap, M.delete i vmap, vtmap)
 
 rmVarIds :: CSEnv -> [Id] -> CSEnv
 rmVarIds (ctmap, cmap, vmap, vtmap) is = (ctmap, cmap, foldr M.delete vmap is, vtmap)
+
+rmTyVars :: CSEnv -> [TyVar] -> CSEnv
+rmTyVars (ctmap, cmap, vmap, vtmap) vs = (ctmap, cmap, vmap, foldr M.delete vtmap vs)
 
 -- --------------------
 
@@ -252,6 +257,20 @@ instance CSubst Type where
     cSubst r t@(TCon (TyStr {})) = t
     cSubst r (TAp t1 t2) = TAp (cSubst r t1) (cSubst r t2)
     cSubst r t@(TGen {}) = t
+    cSubst r@(_, _, _, vtmap) tf@(TForall vs cqt)
+        | M.null vtmap = TForall vs (cSubst r cqt)
+        | otherwise =
+            -- only a free variable of the quantified type can be replaced
+            let activePairs = [ (v, ty) | v <- tv tf, Just ty <- [M.lookup v vtmap] ]
+            in  if null activePairs
+                then TForall vs (cSubst (rmTyVars r vs) cqt)
+                else
+                  let avoidIds = S.unions (allTyVarIds tf
+                                           : S.fromList (map (getTyVarId . fst) activePairs)
+                                           : map (allTyVarIds . snd) activePairs)
+                      tmpVs = freshForallSkolems avoidIds (map tv_kind vs)
+                      opened = replaceTyVarsCQ (zip vs (map TVar tmpVs)) cqt
+                  in  mkTForall tmpVs (cSubst (rmTyVars (rmTyVars r vs) tmpVs) opened)
     cSubst r t@(TDefMonad {}) = t
 
 instance CSubst CPat where

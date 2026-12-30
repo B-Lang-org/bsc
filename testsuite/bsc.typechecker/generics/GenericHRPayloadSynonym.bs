@@ -1,0 +1,16 @@
+package GenericHRPayloadSynonym where
+
+-- The argument type of ConcPoly is named through an associated type.
+struct OneField =
+    ident :: a -> a
+
+class PayloadOf s p | s -> p where
+    type Payload s = p
+
+instance (Generic s (Meta m1 (Meta m2 (Meta m3 (ConcPoly p))))) => PayloadOf s p where {}
+
+wrapIdent :: ConcPoly (Payload OneField)
+wrapIdent = ConcPoly (\ x -> x)
+
+unwrapIdent :: ConcPoly (Payload OneField) -> (Bool, Bit 8)
+unwrapIdent (ConcPoly f) = (f True, f 8'h42)

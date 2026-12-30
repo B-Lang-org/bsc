@@ -1,0 +1,22 @@
+package GenericHRFallbackInst where
+
+-- The first instance can never match the field of S2, so the second one
+-- is chosen for it.
+struct S1 =
+    f1 :: Bit (TAdd n 1) -> Bit 1
+struct S2 =
+    f2 :: Bit (TAdd n 2) -> Bit 1
+
+class PickField t q r | t q -> r where
+    pickField :: t -> q -> r
+
+instance (Generic S1 (Meta m1 (Meta m2 (Meta m3 q1)))) => PickField Bool q1 (UInt 8) where
+    pickField _ _ = 8
+instance PickField t q (UInt 16) where
+    pickField _ _ = 16
+
+field1 :: Meta m (Meta n (Meta p q)) -> q
+field1 (Meta (Meta (Meta q))) = q
+
+use :: S2 -> UInt 16
+use s2 = pickField True (field1 (from s2))

@@ -1,0 +1,12 @@
+package GenericHRKnownPayload where
+
+struct PolyBox =
+    ident :: a -> a
+
+-- the type of the argument of ConcPoly is known here, so the argument is
+-- checked against the quantified type
+good :: Rep PolyBox
+good = Meta (Meta (Meta (ConcPoly (\ x -> x))))
+
+back :: PolyBox
+back = to good

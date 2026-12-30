@@ -1,0 +1,20 @@
+package GenericHRRigidConflictNeg where
+
+-- y is fixed by the signature of bad, so "TAdd y 1" can never be the
+-- "TAdd n 1" under the quantifier of n: the representation of Bad2 that
+-- bad asks for is not the one the instance gives.
+struct (Bad1 :: # -> *) y =
+    f1 :: Bit (TAdd y 1) -> Bit n
+struct Bad2 =
+    f2 :: Bit (TAdd n 1) -> Bit n
+
+field1 :: Meta m (Meta n (Meta p q)) -> q
+field1 (Meta (Meta (Meta q))) = q
+
+mkBad2Rep :: q -> Meta (MetaData "Bad2" "GenericHRRigidConflictNeg" () 1)
+                       (Meta (MetaConsNamed "Bad2" 0 1)
+                             (Meta (MetaField "f2" 0) q))
+mkBad2Rep q = Meta (Meta (Meta q))
+
+bad :: Bad1 y -> Bad2
+bad b1 = to (mkBad2Rep (field1 (from b1)))

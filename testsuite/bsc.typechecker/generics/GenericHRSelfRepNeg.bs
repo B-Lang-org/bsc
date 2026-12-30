@@ -1,0 +1,6 @@
+package GenericHRSelfRepNeg where
+
+-- The representation of the struct mentions itself under a quantifier,
+-- so it has no finite expansion.
+struct SelfRep =
+    step :: a -> Rep SelfRep

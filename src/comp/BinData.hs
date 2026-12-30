@@ -246,6 +246,7 @@ data TypeKey = TKV IdKey Int Kind
              | TKS FString Position
              | TKA TypeKey TypeKey
              | TKG Position Int
+             | TKF [(IdKey, Int, Kind)] [IdKey] [[TypeKey]] TypeKey
   deriving (Eq, Ord, Show)
 
 type_key :: Type -> TypeKey
@@ -255,6 +256,11 @@ type_key (TCon (TyNum n p))    = TKN n p
 type_key (TCon (TyStr s p))    = TKS s p
 type_key (TAp t1 t2)           = TKA (type_key t1) (type_key t2)
 type_key (TGen p n)            = TKG p n
+type_key (TForall vs (CQType ps body)) =
+    TKF [(id_key i, n, k) | TyVar i n k <- vs]
+        [id_key c | CPred (CTypeclass c) _ <- ps]
+        [map type_key ts | CPred _ ts <- ps]
+        (type_key body)
 type_key (TDefMonad _) = internalError $ "BinData.type_key: TDefMonad"
 
 -- We don't use the IType as a key since the Eq instance for some
@@ -1282,6 +1288,7 @@ instance Bin Type where
     writeBytes (TCon tcon) = do putI 1; toBin tcon
     writeBytes (TAp t1 t2) = do putI 2; toBin t1; toBin t2;
     writeBytes (TGen pos i) = do putI 3; toBin pos; toBin i
+    writeBytes (TForall vs cqt) = do putI 4; toBin vs; toBin cqt
     writeBytes (TDefMonad pos) = internalError $ "BinData.write: TDefMonad"
     readBytes =
         do i <- getI
@@ -1290,6 +1297,7 @@ instance Bin Type where
              1 -> do tcon <- fromBin; return (TCon tcon)
              2 -> do t1 <- fromBin; t2 <- fromBin; return (TAp t1 t2)
              3 -> do pos <- fromBin; i <- fromBin; return (TGen pos i)
+             4 -> do vs <- fromBin; cqt <- fromBin; return (TForall vs cqt)
              n -> internalError $ "BinData.Bin(Type).readBytes: " ++ show n
 
     -- Type is shared
@@ -1336,7 +1344,7 @@ instance Bin StructSubType where
     writeBytes SClass            = putI 1
     writeBytes (SDataCon i nm)   = do putI 2 ; toBin i; toBin nm
     writeBytes (SInterface ps)   = do putI 3 ; toBin ps
-    writeBytes (SPolyWrap i c f) = do putI 4; toBin i; toBin c; toBin f
+    -- Tag 4 was SPolyWrap (retired without reuse)
     readBytes = do
         i <- getI
         case i of
@@ -1344,7 +1352,6 @@ instance Bin StructSubType where
           1 -> return SClass
           2 -> do i  <- fromBin ; nm <- fromBin; return (SDataCon i nm)
           3 -> do ps <- fromBin ; return (SInterface ps)
-          4 -> do i <- fromBin; c <- fromBin; f <- fromBin; return (SPolyWrap i c f)
           n -> internalError $ "BinData.Bin(StructSubType).readBytes: " ++ show n
 
 instance Bin Kind where

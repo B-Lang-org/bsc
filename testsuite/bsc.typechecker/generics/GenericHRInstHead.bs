@@ -1,0 +1,38 @@
+package GenericHRInstHead where
+
+-- A representation with a quantified type reaches the head of each of
+-- these instances by improvement.  It is an instance of the derived
+-- representation and stays as it is: the proviso Eq Bool is not removed
+-- from it.
+
+struct QualOnly h =
+    eqH :: (Eq h) => h -> Bool
+
+class UseRep r where
+    useRep :: r -> Bool
+
+instance (Generic (QualOnly Bool) r) => UseRep r where
+    useRep _ = True
+
+q :: QualOnly Bool
+q = QualOnly { eqH = \ x -> x }
+
+t :: Bool
+t = useRep (from q)
+
+class UnpackRep r where
+    unpackQual :: r -> QualOnly Bool
+
+instance (Generic (QualOnly Bool) r) => UnpackRep r where
+    unpackQual r = to r
+
+-- the parameter h of the struct is not a variable of the field, also
+-- when the type is not the first argument of the class
+struct P h =
+    f :: b -> h
+
+class Mirror k h r | k h -> r where
+    mirror :: k -> P h -> r
+
+instance Mirror Bool h (Rep (P h)) where
+    mirror _ x = from x

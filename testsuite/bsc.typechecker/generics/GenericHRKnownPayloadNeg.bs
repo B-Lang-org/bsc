@@ -1,0 +1,8 @@
+package GenericHRKnownPayloadNeg where
+
+struct PolyBox =
+    ident :: a -> a
+
+-- as GenericHRKnownPayload, with an argument that is not polymorphic
+bad :: Rep PolyBox
+bad = Meta (Meta (Meta (ConcPoly (\ x -> x && True))))

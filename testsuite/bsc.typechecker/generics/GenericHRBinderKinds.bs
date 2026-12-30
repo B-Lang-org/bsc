@@ -1,0 +1,24 @@
+package GenericHRBinderKinds where
+
+-- The two synonyms drop their argument, so the two field types differ in
+-- nothing but the kind of the variable they quantify.
+type (DropNum :: # -> *) n = Bool
+type (DropStar :: * -> *) a = Bool
+
+struct SNum =
+    fn :: DropNum n -> Bool
+struct SStar =
+    fs :: DropStar a -> Bool
+
+struct BoxA =
+    a :: Bool
+struct BoxB =
+    b :: Bool
+
+class HasOut q o | q -> o where
+    type OutS q = o
+
+getFirst :: (Generic SNum (Meta m1 (Meta m2 (Meta m3 qn))),
+             Generic SStar (Meta k1 (Meta k2 (Meta k3 qs))),
+             HasOut qn BoxA, HasOut qs BoxB) => OutS qs -> Bool
+getFirst (BoxB { b = x }) = x

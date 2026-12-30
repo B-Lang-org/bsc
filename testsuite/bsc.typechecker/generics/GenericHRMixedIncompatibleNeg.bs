@@ -1,0 +1,18 @@
+package GenericHRMixedIncompatibleNeg where
+
+-- Mixed quantified + outer numeric residual (`TAdd 1 1 ~ TAdd x 1` alongside
+-- `TAdd sk 1 ~ TAdd sk x`) forced to an incompatible width (`x = 2`) on a
+-- no-fundep class must fail with T0031.
+struct (MixedWidthFn :: # -> *) x =
+    mwf :: Bit (TAdd n x) -> Bit (TAdd x 1)
+
+class OnlyIn r where
+    onlyInVal :: r -> Integer
+
+bad :: (OnlyIn (Rep (MixedWidthFn 1))) => Integer
+bad =
+    let mFree = MixedWidthFn { mwf = \ _ -> 0 }
+        ans = onlyInVal (from mFree)
+        force2 :: MixedWidthFn 2
+        force2 = mFree
+    in  if force2.mwf 2'b00 == 0 then ans else 0

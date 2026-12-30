@@ -1,0 +1,14 @@
+package GenericRepGivenElem where
+
+class HasElem c e | c -> e where
+    type Elem c = e
+    extractElem :: c -> e
+
+struct PolyElem =
+    elemFn :: (HasElem c e) => c -> Elem c
+
+-- as GenericRepGivenPoly, with an associated type under the quantifier
+conv :: (Generic a (Rep PolyElem)) => a -> PolyElem
+conv x = let r :: Rep a
+             r = from x
+         in  to r

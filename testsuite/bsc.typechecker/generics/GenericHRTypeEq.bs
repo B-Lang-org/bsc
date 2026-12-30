@@ -1,0 +1,27 @@
+package GenericHRTypeEq where
+
+-- The two synonyms drop their argument, so the two field types differ in
+-- nothing but the kind of the variable they quantify.  They are different
+-- types, and (==) on Type has to say so.
+type (DropNum :: # -> *) n = Bool
+type (DropStar :: * -> *) a = Bool
+
+struct SNum =
+    fn :: DropNum n -> Bool
+struct SStar =
+    fs :: DropStar a -> Bool
+
+field1 :: Meta m (Meta n (Meta p q)) -> q
+field1 (Meta (Meta (Meta q))) = q
+
+sysGenericHRTypeEq :: Module Empty
+sysGenericHRTypeEq = module
+  let sn :: SNum
+      sn = SNum { fn = \ _ -> True }
+      ss :: SStar
+      ss = SStar { fs = \ _ -> True }
+  rules
+    when True ==> do
+      $display (if typeOf (field1 (from sn)) == typeOf (field1 (from ss)) then "equal" else "different")
+      $display (if typeOf (field1 (from sn)) == typeOf (field1 (from sn)) then "equal" else "different")
+      $finish 0

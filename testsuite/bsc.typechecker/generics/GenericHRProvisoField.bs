@@ -1,0 +1,19 @@
+package GenericHRProvisoField where
+
+import CShow
+
+-- The field w has a proviso on the parameter of the struct and no type
+-- variable of its own.  Generic code sees it as a polymorphic field.
+struct W a =
+    w :: (Bits a 8) => a
+    n :: Bit 8
+
+sysGenericHRProvisoField :: Module Empty
+sysGenericHRProvisoField = module
+  rules
+    when True ==> do
+      let x :: W (UInt 8)
+          x = W { w = 3; n = 1 }
+      $display (cshow x)
+      $display "w=%0d" x.w
+      $finish 0

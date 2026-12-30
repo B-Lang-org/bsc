@@ -1,0 +1,7 @@
+package GenericHRMutualRepNeg where
+
+struct RepA =
+    stepA :: a -> Rep RepB
+
+struct RepB =
+    stepB :: a -> Rep RepA

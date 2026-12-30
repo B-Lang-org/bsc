@@ -1,0 +1,46 @@
+package GenericHRInputRefine where
+
+-- A quantified field type in an input position of an instance.  At the
+-- use, the field type only agrees with the one in the instance once x is
+-- known, so the instance has to stay a candidate until then.
+struct (WidthFn :: # -> *) x =
+    wf :: Bit (TAdd n x) -> Bit x
+
+struct FixedWidthFn =
+    fwf :: Bit (TAdd n 1) -> Bit 1
+
+-- There is no "Bit x" outside TAdd here, so comparing the field types
+-- leaves one equality under the quantifier of n and one outside it.
+struct (MixedWidthFn :: # -> *) x =
+    mwf :: Bit (TAdd n x) -> Bit (TAdd x 1)
+
+struct FixedMixedWidthFn =
+    fmwf :: Bit (TAdd n 1) -> Bit (TAdd 1 1)
+
+class PickField t q r | t q -> r where
+    pickField :: t -> q -> r
+
+instance (Generic FixedWidthFn (Meta m1 (Meta m2 (Meta m3 q1)))) => PickField Bool q1 (UInt 8) where
+    pickField _ _ = 8
+
+instance (Generic FixedMixedWidthFn (Meta m1 (Meta m2 (Meta m3 q2)))) => PickField (Bit 1) q2 (UInt 8) where
+    pickField _ _ = 9
+
+field1 :: Meta m (Meta n (Meta p q)) -> q
+field1 (Meta (Meta (Meta q))) = q
+
+useWidth :: UInt 8
+useWidth =
+    let wFree = WidthFn { wf = \ _ -> 0 }
+        ans = pickField True (field1 (from wFree))
+        force1 :: WidthFn 1
+        force1 = wFree
+    in  if force1.wf 1'b0 == 0 then ans else 0
+
+useMixed :: UInt 8
+useMixed =
+    let mFree = MixedWidthFn { mwf = \ _ -> 0 }
+        ans = pickField (0 :: Bit 1) (field1 (from mFree))
+        force1 :: MixedWidthFn 1
+        force1 = mFree
+    in  if force1.mwf 1'b0 == 0 then ans else 0

@@ -1,0 +1,18 @@
+package GenericHRProvisoReduced where
+
+-- The proviso fixes the field's only variable, so nothing polymorphic is
+-- left: the representation holds the plain type "Bit 1 -> Bool".
+struct T =
+    f :: (Bits Bool sz) => Bit sz -> Bool
+
+field1 :: Meta m (Meta n (Meta p q)) -> q
+field1 (Meta (Meta (Meta q))) = q
+
+getF :: T -> ConcPoly (Bit 1 -> Bool)
+getF s = field1 (from s)
+
+mk :: T
+mk = to (Meta (Meta (Meta (ConcPoly (\ b -> b == 1)))))
+
+roundTrip :: T -> T
+roundTrip s = to (from s)

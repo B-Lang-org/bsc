@@ -4,6 +4,8 @@
 module IType(
   IType(..)
   ,IKind(..)
+  ,TKey(..)
+  ,unTKey
   ,itArrow
   ,iToCT
   ,iToCK
@@ -14,11 +16,14 @@ module IType(
 import Prelude hiding ((<>))
 #endif
 
+import qualified Data.Map as M
 import ErrorUtil(internalError)
-import Id(Id)
-import PreIds(idArrow)
-import CType(Type(..), CType, TyCon(..), Kind(..),
-             TISort, cTApplys, cTVar, cTCon, cTNum, cTStr)
+import Id(Id, enumId)
+import PreIds(idArrow, idConcPoly)
+import CType(Type(..), CType, TyVar(..), TyCon(..), Kind(..),
+             TISort(..), StructSubType(..), CQType(..), CPred(..), CTypeclass(..),
+             boundTyVarNo, mkTForall, splitTAp,
+             cTApplys, cTVar, cTCon, cTNum, cTStr)
 import StdPrel(tiArrow)
 import Eval(NFData(..), rnf3, rnf2, rnf)
 import PPrint
@@ -107,6 +112,27 @@ cmpT (ITNum _)           _                   = LT
 cmpT (ITStr s1)          (ITStr s2)          = compare s1 s2
 cmpT (ITStr _)           _                   = GT
 
+-- An IType as a key of a map, a set or the equivalence classes.  Unlike
+-- the ordering of IType, the ordering of the key includes binder kinds.
+newtype TKey = TKey IType
+
+unTKey :: TKey -> IType
+unTKey (TKey t) = t
+
+instance Eq TKey where
+    a == b = compare a b == EQ
+
+instance Ord TKey where
+    compare (TKey a) (TKey b) =
+        case compare a b of
+          EQ -> compare (binderKinds a []) (binderKinds b [])
+          o  -> o
+
+binderKinds :: IType -> [IKind] -> [IKind]
+binderKinds (ITForAll _ k t) ks = k : binderKinds t ks
+binderKinds (ITAp f a) ks = binderKinds f (binderKinds a ks)
+binderKinds _ ks = ks
+
 -- -----------------------------------------
 -- Pretty Print instances PPrint and PVPrint
 
@@ -155,12 +181,40 @@ ppQuant s d p i t e =
 -- Convert ISyntax kinds/types to CType
 
 iToCT :: IType -> CType
-iToCT (ITForAll _ _ _) = internalError "IConv.iToCT: ITForAll"
-iToCT (ITAp t1 t2) = TAp (iToCT t1) (iToCT t2)
-iToCT (ITVar i) = internalError "IConv.iToCT: ITVar"
-iToCT (ITCon i k s) = TCon (TyCon i (Just (iToCK k)) s)
-iToCT (ITNum n) = TCon (TyNum n noPosition)
-iToCT (ITStr s) = TCon (TyStr s noPosition)
+iToCT = iToCTEnv 0 M.empty
+  where
+    iToCTConcPoly d env payload =
+        let (vs, d', env', afterForAll) = peelForAll d env payload
+            (cpreds, bodyITy) = peelDicts d' env' afterForAll
+            bodyCTy = iToCTEnv d' env' bodyITy
+        in  if null vs && null cpreds
+            then bodyCTy
+            else mkTForall vs (CQType cpreds bodyCTy)
+    peelForAll d e (ITForAll i ik rest) =
+        let ck = iToCK ik
+            bv = TyVar (enumId "itf#" noPosition d) boundTyVarNo ck
+            (bvs, d', e', body) = peelForAll (d + 1) (M.insert i bv e) rest
+        in  (bv : bvs, d', e', body)
+    peelForAll d e body = ([], d, e, body)
+    peelDicts d e (ITAp (ITAp arr dTy) rest)
+        | arr == itArrow
+        , let dCTy = iToCTEnv d e dTy
+        , (TCon (TyCon clsId _ (TIstruct SClass _)), args) <- splitTAp dCTy =
+            let (ps, body) = peelDicts d e rest
+            in  (CPred (CTypeclass clsId) args : ps, body)
+    peelDicts _ _ body = ([], body)
+    iToCTEnv d env (ITAp c@(ITCon ic _ _) arg)
+        | ic == idConcPoly =
+            TAp (iToCTEnv d env c) (iToCTConcPoly d env arg)
+    iToCTEnv d env t0@(ITForAll {}) = iToCTConcPoly d env t0
+    iToCTEnv d env (ITAp t1 t2) = TAp (iToCTEnv d env t1) (iToCTEnv d env t2)
+    iToCTEnv _ env (ITVar i) =
+        case M.lookup i env of
+          Just bv -> TVar bv
+          Nothing -> internalError ("IConv.iToCT: ITVar " ++ ppReadable i)
+    iToCTEnv _ _ (ITCon i k s) = TCon (TyCon i (Just (iToCK k)) s)
+    iToCTEnv _ _ (ITNum n) = TCon (TyNum n noPosition)
+    iToCTEnv _ _ (ITStr s) = TCon (TyStr s noPosition)
 
 iToCK :: IKind -> Kind
 iToCK (IKStar) = KStar

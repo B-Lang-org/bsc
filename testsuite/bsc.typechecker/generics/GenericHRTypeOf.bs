@@ -1,0 +1,19 @@
+package GenericHRTypeOf where
+
+struct TypeOfHR =
+    poly2 :: (Bits a sa) => a -> b -> (Bit sa, b)
+    num   :: UInt 8
+
+sysGenericHRTypeOf :: Module Empty
+sysGenericHRTypeOf = module
+  rules
+    when True ==> do
+      let s :: TypeOfHR
+          s = TypeOfHR { poly2 = \ x y -> (pack x, y); num = 5 }
+      let repVal = from s
+      let undefRep = from (_ :: TypeOfHR)
+      let monoUndef :: ConcPoly (Bit 0) = _
+      $display "rep=%s" (printType (typeOf repVal))
+      $display "undef=%s" (printType (typeOf undefRep))
+      $display "mono=%s val=%0d" (printType (typeOf monoUndef)) (case monoUndef of { ConcPoly b -> b })
+      $finish 0

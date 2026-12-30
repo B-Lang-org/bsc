@@ -1,0 +1,35 @@
+package GenericHRReduce where
+
+class HasElem c e | c -> e where
+    type Elem c = e
+    extractElem :: c -> e
+
+instance HasElem (Maybe a) a where
+    extractElem (Just x) = x
+    extractElem Nothing  = _
+
+-- Exercise ctxRedForalls when field provisos simplify, improve a header
+-- numeric variable inside the field, and mention an associated type in the
+-- field result without looping reducePredsAggressive.
+struct (RedS :: # -> *) n =
+    fixedHdr :: (Add 1 n 2, Bits b m) => Bit n -> b -> Bit m
+    elemFn   :: (HasElem c e) => c -> Elem c
+    plain    :: Bit 8
+
+roundTrip :: (Generic a r) => a -> a
+roundTrip x = to (from x)
+
+sysGenericHRReduce :: Module Empty
+sysGenericHRReduce = module
+  rules
+    when True ==> do
+      let s0 :: RedS 1
+          s0 = RedS { fixedHdr = \ b x -> if b == 1 then pack x else 0
+                    ; elemFn = extractElem
+                    ; plain = 8'h77 }
+      let s1 = roundTrip s0
+      let r1 = s1.fixedHdr 1 True
+      let r2 = s1.fixedHdr 1 (8'h3C :: Bit 8)
+      let e1 = s1.elemFn (Just (16'hCAFE :: Bit 16))
+      $display "r1=%0h r2=%0h e1=%0h plain=%0h" r1 r2 e1 s1.plain
+      $finish 0
