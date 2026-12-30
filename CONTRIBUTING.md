@@ -44,9 +44,10 @@
 all branches in a stack to be in the same repository. To publish and
 update your own stack in `B-Lang-org/bsc`, you need Write access there.
 
-**One accepted PR is enough.** If BSC has ever accepted a PR you authored,
-you qualify for Write even if someone else opened it. Maintainers may
-grant access sooner.
+**One nontrivial accepted PR is enough.** If BSC has accepted a
+nontrivial PR you authored (showing substantive engagement with the
+codebase, not just a typo fix), you qualify for Write even if someone
+else opened it. Maintainers may grant access sooner.
 
 Use Write for your own branches and PRs. Act on someone else's work only
 for a good reason, such as reviewing a PR or helping at the author's
@@ -54,8 +55,10 @@ request. Maintainers will address misuse and may revoke access. We'll
 revisit this policy if problems arise.
 
 **Who approves?** A PR needs two independent developers or one
-independent maintainer to approve it. Neither the author nor the
-developer who opened the PR can approve, even if they're a maintainer.
+independent maintainer to approve it. Independence means reviewers
+consider the PR separately without relying on each other's analysis.
+Neither the author nor the developer who opened the PR can approve,
+even if they're a maintainer.
 
 **Who merges?** Only a maintainer may merge a PR into `main`. After two
 developers approve, a maintainer checks for risks they may have missed.
@@ -76,11 +79,14 @@ share the PR link in
 on [bsc-dev](https://groups.io/g/bsc-dev). You can also share a branch
 or request access there.
 
-You only need to submit once. The developer handling a fork PR takes
-responsibility for what they publish. They check that it's safe to run
-in project CI, publish the branch, and open the official PR. They preserve
-your authorship, link both discussions, carry forward unresolved questions,
-and help with updates.
+You don't need to resubmit. Because copying a fork into `B-Lang-org/bsc`
+runs in the project's CI context, a trusted developer must handle the
+move and take responsibility for what they publish. They inspect the
+changes (including workflow or build edits) to confirm they are safe to
+run in project CI, publish the branch, open the official PR, and close
+the fork PR so discussion continues in one place. They preserve your
+authorship, link both PRs, carry forward unresolved questions, and help
+with updates.
 
 **Drafts are welcome**, including long-running experiments that may never
 merge. Open a draft here to run CI and let others stack work on it without
@@ -128,10 +134,11 @@ Choose your PR's base branch based on its open prerequisites:
   For a linear chain, use [GitHub's native stacks](https://docs.github.com/en/pull-requests/how-tos/create-pull-requests/creating-stacked-pull-requests).
   Select “Create stack” to link the PRs.
 - **Several independent prerequisites.** Create a temporary branch from
-  `main` and merge the prerequisite tips into it. We call this branch a
-  virtual base. Start your change at that merge point and target the
-  virtual base. Record the prerequisite commits and merge order in the PR.
-  Put manual fixes in a PR where they can be reviewed.
+  `main` and merge the prerequisite tips into it (a virtual base), but
+  only when the prerequisites merge cleanly. Start your change at that
+  merge point and target the virtual base. Record the prerequisite
+  commits and merge order in the PR. If prerequisites do not merge
+  cleanly, stack fixup PRs first so they do.
 
 Check “Files changed” before requesting review. If it includes a
 prerequisite's work, fix the base or update the stack. Keep independent
@@ -217,17 +224,18 @@ their own approval.
 
 ## What must hold before merge
 
-**A soundness argument is required for merge.** Explain in the PR or code
-what changes, what must stay true, and why that holds for all supported
-inputs. Identify any assumptions and where they are enforced. A short,
-checkable explanation can suffice for a simple change. Proofs are
-encouraged but optional, especially for changes to type checking,
-scheduling, or compiler optimizations.
+**A soundness argument is required for all code changes.** Explain in
+the PR or code what changes, what must stay true, and why that holds
+for all supported inputs. Identify any assumptions and where they are
+enforced. A short, checkable explanation can suffice for a simple
+change. Proofs are optional, though especially encouraged for changes
+to type checking, scheduling, or compiler optimizations.
 
 For example, B can print a source column unchanged because A counts from
 one. Show where A guarantees this and test an error in the first column.
-If A switches to zero-based columns, revisit B's approval even if B's
-diff is identical.
+B's author is responsible for tracking updates to prerequisites when
+rebasing B; if A switches to zero-based columns, B's author must flag
+B's reviewers to revisit approval even if B's diff is identical.
 
 **Close all known implementation and testing gaps.** Test the feature
 directly. Passing tests alone do not establish compiler correctness;
@@ -262,12 +270,14 @@ assumes about A. Respond to substantive concerns from anyone.
 - **Approve unconditionally** when you accept the change as written.
   Approval can come before CI passes or prerequisites land. Merging
   must wait for both.
-- **Approve conditionally** for a specific fix, such as “Approved once
+- **Approve conditionally** for a specific fix by submitting an approval
+  with the condition stated in the review text, such as “Approved once
   the regression checks both backends.” The developer makes the fix,
-  points to it in the thread, and may resolve the thread. As approver,
-  you must follow up to verify the fix and raise any remaining concerns.
-  The fix must be in place before merge. Your follow-up can happen
-  afterward. No second sign-off is needed.
+  points to it in the thread, and may resolve the thread. The fix must
+  be in place before merge. As the conditional approver, you are
+  responsible for the follow-up check to verify the fix and raise any
+  remaining concerns; that check may happen after merge, and no second
+  sign-off is needed.
 - **Request changes** if you need another look before approving.
 - **Comment** if you support the direction, reviewed only part of the
   change, or have an optional suggestion. Say what you checked.
