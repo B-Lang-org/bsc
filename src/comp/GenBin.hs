@@ -31,7 +31,7 @@ doTrace = elem "-trace-genbin" progArgs
 -- .bo file tag -- change this whenever the .bo format changes
 -- See also GenABin.header
 header :: [Byte]
-header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-bo-20261228-3"
+header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-bo-20261230-01"
 
 headerBS :: B.ByteString
 headerBS = B.pack header

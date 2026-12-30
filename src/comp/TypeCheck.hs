@@ -1,4 +1,5 @@
 module TypeCheck(cTypeCheck, typeChecksAlone,
+                 cTypeCheckWrapper,
                  cCtxReduceDef, cCtxReduceIO,
                  topExpr
                 ) where
@@ -20,7 +21,8 @@ import Error(internalError, EMsg, WMsg, ErrMsg(..),
 import ContextErrors
 import Flags(Flags, enablePoisonPills, allowIncoherentMatches)
 import CSyntax
-import CType(isCanonType, getArrows, splitTAp, isTConArrow, isTConPair)
+import CType(isCanonType)
+import CType(getArrows, splitTAp, isTConArrow, isTConPair)
 import PreIds(idPrimUnit)
 import PoisonUtils
 import Undefined(UndefKind(..))
@@ -34,12 +36,23 @@ import TCheck
 import CtxRed
 import SymTab
 import Assump
-import Util(separate, apFst)
+import Util(separate, apFst, tracep)
 
 cTypeCheck :: ErrorHandle -> Flags -> SymTab -> CPackage ->
              IO (CPackage, Bool, S.Set Id)
-cTypeCheck errh flags symtab (CPackage name exports imports impsigs fixs defns includes) = do
-    (typecheckedDefns, typeWarns, usedPkgs, haveErrors) <- tiDefns errh symtab flags defns
+cTypeCheck = cTypeCheckPkg (not disableDictPool)
+
+-- Typecheck a generated wrapper package.  It has one definition, so
+-- there is nothing to reuse across definitions.
+cTypeCheckWrapper :: ErrorHandle -> Flags -> SymTab -> CPackage ->
+                    IO (CPackage, Bool, S.Set Id)
+cTypeCheckWrapper = cTypeCheckPkg False
+
+cTypeCheckPkg :: Bool -> ErrorHandle -> Flags -> SymTab -> CPackage ->
+                IO (CPackage, Bool, S.Set Id)
+cTypeCheckPkg usePool errh flags symtab (CPackage name exports imports impsigs fixs defns includes) = do
+    (typecheckedDefns, typeWarns, usedPkgs, haveErrors) <-
+        tiDefns usePool name errh symtab flags defns
 
     -- Issue type warnings
     when (not (null typeWarns)) $
@@ -50,18 +63,31 @@ cTypeCheck errh flags symtab (CPackage name exports imports impsigs fixs defns i
             usedPkgs)
 
 
--- type check top-level definitions in parallel (since they are independent)
-tiDefns :: ErrorHandle -> SymTab -> Flags -> [CDefn] ->
+-- Typecheck top-level definitions.  When usePool is True, thread the
+-- package-scoped coherent DictPool across definitions in TStatePersistent,
+-- so that a definition can reuse a derivation that an earlier one recorded.
+tiDefns :: Bool -> Id -> ErrorHandle -> SymTab -> Flags -> [CDefn] ->
            IO ([CDefn], [WMsg], S.Set Id, Bool)
-tiDefns errh s flags ds = do
+tiDefns usePool pkgName errh s flags ds = do
   let ai = allowIncoherentMatches flags
-  let checkDef d = (defErr, warns, usedPkgs)
-        where ti_res = runTI flags ai s $ tiOneDef d
-              (warns, usedPkgs) = (tiWarnings ti_res, tiUsedPackages ti_res)
+      mkDefRes ti_res = (defErr, warns, usedPkgs)
+        where (warns, usedPkgs) = (tiWarnings ti_res, tiUsedPackages ti_res)
               defErr = case tiResult ti_res of
                           (Left emsgs)  -> Left emsgs
                           (Right cdefn) -> rmFreeTypeVars cdefn
-  let (checks, wss, pkgss) = unzip3 (map checkDef ds)
+      checkDefNoPool d = mkDefRes (runTI flags ai s (tiOneDef d))
+      stepPool dp [] = ([], dp)
+      stepPool dp (d : rest) =
+        let (ti_res, dp') = runTIWithPool flags ai s dp (tiOneDef d)
+            res = mkDefRes ti_res
+            (ress, dpFinal) = res `seq` dp' `seq` stepPool dp' rest
+        in  (res : ress, dpFinal)
+      (results1, mPool1) =
+        if usePool
+          then let (rs, dp1) = stepPool (initDictPool pkgName) ds
+               in  (rs, Just dp1)
+          else (map checkDefNoPool ds, Nothing)
+  let (checks, wss, pkgss) = unzip3 results1
   let (errors, ds') = apFst concat $ separate checks
   let have_errors = not (null errors)
   let mkErrorDef (Left _)  (CValueSign (CDef i t _)) = Just (mkPoisonedCDefn i t)
@@ -77,9 +103,12 @@ tiDefns errh s flags ds = do
             in  (rs, Just dp2)
           _ -> (map checkDefNoPool error_defs, mPool1)
   let (double_error_msgs, error_defs') =
-          apFst concat $ separate $ map (\(x,_,_) -> x) (map checkDef error_defs)
+          apFst concat $ separate $ map (\(x,_,_) -> x) results2
   -- Accumulate all used packages (only from the first round, poison pills don't use new symbols)
   let allUsedPkgs = S.unions pkgss
+  case mPoolFinal of
+    Just dpFinal -> tracep traceDictPool (formatPoolStats dpFinal) $ return ()
+    Nothing -> return ()
   -- XXX: we give up - some type signatures are bogus
   when ((not (null double_error_msgs)) || (have_errors && not (enablePoisonPills flags))) $
       -- the underlying error should be in errors; the typed holes of the

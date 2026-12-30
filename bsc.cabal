@@ -351,6 +351,9 @@ library
     Verilog
     Version
     Warmup
+    VFileUtils
+    StaleUtils
+    Bloogle
     TCPatCheckTypes
     TCPatCheck
     RedundantProvisos

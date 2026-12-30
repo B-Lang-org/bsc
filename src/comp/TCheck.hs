@@ -39,7 +39,7 @@ import StdPrel(isPreClass)
 import CtxRed
 import CSyntax
 import CSyntaxUtil
-import CFreeVars(getFVDl)
+import CFreeVars(getFVDl, getFVE)
 import CType(noTyVarNo, getTyVarId, getArrows, isTConArrow, leftTyCon,
              isTypeBit, isTypeString, isTypeUnit, isTypePrimAction, isTVar, isUpdateable,
              isTypeActionValue, isTypeActionValue_, getActionValueArg,
@@ -3118,8 +3118,7 @@ tiImpls recursive as ibs = do
                   alts' = apSub type_subst alts
                   me' = apSub type_subst me
                   sbs_here = apSub type_subst sbs_final
-                  rec_defls = getRecursiveDefls sbs_here
-                  nonrec_defls = getNonRecursiveDefls sbs_here
+                  (rec_defls, nonrec_defls) = getDefls sbs_here
 
               inner_i <- newVar (getPosition i) "tiImpl"
               let ldef = CLValueSign

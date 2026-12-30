@@ -36,7 +36,6 @@ import FileNameUtil(hasDotSuf, dropSuf, baseName, dirName,
 import FileIOUtil(readFilesPath, readBinFilePath, readFileCatch, writeFileCatch,
                   removeFileCatch)
 import ABinUtil(isStaleABinFile)
-import GenBin(checkBinFileFlags)
 import Util(map_lookupOrErr, stableOrdNub)
 import Id
 import PreIds(idPrelude, idPreludeBSV)
@@ -175,14 +174,10 @@ getInfo errh flags gflags fname pkg@(CPackage i _ imps _ _ defs incs) warns = do
     tbo_bdir <- case (bdir flags) of
                     Nothing -> return Nothing
                     Just dir -> getModTime (mkdname dir binSuffix)
-    let (bo_path, tbo) =
-            case (bdir flags, tbo_bdir) of
-                (Just dir, Just _) -> (mkdname dir binSuffix, tbo_bdir)
-                _                  -> (dropSuf fname ++ "." ++ binSuffix, tbo_samedir)
-    bo_flags_ok <- case tbo of
-                       Just _ | not (isPreludePkg flags fname) ->
-                           checkBinFileFlags bo_path (eagerPackUnpack flags)
-                       _ -> return True
+    let tbo = case tbo_bdir of
+                Nothing -> tbo_samedir
+                Just x  -> Just x
+        bo_flags_ok = True
 
     -- include the prelude to avoid failures when predule was updated.
     let prelude

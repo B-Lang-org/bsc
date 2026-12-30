@@ -182,16 +182,7 @@ newtype ErrorHandle = ErrorHandle (IORef ErrorState)
 -- takes the Flag values as arguments
 initErrorHandle :: IO ErrorHandle
 initErrorHandle = do
-  let init_state = ErrorState {
-                     promotionSet = SomeMsgs S.empty,
-                     demotionSet = SomeMsgs S.empty,
-                     suppressionSet = SomeMsgs S.empty,
-                     suppressedCount = 0,
-                     bloogleDbPath = Nothing,
-                     bloogleResults = M.empty,
-                     openHandles = []
-                   }
-  ref <- newIORef init_state
+  ref <- newIORef initErrorState
   return (ErrorHandle ref)
 
 initErrorState :: ErrorState
@@ -200,6 +191,8 @@ initErrorState = ErrorState {
                    demotionSet = SomeMsgs S.empty,
                    suppressionSet = SomeMsgs S.empty,
                    suppressedCount = 0,
+                   bloogleDbPath = Nothing,
+                   bloogleResults = M.empty,
                    openHandles = []
                  }
 
@@ -848,6 +841,7 @@ data ErrMsg =
         | WIncoherentMatch String String
         | WOrphanInst String
         | WTransitiveIncoherentMatch String String String
+        | ECoherentTransitiveIncoherentMatch String String String
         | WTypedHole String (Maybe String) -- inferred type, bloogle type query
         | EModInstWrongArgs [Position]
         | EAmbiguous [(String, Position, [(String, [Position])])]

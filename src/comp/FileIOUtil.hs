@@ -10,6 +10,7 @@ module FileIOUtil
     ,readBinaryFileMaybe
     ,readBinaryFileCatch
     ,writeFileCatch
+    ,writeFileBuilderCatch
     ,writeBinaryFileCatch
     ,appendFileCatch
     ,removeFileCatch
@@ -53,6 +54,7 @@ import qualified Data.Text.Lazy.Encoding as TE
 import qualified Data.Text.Encoding.Error as TEE
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as B
+import qualified Data.ByteString.Builder as BB
 
 import Util(concatMapM, mapFst)
 import FileNameUtil(dirName, getRelativeFilePath)
@@ -263,6 +265,12 @@ writeBinaryFileCatch errh fname content = do
     checkDirectory fname (fileWriteError errh emptyContext noPosition fname)
     -- try to write the file
     catchIO (B.writeFile fname content)
+            (fileWriteError errh emptyContext noPosition fname)
+
+writeFileBuilderCatch :: ErrorHandle -> FilePath -> BB.Builder -> IO ()
+writeFileBuilderCatch errh fname content = do
+    checkDirectory fname (fileWriteError errh emptyContext noPosition fname)
+    catchIO (B.writeFile fname (BB.toLazyByteString content))
             (fileWriteError errh emptyContext noPosition fname)
 
 appendFileCatch :: ErrorHandle -> FilePath -> String -> IO ()
