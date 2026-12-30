@@ -1,0 +1,12 @@
+package ListOrderDupLocal where
+
+import ListOrderCls
+
+-- The same instance twice in one package.  The report is anchored at
+-- the second one and calls the first one the previous instance.
+
+instance Pick2 a Bool where
+    pick2 _ _ = 1
+
+instance Pick2 a Bool where
+    pick2 _ _ = 2

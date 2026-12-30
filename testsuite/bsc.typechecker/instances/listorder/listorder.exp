@@ -1,0 +1,72 @@
+# The instance list of a class holds the instances of the package being
+# compiled first, in source order, and then the imported ones, signature
+# by signature.  The order shows in the reports for instances that
+# overlap or repeat: which instance anchors the report and which one is
+# named first.  The checks below look at the names and at positions in
+# the file being compiled; the position printed for an imported
+# instance is not part of them.
+
+compile_pass ListOrderCls.bs
+
+# An instance of this package and an imported one: the local one is
+# first.
+set local_first {Error: "ListOrderLocal\.bs", line 10, column 9: \(T0128\)}
+append local_first {\s+Overlapping\s+typeclass\s+instances}
+append local_first {\s+ListOrderCls\.Pick\s+a\s+Prelude\.Bool\s+and}
+append local_first {\s+ListOrderCls\.Pick\s+Prelude\.Bool\s+b\s*\(defined}
+compile_fail_error ListOrderLocal.bs T0128
+find_regexp ListOrderLocal.bs.bsc-out $local_first
+compile_fail_error ListOrderLocal.bs T0128 1 {-legacy-inst-index}
+find_regexp ListOrderLocal.bs.bsc-out $local_first
+
+# Two imported instances: signature order.
+set signature_order {Overlapping\s+typeclass\s+instances}
+append signature_order {\s+ListOrderCls\.Pick2\s+Prelude\.Bool\s+b\s+and}
+append signature_order {\s+ListOrderCls\.Pick2\s+a\s+Prelude\.Bool\s*\(defined}
+compile_pass ListOrderP.bs
+compile_pass ListOrderQ.bs
+compile_fail_error ListOrderImported.bs T0128
+find_regexp ListOrderImported.bs.bsc-out $signature_order
+compile_fail_error ListOrderImported.bs T0128 1 {-legacy-inst-index}
+find_regexp ListOrderImported.bs.bsc-out $signature_order
+
+# Two instances of this package: source order.
+set source_order {Error: "ListOrderTwoLocal\.bs", line 8, column 9: \(T0128\)}
+append source_order {\s+Overlapping\s+typeclass\s+instances}
+append source_order {\s+ListOrderCls\.Pick2\s+a\s+Prelude\.Bool\s+and}
+append source_order {\s+ListOrderCls\.Pick2\s+Prelude\.Bool\s+b\s*\(defined}
+append source_order {\s+at\s+"ListOrderTwoLocal\.bs",\s+line\s+11,\s+column\s+9}
+compile_fail_error ListOrderTwoLocal.bs T0128
+find_regexp ListOrderTwoLocal.bs.bsc-out $source_order
+compile_fail_error ListOrderTwoLocal.bs T0128 1 {-legacy-inst-index}
+find_regexp ListOrderTwoLocal.bs.bsc-out $source_order
+
+# The same instance twice in this package: the second one is reported
+# and the first one is the previous instance.
+set dup_second {Error: "ListOrderDupLocal\.bs", line 11, column 9: \(T0099\)}
+set dup_first {previous\s+instance\s+was\s+defined\s+at}
+append dup_first {\s+"ListOrderDupLocal\.bs",\s+line\s+8,\s+column\s+9}
+compile_fail_error ListOrderDupLocal.bs T0099
+find_regexp ListOrderDupLocal.bs.bsc-out $dup_second
+find_regexp ListOrderDupLocal.bs.bsc-out $dup_first
+compile_fail_error ListOrderDupLocal.bs T0099 1 {-legacy-inst-index}
+find_regexp ListOrderDupLocal.bs.bsc-out $dup_second
+find_regexp ListOrderDupLocal.bs.bsc-out $dup_first
+
+# The instance heads are converted in list order, whatever their
+# classes, so of two heads with an error the first one in the source is
+# reported.
+set first_head {Error: "ListOrderConv\.bs", line 15, column 15: \(T0025\)}
+compile_fail_error ListOrderConv.bs T0025
+find_regexp ListOrderConv.bs.bsc-out $first_head
+compile_fail_error ListOrderConv.bs T0025 1 {-legacy-inst-index}
+find_regexp ListOrderConv.bs.bsc-out $first_head
+
+# All heads are converted before the first pair of a class is compared.
+# The legacy index used to compare the first two instances of a class
+# before the rest of the list was converted; the conversion error of
+# the third instance was then raised while the duplicate was being
+# reported, and the compile ended with <<loop>> and no message.
+compile_fail_error ListOrderConvAfterDup.bs T0006 1 {-no-use-prelude}
+compile_fail_error ListOrderConvAfterDup.bs T0006 1 \
+    {-no-use-prelude -legacy-inst-index}
