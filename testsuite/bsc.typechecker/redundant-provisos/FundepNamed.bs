@@ -1,0 +1,38 @@
+package FundepNamed where
+
+-- Two provisos of one class that differ in an argument that a functional
+-- dependency determines stand for each other only when nothing names that
+-- argument.  Here the signature names it, and neither can be deleted.
+
+class Convert a b | a -> b where
+  convert :: a -> b
+
+class (Convert a t) => Checked a t where
+  ok :: a -> t -> Bool
+
+-- Checked a t supplies Convert a t, not Convert a Bool.
+f :: (Checked a t, Convert a Bool) => a -> t -> Bool
+f x y = ok x y && convert x
+
+g :: (Convert a Bool, Checked a t) => a -> t -> Bool
+g x y = ok x y && convert x
+
+class (Bits a m) => SizedBox a m | a -> m where
+  boxName :: a -> String
+
+-- Bits a 8 gives the result its size; SizedBox a m supplies only Bits a m.
+toByte :: (SizedBox a m, Bits a 8) => a -> Bit 8
+toByte x = if boxName x == "" then 0 else pack x
+
+class Kind k t | k -> t where
+  kval :: k -> t
+
+class (Kind k t) => Kinded k t | k -> t where
+  kindName :: k -> String
+
+-- The body names t, so Kind k t stays although Kinded k t2 has a Kind
+-- superclass.
+h :: (Kind k t, Kinded k t2) => k -> String
+h x = let y :: t
+          y = kval x
+      in  const (kindName x) y

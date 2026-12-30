@@ -1,0 +1,15 @@
+package KindProviso where
+
+class NumName n where
+  numName :: Bit n -> String
+
+instance NumName 8 where
+  numName _ = "eight"
+
+-- Only the proviso makes n numeric (and m take a numeric argument).
+-- Without it the definition still typechecks, at another type.
+f :: (NumName n) => m n -> m n
+f x = x
+
+g :: Bit 8 -> Bit 8
+g x = f x

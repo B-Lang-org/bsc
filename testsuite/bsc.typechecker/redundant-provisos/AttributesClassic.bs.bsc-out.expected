@@ -1,0 +1,5 @@
+checking package dependencies
+compiling AttributesClassic.bs
+Warning: "AttributesClassic.bs", line 6, column 9: (T0167)
+  The proviso `Eq a' on `keep' is redundant: the definition does not use it.
+All packages are up to date.

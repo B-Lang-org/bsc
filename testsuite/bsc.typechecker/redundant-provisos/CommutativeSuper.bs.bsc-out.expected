@@ -1,0 +1,9 @@
+checking package dependencies
+compiling CommutativeSuper.bs
+Warning: "CommutativeSuper.bs", line 9, column 22: (T0167)
+  The proviso `Step n m' on `order1' is redundant: the definition does not use
+  it.
+Warning: "CommutativeSuper.bs", line 12, column 11: (T0167)
+  The proviso `Step n m' on `order2' is redundant: the definition does not use
+  it.
+All packages are up to date.

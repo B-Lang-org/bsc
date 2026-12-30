@@ -1,0 +1,19 @@
+package FundepUnseenDeleted where
+
+-- FundepUnseen.bs with every reported proviso deleted (both provisos of
+-- count go together): it compiles, and nothing more is reported.
+
+class Convert a b | a -> b where
+  convert :: a -> b
+
+class Named a where
+  nameOf :: a -> String
+
+same :: a -> a
+same x = x
+
+count :: a -> Integer
+count _ = 0
+
+constByte :: a -> Bit 8
+constByte _ = 0

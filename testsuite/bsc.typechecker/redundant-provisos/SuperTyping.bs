@@ -1,0 +1,42 @@
+package SuperTyping where
+
+-- Typing can need a proviso through a superclass of its class, with no use
+-- of the dictionary in the body.  None of these provisos can be deleted.
+
+class (Bits a 8) => Byte a where
+  byteName :: a -> String
+
+class (Byte a) => Octet a where
+  octetName :: a -> String
+
+struct Packed a =
+    raw :: Bit (SizeOf a)
+
+-- SizeOf a in the type needs Bits a 8, a superclass of Byte a.
+zeroOf :: (Byte a) => a -> Bit (SizeOf a)
+zeroOf _ = 0
+
+-- Likewise in the body.
+widthOf :: (Byte a) => a -> Integer
+widthOf _ = valueOf (SizeOf a)
+
+-- Likewise in the type of a field that the body uses.
+copyPacked :: (Byte a) => Packed a -> Packed a
+copyPacked p = Packed { raw = p.raw }
+
+-- Likewise through two superclasses.
+zeroOf2 :: (Octet a) => a -> Bit (SizeOf a)
+zeroOf2 _ = 0
+
+class Kind k t | k -> t where
+  type Tag k = t
+
+class (Kind k t) => Kinded k t where
+  kindName :: k -> t -> String
+
+struct Box k =
+    tag :: Tag k
+
+-- The associated type Tag k of the field belongs to the superclass Kind.
+retag :: (Kinded k t) => Box k -> t -> Box k
+retag _ x = Box { tag = x }

@@ -1,0 +1,6 @@
+checking package dependencies
+compiling AncestrySubst.bs
+Warning: "AncestrySubst.bs", line 20, column 27: (T0167)
+  The proviso `Outer a b' on `unusedOuter' is redundant: the definition does
+  not use it.
+All packages are up to date.
