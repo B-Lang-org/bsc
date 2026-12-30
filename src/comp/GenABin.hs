@@ -546,8 +546,9 @@ instance Bin MsgListFlag where
         n -> internalError $ "GenABin.Bin(MsgListFlag).readBytes: " ++ show n
 
 -- should automatically verify no typos at compile-time XXX
--- The fields blockCodegen and codegenNames (the "_" below) are not stored:
--- they are set only in -c mode, which reads .ba files and never writes them
+-- The fields blockCodegen, codegenNames, simFullSubtree, and simLinkTopOnly
+-- are not stored: they are set only in -c or link mode, which read .ba files
+-- and never write them
 instance Bin Flags where
     writeBytes (Flags
                 a_000 a_001 a_002 a_003 a_004 _ a_005 a_006 a_007 a_008 a_009
@@ -560,7 +561,7 @@ instance Bin Flags where
                 a_070 a_071 a_072 a_073 a_074 a_075 a_076 a_077 a_078 a_079
                 a_080 a_081 a_082 a_083 a_084 a_085 a_086 a_087 a_088 a_089
                 a_090 a_091 a_092 a_093 a_094 a_095 a_096 a_097 a_098 a_099
-                a_100 a_101 a_102 a_103 a_104 a_105 a_106 a_107 a_108 a_109
+                a_100 a_101 a_102 a_103 _simFullSubtree _simLinkTopOnly a_104 a_105 a_106 a_107 a_108 a_109
                 a_110 a_111 a_112 a_113 a_114 a_115 a_116 a_117 a_118 a_119
                 a_120 a_121 a_122 a_123 a_124 a_125 a_126 a_127 a_128 a_129
                 a_130 a_131 a_132 a_133) =
@@ -645,7 +646,7 @@ instance Bin Flags where
                 a_070 a_071 a_072 a_073 a_074 a_075 a_076 a_077 a_078 a_079
                 a_080 a_081 a_082 a_083 a_084 a_085 a_086 a_087 a_088 a_089
                 a_090 a_091 a_092 a_093 a_094 a_095 a_096 a_097 a_098 a_099
-                a_100 a_101 a_102 a_103 a_104 a_105 a_106 a_107 a_108 a_109
+                a_100 a_101 a_102 a_103 False False a_104 a_105 a_106 a_107 a_108 a_109
                 a_110 a_111 a_112 a_113 a_114 a_115 a_116 a_117 a_118 a_119
                 a_120 a_121 a_122 a_123 a_124 a_125 a_126 a_127 a_128 a_129
                 a_130 a_131 a_132 a_133)

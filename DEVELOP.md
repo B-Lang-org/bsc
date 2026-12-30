@@ -122,6 +122,16 @@ The following is a running list of those writings.
 * [How the Bluesim C API is imported into Bluetcl](https://groups.io/g/b-lang-discuss/message/554)
 * There is a template for making Bluesim standalone programs (without Tcl) in `bsc/util/bsim_standalone/`
 * `-c` (codegen mode): per-module byte-identity and object reuse (see below)
+* `-sim-link-top-only` (hidden) is the link-side partner of `-c` for a build
+  system that compiles and links the generated C++ itself.
+  `-sim -e top -sim-link-top-only` writes the two files of `top` and the two
+  `model_` files, with the bytes that a full link writes, and stops as `-c`
+  does: it does not look for objects to reuse, and it compiles and links
+  nothing.  For a design with imported functions it also writes the
+  deprecated `imported_BDPI_functions.h`, as every `-e` run does.  The files
+  of the modules below `top` come from `-c`.  `bsc` does not see the objects
+  that are linked later, so give every one of these runs the same
+  code-generation flags.
 
 #### `-c` (codegen mode): per-module byte-identity
 
@@ -177,6 +187,19 @@ differ between the runs:
 the designs in the testsuite: after the link of a multi-module Bluesim test,
 it runs `-c` on each submodule that the test lists and compares the two
 files exactly with the ones the link generated.
+
+With `-keep-fires`, `-sim -c M` does not run the back end over the hierarchy
+below `M` (`simPruneSubtree` in `SimPackage.hs`).  It merges the schedules of
+`M` and its primitive instances only, and uses an empty block with the right
+name and instance list for each module below.  The output is the same as from
+the full hierarchy because `-keep-fires` keeps every `CAN_FIRE` and
+`WILL_FIRE` value in the module's class, so *member-vs-local* no longer
+depends on the schedule of the design.  Without `-keep-fires`, and for
+SystemC, the full hierarchy is used, and `-c M` then takes the time and
+memory of the back end for the whole design below `M`.  The hidden switch
+`-trace-sim-full-subtree` selects the full hierarchy under `-keep-fires` too;
+`block_codegen.exp` compares the two outputs.  The `.ba` file of each module
+below `M` is still read.
 
 ### Bluetcl
 

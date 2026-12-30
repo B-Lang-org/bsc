@@ -103,7 +103,10 @@ simBlocksToC flags time top_block def_clk def_rst
     -- In -c mode only the named root's files are written (the cc -c contract:
     -- one module in, that module's outputs out).  Submodules get their files
     -- from their own -c invocations.
-    let gen_blocks = if blockCodegen flags
+    -- -sim-link-top-only applies the same rule on the link side: write
+    -- only the top block (plus the model_ schedule files below); all
+    -- descendant blocks come from their own -c invocations.
+    let gen_blocks = if blockCodegen flags || simLinkTopOnly flags
                      then filter ((== top_block) . sb_id) mod_blocks
                      else mod_blocks
 
