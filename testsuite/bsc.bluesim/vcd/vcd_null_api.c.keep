@@ -1,0 +1,75 @@
+/* Exercise bk_set_VCD_file(sim, NULL) while VCD dumping is active, then
+ * advance across multiple clock edges and reopen a new VCD file.
+ */
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef void *tModel;
+typedef void *tSimStateHdl;
+typedef int tStatus;
+typedef unsigned char tBool;
+typedef unsigned long long tTime;
+
+static void *must_sym(void *h, const char *name)
+{
+  void *p = dlsym(h, name);
+  if (p == NULL) {
+    fprintf(stderr, "dlsym(%s) failed: %s\n", name, dlerror());
+    exit(1);
+  }
+  return p;
+}
+
+int main(void)
+{
+  void *h = dlopen("./sysCounterTest.cexe.so", RTLD_LAZY);
+  if (h == NULL) {
+    fprintf(stderr, "dlopen failed: %s\n", dlerror());
+    return 1;
+  }
+
+  tModel (*new_model)(void) = (tModel (*)(void))must_sym(h, "new_MODEL_sysCounterTest");
+  tSimStateHdl (*fn_init)(tModel, tBool) = (tSimStateHdl (*)(tModel, tBool))must_sym(h, "bk_init");
+  void (*fn_default_reset)(tSimStateHdl) = (void (*)(tSimStateHdl))must_sym(h, "bk_use_default_reset");
+  tStatus (*fn_set_vcd)(tSimStateHdl, const char *) =
+      (tStatus (*)(tSimStateHdl, const char *))must_sym(h, "bk_set_VCD_file");
+  tBool (*fn_enable_vcd)(tSimStateHdl) = (tBool (*)(tSimStateHdl))must_sym(h, "bk_enable_VCD_dumping");
+  tBool (*fn_is_enabled)(tSimStateHdl) = (tBool (*)(tSimStateHdl))must_sym(h, "bk_is_VCD_dumping_enabled");
+  tStatus (*fn_ui_event)(tSimStateHdl, tTime) =
+      (tStatus (*)(tSimStateHdl, tTime))must_sym(h, "bk_schedule_ui_event");
+  tStatus (*fn_advance)(tSimStateHdl, tBool) = (tStatus (*)(tSimStateHdl, tBool))must_sym(h, "bk_advance");
+  void (*fn_shutdown)(tSimStateHdl) = (void (*)(tSimStateHdl))must_sym(h, "bk_shutdown");
+
+  tModel model = new_model();
+  tSimStateHdl sim = fn_init(model, 1);
+  fn_default_reset(sim);
+
+  if (fn_set_vcd(sim, "vcd_api_1.vcd") != 0 || !fn_enable_vcd(sim))
+    return 2;
+  fn_ui_event(sim, 100);
+  if (fn_advance(sim, 0) != 0)
+    return 3;
+
+  /* Clearing the VCD file with NULL while enabled must disable dumping safely */
+  if (fn_set_vcd(sim, NULL) != 0)
+    return 4;
+  if (fn_is_enabled(sim) != 0)
+    return 5;
+
+  /* Advance across several clock edges while vcd_file == NULL */
+  fn_ui_event(sim, 200);
+  if (fn_advance(sim, 0) != 0)
+    return 6;
+
+  /* Reopen VCD dumping into a second file and advance further */
+  if (fn_set_vcd(sim, "vcd_api_2.vcd") != 0 || !fn_enable_vcd(sim))
+    return 7;
+  fn_ui_event(sim, 350);
+  if (fn_advance(sim, 0) != 0)
+    return 8;
+
+  fn_shutdown(sim);
+  dlclose(h);
+  return 0;
+}

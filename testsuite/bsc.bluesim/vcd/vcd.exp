@@ -30,6 +30,25 @@ if {$ctest == 1} {
                                       -c "main.top.counter.DATA_F equals 150 @610" \
                                       -c "main.top.counter becomes 150 @610" \
                                       -c "main.top.counter.SETF becomes 0 @610" }
+
+    # Switch VCD target files mid-run, restart after file size limit, and
+    # handle a failed $dumpfile("") while VCD dumping is enabled.
+    compile_object_pass VCDSwitch.bsv
+    link_objects_pass sysVCDSwitch sysVCDSwitch
+    sim_output sysVCDSwitch
+    files_exist { vcd_switch_1.vcd vcd_switch_2.vcd vcd_switch_3.vcd vcd_switch_4.vcd }
+    find_n_strings vcd_switch_2.vcd {VCD file size limit exceeded} 1
+    vcdcheck_pass vcd_switch_1.vcd {-c "main.top.cnt exists"}
+    vcdcheck_pass vcd_switch_2.vcd {-c "main.top.cnt exists"}
+    vcdcheck_pass vcd_switch_3.vcd {-c "main.top.cnt exists"}
+    vcdcheck_pass vcd_switch_4.vcd {-c "main.top.cnt exists"}
+
+    # Calling bk_set_VCD_file(sim, NULL) while VCD dumping is active disables
+    # dumping cleanly across subsequent clock edges and allows reopening.
+    copy vcd_null_api.c.keep vcd_null_api.c
+    make_pass run-vcd-null-api "-f vcd_api.mk"
+    vcdcheck_pass vcd_api_1.vcd {-c "main.top.counter.Q_OUT exists"}
+    vcdcheck_pass vcd_api_2.vcd {-c "main.top.counter.Q_OUT exists"}
 }
 
 test_c_veri_bsv VCDTest1
