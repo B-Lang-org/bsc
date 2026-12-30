@@ -50,4 +50,29 @@ module mkConstantMux(ConstantPort);
     method typedOut = typed;
 endmodule
 
+interface ConstantConditional;
+    method Action go(Bool c, Bit#(8) x);
+    method Action setP();
+    method Bit#(8) plainOut;
+    method Bit#(8) constant;
+    method Nibbles typedOut;
+endinterface
+
+// One writer whose value is a conditional with a constant arm.
+(* synthesize *)
+module mkConstantConditional(ConstantConditional);
+    Reg#(Nibbles) typed <- mkReg(Nibbles { upper: 0, lower: 0 });
+    Reg#(Bit#(8)) plain <- mkReg(0);
+    method Action go(Bool c, Bit#(8) x);
+        Nibbles n = unpack(x);
+        typed <= (c ? Nibbles { upper: 4'h5, lower: 4'hA } : n);
+    endmethod
+    method Action setP();
+        plain <= 8'h5A;
+    endmethod
+    method plainOut = plain;
+    method constant = 8'h5A;
+    method typedOut = typed;
+endmodule
+
 endpackage

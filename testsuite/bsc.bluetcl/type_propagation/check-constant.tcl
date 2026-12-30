@@ -2,7 +2,7 @@ source helpers.tcl
 bpackage load ConstantPortTypes
 
 set nibbles ConstantPortTypes.Nibbles
-foreach mod {mkConstantArgument mkConstantMux} {
+foreach mod {mkConstantArgument mkConstantMux mkConstantConditional} {
     set candidates [loadCandidates $mod]
     set declared [declaredNames $mod]
     foreach wire {typed typed$D_IN typedOut} {

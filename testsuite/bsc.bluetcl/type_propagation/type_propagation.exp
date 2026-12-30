@@ -13,3 +13,7 @@ bluetcl_run_compare_pass check-copies.tcl
 # An equal constant gives no type to an unrelated signal
 bsc_compile ConstantPortTypes.bsv {-verilog -elab}
 bluetcl_run_compare_pass check-constant.tcl
+
+# Conditional alternatives take the layout of the result
+bsc_compile ConditionalTypes.bsv {-verilog -elab}
+bluetcl_run_compare_pass check-conditional.tcl

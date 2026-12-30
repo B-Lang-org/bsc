@@ -132,6 +132,7 @@ import ABinUtil(readAndCheckABin, readAndCheckABinPathCatch, getABIHierarchy,
                 assertNoSchedErr)
 import ASourceTypes(anchorASPackage)
 import AMuxSourceTypes(propagateArgumentMuxTypes)
+import AConditionalSourceTypes(propagateConditionalTypes)
 import WireAnalysis(getFinalWireTypeCandidates)
 import GenABin(genABinFile)
 import ForeignFunctions(ForeignFunction(..), ForeignFuncMap,
@@ -1111,7 +1112,8 @@ genModuleVerilog errh pprops flags dumpnames time0 prefix moduleName
        start flags DFastate
        asmod0 <- aState errh flags pprops scheduleInfo atsPackage
        let trackTypes = genABin flags
-           asmod | trackTypes = anchorASPackage (propagateArgumentMuxTypes asmod0)
+           asmod | trackTypes = anchorASPackage (propagateConditionalTypes
+                                                 (propagateArgumentMuxTypes asmod0))
                  | otherwise  = asmod0
        -- after aState, method calls should no longer exist
        asMethCheck flags asmod "astate"
