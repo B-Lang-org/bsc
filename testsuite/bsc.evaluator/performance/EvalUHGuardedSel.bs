@@ -1,0 +1,34 @@
+package EvalUHGuardedSel where
+
+-- An imported module whose methods are selected directly from the
+-- instance, with no wrapper interface in between.
+interface VCell =
+    write :: Bit 8 -> PrimAction
+    read  :: Bit 8
+
+vMkCell :: Module VCell
+vMkCell =
+    module verilog "RegN" (("width", 8), ("init", (5 :: Bit 8))) "CLK" "RST" {
+        read  = "Q_OUT"{reg};
+        write = "D_IN"{reg} "EN";
+    } [ read <> read,
+        read < write,
+        write << write ]
+
+{-# verilog sysEvalUHGuardedSel #-}
+sysEvalUHGuardedSel :: Module Empty
+sysEvalUHGuardedSel =
+    module
+        c :: VCell <- vMkCell
+        go :: Reg Bool <- mkReg False
+        cyc :: Reg (Bit 8) <- mkReg 0
+        rules
+          "count": when True ==>
+            action
+              cyc := cyc + 1
+              if cyc == 3 then $finish 0 else noAction
+          "start": when cyc == 1 ==> go := True
+          -- the guard is on the instance itself, so the selection has to
+          -- carry it into the rule's condition
+          "use": when True ==>
+            $display "use at %d: %d" cyc (_when_ go c).read

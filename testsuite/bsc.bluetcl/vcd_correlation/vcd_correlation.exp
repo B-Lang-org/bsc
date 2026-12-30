@@ -44,7 +44,8 @@ namespace eval vcd_correlation {
         set buildlog [file join $testdir vcd_correlation_build.log]
         foreach name {bo_sim bo_default bo_kib veri_default veri_kib sim
                       vcd_correlation_build.log dumpmap_default.out
-                      run_correlation.out run_correlation.out.diff-out} {
+                      run_correlation.out run_correlation.out.diff-out
+                      run_correlation.out.filtered.diff-out} {
             file delete -force [file join $testdir $name]
         }
         set cases {
@@ -148,7 +149,6 @@ namespace eval vcd_correlation {
 set status [catch {vcd_correlation::run_test} message]
 set testdir $vcd_correlation::testdir
 namespace delete vcd_correlation
-set output_file [file join $testdir run_correlation.out]
 set expected_file [file join $testdir run_correlation.out.expected]
 set diff_out [file join $testdir run_correlation.out.diff-out]
 if {$status != 0} {
@@ -158,11 +158,9 @@ if {$status != 0} {
     fail "vcd_correlation: $message"
 } elseif {![file exists $expected_file]} {
     unresolved "vcd_correlation: no expected file"
-} elseif {[catch {exec diff -u $expected_file $output_file} difference]} {
-    set fh [open $diff_out w]
-    puts $fh $difference
-    close $fh
-    fail "vcd_correlation: output differs from expected (see [file join $subdir [file tail $diff_out]])"
 } else {
-    pass "vcd_correlation: wiretypemap matches both VCDs as expected"
+    # correlate.tcl has matched the map's names against the VCD names
+    # exactly. The numbers in generated names (x__h123, x___d45) follow the
+    # evaluator's allocation order, so filter them, as compare_verilog does.
+    compare_file_filter_ids run_correlation.out
 }
