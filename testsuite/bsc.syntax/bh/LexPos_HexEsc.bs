@@ -1,0 +1,10 @@
+package LexPos_HexEsc where
+
+-- Each type error is at the string after the literal, so its column
+-- shows how many columns the lexer counted for the \x escapes
+
+x :: Integer
+x = stringLength "\x41\x4a" + "foo"
+
+y :: Integer
+y = charToInteger '\x41' + "bar"

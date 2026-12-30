@@ -1,0 +1,18 @@
+package HexEscTest where
+
+-- \x escapes in String and Char literals: the value for one and for two
+-- hex digits, and the first character that is not a hex digit ends the escape
+
+{-# verilog sysHexEscTest #-}
+sysHexEscTest :: Module Empty
+sysHexEscTest =
+  module
+    rules
+      when True ==>
+        action
+          $display "a\x41z" " " "\x41\x4a" " " "\x41g"
+          if '\x41' == 'A' && '\xA' == '\n' && '\x7e' == '~' &&
+             "a\x41z" == "aAz" && "\x41\x4a" == "AJ" && "\x41g" == "Ag"
+            then $display "PASS"
+            else $display "FAIL"
+          $finish 0
