@@ -536,6 +536,7 @@ defaultFlags bluespecdir = Flags {
         doICheck = True,
         dumpAll = Nothing,
         dumps = [],
+        eagerPackUnpack = False,
         enablePoisonPills = False,
         entry = Nothing,
         expandATSlimit = 20,
@@ -1193,6 +1194,10 @@ externalFlags = [
          (Arg "module" (\f s -> Left (f {genName = genName f ++ [s]})) (Just (FRTListString genName)),
           "generate code for `module' (requires -sim or -verilog)", Visible)),
 
+        ("hack-eager-pack-unpack",
+         (Toggle (\f x -> f {eagerPackUnpack=x}) (showIfTrue eagerPackUnpack),
+          "resolve pack/unpack coercions eagerly without holding", Hidden)),
+
         ("help",
          (NoArg Left Nothing,
           "generate help message", Visible)),
@@ -1842,6 +1847,7 @@ showFlagsRaw flags =
           ("doICheck", show (doICheck flags)),
           ("dumpAll", show (dumpAll flags)),
           ("dumps", show (dumps flags)),
+          ("eagerPackUnpack", show (eagerPackUnpack flags)),
           ("enablePoisonPills", show (enablePoisonPills flags)),
           ("entry", show (entry flags)),
           ("expandATSlimit", show (expandATSlimit flags)),

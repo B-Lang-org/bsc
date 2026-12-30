@@ -1,0 +1,29 @@
+package ImpCondPad(IfcICP(..), mkImpCondPad) where
+
+-- A struct field carrying an implicit condition prevents holding pack,
+-- so pack unfolds eagerly and impCondOf reports the conditions that the
+-- instance method actually demands.  This lawful instance ignores the
+-- zero-width field, so the field's condition is not part of the result.
+
+import FIFO
+
+struct PT = { hi :: Bit 4; lo :: Bit 0 }
+
+instance Bits PT 4 where
+  pack x = x.hi
+  unpack w = PT { hi = w; lo = 0 }
+
+interface IfcICP =
+  ic :: Bool
+  val :: Bit 4
+
+{-# verilog mkImpCondPad #-}
+mkImpCondPad :: Module IfcICP
+mkImpCondPad = module
+  f :: FIFO Bool <- mkFIFO
+  r :: Reg (Bit 4) <- mkRegU
+  let x :: PT
+      x = PT { hi = r; lo = _when_ f.first 0 }
+  interface
+    ic = impCondOf (pack x)
+    val = pack x

@@ -1,0 +1,29 @@
+package CrossType(IfcCT(..), mkCrossType) where
+
+-- Coercions at different types that meet through the common bit vector
+-- must not cancel: unpack at type B of pack at type A elaborates the
+-- pack of A and the unpack of B, and both (lawful, different) encodings
+-- show in the result.
+data A = MkA (Bit 8)
+data B = MkB (Bit 8)
+
+instance Bits A 8 where
+    pack (MkA v) = primSeq (message "ENTERED-PACK-A" ()) (v + 1)
+    unpack v = primSeq (message "ENTERED-UNPACK-A" ()) (MkA (v - 1))
+
+instance Bits B 8 where
+    pack (MkB v) = primSeq (message "ENTERED-PACK-B" ()) (invert v)
+    unpack v = primSeq (message "ENTERED-UNPACK-B" ()) (MkB (invert v))
+
+interface IfcCT =
+    out :: Bit 8 -> Bit 8
+
+{-# verilog mkCrossType #-}
+mkCrossType :: Module IfcCT
+mkCrossType =
+  module
+    interface
+        out b = let q :: B
+                    q = unpack (pack (MkA b))
+                in  case q of
+                      MkB v -> v
