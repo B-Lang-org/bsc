@@ -10,6 +10,7 @@ module FileIOUtil
     ,readBinaryFileMaybe
     ,readBinaryFileCatch
     ,writeFileCatch
+    ,writeFileBuilderCatch
     ,writeBinaryFileCatch
     ,appendFileCatch
     ,removeFileCatch
@@ -54,6 +55,7 @@ import qualified Data.Text.Lazy.Encoding as TE
 import qualified Data.Text.Encoding.Error as TEE
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as B
+import qualified Data.ByteString.Builder as BB
 
 import Util(concatMapM, mapFst)
 import FileNameUtil(dirName, getRelativeFilePath)
@@ -215,20 +217,25 @@ readFileCatch :: ErrorHandle -> Position -> FilePath -> IO String
 readFileCatch errh pos fname = do
     catchIO (readFileCompat fname) (fileReadError errh emptyContext pos fname)
 
--- Whether the file can be read and its lines, after the first "skip"
--- of them, are the lines of the given text
-sameFileContents :: FilePath -> Int -> String -> IO Bool
-sameFileContents fname skip txt =
+-- Whether the file can be read and its bytes, after its first "skip"
+-- lines, are the given content
+sameFileContents :: FilePath -> Int -> BB.Builder -> IO Bool
+sameFileContents fname skip content =
     let
         handler :: CE.IOException -> IO Bool
         handler ioe = return False
 
+        dropLines :: Int -> B.ByteString -> B.ByteString
+        dropLines n s | n <= 0 = s
+                      | otherwise = case B.elemIndex 10 s of
+                                      Nothing -> B.empty
+                                      Just i -> dropLines (n - 1) (B.drop (i + 1) s)
+
         -- finish the comparison before the file is closed
-        cmpFile hdl = do hSetEncoding hdl utf8
-                         old <- hGetContents hdl
-                         return $! (drop skip (lines old) == lines txt)
+        cmpFile hdl = do old <- B.hGetContents hdl
+                         return $! (dropLines skip old == BB.toLazyByteString content)
     in
-        catchIO (withFile fname ReadMode cmpFile) handler
+        catchIO (withBinaryFile fname ReadMode cmpFile) handler
 
 -- This returns whether the read was successful,
 -- for callers who will move on if the file is not available
@@ -264,6 +271,18 @@ writeBinaryFileCatch errh fname content = do
     checkDirectory fname (fileWriteError errh emptyContext noPosition fname)
     -- try to write the file
     catchIO (B.writeFile fname $ B.pack content)
+            (fileWriteError errh emptyContext noPosition fname)
+
+-- The Builder counterpart of writeFileCatch.  The Builder's bytes are
+-- written as they are: the caller encodes (UTF-8, for text), and no line
+-- end is translated.  The chunks are built before each write, not inside
+-- the handle's lock as hPutBuilder would build them: an exception raised
+-- while the content is evaluated (a stack overflow, for one) is deferred
+-- for as long as that lock is held, and the write then never ends.
+writeFileBuilderCatch :: ErrorHandle -> FilePath -> BB.Builder -> IO ()
+writeFileBuilderCatch errh fname content = do
+    checkDirectory fname (fileWriteError errh emptyContext noPosition fname)
+    catchIO (B.writeFile fname (BB.toLazyByteString content))
             (fileWriteError errh emptyContext noPosition fname)
 
 appendFileCatch :: ErrorHandle -> FilePath -> String -> IO ()
