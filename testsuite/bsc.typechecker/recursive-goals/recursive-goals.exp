@@ -1,0 +1,15 @@
+# The goals that are being solved are looked up by class, to tie a
+# recursive use of an instance to the goal that it repeats.
+
+# two classes with one base name, from two packages, whose instances use
+# each other
+compile_verilog_pass RecursiveSameBaseName.bs
+
+# the recursive use is tied to a goal that lies below another goal of the
+# same class
+compile_verilog_pass NestedSameClass.bs
+
+# the limit on the number of goals: StackDepth.bs needs five
+compile_pass StackDepth.bs {-max-tcheck-stack-depth 5}
+erase StackDepth.bo
+compile_fail_error StackDepth.bs T0112 1 {-max-tcheck-stack-depth 4}

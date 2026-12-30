@@ -1,0 +1,43 @@
+# How a goal is found among the givens (the contexts or provisos of the
+# enclosing definitions).
+
+# a given is used before an instance of its class, wherever it stands
+compile_verilog_pass GivenWins.bsv
+
+# which of several givens that supply a goal is used
+compile_pass GivenOrder.bs {-dtypecheck=GivenOrder.typecheck.out}
+find_regexp GivenOrder.typecheck.out \
+    {useBoth (_tcdict[0-9]+) = *\n[^\n]*\n[ \t]*_tcdict[0-9]+ = +\.Base [^ ]+ \(\.ViaL [^ ]+ \1\);}
+find_regexp GivenOrder.typecheck.out \
+    {useRL :: [^\n]*\.ViaL a -> GivenOrder\.ViaR a -> [^\n]*\nuseRL (_tcdict[0-9]+) _tcdict[0-9]+ = *\n[^\n]*\n[ \t]*_tcdict[0-9]+ = +\.Base [^ ]+ \1;}
+find_regexp GivenOrder.typecheck.out \
+    {useLR :: [^\n]*\.ViaR a -> GivenOrder\.ViaL a -> [^\n]*\nuseLR (_tcdict[0-9]+) _tcdict[0-9]+ = *\n[^\n]*\n[ \t]*_tcdict[0-9]+ = +\.Base [^ ]+ \1;}
+
+# two classes with one base name, from two packages
+compile_verilog_pass SameBaseName.bs
+
+# A cycle must not hide a later dictionary or make a trace diverge.
+compile_pass CycleTag.bs
+compile_pass CycleOrder.bs {-trace-tc-satisfy -warn-redundant-provisos -dtypecheck=CycleOrder.typecheck.out}
+find_regexp CycleOrder.typecheck.out \
+    {first (_tcdict[0-9]+) _tcdict[0-9]+ = *\n[^\n]*\n(?:[ \t]*_tcdict[0-9]+ = +\1;|[^\n]*TagB\.tagB [^ ]+ \1 x;)}
+find_regexp CycleOrder.typecheck.out \
+    {second _tcdict[0-9]+ (_tcdict[0-9]+) = *\n[^\n]*\n(?:[ \t]*_tcdict[0-9]+ = +\1;|[^\n]*TagB\.tagB [^ ]+ \1 x;)}
+compile_fail_error CycleMissing.bs T0031
+compile_fail_error CycleArgMiss.bs T0030 2
+compile_fail_error CycleLimit.bs T0112 1 {-max-tcheck-stack-depth 8}
+
+# the commuted form of a numeric given that is reached through a superclass
+compile_pass CommViaSuper.bsv
+
+# classes on a superclass cycle: a goal that the given supplies, and a
+# goal of a class that the given does not reach
+compile_pass SuperclassCycle.bsv
+compile_pass SuperclassSelfCycle.bsv
+compile_fail_error SuperclassCycleMiss.bsv T0030
+
+# a class that is reached through 2^24 superclass paths
+compile_pass SharedSuperclasses.bsv
+
+# one definition with 32 provisos
+compile_pass ManyProvisos.bsv

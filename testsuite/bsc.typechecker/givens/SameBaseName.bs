@@ -1,0 +1,30 @@
+package SameBaseName where
+
+-- Two classes with one base name, from two packages, as givens of one
+-- definition: each goal must get the given of its own class, in either
+-- order of the provisos.
+
+import Assert
+import TagA
+import TagB
+
+data T = T Bool
+
+instance TagA.Tag T where
+  tagA _ = 1
+
+instance TagB.Tag T where
+  tagB _ = 2
+
+fAB :: (TagA.Tag a, TagB.Tag a) => a -> Integer
+fAB x = 10 * tagA x + tagB x
+
+fBA :: (TagB.Tag a, TagA.Tag a) => a -> Integer
+fBA x = 10 * tagA x + tagB x
+
+{-# verilog sysSameBaseName #-}
+sysSameBaseName :: Module Empty
+sysSameBaseName =
+  module
+    staticAssert (fAB (T True) == 12) "givens A, B"
+    staticAssert (fBA (T True) == 12) "givens B, A"

@@ -2,6 +2,7 @@
 module TCMisc(
         splitF, satisfyFV, satisfy,
         satisfyStream, satisfyFVStream, batchSolveNumericPreds,
+        satisfyG, satisfyStreamG, satisfyFVG, satisfyFVStreamG,
         reducePred, Reduction(..),
         reducePredsAggressive, SolveResult(..), expTFun, expTConPred,
         findAssump, mkQualType, closeFD, niceTypes,
@@ -19,8 +20,8 @@ import Data.Char(isDigit, isSpace)
 import Data.Maybe
 import Data.List
 import Control.Monad(foldM, when)
+import Data.Array((!))
 import qualified Data.IntMap.Strict as IM
-import qualified Data.IntSet as IS
 import qualified Data.Map as M
 import qualified Data.Set as S
 import System.IO.Unsafe(unsafePerformIO)
@@ -187,10 +188,16 @@ data SolveResult = SolveResult {
     }
 
 satisfy :: [EPred] -> [VPred] -> TI ([VPred], SolvedBinds)
-satisfy es ps = satisfyX Nothing es ps
+satisfy es ps = satisfyX Nothing (mkGivens es) ps
 
 satisfyStream :: [EPred] -> [VPred] -> TI ([VPred], SolvedBinds)
-satisfyStream es ps = satisfyXStream Nothing es ps
+satisfyStream es ps = satisfyXStream Nothing (mkGivens es) ps
+
+satisfyG :: Givens -> [VPred] -> TI ([VPred], SolvedBinds)
+satisfyG es ps = satisfyX Nothing es ps
+
+satisfyStreamG :: Givens -> [VPred] -> TI ([VPred], SolvedBinds)
+satisfyStreamG es ps = satisfyXStream Nothing es ps
 
 -- This version also takes a list of the variables from the
 -- environment, which have been filtered for dependencies.  These
@@ -201,23 +208,33 @@ satisfyStream es ps = satisfyXStream Nothing es ps
 satisfyFV :: [TyVar] -> [EPred] -> [VPred] -> TI ([VPred], SolvedBinds)
 satisfyFV vs es ps =
         satTrace ("satisfyFV " ++ ppReadable ps) $
-        satisfyX (Just vs) es ps
+        satisfyX (Just vs) (mkGivens es) ps
 
 satisfyFVStream :: [TyVar] -> [EPred] -> [VPred] -> TI ([VPred], SolvedBinds)
 satisfyFVStream vs es ps =
         satTrace ("satisfyFVStream " ++ ppReadable ps) $
+        satisfyXStream (Just vs) (mkGivens es) ps
+
+satisfyFVG :: [TyVar] -> Givens -> [VPred] -> TI ([VPred], SolvedBinds)
+satisfyFVG vs es ps =
+        satTrace ("satisfyFV " ++ ppReadable ps) $
+        satisfyX (Just vs) es ps
+
+satisfyFVStreamG :: [TyVar] -> Givens -> [VPred] -> TI ([VPred], SolvedBinds)
+satisfyFVStreamG vs es ps =
+        satTrace ("satisfyFVStream " ++ ppReadable ps) $
         satisfyXStream (Just vs) es ps
 
-satisfyX :: DVS -> [EPred] -> [VPred] -> TI ([VPred], SolvedBinds)
-satisfyX _   es [] = return ([], emptySBs)
+satisfyX :: DVS -> Givens -> [VPred] -> TI ([VPred], SolvedBinds)
+satisfyX _   _  [] = return ([], emptySBs)
 satisfyX dvs es ps = do
         (rs, sbs) <- satisfyXStream dvs es ps
         -- decide the numeric residuals (see the contract above)
         s <- getSubst
-        (rs', nsbs) <- batchSolveNumericPreds (apSub s es) rs
+        (rs', nsbs) <- batchSolveNumericPreds (givensList (apSub s es)) rs
         return (rs', nsbs <++ sbs)
 
-satisfyXStream :: DVS -> [EPred] -> [VPred] -> TI ([VPred], SolvedBinds)
+satisfyXStream :: DVS -> Givens -> [VPred] -> TI ([VPred], SolvedBinds)
 satisfyXStream _   _  [] = return ([], emptySBs)
 satisfyXStream dvs es ps = assertPredsExpanded "satisfyXStream" ps $ do
         -- satTraceM ("satisfy enter: " ++ ppString (dvs, ps))
@@ -236,7 +253,7 @@ split_rs s' rs  = partition affected_pred rs
           -- or joinCtx (at the end)
     where affected_pred r = not (substDomainDisjoint s' (vpredFVs r))
 
-satisfy' :: DVS -> [EPred] -> [VPred] -> TI SolveResult
+satisfy' :: DVS -> Givens -> [VPred] -> TI SolveResult
 satisfy' dvs es ps = do
        (ps0, s0, sbs0) <- joinNeededCtxs ps
        -- satTraceM ("satisfy (join)' = " ++ ppString (ps0, sbs0, s0))
@@ -244,7 +261,7 @@ satisfy' dvs es ps = do
        -- satTraceM ("satisfy (result)' = " ++ ppString result)
        return result
   where
-        sMany :: DVS -> [EPred] -> [VPred] -> SolvedBinds
+        sMany :: DVS -> Givens -> [VPred] -> SolvedBinds
                  -> Subst -> [VPred] -> TI SolveResult
         sMany dvs es rs sbs s [] =
             {- satTrace ("sMany: rs=" ++ ppReadable rs) $ -} do
@@ -497,21 +514,21 @@ joinPair bound_tyvars bs (VPred i pp@(PredWithPositions (IsIn c ts) pos anc))
 -- When a package DictPool is active in TIMonad (tsDictPool), poolSat
 -- consults and records coherent derivations keyed by normal ground
 -- fundep inputs (see poolSat below).
-sat :: DVS -> [EPred] -> VPred -> TI SatResult
+sat :: DVS -> Givens -> VPred -> TI SatResult
 sat dvs ps p =
-    satTrace ("sat: trying " ++ ppReadable p ++ " in " ++ ppReadable ps) $ do
-    whole_stack <- getSatStack
+    satTrace ("sat: trying " ++ ppReadable p ++ " in " ++ ppReadable (givensList ps)) $ do
+    stack_idx <- getSatStackIdx
     bound_tyvars <- getBoundTVs
     let IsIn p_cl p_tys = toPred p
     rec_on <- recActive
     when rec_on $ recLog (EvGoal p_cl p_tys)
     let lookfor_result :: Maybe (Bind, (Subst, [(Type,Type)]))
-        -- I'm a little worried that matching against the whole_stack
+        -- I'm a little worried that matching against the stack
         -- will have lexical scoping issues where p will match against
         -- something very "old", that it should not be able to "see"
         -- due to shadowing or something.  We are probably OK because
         -- the TIMonad is reset for each top-level definition.
-        lookfor_result = lookfor bound_tyvars p whole_stack
+        lookfor_result = lookfor bound_tyvars p (classIdxLookup stack_idx (vpClassKey p))
     case lookfor_result of
       Just (b, (s, [])) -> do
          when rec_on $ recLog EvLookfor
@@ -529,13 +546,13 @@ sat dvs ps p =
       _ -> do
        let this_point :: TSSatElement
            this_point = (mkTSSatElement dvs ps p)
-           expanded_givens = concatMap bySuperE ps
        incrementSatStack this_point
        -- A given may improve the dependent positions of the predicate
        -- and may defer numeric equalities.
-       return_val <- case lookfor bound_tyvars p expanded_givens of
+       m_given <- bySuperE (toPred p) ps (\ep -> lookfor bound_tyvars p [ep]) Nothing
+       return_val <- case m_given of
          Just (b, (s, [])) -> do
-             satTrace ("sat in super: " ++ ppReadable (p, expanded_givens)) $ return ()
+             satTrace ("sat in super: " ++ ppReadable (p, b)) $ return ()
              when rec_on $ recLog EvLookfor
              let sb = mkSolvedBind b False -- Satisfied via given, not recursive
              return (SatResult [] (fromSB sb) s Provisional)
@@ -547,7 +564,7 @@ sat dvs ps p =
                       let fail msg =
                             case m_equals of
                               Just (b, (s, num_eqs)) -> do
-                                satTrace ("sat in super (num eq): " ++ ppReadable (p, expanded_givens, num_eqs)) $ return ()
+                                satTrace ("sat in super (num eq): " ++ ppReadable (p, b, num_eqs)) $ return ()
                                 recLog EvLookfor
                                 let VPred _ p_pwp = p
                                 eq_ps <- concatMapM (eqToVPred (getPredAncestors p_pwp) (getVPredPositions p)) num_eqs
@@ -559,7 +576,7 @@ sat dvs ps p =
                                 return (SatResult rs sbs s' (notCommittable eq_commit), False)
                               Nothing -> satTrace msg $ return (SatResult [p] emptySBs nullSubst Unreduced, False)
                       ai <- getAllowIncoherent
-                      x  <- reducePred ps dvs p
+                      x  <- reducePred (givensList ps) dvs p
                       case x of
                         Nothing -> fail "sat unreduced"
                         Just (Reduction qs sb us Nothing mpkg) ->
@@ -576,13 +593,9 @@ sat dvs ps p =
                                   if legacyDeferInstances || ctx_commit /= Committable
                                   then return (notCommittable ctx_commit)
                                   else do
-                                    stack_eps <- getExplPreds
+                                    stack_eps <- getExplGivens
                                     let p_pred = apSub s_final (toPred p)
-                                        givens = expanded_givens ++ concatMap bySuperE stack_eps
-                                        unifiable (EPred _ gp) =
-                                            predUnify [] p_pred gp &&
-                                            predUnify bound_tyvars p_pred gp
-                                        prov = any unifiable givens
+                                    prov <- givenOverlap bound_tyvars p_pred (givensAppend ps stack_eps)
                                     when prov $ recLog EvLookfor
                                     return (if prov then Provisional else Committable)
                                 if commitment == Committable
@@ -618,7 +631,7 @@ sat dvs ps p =
           case mdp of
             Nothing -> fmap fst byInstances
             Just dp ->
-              poolSat dp dvs expanded_givens p whole_stack bound_tyvars byInstances
+              poolSat dp dvs ps p (classIdxElems stack_idx) bound_tyvars byInstances
        decrementSatStack
        return return_val
 
@@ -641,10 +654,10 @@ sat dvs ps p =
 --   * package-use and ground ATF-cache side effects of the derivation are
 --     replayed.
 
-poolSat :: DictPool -> DVS -> [EPred] -> VPred -> [EPred] -> [TyVar]
+poolSat :: DictPool -> DVS -> Givens -> VPred -> [EPred] -> [TyVar]
         -> TI (SatResult, Bool)
         -> TI SatResult
-poolSat dp dvs expanded_givens (VPred w pp@(PredWithPositions (IsIn c ts) _ _))
+poolSat dp dvs ps (VPred w pp@(PredWithPositions (IsIn c ts) _ _))
         whole_stack bvs solveFor
   | isPreClass c = countDP CNumericSkip 1 >> plain
   | otherwise = do
@@ -669,7 +682,7 @@ poolSat dp dvs expanded_givens (VPred w pp@(PredWithPositions (IsIn c ts) _ _))
               countDP CFallbackRank 1
               plain
             Just (KEntry e) -> do
-              g <- hitGuards dpWithKeys e ki whole_stack expanded_givens bvs
+              g <- hitGuards dpWithKeys e ki whole_stack ps bvs
               case g of
                 Left CFallbackContext -> do
                   countDP CFallbackContext 1
@@ -695,20 +708,29 @@ poolSat dp dvs expanded_givens (VPred w pp@(PredWithPositions (IsIn c ts) _ _))
 -- The conditions under which an entry answers a lookup (see
 -- DictPool.Entry), and the substitution that gives the output variables
 -- of the lookup their recorded types.
-hitGuards :: DictPool -> Entry -> KeyInfo -> [EPred] -> [EPred] -> [TyVar]
+hitGuards :: DictPool -> Entry -> KeyInfo -> [EPred] -> Givens -> [TyVar]
           -> TI (Either Cnt (Int, Int, Subst))
-hitGuards dp e ki whole_stack expanded_givens bvs = do
+hitGuards dp e ki whole_stack ps bvs = do
     (satSz, superSz) <- getSatStackSizes
     flags <- getFlags
-    stack_eps <- getExplPreds
+    stack_eps <- getExplGivens
     let lim = maxTIStackDepth flags
         outVars = kiOutVars ki
-        clear eps = goalsClear (dpKeyTab dp) (dpEntries dp) e outVars
-                               [ pr | EPred _ pr <- eps ]
+        clearPrs prs = goalsClear (dpKeyTab dp) (dpEntries dp) e outVars prs
+        clear eps = clearPrs [ pr | EPred _ pr <- eps ]
+        goalBases = eGoalClasses e
+        reachHits gt = any (\tc -> S.member (getIdBase (typeclassId tc)) goalBases) (gtReach gt)
+        givensClear gs
+          | S.null goalBases = True
+          | otherwise = all segClear (givensSegs gs)
+        segClear seg =
+          all (\(i, EPred _ pr) ->
+                  not (reachHits (gsTrees seg ! i)) ||
+                  maybe False clearPrs (finiteSuperClosure pr))
+              (zip [0 ..] (gsList seg))
     if not (satSz + eMaxSat e <= lim && superSz + eMaxSuper e <= lim)
       then return (Left CFallbackDepth)
-      else if not (clear whole_stack && clear expanded_givens &&
-                   clear (concatMap bySuperE stack_eps))
+      else if not (clear whole_stack && givensClear ps && givensClear stack_eps)
         then return (Left CFallbackContext)
         else case mgu bvs (map TVar outVars) (eOutTypes e) of
                Just (s_hit, []) -> return (Right (satSz, superSz, s_hit))
@@ -1044,9 +1066,9 @@ batchSolveNumericPreds es rs = do
 -- reach a batch, and the predicate would stay unsolved.  The
 -- reduction's substitution is applied to the goals as well as to the
 -- givens ("satMany" does not consistently apply it).
-solveNumericResiduals :: [EPred] -> SolveResult -> TI SolveResult
+solveNumericResiduals :: Givens -> SolveResult -> TI SolveResult
 solveNumericResiduals es (SolveResult rs@(_:_) sbs s) = do
-    (rs', nsbs) <- batchSolveNumericPreds (apSub s es) (apSub s rs)
+    (rs', nsbs) <- batchSolveNumericPreds (givensList (apSub s es)) (apSub s rs)
     return (SolveResult rs' (nsbs <++ sbs) s)
 solveNumericResiduals _ r = return r
 
@@ -1129,7 +1151,7 @@ dropMatches _ _ xs = xs
 -- embeds: Provisional for a partial reduction that "sat" did not find
 -- committable, Incoherent for an incoherent match.  A caller that
 -- commits its own reduction must not commit such a residual with it.
-satMany :: DVS -> [EPred] -> [VPred] -> SolvedBinds -> Subst -> [VPred] ->
+satMany :: DVS -> Givens -> [VPred] -> SolvedBinds -> Subst -> [VPred] ->
            TI (SolveResult, Commitment)
 -- Heuristic: sort predicates so those with concrete type arguments are processed
 -- before those with all-variable arguments.  This ensures fundep-producing
@@ -1145,7 +1167,7 @@ satMany dvs es rs_accum sbs s ps =
             compare (concreteness ts2) (concreteness ts1) -- higher first
         concreteness ts = length (filter (not . isTVar) ts)
 
-satMany' :: Commitment -> DVS -> [EPred] -> [VPred] -> SolvedBinds -> Subst -> [VPred] ->
+satMany' :: Commitment -> DVS -> Givens -> [VPred] -> SolvedBinds -> Subst -> [VPred] ->
     TI (SolveResult, Commitment)
 satMany' cm _   _  [] sbs s [] = return (SolveResult [] sbs s, cm)
 satMany' cm _   _  rs_accum sbs s [] = do
@@ -1188,9 +1210,9 @@ reducePredsAggressive dvs es vps0 = do
   -- traceM ("reducePredsAggressive (enter): " ++ ppReadable vps0)
   (vps1, s1, sbs1) <- joinNeededCtxs vps0
   checkJoinCtxs "reducePredsAggressive 1" vps0 s1 vps1
-  reducePredsAggressive' dvs es sbs1 s1 vps1
+  reducePredsAggressive' dvs (mkGivens es) sbs1 s1 vps1
 
-reducePredsAggressive' :: DVS -> [EPred] -> SolvedBinds -> Subst -> [VPred] ->
+reducePredsAggressive' :: DVS -> Givens -> SolvedBinds -> Subst -> [VPred] ->
                           TI SolveResult
 reducePredsAggressive' dvs es sbs1 s1 vps1 = do
   (SolveResult vps2 sbs2 s2, _) <- maskAllowIncoherent $ satMany' Committable dvs es [] emptySBs s1 vps1
@@ -1209,7 +1231,7 @@ reducePredsAggressive' dvs es sbs1 s1 vps1 = do
     reducePredsAggressive' dvs es (sbs2 <++ sbs1) s2 vps2'
    else do
     let vps2' = apSub s2 vps2
-    (vps3, nsbs) <- batchSolveNumericPreds (apSub s2 es) vps2'
+    (vps3, nsbs) <- batchSolveNumericPreds (givensList (apSub s2 es)) vps2'
     return (SolveResult vps3 (nsbs <++ sbs2 <++ sbs1) s2)
 
 -- note that the subst we return is safe to commit to as long as the
@@ -1689,16 +1711,93 @@ commute ts@[t1,t2] = [t2, t1]
 commute ts@[t1,t2,t3] = [t2, t1, t3]
 commute _ = internalError("commutative class not taking two or three arguments")
 
-bySuperE :: EPred -> [EPred]
-bySuperE ep@(EPred e p@(IsIn c ts)) = ep : eps ++ comm
-  where s       = mkSubst (zip (csig c) ts)
-        esupers = map (\ (CTypeclass i, p) ->
-                        let p' = apSub s p
-                        in  EPred (CApply (cTApply (CSelectT (typeclassId $ name c) i) ts) [e]) p') (super c)
-        eps     = concatMap bySuperE esupers
-        comm    = if (isComm c) then {- (traces ("expr: " ++ ppReadable e) $-}
-                     [(EPred e (IsIn c (commute ts)))]
-                  else []
+-- Finite superclass closure for DictPool context guards; returns Nothing
+-- when a superclass cycle introduces fresh type arguments.
+finiteSuperClosure :: Pred -> Maybe [Pred]
+finiteSuperClosure p0 = go S.empty [(p0, M.empty)] []
+  where
+    go _ [] acc = Just (reverse acc)
+    go seen ((p@(IsIn c ts), path) : ps) acc
+        | key `S.member` seen = go seen ps acc
+        | Just old <- M.lookup (name c) path, any (`S.notMember` old) ts = Nothing
+        | otherwise = go (S.insert key seen) (more ++ ps) (p : acc)
+      where key = (name c, ts)
+            next = M.insert (name c) (S.fromList ts) path
+            s_sub = mkSubst (zip (csig c) ts)
+            supers = map (apSub s_sub . snd) (super c)
+            comm = [ IsIn c (commute ts) | isComm c ]
+            more = [ (q, next) | q <- comm ++ supers ]
+
+givenOverlap :: [TyVar] -> Pred -> Givens -> TI Bool
+givenOverlap bound goal gs = isJust <$> bySuperE goal gs test (Just ())
+  where test (EPred _ gp)
+          | predUnify [] goal gp && predUnify bound goal gp = Just ()
+          | otherwise = Nothing
+
+{-# NOINLINE bySuperE #-}
+bySuperE :: forall a. Pred -> Givens -> (EPred -> Maybe a) -> Maybe a -> TI (Maybe a)
+bySuperE (IsIn goal args) gs match overlap = do
+    limit <- maxTIStackDepth <$> getFlags
+    let root (gt, ep) rest = walk limit M.empty gt ep (const rest) S.empty
+    foldr root (return Nothing) roots
+  where
+    wanted = classKey goal
+    roots = [ (gt, ep)
+            | seg <- givensSegs gs,
+              (i, ep) <- pickAt (classIdxLookup (gsIdx seg) wanted) (gsList seg),
+              let gt = gsTrees seg ! i, S.member (name goal) (gtReach gt) ]
+    try Nothing rest = rest
+    try result _ = return result
+    walk :: Int -> M.Map CTypeclass (S.Set [Maybe Type]) -> GTree -> EPred ->
+            (S.Set (CTypeclass, [Type]) -> TI (Maybe a)) ->
+            S.Set (CTypeclass, [Type]) -> TI (Maybe a)
+    walk fuel path (GTree _ _ kids) ep@(EPred e (IsIn c ts)) done seen
+      | null kids = offer ep (commuted seen)
+      | S.member mark seen = done seen
+      | Just earlier <- prior, S.member projected earlier = try overlap (done seen)
+      | isJust prior && fuel <= 0 = err (noPosition, ETypeStackOverflow)
+      | otherwise = offer ep (foldr follow commuted children (S.insert mark seen))
+      where
+        mark = (name c, ts)
+        prior = M.lookup (name c) path
+        projected = map project ts
+        next = M.insert (name c) (S.insert projected (fromMaybe S.empty prior)) path
+        remaining = if isJust prior then fuel - 1 else fuel
+        offer entry rest | c == goal = try (match entry) rest
+                         | otherwise = rest
+        commuted visited
+          | isComm c = offer (EPred e (IsIn c (commute ts))) (done visited)
+          | otherwise = done visited
+        subst = mkSubst (zip (csig c) ts)
+        children = [ (gt, i, pr) | (gt, (CTypeclass i, pr)) <- zip kids (super c),
+                                    S.member (name goal) (gtReach gt) ]
+        follow (gt, i, pr) =
+            let sel = cTApply (CSelectT (typeclassId (name c)) i) ts
+            in walk remaining next gt (EPred (CApply sel [e]) (apSub subst pr))
+    project t | exact, getTypeKind t == Just KStar, S.notMember t parts = Nothing
+              | otherwise = Just t
+    exact = all (all not) (funDeps goal)
+    parts = foldl' collect S.empty args
+    collect acc t | S.member t acc = acc
+    collect acc t@(TAp l r) = collect (collect (S.insert t acc) l) r
+    collect acc t = S.insert t acc
+
+pickAt :: [Int] -> [a] -> [(Int, a)]
+pickAt is0 xs0 = go 0 is0 xs0
+  where go _   []     _      = []
+        go pos (i:is) xs     =
+            case drop (i - pos) xs of
+              (y:ys) -> (i, y) : go (i + 1) is ys
+              [] -> internalError ("TCMisc.pickAt: index " ++ show i ++
+                                   " is past the end of the list")
+
+{-# NOINLINE directEntries #-}
+directEntries :: Class -> Givens -> [EPred]
+directEntries c gv =
+    [ ep | seg <- givensSegs gv,
+           (i, ep) <- pickAt (classIdxLookup (gsIdx seg) k) (gsList seg),
+           gtKey (gsTrees seg ! i) == name c ]
+  where k = classKey c
 
 -- Match a predicate against an instance head: each fundep row goes
 -- through matchFDRow and the rows join with firstMatch.  The "match"
@@ -1844,12 +1943,9 @@ normT t = do
         return t''
      else do
         -- A type function can expand to a pred that is satisfied locally by an explicit pred.
-        eps <- getExplPreds
-        -- Do not record an enclosing pool window across normT's nested satisfy:
-        -- it reads explicit givens, the proviso-SAT setting, and the global
-        -- substitution, and any warnings it emits would not be replayed.
+        eps <- getExplGivens
         recLog EvTaintPerm
-        (ps', _) <- satisfy eps ps
+        (ps', _) <- satisfyG eps ps
         --unless (null ps') (internalError ("expandSynN " ++ ppReadable (t, ps')))
         if not (null ps') then
             return t'                -- XXX could expand some
@@ -2323,6 +2419,8 @@ defaultClasses :: [TyVar] -> [EPred] -> [VPred] ->
                   TI ([VPred], SolvedBinds, [TyVar])
 defaultClasses fixedVars givenPreds unsatisfiedPreds =
    let
+       givenG = mkGivens givenPreds
+
        -- all variables which are not ambiguous
        fixedVars_closed = closeFD unsatisfiedPreds fixedVars
 
@@ -2377,12 +2475,12 @@ defaultClasses fixedVars givenPreds unsatisfiedPreds =
                   ps' = apSub s ps
 
               (answer0, _) <- withoutSolvedPool $
-                  satMany (Just fixedVars) givenPreds [] emptySBs s ps'
+                  satMany (Just fixedVars) givenG [] emptySBs s ps'
               -- a candidate is accepted only if nothing is left, so
               -- the numeric residuals are decided under this candidate
               -- first (only the substitution of an accepted candidate
               -- is kept)
-              answer <- withoutSolvedPool $ solveNumericResiduals givenPreds answer0
+              answer <- withoutSolvedPool $ solveNumericResiduals givenG answer0
               return $ case answer of
               -- we reject this default if it does not work for some pred
               -- or if it results in a substitution of a bound variable
@@ -2407,7 +2505,7 @@ defaultClasses fixedVars givenPreds unsatisfiedPreds =
          -- this is different because we're trying to satisfy preds
          -- whether or not they contain ambiguous vars
          (remaining_ps, new_bindings)
-             <- satisfyFV fixedVars givenPreds (apSub s ps)
+             <- satisfyFVG fixedVars givenG (apSub s ps)
 
          -- find the remaining ambiguous variables
          -- (this used to intersect the tyvars of the remaining preds with
@@ -2584,8 +2682,8 @@ expandTCons (orig_qs :=> orig_t) =
 propagateFunDeps :: [VPred] -> TI ([VPred], [VPred])
 propagateFunDeps ps0 =
   do
+    eps <- getExplGivens
     s <- getSubst
-    eps <- getExplPreds
 
     let ps = apSub s ps0
     satTraceM("propagateFunDeps satisfy: " ++ ppReadable ps)
@@ -2595,7 +2693,7 @@ propagateFunDeps ps0 =
     flags <- getFlags
     setFlags (flags { useProvisoSAT = False })
 
-    (ps_unsat, _) <- satisfyStream eps ps
+    (ps_unsat, _) <- satisfyStreamG eps ps
 
     -- restore the flags
     setFlags flags
@@ -2632,7 +2730,15 @@ isReduciblePred (VPred i pp@(PredWithPositions p@(IsIn c ts) pos anc)) = do
         -- classes (and the legacy flag) retain fall-through, so a
         -- conflict is never conclusive for them.
         conflict_stops = not (outputFallThroughAllowed ai c)
-        f _ [] = getExplPreds >>= g
+        matchGiven (EPred _ gp) =
+            case matchExplPred bvs (removePredPositions p) gp of
+                Match () -> Just ()
+                _        -> Nothing
+        -- a given also provides its superclasses
+        byGivens = do
+            gs <- getExplGivens
+            isJust <$> bySuperE (removePredPositions p) gs matchGiven Nothing
+        f _ [] = byGivens
         f unifiable_seen (i:is) = do
             (isReducible, may_capture) <- byInstIsReducible v' i
             -- if we discover that it could match or definitely
@@ -2643,7 +2749,7 @@ isReduciblePred (VPred i pp@(PredWithPositions p@(IsIn c ts) pos anc)) = do
                            -- no instance can satisfy the predicate,
                            -- but a given is not an instance clause:
                            -- one in scope may still discharge it
-                           -> getExplPreds >>= g
+                           -> byGivens
                          | otherwise
                            -- fall-through (or an earlier instance may
                            -- yet be selected): inconclusive, keep
@@ -2651,11 +2757,6 @@ isReduciblePred (VPred i pp@(PredWithPositions p@(IsIn c ts) pos anc)) = do
                            -> f unifiable_seen is
                 Match () -> return True
                 _       -> f (unifiable_seen || may_capture) is
-        g [] = return False
-        g (ep:eps) = do isReducible <- byExplPredIsReducible v' ep
-                        case (isReducible) of
-                            Match () -> return True
-                            _       -> g eps
     ic <- currentClass c
     let is' = genInsts ic bvs Nothing p'
     r <- f False is'
@@ -2762,11 +2863,6 @@ matchTopIsReducible bound_tyvars p1@(IsIn c1 ts1) p2@(IsIn c2 ts2) =
           in  rows False (funDeps c1)
 
 
-byExplPredIsReducible :: VPred -> EPred -> TI (Match ())
-byExplPredIsReducible (VPred _ p) (EPred _ ep) = do
-    bound_tyvars <- getBoundTVs
-    return $
-        matchExplPred bound_tyvars (removePredPositions p) ep
 
 
 matchExplPred :: [TyVar] -> Pred -> Pred -> Match ()

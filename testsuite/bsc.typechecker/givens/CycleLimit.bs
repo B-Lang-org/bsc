@@ -1,0 +1,9 @@
+package CycleLimit where
+
+-- A functional dependency can improve the output, so an unbounded
+-- search cannot treat a cutoff as a proof that there is no given.
+class (Next (Maybe a) (Maybe b)) => Next a b | a -> b where
+  step :: a -> b
+
+miss :: (Next a b) => a -> b -> Bool -> Bool
+miss _ _ x = step x

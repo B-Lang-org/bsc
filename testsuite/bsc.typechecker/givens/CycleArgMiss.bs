@@ -1,0 +1,9 @@
+package CycleArgMiss where
+
+import CycleTag
+
+sameClass :: (Tag a) => a -> b -> Integer
+sameClass _ y = fromCycle y
+
+growing :: (Growing a) => a -> b -> Integer
+growing _ y = fromGrowing y

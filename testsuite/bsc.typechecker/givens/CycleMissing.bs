@@ -1,0 +1,9 @@
+package CycleMissing where
+
+import CycleTag
+
+class Tag a where
+  plainTag :: a -> Integer
+
+missing :: (CycleTag.Tag a) => a -> Integer
+missing x = plainTag x

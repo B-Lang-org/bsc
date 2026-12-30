@@ -13,6 +13,10 @@ module TIMonad(
         EPred(..), Infer2, CheckT, TaskCheckT,
         getBoundTVs, getTopBoundTVs, addBoundTVs, popBoundTVs,
         getExplPreds, getTopExplPreds, addExplPreds, popExplPreds, mkEPred,
+        GSeg(..), GTree(..), finiteSuperClosure, Givens, mkGivens, givensSegs, givensList, givensOnList,
+        givensAppend,
+        ClassIdx, classIdxLookup, classIdxElems,
+        classKey, getExplGivens, getTopExplSeg,
         withoutSolvedPool,
         getDictPool, setDictPool, countDP,
         recActive, recLog, openRecWindow, closeRecWindow, bumpRecMaxima,
@@ -23,8 +27,8 @@ module TIMonad(
         numEqCls,
         updAssumpPos,
         recordPackageUse, replayPoolEffects,
-        incrementSatStack, decrementSatStack, getSatStack, getSatStackSizes,
-        mkTSSatElement, TSSatElement,
+        incrementSatStack, decrementSatStack, getSatStackIdx, getSatStackSizes,
+              mkTSSatElement, TSSatElement,
               pushSatStackContext, popSatStackContext
         , tiRecoveringFromError
         , tiRecoveringFromErrorxx
@@ -55,10 +59,16 @@ import Control.Monad(when)
 import Control.Monad.Except(ExceptT, runExceptT, throwError, catchError)
 import Control.Monad.State(State, StateT, runState, runStateT,
                            lift, gets, get, put, modify, modify')
+import Data.Array(Array, listArray, assocs, bounds, (!))
+import Data.Graph(graphFromEdges, scc)
+import Data.List(foldl')
+import FStringCompat(fstringId)
+import qualified Data.IntMap.Strict as IM
+import qualified Data.IntSet as IS
 import qualified Data.Map as M
 import qualified Data.Set as S
 import Data.Maybe(fromMaybe)
-import Util(headOrErr)
+import Util(headOrErr, fromJustOrErr)
 
 -------
 
@@ -111,7 +121,9 @@ data TStateRecover = TStateRecover {
   tsCurSubst :: !Subst, -- current substitution
   -- stack of bound tyvars (list of lists for stuff bound at each level)
   tsBoundTyVarStack :: [[TyVar]],
-  tsExplPreds :: [[EPred]],
+  -- the explicit preds bound at each level, newest first, each level's
+  -- with its class index (GSeg)
+  tsExplPreds :: [GSeg],
   tsSatStack :: TSSuperSatStack,
   -- numeric predicates already decided by the proviso SAT solver in
   -- this definition, so repeated queries are answered from here
@@ -122,15 +134,23 @@ data TStateRecover = TStateRecover {
 
 type TSSatElement = EPred
 
-mkTSSatElement :: (Maybe [TyVar]) -> [EPred] -> VPred -> TSSatElement
+mkTSSatElement :: (Maybe [TyVar]) -> Givens -> VPred -> TSSatElement
 -- this solves a VPred in a circular way by simply assigning the
 -- variable to the pred.  We still will need to solve the pred "p".
 -- It is useful when there is recursion, where the solved "p" will
 -- refer right back to this predicate.
 mkTSSatElement _ _ (VPred i (PredWithPositions p _ _)) = EPred (CVar i) p
 
-type TSSatStack = SizedStack TSSatElement
+-- One context of the sat stack: its depth, its goals by class (newest
+-- first within a class), and the context prior to the newest push.
+data TSSatStack = TSSatStack !Int !(ClassIdx TSSatElement) !(Maybe TSSatStack)
 type TSSuperSatStack = SizedStack TSSatStack
+
+emptySatStack :: TSSatStack
+emptySatStack = TSSatStack 0 (ClassIdx IM.empty) Nothing
+
+satElementKey :: TSSatElement -> Int
+satElementKey (EPred _ (IsIn c _)) = classKey c
 
 -- a stack that keeps track of its depth
 data SizedStack a = SizedStack Int [a]
@@ -193,7 +213,7 @@ initRecoverState = TStateRecover {
     tsCurSubst = nullSubst,
     tsBoundTyVarStack = [],
     tsExplPreds = [],
-    tsSatStack = mkSizedStack [mkSizedStack []],
+    tsSatStack = mkSizedStack [emptySatStack],
     tsNumProven = S.empty,
     tsNumRefuted = S.empty
   }
@@ -450,18 +470,29 @@ popBoundTVs = modify dropVars
   where dropVars s = s { tsBoundTyVarStack = tail (tsBoundTyVarStack s) }
 
 getExplPreds :: TI [EPred]
-getExplPreds = gets tsExplPreds >>= (return . concat)
+getExplPreds = gets tsExplPreds >>= (return . concatMap gsList)
 
 getTopExplPreds :: TI [EPred]
-getTopExplPreds = gets tsExplPreds >>= (return . headOrErr "getTopExplPreds")
+getTopExplPreds = gets tsExplPreds >>= (return . gsList . headOrErr "getTopExplPreds")
+
+-- getExplPreds with the levels' class indexes
+getExplGivens :: TI Givens
+getExplGivens = gets tsExplPreds >>= (return . mkGivensSegs)
+
+-- the newest level (getTopExplPreds is its gsList)
+getTopExplSeg :: TI GSeg
+getTopExplSeg = gets tsExplPreds >>= (return . headOrErr "getTopExplSeg")
 
 addExplPreds :: [EPred] -> TI ()
 addExplPreds ps = modify addPreds
-  where addPreds s = s { tsExplPreds = ps : (tsExplPreds s) }
+  where addPreds s = s { tsExplPreds = mkGSeg ps : (tsExplPreds s) }
 
 popExplPreds :: TI ()
 popExplPreds = modify dropPreds
-  where dropPreds s = s { tsExplPreds = tail (tsExplPreds s) }
+  where dropPreds s =
+          case tsExplPreds s of
+            (_:rest) -> s { tsExplPreds = rest }
+            [] -> internalError "TIMonad.popExplPreds: empty"
 
 getNumProven :: TI (S.Set Pred)
 getNumProven = gets tsNumProven
@@ -636,6 +667,111 @@ instance Types EPred where
 
 instance PPrint EPred where
     pPrint d p (EPred e q) = pparen (p>0) (pparen True (pPrint d 0 e) <> text":" <> pPrint d 10 q)
+
+-- Indexes by class
+newtype ClassIdx a = ClassIdx (IM.IntMap [a])
+
+classIdxLookup :: ClassIdx a -> Int -> [a]
+classIdxLookup (ClassIdx m) k = IM.findWithDefault [] k m
+
+classIdxElems :: ClassIdx a -> [a]
+classIdxElems (ClassIdx m) = concat (IM.elems m)
+
+classIdxFromList :: [(Int, a)] -> ClassIdx a
+classIdxFromList kxs =
+    ClassIdx (IM.map reverse (IM.fromListWith (++) [ (k, [x]) | (k, x) <- kxs ]))
+
+classIdxPush :: Int -> a -> ClassIdx a -> ClassIdx a
+classIdxPush k x (ClassIdx m) = ClassIdx (IM.alter (Just . maybe [x] (x :)) k m)
+
+data GTree = GTree { gtKey :: !Int, gtReach :: !IS.IntSet, gtSubs :: [GTree] }
+
+classKey :: Class -> Int
+classKey = baseKey . name
+
+baseKey :: CTypeclass -> Int
+baseKey = fstringId . getIdBase . typeclassId
+
+-- Two reachable classes can share a bucket. Insert the given only once.
+reachKeys :: GTree -> [Int]
+reachKeys (GTree n _ []) = [baseKey n]
+reachKeys t = IS.toList (S.foldl' (\ks n -> IS.insert (baseKey n) ks) IS.empty (gtReach t))
+
+-- The node of class c0.  Each class that c0 reaches through superclasses
+-- gets one node, shared by every path to it, so a hierarchy with shared
+-- superclasses costs one visit per class.  The reach sets are built over
+-- the strongly connected components of the superclass graph, superclasses
+-- first, and the classes of a cycle share one set, so the construction
+-- ends on a superclass cycle. The evidence search tracks instantiated
+-- predicates because a cycle can change the arguments of a class.
+classTree :: Class -> GTree
+classTree c0
+  | null (super c0) = GTree (name c0) (S.singleton (name c0)) []
+  | otherwise = node c0
+  where
+    cid c = typeclassId (name c)
+    supers c = [ c' | (_, IsIn c' _) <- super c ]
+    classes = visit S.empty [c0]
+    visit _ [] = []
+    visit seen (c:rest)
+      | cid c `S.member` seen = visit seen rest
+      | otherwise = c : visit (S.insert (cid c) seen) (supers c ++ rest)
+    (graph, fromVertex, toVertex) =
+        graphFromEdges [ (c, cid c, map cid (supers c)) | c <- classes ]
+    cls v = case fromVertex v of (c, _, _) -> c
+    vertex c = fromJustOrErr "TIMonad.classTree: vertex" (toVertex (cid c))
+    reach = foldl' addComp IM.empty (scc graph)
+    addComp m comp =
+        let vs = foldr (:) [] comp
+            r = S.unions (S.fromList (map (name . cls) vs) :
+                           [ r' | v <- vs, v' <- graph ! v, Just r' <- [IM.lookup v' m] ])
+        in  foldl' (\ m' v -> IM.insert v r m') m vs
+    nodes = listArray (bounds graph)
+                [ GTree (name c) (reachOf v) (map node (supers c))
+                | (v, _) <- assocs graph, let c = cls v ]
+    reachOf v = fromJustOrErr "TIMonad.classTree: reach" (IM.lookup v reach)
+    node c = nodes ! vertex c
+
+data GSeg = GSeg {
+    gsList  :: [EPred],
+    gsTrees :: Array Int GTree,
+    gsIdx   :: ClassIdx Int
+  }
+
+mkGSeg :: [EPred] -> GSeg
+mkGSeg ps = GSeg ps trees idx
+  where trees = listArray (0, length ps - 1) [ classTree c | EPred _ (IsIn c _) <- ps ]
+        idx = classIdxFromList [ (k, i) | (i, t) <- assocs trees,
+                                          k <- IS.toList (gtReach t) ]
+
+newtype Givens = Givens [GSeg]
+
+mkGivens :: [EPred] -> Givens
+mkGivens [] = Givens []
+mkGivens ps = Givens [mkGSeg ps]
+
+mkGivensSegs :: [GSeg] -> Givens
+mkGivensSegs segs = Givens [ seg | seg <- segs, not (null (gsList seg)) ]
+
+givensSegs :: Givens -> [GSeg]
+givensSegs (Givens segs) = segs
+
+givensList :: Givens -> [EPred]
+givensList (Givens [seg]) = gsList seg
+givensList (Givens segs) = concatMap gsList segs
+
+givensAppend :: Givens -> Givens -> Givens
+givensAppend (Givens segs1) (Givens segs2) = Givens (segs1 ++ segs2)
+
+-- seg with ps as its list.  The trees and the index of seg are by
+-- position, so ps must be seg's own list under a substitution: the same
+-- length, and each entry of the same class.
+givensOnList :: GSeg -> [EPred] -> Givens
+givensOnList seg ps = mkGivensSegs [seg { gsList = ps }]
+
+instance Types Givens where
+    apSub s (Givens segs) = Givens [ seg { gsList = apSub s (gsList seg) } | seg <- segs ]
+    tv gv = tv (givensList gv)
 
 type Infer2 e t r = [Assump] -> e -> TI ([VPred], t, r)
 
@@ -880,39 +1016,44 @@ updAssumpPos i (i' :>: s) = setIdPosition (getIdPosition i) i' :>: s
 incrementSatStack :: TSSatElement -> TI ()
 incrementSatStack x = do
   superstack <- gets tsSatStack
-  let oldstack = sizedStackPeek superstack
+  let old@(TSSatStack depth idx _) = sizedStackPeek superstack
   flags <- getFlags
-  case (sizedStackPush (maxTIStackDepth flags) oldstack x) of
-    Nothing -> (err(noPosition,ETypeStackOverflow))
-    Just newstack@(SizedStack newSatSz _) -> do
-        let SizedStack curSuperSz _ = superstack
-        modify (\ts -> ts { tsSatStack =
-                              sizedStackModify superstack (const newstack)})
+  if depth >= maxTIStackDepth flags
+    then err (noPosition, ETypeStackOverflow)
+    else do
+        let newSatSz = depth + 1
+            SizedStack curSuperSz _ = superstack
+            ctx = TSSatStack newSatSz (classIdxPush (satElementKey x) x idx) (Just old)
+        ctx `seq` modify (\ts -> ts { tsSatStack =
+                                        sizedStackModify superstack (const ctx)})
         bumpRecMaxima newSatSz curSuperSz
 
 getSatStackSizes :: TI (Int, Int)
 getSatStackSizes = do
   superstack@(SizedStack superSz _) <- gets tsSatStack
-  let SizedStack satSz _ = sizedStackPeek superstack
+  let TSSatStack satSz _ _ = sizedStackPeek superstack
   return (satSz, superSz)
 
 decrementSatStack :: TI ()
 decrementSatStack = do
   superstack <- gets tsSatStack
-  modify (\ts -> ts { tsSatStack =
-                        sizedStackModify superstack sizedStackPop })
+  let ctx = case sizedStackPeek superstack of
+              TSSatStack _ _ (Just below) -> below
+              _ -> internalError "decrementSatStack: stack underflow"
+  ctx `seq` modify (\ts -> ts { tsSatStack =
+                                  sizedStackModify superstack (const ctx)})
 
-getSatStack :: TI [EPred]
-getSatStack = do
+getSatStackIdx :: TI (ClassIdx EPred)
+getSatStackIdx = do
   superstack <- gets tsSatStack
   case (sizedStackPeek superstack) of
-    (SizedStack _ l) -> return l
+    TSSatStack _ idx _ -> return idx
 
 pushSatStackContext :: TI ()
 pushSatStackContext = do
   superstack <- gets tsSatStack
   flags <- getFlags
-  case (sizedStackPush (maxTIStackDepth flags) superstack (mkSizedStack [])) of
+  case (sizedStackPush (maxTIStackDepth flags) superstack emptySatStack) of
     Nothing -> err (noPosition, ETypeSuperStackOverflow)
     Just newstack@(SizedStack newSuperSz _) -> do
         modify (\ts -> ts { tsSatStack = newstack })
