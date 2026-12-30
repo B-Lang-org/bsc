@@ -962,8 +962,21 @@ genModule
             getIOPropsA flags pps (Just sched_info'') amod_final
     t <- dump errh flags t DFAPackageIOproperties dumpnames aioprops
 
+    -- An -elab-only compile writes no Verilog file.  One that is still
+    -- there was generated from an earlier .ba file: remove it before the
+    -- new .ba file is written, so that a link, a -c command or a later
+    -- compile with -u writes it again and cannot take it as current.
+    when (backend flags == Just Verilog && elabOnly flags) $
+        removeOldVFile errh flags prefix pps modstr
+
+    -- With -elab-only, the Verilog backend stops at the .ba, like the
+    -- Bluesim backend: genModuleVerilog is not run at all, and a later
+    -- -c or link generates the .v from the .ba.  The wrapper keeps its
+    -- port properties either way -- they come from the APackage above,
+    -- not from the netlist -- so a parent compiled against an
+    -- -elab-only .bo deduces exactly what the direct compile deduces.
     (t, vfilenames)
-        <- if (backend flags == Just Verilog)
+        <- if (backend flags == Just Verilog && not (elabOnly flags))
            then genModuleVerilog
                     errh pps flags dumpnames t prefix modstr
                     blurb methodConflictBlurb methodConflictBVI
@@ -1268,6 +1281,21 @@ writeVerilog errh flags prefix
            unless (quiet flags) $ putStrLnF ("Use file created: " ++ useNameRel)
 
        return [vName]
+
+
+-- Remove the Verilog file of a module, if there is one, at the place
+-- where writeVerilog would write it (the main module of a bit-blasted
+-- module has the suffix BB, see AVerilog)
+removeOldVFile :: ErrorHandle -> Flags -> String -> [PProp] -> String -> IO ()
+removeOldVFile errh flags prefix pps modstr = do
+    let mainName = if (PPbitBlast `elem` pps) then modstr ++ "BB" else modstr
+    vName_init <- genFileName mkVName (vdir flags) prefix mainName
+    let vName = getFullFilePath vName_init
+    exists <- doesFileExist vName
+    when exists $ do
+        removeFileCatch errh vName
+        unless (quiet flags) $
+            putStrLnF ("Verilog file removed: " ++ getRelativeFilePath vName_init)
 
 
 writeVFileCatch :: ErrorHandle -> Flags -> VFileName -> String -> IO ()
