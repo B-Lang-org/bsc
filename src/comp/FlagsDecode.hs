@@ -105,7 +105,6 @@ isCSrcFile s = hasDotSuf cSuffix s
 --   bsc [flags] -verilog -e topmodule        to link Verilog into a simulation model
 --   bsc [flags] -sim -g mod file.bsv         to compile to a Bluesim object
 --   bsc [flags] -sim -g mod -u file.bsv      to recursively compile to Bluesim objects
---   bsc [flags] -sim -c mod                  to generate Bluesim C++ for a module
 --   bsc [flags] -sim -e topmodule            to link objects into a Bluesim binary
 --   bsc [flags] -systemc -e topmodule        to link objects into a SystemC model
 
@@ -123,7 +122,6 @@ usage prog =
             , ("[flags] -verilog -e topmodule", "to link Verilog into a simulation model")
             , ("[flags] -sim -g mod file." ++ bsvSrcSuffix, "to compile to a Bluesim object")
             , ("[flags] -sim -g mod -u file." ++ bsvSrcSuffix, "to recursively compile to Bluesim objects")
-            , ("[flags] -sim -c mod", "to generate Bluesim C++ for a module")
             , ("[flags] -sim -e topmodule", "to link objects into a Bluesim binary")
             , ("[flags] -systemc -e topmodule", "to link objects into a SystemC model")
             ]
@@ -183,10 +181,10 @@ decodeArgs prog args cdir =
                                     -> (warnings,
                                         DError [(cmdPosition,
                                                  EElabOnlyNotSrcCompile)])
-                                  (Just e) | (backend flags == Just Verilog)
-                                    -> (warnings, DVerLink flags e [] [] [])
-                                  (Just e) | (backend flags == Just Bluesim)
-                                    -> (warnings, DSimLink flags e [] [])
+                                  -- Validate link flags even when input files are omitted.
+                                  (Just _) | (backend flags == Just Verilog) ||
+                                             (backend flags == Just Bluesim)
+                                    -> (warnings, checkLinkFlags flags [])
                                   _ -> if (verbose flags)
                                        then -- handle -v without compilation
                                             (warnings, DNoSrc flags)
@@ -270,12 +268,12 @@ checkBSrcFlags flags filename =
         if (removeVerilogDollar flags && (backend flags /= Just Verilog))
         then DError [(cmdPosition, EDollarNoVerilog)]
         else
-        -- -elab-only stops compilation at the .ba.  A Bluesim compile
-        -- stops there anyway, and without a backend no module is
-        -- generated at all, so the flag is accepted with any backend.
-        -- It turns the .ba on (see the flag); a later -no-elab would
-        -- leave nothing for the code generation to start from.
-        if (elabOnly flags && not (genABin flags))
+        -- -elab-only stops compilation at the .ba; for Bluesim (or no
+        -- backend) stopping there is already the behavior, so the flag
+        -- is accepted with any backend.  Suppressing the .ba as well
+        -- would leave nothing generated.
+        if (elabOnly flags && (backend flags /= Nothing)
+                           && not (genABin flags))
         then DError [(cmdPosition, EElabOnlyNoElab)]
         else
         -- If the user hasn't allowed Bluesim/Verilog to diverge,
@@ -393,12 +391,6 @@ checkCodeGenFlags flags names =
                   -- Everything is OK for Bluesim code generation
                   DCodeGen flags mods anames
               Just Verilog ->
-                  -- As for a compile from source: unless the backends are
-                  -- allowed to diverge, don't-cares are 2-state values
-                  if (not (optUndet flags) &&
-                      ( (unSpecTo flags == "X") || (unSpecTo flags == "Z") ))
-                  then DError [(cmdPosition, ENoOptUndetNoXZ (unSpecTo flags))]
-                  else
                   -- Everything is OK for Verilog code generation
                   DCodeGen flags mods anames
 
@@ -429,21 +421,8 @@ updateFlags errh mod_pos args0 flags = do
         let args = concatMap words args0
         let (_, warnings, errs, flags', unknown) = decodeFlags args ([], [], [], flags)
         let updPos (_, m) = (mod_pos, m)
-        -- Bluetcl applies the options in BSC_OPTIONS and BLUETCL_OPTIONS
-        -- with this function too, at cmdPosition: those are not an
-        -- options attribute, and the check on -elab-only leaves them alone.
-        let isAttr = (mod_pos /= cmdPosition)
         when ((not . null) warnings) $ bsWarning errh (map updPos warnings)
         case (errs, unknown) of
-          -- The stage at which a compile stops is chosen on the command
-          -- line: the -u check and the build that runs BSC expect the
-          -- same files from every module.  So an options attribute can
-          -- neither set nor clear -elab-only, and cannot take the .ba
-          -- away from an -elab-only compile.
-          ([], []) | isAttr && (elabOnly flags' /= elabOnly flags)
-                   -> bsError errh [(mod_pos, EElabOnlyNotSrcCompile)]
-          ([], []) | isAttr && (elabOnly flags' && not (genABin flags'))
-                   -> bsError errh [(mod_pos, EElabOnlyNoElab)]
           ([], []) -> return flags'
           ([], s:_) -> bsError errh [(mod_pos, EUnknownFlag s)]
           (msgs, _) -> bsError errh (map updPos msgs)
@@ -636,6 +615,7 @@ defaultFlags bluespecdir = Flags {
         backend = Nothing,
         bdir = Nothing,
         biasMethodScheduling = False,
+        blockCodegen = False,
         bloogleDb = Nothing,
         bluespecDir = bluespecdir,
         cIncPath = [],
@@ -657,6 +637,7 @@ defaultFlags bluespecdir = Flags {
         dumpAll = Nothing,
         dumps = [],
         eagerPackUnpack = False,
+        elabOnly = False,
         enablePoisonPills = False,
         entry = Nothing,
         expandATSlimit = 20,
@@ -784,6 +765,7 @@ defaultFlags bluespecdir = Flags {
         warnOverlappingPatterns = True,
         warnRedundantProvisos = False,
         warnUndetPred = False,
+        semanticPortsComment = False,
         rebuildSymTab = False
         }
 
@@ -1241,6 +1223,10 @@ externalFlags = [
                                         (Just (FRTMaybeString bloogleDb)),
           "bloogle database used to suggest matches for typed holes and unbound names", Visible)),
 
+        ("c",
+         (Arg "module" (\f s -> Left (f {codegenNames = codegenNames f ++ [s]})) (Just (FRTListString codegenNames)),
+          "generate code for `module' from its elaborated .ba file", Visible)),
+
         ("check-assert",
          (Toggle (\f x -> f {testAssert=x}) (showIfTrue testAssert),
           "test assertions with the Assert library", Visible)),
@@ -1289,11 +1275,8 @@ externalFlags = [
           "generate a .ba file after elaboration and scheduling (on by default with -sim and -systemc; -no-elab suppresses)", Visible)),
 
         ("elab-only",
-         -- the .ba is the output of an -elab-only compile, so the flag
-         -- turns it on (-vsim selects Verilog without doing so)
-         (Toggle (\f x -> f {elabOnly=x, genABin = x || genABin f})
-                 (showIfTrue elabOnly),
-          "stop after elaboration: write .ba files but no Verilog files (-c or linking generates them later)", Visible)),
+         (Toggle (\f x -> f {elabOnly=x}) (showIfTrue elabOnly),
+          "stop after elaboration: write .ba files but generate no code (-c or linking generates it later)", Visible)),
 
         ("expand-ATS-limit",
          (Arg "n"
@@ -2022,6 +2005,7 @@ showFlagsRaw flags =
           ("dumpAll", show (dumpAll flags)),
           ("dumps", show (dumps flags)),
           ("eagerPackUnpack", show (eagerPackUnpack flags)),
+          ("elabOnly", show (elabOnly flags)),
           ("enablePoisonPills", show (enablePoisonPills flags)),
           ("entry", show (entry flags)),
           ("expandATSlimit", show (expandATSlimit flags)),
@@ -2139,7 +2123,8 @@ showFlagsRaw flags =
           ("warnMethodUrgency", show (warnMethodUrgency flags)),
           ("warnOverlappingPatterns", show (warnOverlappingPatterns flags)),
           ("warnRedundantProvisos", show (warnRedundantProvisos flags)),
-          ("warnUndetPred", show (warnUndetPred flags))
+          ("warnUndetPred", show (warnUndetPred flags)),
+          ("semanticPortsComment", show (semanticPortsComment flags))
          ]
         in "Flags {\n" ++
                (intercalate ",\n" (map render fields)) ++

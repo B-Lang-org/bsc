@@ -23,6 +23,7 @@ Flags {
 	dumpAll = Nothing,
 	dumps = [],
 	eagerPackUnpack = False,
+	elabOnly = False,
 	enablePoisonPills = False,
 	entry = Nothing,
 	expandATSlimit = 20,
@@ -140,5 +141,6 @@ Flags {
 	warnMethodUrgency = True,
 	warnOverlappingPatterns = True,
 	warnRedundantProvisos = False,
-	warnUndetPred = False
+	warnUndetPred = False,
+	semanticPortsComment = False
 }

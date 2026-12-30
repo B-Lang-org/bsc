@@ -35,7 +35,7 @@ import qualified Data.ByteString.Lazy as BL
 -- .ba file tag -- change this whenever the .ba format changes
 -- See also GenBin.header
 header :: [Byte]
-header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-ba-20261228-3"
+header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-ba-20261230-01"
 
 headerBS :: B.ByteString
 headerBS = B.pack header
@@ -560,21 +560,21 @@ instance Bin MsgListFlag where
 -- read back.
 instance Bin Flags where
     writeBytes (Flags
-                a_000 a_001 a_002 a_003 a_004 _bloogleDb a_005 a_006 a_007 a_008
-                a_009 a_010 a_011 a_012 a_013 a_014 a_015 a_016 a_017 a_018
-                a_019 a_020 a_021 a_022 a_023 a_024 a_025 a_026 a_027 a_028
-                a_029 a_030 a_031 a_032 a_033 a_034 a_035 a_036 a_037 a_038
-                a_039 a_040 a_041 a_042 a_043 a_044 a_045 a_046 a_047 a_048
-                a_049 a_050 a_051 a_052 a_053 a_054 a_055 a_056 a_057 a_058
-                a_059 a_060 a_061 a_062 a_063 a_064 a_065 a_066 a_067 a_068
-                a_069 a_070 a_071 a_072 a_073 a_074 a_075 a_076 a_077 a_078
-                a_079 a_080 a_081 a_082 a_083 a_084 a_085 a_086 a_087 a_088
-                a_089 a_090 a_091 a_092 a_093 a_094 a_095 a_096 a_097 a_098
-                a_099 a_100 a_101 a_102 a_103 a_104 a_105 a_106 a_107 a_108
-                a_109 a_110 a_111 a_112 a_113 a_114 a_115 a_116 a_117 a_118
-                a_119 a_120 a_121 a_122 a_123 a_124 a_125 a_126 a_127 a_128
-                a_129 a_130 a_131 a_132 a_133 a_134 a_135 a_136 a_137 a_138
-                a_139 _rebuildSymTab) =
+                a_000 a_001 a_002 a_003 a_004 _ _bloogleDb a_005 a_006 a_007
+                a_008 a_009 a_010 a_011 a_012 a_013 a_014 a_015 a_016 a_017
+                a_018 a_019 a_020 a_021 a_022 a_023 a_024 _ a_025 a_026
+                a_027 a_028 a_029 a_030 a_031 a_032 a_033 a_034 a_035 a_036
+                a_037 a_038 a_039 a_040 a_041 a_042 a_043 a_044 a_045 a_046
+                a_047 a_048 a_049 a_050 a_051 a_052 a_053 a_054 a_055 a_056
+                a_057 a_058 a_059 a_060 a_061 a_062 a_063 a_064 a_065 a_066
+                a_067 a_068 a_069 a_070 a_071 a_072 a_073 a_074 a_075 a_076
+                a_077 a_078 a_079 a_080 a_081 a_082 a_083 a_084 a_085 a_086
+                a_087 a_088 a_089 a_090 a_091 a_092 a_093 a_094 a_095 a_096
+                a_097 a_098 a_099 a_100 a_101 a_102 a_103 a_104 a_105 a_106
+                a_107 a_108 a_109 a_110 a_111 a_112 a_113 a_114 a_115 a_116
+                a_117 a_118 a_119 a_120 a_121 a_122 a_123 a_124 a_125 a_126
+                a_127 a_128 a_129 a_130 a_131 a_132 a_133 a_134 a_135 a_136
+                a_137 a_138 a_139 a_140 _rebuildSymTab) =
        do wr_chunk0; wr_chunk1; wr_chunk2; wr_chunk3; wr_chunk4
           wr_chunk5; wr_chunk6; wr_chunk7; wr_chunk8; wr_chunk9
       where
@@ -626,6 +626,7 @@ instance Bin Flags where
         {-# NOINLINE wr_chunk9 #-}
         wr_chunk9 =
           do toBin a_135; toBin a_136; toBin a_137; toBin a_138; toBin a_139
+             toBin a_140
     readBytes =
        do (a_000, a_001, a_002, a_003, a_004, a_005, a_006, a_007,
            a_008, a_009, a_010, a_011, a_012, a_013, a_014) <- rd_chunk0
@@ -645,23 +646,23 @@ instance Bin Flags where
            a_113, a_114, a_115, a_116, a_117, a_118, a_119) <- rd_chunk7
           (a_120, a_121, a_122, a_123, a_124, a_125, a_126, a_127,
            a_128, a_129, a_130, a_131, a_132, a_133, a_134) <- rd_chunk8
-          (a_135, a_136, a_137, a_138, a_139) <- rd_chunk9
+          (a_135, a_136, a_137, a_138, a_139, a_140) <- rd_chunk9
           return (Flags
-                a_000 a_001 a_002 a_003 a_004 Nothing a_005 a_006 a_007 a_008
-                a_009 a_010 a_011 a_012 a_013 a_014 a_015 a_016 a_017 a_018
-                a_019 a_020 a_021 a_022 a_023 a_024 a_025 a_026 a_027 a_028
-                a_029 a_030 a_031 a_032 a_033 a_034 a_035 a_036 a_037 a_038
-                a_039 a_040 a_041 a_042 a_043 a_044 a_045 a_046 a_047 a_048
-                a_049 a_050 a_051 a_052 a_053 a_054 a_055 a_056 a_057 a_058
-                a_059 a_060 a_061 a_062 a_063 a_064 a_065 a_066 a_067 a_068
-                a_069 a_070 a_071 a_072 a_073 a_074 a_075 a_076 a_077 a_078
-                a_079 a_080 a_081 a_082 a_083 a_084 a_085 a_086 a_087 a_088
-                a_089 a_090 a_091 a_092 a_093 a_094 a_095 a_096 a_097 a_098
-                a_099 a_100 a_101 a_102 a_103 a_104 a_105 a_106 a_107 a_108
-                a_109 a_110 a_111 a_112 a_113 a_114 a_115 a_116 a_117 a_118
-                a_119 a_120 a_121 a_122 a_123 a_124 a_125 a_126 a_127 a_128
-                a_129 a_130 a_131 a_132 a_133 a_134 a_135 a_136 a_137 a_138
-                a_139 False)
+                a_000 a_001 a_002 a_003 a_004 False Nothing a_005 a_006 a_007
+                a_008 a_009 a_010 a_011 a_012 a_013 a_014 a_015 a_016 a_017
+                a_018 a_019 a_020 a_021 a_022 a_023 a_024 [] a_025 a_026
+                a_027 a_028 a_029 a_030 a_031 a_032 a_033 a_034 a_035 a_036
+                a_037 a_038 a_039 a_040 a_041 a_042 a_043 a_044 a_045 a_046
+                a_047 a_048 a_049 a_050 a_051 a_052 a_053 a_054 a_055 a_056
+                a_057 a_058 a_059 a_060 a_061 a_062 a_063 a_064 a_065 a_066
+                a_067 a_068 a_069 a_070 a_071 a_072 a_073 a_074 a_075 a_076
+                a_077 a_078 a_079 a_080 a_081 a_082 a_083 a_084 a_085 a_086
+                a_087 a_088 a_089 a_090 a_091 a_092 a_093 a_094 a_095 a_096
+                a_097 a_098 a_099 a_100 a_101 a_102 a_103 a_104 a_105 a_106
+                a_107 a_108 a_109 a_110 a_111 a_112 a_113 a_114 a_115 a_116
+                a_117 a_118 a_119 a_120 a_121 a_122 a_123 a_124 a_125 a_126
+                a_127 a_128 a_129 a_130 a_131 a_132 a_133 a_134 a_135 a_136
+                a_137 a_138 a_139 a_140 False)
       where
         {-# NOINLINE rd_chunk0 #-}
         rd_chunk0 =
@@ -729,7 +730,8 @@ instance Bin Flags where
         {-# NOINLINE rd_chunk9 #-}
         rd_chunk9 =
           do a_135 <- fromBin; a_136 <- fromBin; a_137 <- fromBin; a_138 <- fromBin; a_139 <- fromBin
-             return (a_135, a_136, a_137, a_138, a_139)
+             a_140 <- fromBin
+             return (a_135, a_136, a_137, a_138, a_139, a_140)
 -- ----------
 
 instance Bin VProgram where
