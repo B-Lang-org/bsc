@@ -110,7 +110,7 @@ import FixupDefs(fixupDefs, updDef, mkDictBuckets, DictEvMap, DictRedirects,
 import ISyntaxCheck(tCheckIPackage, tCheckIModule)
 import ISimplify(iSimplify)
 import BinUtil(BinMap, HashMap, readImports, replaceImportedSignatures)
-import GenBin(genBinFile)
+import GenBin(genBinFile, CPackageBin(..), stripImpSigs, checkRoundTrip, sortSched)
 import GenWrap(genWrap, WrapInfo(..))
 import GenFuncWrap(genFuncWrap, addFuncWrap)
 import GenForeign(genForeign)
@@ -227,6 +227,11 @@ dumpInternTable status = do
                 st <- getFileStatus file
                 when (isRegularFile st) (removeFile file)
             return (Just problem)
+
+-- Hidden flag -check-bin-roundtrip: round-trip the signatures and the
+-- typechecked package through the format 2 encoding (GenBin.checkRoundTrip).
+checkBinRoundTrip :: Bool
+checkBinRoundTrip = "-check-bin-roundtrip" `elem` progArgs
 
 {-# NOINLINE internDumpFile #-}
 internDumpFile :: IORef (Maybe FilePath)
@@ -498,6 +503,9 @@ compilePackage
     (mod, tcErrors, pkgsUsedInCode) <- cTypeCheck errh flags symt minst
     --putStr (ppReadable mod)
     t <- dump errh flags t DFtypecheck dumpnames mod
+    when checkBinRoundTrip $
+        checkRoundTrip "typechecked package" CPackageBin
+                       (\(CPackageBin p) -> sortSched p) (sortSched (stripImpSigs mod))
 
     --when (early flags) $ return ()
     let prefix = dirName name ++ "/"
