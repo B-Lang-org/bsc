@@ -1,0 +1,37 @@
+package SelfRefDict where
+
+-- The method m1 of the first instance calls the helper j1; j1 passes a
+-- call of method n1 of the second instance to a function that ignores
+-- that argument; n1 calls m1 again.  So the first dictionary reaches
+-- itself: C T1 -> j1 -> D T2 -> C T1.  The first simplify pass inlines
+-- the argument-dropping function, so the new body of j1 no longer
+-- mentions the second dictionary, while the references to j1 that are
+-- nested in other bodies keep the old body.
+
+class C a where
+  m1 :: a -> Bit 8 -> Bit 8
+  m2 :: a -> Bit 8 -> Bit 8
+
+class D a where
+  n0 :: a -> Bit 8 -> Bit 8
+  n1 :: a -> Bit 8 -> Bit 8
+
+data T1 = T1
+data T2 = T2
+
+first :: Bit 8 -> Bit 8 -> Bit 8
+first a b = a
+
+instance C T1 where
+  m1 x v = j1 x v
+  m2 x v = v
+
+j1 :: T1 -> Bit 8 -> Bit 8
+j1 x v = first (v + 5) (n1 T2 v)
+
+instance D T2 where
+  n0 x v = v + 5
+  n1 x v = m1 T1 v
+
+use :: Bit 8 -> Bit 8
+use v = m1 T1 v

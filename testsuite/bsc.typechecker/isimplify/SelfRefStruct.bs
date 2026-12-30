@@ -1,0 +1,23 @@
+package SelfRefStruct where
+
+-- Three top-level constants whose references form a cycle,
+-- c1 -> w2 -> c2 -> c1, although no value depends on itself
+-- (c2.width is a literal).  The first simplify pass resolves c2.width
+-- in w2, so the new body of w2 no longer mentions c2, while the
+-- references to w2 that are nested in other bodies keep the old body.
+
+struct Cfg =
+  width :: Bit 8
+  next  :: Bit 8
+
+c1 :: Cfg
+c1 = Cfg { width = w2; next = 1 }
+
+w2 :: Bit 8
+w2 = c2.width
+
+c2 :: Cfg
+c2 = Cfg { width = 7; next = c1.width }
+
+use :: Bit 8
+use = c2.next
