@@ -1,0 +1,8 @@
+checking package dependencies
+compiling BadSplitInst_Result.bs
+code generation for sysBadSplitInst_Result starts
+Error: "BadSplitInst_Result.bs", line 16, column 2: (S0015)
+  Bluespec evaluation-time error: SplitPorts: getFoo of type
+  `BadSplitInst_Result.Foo' has 2 ports, but 3 port names were given
+  During elaboration of `sysBadSplitInst_Result' at "BadSplitInst_Result.bs",
+  line 19, column 0.

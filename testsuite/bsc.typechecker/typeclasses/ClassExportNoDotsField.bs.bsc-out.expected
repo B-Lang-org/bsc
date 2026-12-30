@@ -1,0 +1,22 @@
+checking package dependencies
+compiling ClassExportNoDotsField.bs
+Error: "ClassExportNoDotsField.bs", line 9, column 12: (T0139)
+  Cannot access fields in this expression since its type
+  `ClassExportNoDotsLib.Shape' is abstract. The type was imported from a
+  package that did not export its representation, so any fields that it may
+  have are not visible.
+Error: "ClassExportNoDotsField.bs", line 12, column 13: (T0139)
+  Cannot access fields in this expression since its type
+  `ClassExportNoDotsLib.Shape' is abstract. The type was imported from a
+  package that did not export its representation, so any fields that it may
+  have are not visible.
+Error: "ClassExportNoDotsField.bs", line 15, column 12: (T0139)
+  Cannot access fields in this expression since its type
+  `ClassExportNoDotsLib.Shape' is abstract. The type was imported from a
+  package that did not export its representation, so any fields that it may
+  have are not visible.
+Error: "ClassExportNoDotsField.bs", line 18, column 6: (T0139)
+  Cannot access fields in this expression since its type
+  `ClassExportNoDotsLib.Shape' is abstract. The type was imported from a
+  package that did not export its representation, so any fields that it may
+  have are not visible.
