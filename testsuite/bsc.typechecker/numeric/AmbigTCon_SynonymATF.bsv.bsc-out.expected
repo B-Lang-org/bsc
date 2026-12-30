@@ -1,0 +1,11 @@
+checking package dependencies
+compiling AmbigTCon_SynonymATF.bsv
+Error: "AmbigTCon_SynonymATF.bsv", line 10, column 28: (T0079)
+  The following type variables:
+    u
+  are not uniquely determined by the following provisos:
+    AmbigTCon_SynonymATF::C#(Bit#(8), u, a__)
+    Bits#(u, 8)
+  and do not appear in the base type:
+    a__
+  Rewrite the provisos so that there are no ambiguous variables.

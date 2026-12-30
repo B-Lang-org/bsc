@@ -1,0 +1,7 @@
+package AmbigTCon_SynonymClassic where
+
+-- The type function is applied to a type synonym
+type MyWidth = 8
+
+bar :: (Bits b u) => Bit (TDiv u MyWidth)
+bar = 0

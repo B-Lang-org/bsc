@@ -245,6 +245,14 @@ compile_pass AmbigTCon_TExp.bsv
 compile_fail_error AmbigTCon_TMax.bsv T0079
 compile_fail_error AmbigTCon_TMin.bsv T0079
 
+# A type synonym under the type function is shown expanded
+compile_fail_error AmbigTCon_Synonym.bsv T0079
+compare_file AmbigTCon_Synonym.bsv.bsc-out
+compile_fail_error AmbigTCon_SynonymClassic.bs T0079
+compare_file AmbigTCon_SynonymClassic.bs.bsc-out
+compile_fail_error AmbigTCon_SynonymATF.bsv T0079
+compare_file AmbigTCon_SynonymATF.bsv.bsc-out
+
 # ---------------
 # Test that given provisos can be used to satisfied required provisos
 # (Bug 782)
