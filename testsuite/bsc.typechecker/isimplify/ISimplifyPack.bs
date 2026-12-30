@@ -1,0 +1,44 @@
+package ISimplifyPack where
+
+-- Source for the ISimplify self-reference guard tests (isimplify.exp):
+-- the pack site (selectDictMethod).
+-- A one-bit type with a hand-written Bits instance.  Its pack method
+-- calls the helper j1; j1 calls method n0 of a second instance; method
+-- n1 of that instance calls pack again.  So the Bits dictionary reaches
+-- itself: dict Bits -> j1 -> dict D -> dict Bits.  The first simplify
+-- pass resolves n0 inside j1, and the new body of j1 no longer mentions
+-- the second dictionary.
+
+data T1 = T1a | T1b
+data T2 = T2
+
+class D a where
+  n0 :: a -> T1 -> Bit 1
+  n1 :: a -> T1 -> Bit 1
+
+instance Bits T1 1 where
+  pack x = j1 x
+  unpack b = if b == 0 then T1a else T1b
+
+j1 :: T1 -> Bit 1
+j1 x = n0 T2 x
+
+instance D T2 where
+  n0 x v = case v of { T1a -> 0; T1b -> 1 }
+  n1 x v = pack v
+
+use :: T1 -> Bit 1
+use v = pack v
+
+interface Ifc =
+  out :: Bit 1
+
+{-# verilog sysISimplifyPack #-}
+sysISimplifyPack :: Module Ifc
+sysISimplifyPack =
+  module
+    r :: Reg (Bit 1) <- mkReg 0
+    rules
+      "step": when True ==> r := use (if r == 0 then T1b else T1a)
+    interface
+      out = r

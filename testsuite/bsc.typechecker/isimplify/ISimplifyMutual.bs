@@ -1,0 +1,33 @@
+package ISimplifyMutual where
+
+-- Source for the ISimplify self-reference guard tests (isimplify.exp):
+-- two instances whose methods call each other.  Each dictionary is
+-- reachable from its own field through the other one, so both method
+-- selections are left to the evaluator, here and in a package that
+-- imports this one (ISimplifyImport).
+
+data Even = Zero | SuccE Odd
+data Odd = SuccO Even
+
+class Size a where
+    size :: a -> Bit 8
+
+instance Size Even where
+    size Zero = 0
+    size (SuccE o) = size o + 1
+
+instance Size Odd where
+    size (SuccO e) = size e + 1
+
+four :: Even
+four = SuccE (SuccO (SuccE (SuccO Zero)))
+
+{-# verilog sysISimplifyMutual #-}
+sysISimplifyMutual :: Module Empty
+sysISimplifyMutual = module
+    cnt :: Reg (UInt 8) <- mkReg 0
+    rules
+      "go": when cnt < 3 ==> action
+          cnt := cnt + 1
+          $display "%0d %0d" cnt (size four)
+      "done": when cnt == 3 ==> $finish 0

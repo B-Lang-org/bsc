@@ -1,0 +1,59 @@
+package ISimplifyChain where
+
+-- Source for the ISimplify self-reference guard tests (isimplify.exp):
+-- a chain of struct constants, each level selecting a field of the level
+-- below.  No definition is on a reference cycle, so every selection is
+-- resolved without a walk and without a set.
+
+struct Cfg =
+  val  :: Bit 8
+  next :: Bit 8
+
+c0 :: Cfg
+c0 = Cfg { val = 1; next = 0 }
+
+f1 :: Bit 8
+f1 = c0.val + 1
+
+c1 :: Cfg
+c1 = Cfg { val = f1; next = 0 }
+
+f2 :: Bit 8
+f2 = c1.val + 1
+
+c2 :: Cfg
+c2 = Cfg { val = f2; next = 0 }
+
+f3 :: Bit 8
+f3 = c2.val + 1
+
+c3 :: Cfg
+c3 = Cfg { val = f3; next = 0 }
+
+f4 :: Bit 8
+f4 = c3.val + 1
+
+c4 :: Cfg
+c4 = Cfg { val = f4; next = 0 }
+
+f5 :: Bit 8
+f5 = c4.val + 1
+
+c5 :: Cfg
+c5 = Cfg { val = f5; next = 0 }
+
+f6 :: Bit 8
+f6 = c5.val + 1
+
+c6 :: Cfg
+c6 = Cfg { val = f6; next = 0 }
+
+{-# verilog sysISimplifyChain #-}
+sysISimplifyChain :: Module Empty
+sysISimplifyChain = module
+    cnt :: Reg (UInt 8) <- mkReg 0
+    rules
+      "go": when cnt < 3 ==> action
+          cnt := cnt + 1
+          $display "%0d %0d" cnt (c6.val)
+      "done": when cnt == 3 ==> $finish 0

@@ -1,0 +1,21 @@
+package ISimplifyImport where
+
+-- Source for the ISimplify self-reference guard tests (isimplify.exp):
+-- the dictionaries of ISimplifyMutual used from another package.  The
+-- reference cycle then lies in imported bodies only, and this package's
+-- own definitions are on no cycle.
+
+import ISimplifyMutual
+
+five :: Odd
+five = SuccO four
+
+{-# verilog sysISimplifyImport #-}
+sysISimplifyImport :: Module Empty
+sysISimplifyImport = module
+    cnt :: Reg (UInt 8) <- mkReg 0
+    rules
+      "go": when cnt < 3 ==> action
+          cnt := cnt + 1
+          $display "%0d %0d %0d" cnt (size four) (size five)
+      "done": when cnt == 3 ==> $finish 0

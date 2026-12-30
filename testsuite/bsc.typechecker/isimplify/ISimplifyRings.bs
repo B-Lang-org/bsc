@@ -1,0 +1,41 @@
+package ISimplifyRings where
+
+-- Source for the ISimplify self-reference guard tests (isimplify.exp):
+-- two reference cycles, a1 -> wa -> a2 -> a1 and b1 -> wb -> b2 -> b1.
+-- The field a1.width references wb, which lies on the second cycle and
+-- does not lead back to a1, so the selection a1.width is resolved
+-- although both definitions are on a cycle.  The field a1.next
+-- references wa, which does lead back to a1, so the selection a1.next
+-- is left alone.  No value depends on itself.
+
+struct Cfg =
+  width :: Bit 8
+  next  :: Bit 8
+
+b1 :: Cfg
+b1 = Cfg { width = wb; next = 2 }
+
+wb :: Bit 8
+wb = b2.width
+
+b2 :: Cfg
+b2 = Cfg { width = 5; next = b1.next }
+
+a1 :: Cfg
+a1 = Cfg { width = wb; next = wa }
+
+wa :: Bit 8
+wa = a2.width
+
+a2 :: Cfg
+a2 = Cfg { width = 7; next = a1.next }
+
+{-# verilog sysISimplifyRings #-}
+sysISimplifyRings :: Module Empty
+sysISimplifyRings = module
+    cnt :: Reg (UInt 8) <- mkReg 0
+    rules
+      "go": when cnt < 3 ==> action
+          cnt := cnt + 1
+          $display "%0d %0d %0d %0d" cnt (a1.width) (a2.next) (b2.next)
+      "done": when cnt == 3 ==> $finish 0
