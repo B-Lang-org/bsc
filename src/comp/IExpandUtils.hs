@@ -10,7 +10,6 @@ module IExpandUtils(
         errG, errsG, deferErrors, eWarning, eWarnings, getElabProgressContext,
         eNoNF, addRules,
         pushTopModuleSchedNameScope, pushTopValueSchedNameScope, pushModuleSchedNameScope,
-        cacheTopValue,
         popModuleSchedNameScope,
         pushRuleSchedNameScope, popRuleSchedNameScope,
         setRuleSchedNameScopeProgress, RuleElabProgress(..),
@@ -22,7 +21,8 @@ module IExpandUtils(
         setBackendSpecific, cacheDef, lookupCExprCache, insertCExprCache,
         addStateVar, step, updHeap, getHeap, {- filterHeapPtrs, -}
         getSymTab, getDefEnv, getFlags, getErrHandle, getModuleName,
-        getBNotCache, updBNotCache,
+        getBNotCache, updBNotCache, getPredFreeCaches, putPredFreeCaches,
+        getBitsSelInfo, getEagerPackUnpack,
         getTypeNormalizer, getTypeNormalizerC, fullTypeNormalizer,
         instFunType,
         getNewRuleSuffix, updNewRuleSuffix,
@@ -76,7 +76,9 @@ import Data.Char(isAlphaNum)
 import System.Time -- XXX: from old-time package
 import Debug.Trace(traceM)
 import qualified Data.Array as Array
+import qualified Data.IntMap.Strict as IM
 import qualified Data.Map as M
+import qualified Data.Map.Strict as MS
 import qualified Data.Set as S
 
 import Eval
@@ -88,7 +90,7 @@ import Error(internalError, EMsg, ErrMsg(..), ErrorHandle, MsgContext,
              bsError, bsWarning, bsErrorWithContext, bsWarningWithContext,
              bsErrorWithContextNoExit, exitFail, closeOpenHandles)
 import Position
-import SymTab(SymTab, getIfcFlatMethodNames)
+import SymTab(SymTab, getIfcFlatMethodNames, findType, TypeInfo(..))
 import PreStrings(s_unnamed)
 import FStringCompat
 import Id
@@ -327,6 +329,14 @@ canLiftCond' m (ICon _ (ICMethArg _)) = (False, m)
 -- other arrays are unexpected
 canLiftCond' m (ICon _ (ICLazyArray arr_ty arr u)) =
     internalError ("IExpandUtils.canLiftCond: unexpected array")
+-- held pack/unpack coercions should have been squeezed out by the
+-- condition-handling paths (doIf, evalStaticOp', walkNF) before any
+-- condition-liftability question is asked; this cannot force them (pure
+-- context), so fail loudly rather than answer wrongly
+canLiftCond' m (ICon _ (ICLazyPack {})) =
+    internalError ("IExpandUtils.canLiftCond: unexpected held coercion (pack)")
+canLiftCond' m (ICon _ (ICLazyUnpack {})) =
+    internalError ("IExpandUtils.canLiftCond: unexpected held coercion (unpack)")
 canLiftCond' m (ICon _ _) = (True, m)
 canLiftCond' m ref@(IRefT t p poss r) =
     -- only follow references for which we haven't yet computed the answer
@@ -494,6 +504,13 @@ data GStateRO = GStateRO {
         symtab :: !SymTab,
         -- lazy because computing the defenv may be expensive and (often) unnecessary
         defenv :: M.Map Id HExpr,
+        -- selector indices (selNo of pack, selNo of unpack, numSel) of the
+        -- Bits class methods, looked up in the symbol table once per
+        -- elaboration instead of once per held-coercion creation; lazy so
+        -- that the lookup only happens if a coercion is actually held
+        -- (see IExpand.mkBitsMethodSel, the only consumer)
+        bitsSelInfo :: (Integer, Integer, Integer),
+        eagerCoercions :: !Bool,
         checkMaxStep :: !Bool,
         maxStep :: !Integer,
         stepWarnInterval :: !Integer,
@@ -537,6 +554,12 @@ data GState = GState {
         -- This is a cache for "pushBNot" (see IExpand), so that pushing a
         -- negation through a shared if-DAG is O(cells), not O(paths).
         heapBNots      :: !(M.Map HeapPointer HExpr),
+
+        -- Memoized predicate-freedom check for held-pack payloads (see IExpand),
+        -- keyed by HeapPointer (per-module heap cell) and definition Id
+        -- (closed ICDef/ICValue body); valid for this runG module elaboration.
+        heapPredFree   :: !(IM.IntMap Bool),
+        defPredFree    :: !(MS.Map Id Bool),
 
         -- XXX what is the Id? flattened name?
         vars           :: [(Id, HStateVar)], -- instantiated verilog modules
@@ -596,12 +619,6 @@ data GState = GState {
         -- whether a deferable error was reported
         badEvaluation :: !Bool,
 
-        -- whether a deferable error is raised at once, as errG raises its
-        -- errors, instead of being printed and deferred to the end of the
-        -- evaluation; set for the evaluation of a value, whose caller gets
-        -- the messages from the exception
-        raiseDeferred :: !Bool,
-
         -- aggressive conditions
         aggressive_cond :: Bool,
 
@@ -620,7 +637,9 @@ initGState errh flags symt alldefs atf_rules defId is_noinlined_func pps =
                           maxStep = redSteps flags,
                           stepWarnInterval = redStepsWarnInterval flags,
                           flags = flags,
-                          defenv = alldefs
+                          defenv = alldefs,
+                          bitsSelInfo = findBitsSelInfo symt,
+                          eagerCoercions = eagerPackUnpack flags
                         }
         gs = GState { stepNo = 0,
                       nextWarnStep = redStepsWarnInterval flags,
@@ -635,6 +654,8 @@ initGState errh flags symt alldefs atf_rules defId is_noinlined_func pps =
                       hp = 0,
                       heapWires = M.empty,
                       heapBNots = M.empty,
+                      heapPredFree = IM.empty,
+                      defPredFree = MS.empty,
                       vars = [],
                       portTypeMap = M.empty,
                       rules = iREmpty,
@@ -664,11 +685,26 @@ initGState errh flags symt alldefs atf_rules defId is_noinlined_func pps =
                       cexprCache = M.empty,
                       savedRules = [],
                       badEvaluation = False,
-                      raiseDeferred = False,
                       aggressive_cond = aggImpConds flags,
                       atfRules = atf_rules
  }
     in  gs
+
+-- Field indices of the pack and unpack methods in the Bits class
+-- dictionary (and the total number of dictionary fields), taken from the
+-- symbol table rather than hard-coded so that a change to the shape of
+-- the Bits class cannot silently select the wrong dictionary field.
+-- Computed at most once per elaboration (see the bitsSelInfo field of
+-- GStateRO); IExpand.mkBitsMethodSel builds the per-site selector ICon
+-- from these indices.
+findBitsSelInfo :: SymTab -> (Integer, Integer, Integer)
+findBitsSelInfo symt =
+    case findType symt idBits of
+      Just (TypeInfo _ _ _ (TIstruct _ fs) _)
+        | Just kp <- findIndex (qualEq idPack) fs,
+          Just ku <- findIndex (qualEq idUnpack) fs ->
+            (toInteger kp, toInteger ku, toInteger (length fs))
+      ti -> internalError ("findBitsSelInfo: " ++ ppReadable ti)
 
 data GOutput a = GOutput { go_clock_domains :: [(ClockDomain, [HClock])],
                            go_resets   :: [HReset],
@@ -757,13 +793,10 @@ errsG emsgs = do
 deferErrors :: [EMsg] -> G ()
 deferErrors emsgs = when (not (null emsgs)) $ do
   s <- get
-  if raiseDeferred s
-    then errsG emsgs
-    else do
-      put s { badEvaluation = True }
-      let errh = errHandle (ro s)
-      ctx <- getElabProgressContext
-      liftIO $ bsErrorWithContextNoExit errh ctx emsgs
+  put s { badEvaluation = True }
+  let errh = errHandle (ro s)
+  ctx <- getElabProgressContext
+  liftIO $ bsErrorWithContextNoExit errh ctx emsgs
 
 eWarning :: EMsg -> G ()
 eWarning emsg = eWarnings [emsg]
@@ -1038,22 +1071,11 @@ pushTopModuleSchedNameScope t = do
 -- errors are still reported in the context of its definition.  runG names
 -- the context by a module's raw Id, which ends in the wrapper's underscore,
 -- and drops that underscore; a value's Id has none, so it is set here.
--- The caller of a value's evaluation reports the errors itself, so deferred
--- errors are raised at once (see raiseDeferred).
 pushTopValueSchedNameScope :: Id -> G ()
 pushTopValueSchedNameScope i = do
   s <- get
   put (s { schedNameScope = [SchedNameFrame [] 0 M.empty Nothing],
-           mod_def_id = i,
-           raiseDeferred = True })
-
--- Record the evaluated toplevel value i, which was not entered through a
--- reference, so that a reference to i from inside the value finds it and
--- does not evaluate it again (see cacheDef).
-cacheTopValue :: Id -> HExpr -> G ()
-cacheTopValue i e = do
-  s <- get
-  put (s { defCache = M.insert i e (defCache s) })
+           mod_def_id = i })
 
 -- When entering an inlined submodule, nothing from the parent is visible,
 -- only the methods in the submodule's interface.
@@ -2685,6 +2707,16 @@ getDefEnv :: G (M.Map Id HExpr)
 getDefEnv = do s <- get
                return (defenv (ro s))
 
+{-# INLINE getBitsSelInfo #-}
+getBitsSelInfo :: G (Integer, Integer, Integer)
+getBitsSelInfo = do s <- get
+                    return (bitsSelInfo (ro s))
+
+{-# INLINE getEagerPackUnpack #-}
+getEagerPackUnpack :: G Bool
+getEagerPackUnpack = do s <- get
+                        return (eagerCoercions (ro s))
+
 {-# INLINE getFlags #-}
 getFlags :: G Flags
 getFlags = do s <- get
@@ -2723,6 +2755,19 @@ updBNotCache p e = do
   s <- get
   let cache' = M.insert p e (heapBNots s)
   put s { heapBNots = cache' }
+
+{-# INLINE getPredFreeCaches #-}
+getPredFreeCaches :: G (IM.IntMap Bool, MS.Map Id Bool)
+getPredFreeCaches = do
+  s <- get
+  return (heapPredFree s, defPredFree s)
+
+{-# INLINE putPredFreeCaches #-}
+putPredFreeCaches :: IM.IntMap Bool -> MS.Map Id Bool -> G ()
+putPredFreeCaches hc dc = do
+  s <- get
+  let s' = s { heapPredFree = hc, defPredFree = dc }
+  s' `seq` put s'
 
 {-# INLINE getModuleName #-}
 getModuleName :: G String
@@ -3504,6 +3549,12 @@ instance Wireable HExpr where
   extractWires (ICon i (ICModPort {})) = ?mkport i
 
   extractWires (ICon i (ICInout { iInout = inout })) = ?mkinout i inout
+
+  -- a held pack/unpack coercion: its wires are those of the value it
+  -- holds (lzApplied references the same state, plus the dictionary,
+  -- which is pure)
+  extractWires (ICon _ (ICLazyPack { lzOrig = o })) = extractWires o
+  extractWires (ICon _ (ICLazyUnpack { lzOrig = o })) = extractWires o
 
   extractWires _ = return ?z
 

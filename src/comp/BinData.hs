@@ -1,31 +1,81 @@
 {-# LANGUAGE CPP #-}
-{-# LANGUAGE MultiParamTypeClasses, FunctionalDependencies #-}
+{-# LANGUAGE MultiParamTypeClasses #-}
 {-# LANGUAGE FlexibleInstances #-}
 {-# LANGUAGE ScopedTypeVariables, BangPatterns #-}
-{-# LANGUAGE PatternSynonyms, OverloadedLists, TypeFamilies #-}
+{-# LANGUAGE PatternSynonyms #-}
+{-# LANGUAGE MagicHash, UnboxedTuples, RankNTypes #-}
 {-# OPTIONS_GHC -Werror -fwarn-incomplete-patterns #-}
 module BinData ( Byte
                , putBs, putB, putI
-               , getN, getB, getI -- , getBytesRead
+               , getN, getB, getI
                , Bin(..)
                , section
-               , encode, decode, decodeWithHash
+               , Lazy(..), toBinLazy, fromBinLazy
+               , encodeIO, encodeV2
+               , decode, decodeStrict, decodeWithHash
                , binTypeStats
+               , encodeV2NoMemo
                ) where
 
 {- Routines for converting structures to/from byte strings.
 
-   These routines are carefully crafted to avoid three problem scenarios:
-   stack overflows due to thunks within a monad, requiring the
-   entire binary stream to be built in memory before it can begin to be
-   consumed, and losing structure sharing in the generated binary stream.
+   The writer walks a value left to right and writes its encoding into
+   byte buffers outside the Haskell heap (see Out), sharing repeated
+   structures through per-kind tables.  The walk forces the value in
+   that order, and forces a shared value's key only as far as the
+   comparisons of its sharing map need: writing is often the first
+   consumer of lazily built values, and the order in which they are
+   forced decides the order in which their names are interned.
 
-   Because of these requirements, this module is designed for
-   full laziness and includes a facility for tracking shared structures.
-   This allows the conversion to run in bounded space because the byte
-   stream is generated lazily and the portion of it
-   which has been consumed can be reclaimed by the garbage collector
-   before the remainder of the stream has been generated.
+   CONTAINER LAYOUT
+
+   An encoded value is a region container.  All offsets are relative to
+   the start of the encoding (an artifact's format tag precedes it and
+   is not part of the container):
+
+     [bodies]        the root value, written sequentially.  A shared
+                     value (FString, Id, Position, Type, IType) occurs
+                     in the stream as a plain index into its table; a
+                     lazy sub-value (see Lazy / toBinLazy) occurs as a
+                     chunk number followed inline by the chunk's bytes.
+     [tables]        for each of Id, Position, Type and IType: the
+                     entries (each entry is the value's writeBytes
+                     payload, with nested shared occurrences as indices)
+                     concatenated in index order, then an index of
+                     count+1 u32 offsets (entry i spans [off_i, off_i+1)).
+     [strtab]        u32 count, then every distinct FString in
+                     first-occurrence order, in the Bin String encoding.
+     [chunk index]   u32 count, then (u32 offset, u32 length) per chunk,
+                     in chunk-number order; offsets are into [bodies].
+     [footer]        fixed width (see footerSize): u64 offsets and counts
+                     locating every region above, then an 8-byte magic.
+
+   Indices are assigned per kind in first-occurrence order of a single
+   left-to-right walk of the element stream (a parent's index precedes
+   its children's), exactly as the previous in-stream sharing scheme
+   assigned them, so every table and the string table are a pure
+   function of the content.  The string table is the walk-ordered
+   projection of the intern table: the reader interns it eagerly in
+   table order, so FString ids come out exactly as a sequential decode
+   would have produced them.  The other tables are decoded on demand,
+   one memoized thunk per entry (forward references are allowed), and a
+   lazy chunk is decoded on first force of the value that stands for it.
+
+   The writer builds every region in memory before the container is
+   written out.
+
+   FORMAT 2 (encodeV2; footer magic BSCBIN02) has the same regions
+   plus a fifth table, of TISort.  Its Type and TISort entries are
+   assigned in post-order and keyed by their payload bytes, in which
+   every nested shared value is already an index: a TAp entry is the tag
+   and its children's indices, and a TyCon's sort is an index into the
+   TISort table, so a key is a few bytes and each node costs one lookup.
+   (Format 1 keys a Type by a structural key rebuilt at every nesting
+   level, with each TyCon's whole sort inside it.)  Ids, Positions and
+   ITypes use the same keys as in format 1.  Both formats distinguish
+   library positions.  The reader detects the format from the footer magic.
+   Format 1 is what .bo and .ba files hold; format 2 serves the
+   artifacts that have no compatibility to keep.
 
    When reconstructing a data structure from its byte stream, we do
    not yet meet the goal of bounded space.  Care must be taken to make
@@ -34,9 +84,9 @@ module BinData ( Byte
 -}
 
 import ErrorUtil(internalError)
-import Data.IORef(IORef, newIORef, readIORef, writeIORef, modifyIORef')
-import System.IO.Unsafe(unsafePerformIO, unsafeDupablePerformIO)
 import IOUtil(progArgs)
+import System.IO.Unsafe(unsafePerformIO, unsafeDupablePerformIO)
+import System.Mem.StableName(StableName, makeStableName, hashStableName)
 
 import FStringCompat
 import PreIds(idDefaultClock)
@@ -56,222 +106,147 @@ import IntLit
 import Undefined
 import Prim hiding(PrimArg(..))
 
-import Util(Hash(..), hashInit, nextHashByte, showHash)
+import Util(hashInit, nextHashByte, showHash)
 
-import Data.List(sort, intercalate)
+import Data.List(mapAccumL)
 import Control.Monad(liftM, ap, when)
-import Foreign.ForeignPtr(mallocForeignPtrBytes, withForeignPtr)
-import Foreign.Ptr(Ptr)
-import Foreign.Storable(peekByteOff, pokeByteOff)
+import Control.Monad.ST(ST, runST)
+import GHC.ST(ST(..))
+import Data.IORef
+import Foreign.Marshal.Alloc(mallocBytes, reallocBytes, free)
+import Foreign.Marshal.Utils(copyBytes)
+import Foreign.Ptr(Ptr, plusPtr, castPtr)
+import Foreign.Storable(peek, poke, peekByteOff, pokeByteOff)
 import Data.Array.IArray()
 import Data.Array.Unboxed
+import Data.Array.ST(STUArray, newArray)
+import Data.Array.Base(unsafeRead, unsafeWrite)
+import GHC.Arr(Array(..))
+import GHC.Exts(Int(I#), indexArray#, seq#, isTrue#, reallyUnsafePtrEquality#)
 import Data.Bits
 import Data.Word
-import GHC.Exts(IsList(..))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Unsafe as BSU
+import qualified Data.ByteString.Short as SBS
+import qualified Data.ByteString.Short.Internal as SBSI(copyToPtr)
 import qualified Data.ByteString.Lazy as B
-import qualified Data.Text.Lazy as T
-import qualified Data.Text.Lazy.Encoding as TE
 import qualified Data.Text as TS
 import qualified Data.Text.Encoding as TSE
 import qualified Data.Map as M
+import qualified Data.IntMap.Strict as IM
 import qualified Data.Set as S
-import Numeric(showHex)
-
-import Debug.Trace
 
 type Byte = Word8
 
-{- To reduce the size of the binary stream and preserve shared
-   structures, we want to avoid repeatedly emitting identical
-   structures into the binary stream.  But we need to do it in
-   a way that still allows full laziness.  So examining the entire
-   structure to identify all shared structures before writing out
-   the data is not a viable option.  Instead, we take the approach
-   of converting (lazily) into this intermediate structure which
-   distinguishes shared values from the other converted data.  This
-   structure has the advantage of being compositional and easy to
-   generate in a fully lazy monad with constant stack usage.
-
-   When the final result is extracted from the monad, the shared
-   elements are replaced with the binary representation of
-   either a tagged value if it is the first time the value
-   has been encountered or a tagged index which identifies the
-   number of the value if it has been seen before.
-
-   This process can be done piecewise and lazily, which is what we
-   want.
- -}
-
--- -------------------------------------------------------------
--- Intermediate structure with distinguished shared structures
-
 {- HOW TO ADD A NEW TYPE TO THE SET OF STRUCTURES THAT GET SHARED
 
-   1. Add a constructor for it to the BinElem definition
-      (Don't forget to add it to the Show instance)
-   2. Add a cache for it to the BinCache record along with
-      a set function to update the field of the record
-      (Don't forget to update unknownCache)
-   3. Add a table for it to the BinTable record along with
-      a set function to update the field of the record
-      (Don't forget to update unknownTable)
-   4. Add a Shared instance to provide access to the cache and table
-      added in steps 2 & 3
-   5. In the Bin instance, define toBin and fromBin functions
-      These will typically be simply:
-        toBin a = Out [Constructor a] ()
+   1. Add a TableKind for it (this changes the container format)
+   2. Add a key map and a WTable for it to W (newW, finishW), keyed so
+      that comparing keys forces no more of a value than writing its
+      payload does (see the keys below)
+   3. In the Bin instance, define toBin and fromBin.  These will
+      typically be simply:
+        toBin a = shared <keys field> <table field> (key a) (writeBytes a)
         fromBin = readShared
-   6. Add a case to the share function to handle the constructor
-      added in Step 1
+   4. Add a Shared instance and a table to the Tables record, decoded
+      in mkTables
 -}
 
-data BinElem = B [Byte]
-             -- shared types
-             | S FString
-             | I Id
-             | P Position
-             | T Type
-             -- | ASL AStateLocPathComponent
-             | IT IType
-             -- | AExp AExpr
-             -- accounting markers
-             | Start String
-             | End
+-- The kinds of shared value that live in offset-indexed tables
+-- (strings have the eager string table instead)
+data TableKind = KId | KPosition | KType | KIType | KSort
+  deriving (Eq, Ord, Show, Enum, Bounded)
 
-instance Show BinElem where
-  show (B bs)    = "[" ++
-                   (intercalate "," [showHex b "" | b <- bs]) ++
-                   "]"
-  show (S s)     = getFString s
-  show (I i)     = show i
-  show (P p)     = show p
-  show (T t)     = show t
-  show (IT t)    = show t
-  -- show (ASL l)   = show l
-  -- show (AExp e)  = show e
-  show (Start s) = "<BEGIN " ++ s ++ ">"
-  show End       = "<END>"
+-- The container formats (see FORMAT 2 above) and their tables, in
+-- region and footer order
+data Format = Format1 | Format2
+  deriving (Eq, Show)
 
--- Simple difference list implementation for O(1) append.
-newtype DList a = DL ([a] -> [a])
-
-instance IsList (DList a) where
-  type Item (DList a) = a
-
-  {-# INLINE toList #-}
-  toList (DL f) = f []
-
-  {-# INLINE fromList #-}
-  fromList = DL . (++)
-
-instance Semigroup (DList a) where
-  {-# INLINE (<>) #-}
-  (DL a) <> (DL b) = DL (a . b)
-
-type BinData = DList BinElem
+formatKinds :: Format -> [TableKind]
+formatKinds Format1 = [KId, KPosition, KType, KIType]
+formatKinds Format2 = [KId, KPosition, KType, KIType, KSort]
 
 -- -------------------------------------------------------------
--- Structures used to track shared values during writing and reading
+-- Sharing keys
 
-data Known k v = Known Int (M.Map k v)
-  deriving Show
+-- Sharing must distinguish every serialized field.  In particular an Id
+-- inside a property compares by name only, and Eq Position omits the library bit.
+data IdKey = IK FString FString PosKey [PropKey]
+  deriving (Eq, Ord, Show)
 
-unknown :: Known k v
-unknown = Known 0 M.empty
-
--- Cache of known keys and the index assigned to them
-type Cache k = Known k Int
-
-data BinCache = BinCache { string_cache   :: Cache FString
-                         , id_cache       :: Cache IdKey
-                         , position_cache :: Cache Position
-                         , type_cache     :: Cache TypeKey
-                         , itype_cache    :: Cache ITypeKey
-                         }
-
--- Set functions
-set_string_cache :: BinCache -> Cache FString -> BinCache
-set_string_cache   bc c = bc { string_cache = c }
-
-set_id_cache :: BinCache -> Cache IdKey -> BinCache
-set_id_cache       bc c = bc { id_cache = c }
-
-set_position_cache :: BinCache -> Cache Position -> BinCache
-set_position_cache bc c = bc { position_cache = c }
-
-set_type_cache :: BinCache -> Cache TypeKey -> BinCache
-set_type_cache     bc c = bc { type_cache = c }
-
-set_itype_cache :: BinCache -> Cache ITypeKey -> BinCache
-set_itype_cache    bc c = bc { itype_cache = c }
-
-unknownCache :: BinCache
-unknownCache = BinCache unknown unknown unknown unknown unknown
-
--- Table of known indexes and the values they map to
-type Table v = Known Int v
-
-data BinTable = BinTable { string_table   :: Table FString
-                         , id_table       :: Table Id
-                         , position_table :: Table Position
-                         , type_table     :: Table Type
-                         -- , loc_table      :: Table AStateLocPathComponent
-                         , itype_table    :: Table IType
-                         -- , aexpr_table    :: Table AExpr
-                         }
-
--- Set functions
-set_string_table :: BinTable -> Table FString -> BinTable
-set_string_table   bt t = bt { string_table = t }
-
-set_id_table :: BinTable -> Table Id -> BinTable
-set_id_table       bt t = bt { id_table = t }
-
-set_position_table :: BinTable -> Table Position -> BinTable
-set_position_table bt t = bt { position_table = t }
-
-set_type_table :: BinTable -> Table Type -> BinTable
-set_type_table     bt t = bt { type_table = t }
-
-set_itype_table :: BinTable -> Table IType -> BinTable
-set_itype_table    bt t = bt { itype_table = t }
-
-unknownTable :: BinTable
-unknownTable = BinTable unknown unknown unknown unknown unknown
-
--- We don't use Id as a key since the Eq instance for Id only
--- compares the strings, but we want to distinguish Ids with
--- different properties, positions, etc.
-data IdKey = IK FString FString Position [IdProp]
+data PropKey = Joined IdKey IdKey | Inlined [PosKey] | Plain IdProp
   deriving (Eq, Ord, Show)
 
 id_key :: Id -> IdKey
-id_key i = IK (getIdBase i) (getIdQual i) (getIdPosition i) (getIdProps i)
+id_key i = IK (getIdBase i) (getIdQual i) (pos_key (getIdPosition i))
+              (map prop_key (getIdProps i))
 
--- We don't use the Type as a key since the Eq instance for some
--- elements of Type (like TyVar) ignore Kinds in the equaliy test.
+prop_key :: IdProp -> PropKey
+prop_key (IdP_TypeJoin a b) = Joined (id_key a) (id_key b)
+prop_key (IdPInlinedPositions ps) = Inlined (map pos_key ps)
+prop_key p = Plain p
+
+-- Type equality can ignore serialized fields such as a variable's kind.
 data TypeKey = TKV IdKey Int Kind
-             | TKC IdKey (Maybe Kind) TISort
-             | TKN Integer Position
-             | TKS FString Position
-             | TKA TypeKey TypeKey
-             | TKG Position Int
+             | TKC IdKey (Maybe Kind) SortKey
+             | TKN Integer PosKey
+             | TKS FString PosKey
+             | TKA Int Int
+             | TKG PosKey Int
   deriving (Eq, Ord, Show)
 
-type_key :: Type -> TypeKey
--- The share map keys on deep structure rather than on typeCanonId.
--- Canonical ids ignore positions, so id-keyed sharing would collapse
--- types that differ only in position onto whichever was serialized
--- first.  Share-map identity has to imply value identity.
-type_key (TVar (TyVar i n k))  = TKV (id_key i) n k
-type_key (TCon (TyCon i mk s)) = TKC (id_key i) mk s
-type_key (TCon (TyNum n p))    = TKN n p
-type_key (TCon (TyStr s p))    = TKS s p
-type_key (TAp t1 t2)           = TKA (type_key t1) (type_key t2)
-type_key (TGen p n)            = TKG p n
-type_key (TDefMonad _) = internalError $ "BinData.type_key: TDefMonad"
+-- Use child numbers in type keys. Recursively expanding a shared
+-- synonym here would retain a tree with one node per path. Stable names
+-- only skip work. Equal payloads get the same number even on a miss,
+-- and shared still assigns the wire indices in first-use order.
+typeKey :: W -> Type -> IO Int
+typeKey w !t = do
+  sn <- makeStableName t
+  let h = hashStableName sn
+  memo <- readIORef (wTypeMemo w)
+  case IM.lookup h memo >>= lookup sn of
+    Just n -> return n
+    Nothing -> do
+      key <- case t of
+        TVar (TyVar i n k) -> return (TKV (id_key i) n k)
+        TCon (TyCon i mk s) -> TKC (id_key i) mk <$> sortKey w s
+        TCon (TyNum n p) -> return (TKN n (pos_key p))
+        TCon (TyStr s p) -> return (TKS s (pos_key p))
+        TAp f a -> TKA <$> typeKey w f <*> typeKey w a
+        TGen p n -> return (TKG (pos_key p) n)
+        TDefMonad _ -> internalError "BinData.typeKey: TDefMonad"
+      keys <- readIORef (wTypeNodes w)
+      n <- case M.lookup key keys of
+             Just i -> return i
+             Nothing -> do
+               let !i = M.size keys
+               writeIORef (wTypeNodes w) $! M.insert key i keys
+               return i
+      modifyIORef' (wTypeMemo w) (IM.insertWith (++) h [(sn, n)])
+      return n
+
+-- A struct subtype retains the shape of its pragmas.  The separate Id
+-- keys supply the metadata omitted by its derived comparison.
+data SortKey = SKType Integer Int
+             | SKData [IdKey] Bool
+             | SKStruct StructSubType [IdKey] [IdKey]
+             | SKAbstract
+             | SKAtf IdKey [Int] Int
+  deriving (Eq, Ord, Show)
+
+sortKey :: W -> TISort -> IO SortKey
+sortKey w (TItype n t) = SKType n <$> typeKey w t
+sortKey _ (TIdata cs e) = return (SKData (map id_key cs) e)
+sortKey _ (TIstruct sub fs) =
+  return (SKStruct sub (map id_key (subIds sub)) (map id_key fs))
+  where
+    subIds SStruct = []
+    subIds SClass = []
+    subIds (SDataCon i _) = [i]
+    subIds (SPolyWrap i c f) = i : f : maybe [] pure c
+    subIds (SInterface ps) = concat [ is | PIArgNames is <- ps ]
+sortKey _ TIabstract = return SKAbstract
+sortKey _ (TIatf c ps r) = return (SKAtf (id_key c) ps r)
 
 -- We don't use the IType as a key since the Eq instance for some
 -- variants (like ITForAll) ignore Kinds in the equality test.
@@ -302,85 +277,471 @@ itype_key (ITCon i k s)      = ITKC (id_key i) k s
 itype_key (ITNum n)          = ITKN n
 itype_key (ITStr s)          = ITKS s
 
+-- The library bit is part of the payload even at identical coordinates.
+data PosKey = PosKey {-# UNPACK #-} !Int {-# UNPACK #-} !Int {-# UNPACK #-} !Int !Bool
+  deriving (Eq, Ord, Show)
+
+pos_key :: Position -> PosKey
+pos_key (Position f l c lib) = PosKey (fstringId f) l c lib
+
 -- -------------------------------------------------------------
--- The Out monad makes it easy to generate composite BinData
+-- Byte buffers
 
-data Out a = Out BinData a
+-- A growable byte buffer in malloc'ed memory, whose header block holds
+-- the data pointer, the length and the capacity
+newtype WBuf = WBuf (Ptr Word8)
 
-out_data :: Out a -> [BinElem]
-out_data (Out bd _) = toList bd
+wbData, wbLenOff, wbCap :: Int
+wbData = 0
+wbLenOff = 8
+wbCap = 16
 
-instance Monad Out where
-  return = pure
-  (Out bs x) >>= f = let (Out bs' x') = f x in Out (bs <> bs') x'
+wbNew :: Int -> IO WBuf
+wbNew cap0 = do
+  let cap = max cap0 16
+  h <- mallocBytes 24
+  d <- mallocBytes cap :: IO (Ptr Word8)
+  pokeByteOff h wbData d
+  pokeByteOff h wbLenOff (0 :: Int)
+  pokeByteOff h wbCap cap
+  return (WBuf h)
+
+wbLen :: WBuf -> IO Int
+wbLen (WBuf h) = peekByteOff h wbLenOff
+
+wbPtr :: WBuf -> IO (Ptr Word8)
+wbPtr (WBuf h) = peekByteOff h wbData
+
+-- Room for n more bytes: the data pointer and the length
+{-# INLINE wbReserve #-}
+wbReserve :: WBuf -> Int -> IO (Ptr Word8, Int)
+wbReserve (WBuf h) n = do
+  d <- peekByteOff h wbData
+  len <- peekByteOff h wbLenOff
+  cap <- peekByteOff h wbCap
+  if len + n <= cap
+    then return (d, len)
+    else do let cap' = max (2 * cap) (len + n)
+            d' <- reallocBytes d cap'
+            pokeByteOff h wbData d'
+            pokeByteOff h wbCap cap'
+            return (d', len)
+
+{-# INLINE wbSetLen #-}
+wbSetLen :: WBuf -> Int -> IO ()
+wbSetLen (WBuf h) n = pokeByteOff h wbLenOff n
+
+{-# INLINE wbByte #-}
+wbByte :: WBuf -> Word8 -> IO ()
+wbByte b x = do
+  (d, len) <- wbReserve b 1
+  pokeByteOff d len x
+  wbSetLen b (len + 1)
+
+wbBytes :: WBuf -> [Word8] -> IO ()
+wbBytes _ [] = return ()
+wbBytes b xs = do
+  let n = length xs
+  (d, len) <- wbReserve b n
+  let go _ [] = return ()
+      go i (y:ys) = pokeByteOff d i y >> go (i + 1) ys
+  go len xs
+  wbSetLen b (len + n)
+
+-- Append n bytes from memory.  Nothing is copied for n == 0: the
+-- source of an empty ByteString can be a null pointer.
+wbCopy :: WBuf -> Ptr Word8 -> Int -> IO ()
+wbCopy b src n = when (n > 0) $ do
+  (d, len) <- wbReserve b n
+  copyBytes (d `plusPtr` len) src n
+  wbSetLen b (len + n)
+
+wbBS :: WBuf -> BS.ByteString -> IO ()
+wbBS b s =
+  BSU.unsafeUseAsCStringLen s $ \(src, n) -> wbCopy b (castPtr src) n
+
+-- The Bin Integer encoding of a non-negative Int: base-254 digits, most
+-- significant first, then the terminator (endPos, or endNeg for the
+-- magnitude of a negative number)
+wbNat :: WBuf -> Int -> Word8 -> IO ()
+wbNat b n term
+  | n < 0 = internalError ("BinData.wbNat: " ++ show n)
+  | n < 254 = if n == 0
+              then wbByte b term
+              else do (d, len) <- wbReserve b 2
+                      pokeByteOff d len (fromIntegral n :: Word8)
+                      pokeByteOff d (len + 1) term
+                      wbSetLen b (len + 2)
+  | otherwise = do
+      let digits :: Int -> Int -> Int
+          digits 0 k = k
+          digits m k = digits (m `quot` 254) (k + 1)
+          k = digits n 0
+      (d, len) <- wbReserve b (k + 1)
+      let go _ (-1) = return ()
+          go m i = do pokeByteOff d (len + i) (fromIntegral (m `rem` 254) :: Word8)
+                      go (m `quot` 254) (i - 1)
+      go n (k - 1)
+      pokeByteOff d (len + k) term
+      wbSetLen b (len + k + 1)
+
+-- An index or a length
+{-# INLINE wbIdx #-}
+wbIdx :: WBuf -> Int -> IO ()
+wbIdx b n = wbNat b n endPos
+
+-- The Bin Integer encoding of an Int
+wbInt :: WBuf -> Int -> IO ()
+wbInt b n
+  | n >= 0 = wbNat b n endPos
+  | n /= minBound = wbNat b (negate n) endNeg
+  | otherwise = wbBytes b (integerBytes (toInteger n))
+
+-- The Bin Integer encoding
+wbInteger :: WBuf -> Integer -> IO ()
+wbInteger b i
+  | i >= toInteger (negate maxBound :: Int) && i <= toInteger (maxBound :: Int) =
+      wbInt b (fromInteger i)
+  | otherwise = wbBytes b (integerBytes i)
+
+integerBytes :: Integer -> [Byte]
+integerBytes i = if i < 0
+                 then emit (-i) [endNeg]
+                 else emit   i  [endPos]
+  where emit 0 bs = bs
+        emit n bs = emit (n `div` baseI) (fromInteger (n `mod` baseI) : bs)
+
+-- The Bin String encoding: the length of the UTF-8 bytes, then the bytes
+wbString :: WBuf -> String -> IO ()
+wbString b s
+  | all (< '\x80') s = do
+      let n = length s
+      wbIdx b n
+      (d, len) <- wbReserve b n
+      let go _ [] = return ()
+          go i (c:cs) = pokeByteOff d i (fromIntegral (fromEnum c) :: Word8) >> go (i + 1) cs
+      go len s
+      wbSetLen b (len + n)
+  | otherwise = do
+      let !u = TSE.encodeUtf8 (TS.pack s)
+      wbIdx b (BS.length u)
+      wbBS b u
+
+-- The Bin String encoding of an FString's spelling, copying its stored
+-- bytes when they are what wbString writes (see SpeedyString's UTF-8)
+wbFString :: WBuf -> FString -> IO ()
+wbFString b f =
+  case fstringUtf8 f of
+    Just p -> do let n = SBS.length p
+                 wbIdx b n
+                 (d, len) <- wbReserve b n
+                 SBSI.copyToPtr p 0 (d `plusPtr` len) n
+                 wbSetLen b (len + n)
+    Nothing -> wbString b (getFString f)
+
+-- A u32, least significant byte first
+wbU32 :: WBuf -> Int -> IO ()
+wbU32 b n
+  | n < 0 || n > 0xffffffff = internalError $ "BinData: u32 out of range: " ++ show n
+  | otherwise = do (d, len) <- wbReserve b 4
+                   pokeByteOff d len (fromIntegral n :: Word8)
+                   pokeByteOff d (len + 1) (fromIntegral (n `shiftR` 8) :: Word8)
+                   pokeByteOff d (len + 2) (fromIntegral (n `shiftR` 16) :: Word8)
+                   pokeByteOff d (len + 3) (fromIntegral (n `shiftR` 24) :: Word8)
+                   wbSetLen b (len + 4)
+
+-- The contents (the buffer is freed)
+wbFreeze :: WBuf -> IO BS.ByteString
+wbFreeze (WBuf h) = do
+  d <- peekByteOff h wbData :: IO (Ptr Word8)
+  len <- peekByteOff h wbLenOff
+  free h
+  d' <- reallocBytes d (max len 1)
+  BSU.unsafePackMallocCStringLen (castPtr d', len)
+
+wbFree :: WBuf -> IO ()
+wbFree (WBuf h) = do
+  d <- peekByteOff h wbData :: IO (Ptr Word8)
+  free d
+  free h
+
+-- -------------------------------------------------------------
+-- The Out monad writes an encoding
+
+{- Out writes bytes to the current target: the bodies region, or the
+   innermost open table entry.  A shared value is written as its index
+   into the table for its kind; on its first occurrence it is assigned
+   the next index of that kind and its payload (writeBytes) is written
+   to a new entry of the table, in which nested first occurrences open
+   entries of their own.  So indices are assigned per kind in
+   first-occurrence order of the walk, a parent's before its children's.
+
+   A shared value is found by looking its key up in a map, and the maps
+   are what decides how much of a value its key forces: an FString and
+   a Position are forced whole by any comparison (their fields are
+   strict), so they are keyed by numbers, while Ids, Types and ITypes
+   are keyed by the structural keys above, compared only by the map's
+   own lookups and inserts.
+-}
+
+newtype Out a = Out (W -> IO a)
+
+{-# INLINE runOut #-}
+runOut :: Out a -> W -> IO a
+runOut (Out f) = f
 
 instance Functor Out where
-  fmap = liftM
+  {-# INLINE fmap #-}
+  fmap f (Out m) = Out $ \w -> fmap f (m w)
 
 instance Applicative Out where
-  pure x = Out [] x
-  (<*>) = ap
+  {-# INLINE pure #-}
+  pure x = Out $ \_ -> return x
+  {-# INLINE (<*>) #-}
+  Out f <*> Out x = Out $ \w -> do { g <- f w; y <- x w; return (g y) }
+  {-# INLINE (*>) #-}
+  Out a *> Out b = Out $ \w -> a w >> b w
+
+instance Monad Out where
+  {-# INLINE (>>=) #-}
+  Out m >>= k = Out $ \w -> m w >>= \x -> runOut (k x) w
+  {-# INLINE (>>) #-}
+  (>>) = (*>)
+
+-- A table being written: its entries in the order they closed, and per
+-- index (in order) the offset and length of its entry there, as two
+-- Ints (-1 until the entry closes)
+data WTable = WTable { wtBytes :: !WBuf
+                     , wtSpans :: !WBuf
+                     , wtNext  :: !(IORef Int)
+                     }
+
+data W = W
+  { wCur      :: !(Ptr (Ptr Word8))  -- the header of the target WBuf
+  , wBody     :: !WBuf
+  , wDepth    :: !(IORef Int)        -- open table entries
+  , wSpare    :: !(IORef [WBuf])     -- entry buffers not in use
+    -- strings: index by FString id; first occurrences, most recent first
+  , wStrIdx   :: !(IORef (IM.IntMap Int))
+  , wStrs     :: !(IORef [FString])
+  , wNStr     :: !(IORef Int)
+  , wIdKeys   :: !(IORef (M.Map IdKey Int))
+  , wPosKeys  :: !(IORef (M.Map PosKey Int))
+  , wTypeNodes :: !(IORef (M.Map TypeKey Int))
+  , wTypeMemo  :: !(IORef (IM.IntMap [(StableName Type, Int)]))
+  , wTypeKeys  :: !(IORef (M.Map Int Int))
+  , wITKeys   :: !(IORef (M.Map ITypeKey Int))
+    -- the interior entries of wITKeys, by node id
+  , wITNodes  :: !(IORef (IM.IntMap Int))
+  , wIds       :: !WTable
+  , wPositions :: !WTable
+  , wTypes     :: !WTable
+  , wITypes    :: !WTable
+  , wChunks   :: !(IORef (IM.IntMap (Int, Int)))  -- closed chunks: offset, length
+  , wNChunks  :: !(IORef Int)
+  , wV2       :: !(Maybe W2)  -- format 2 (see encodeV2)
+  }
+
+newWTable :: IO WTable
+newWTable = WTable <$> wbNew 65536 <*> wbNew 4096 <*> newIORef 0
+
+newW :: IO W
+newW = newWWith Nothing
+
+newWWith :: Maybe W2 -> IO W
+newWWith v2 = do
+  body <- wbNew 65536
+  let WBuf h = body
+  cur <- mallocBytes 8
+  poke cur h
+  W cur body <$> newIORef 0 <*> newIORef []
+    <*> newIORef IM.empty <*> newIORef [] <*> newIORef 0
+    <*> newIORef M.empty <*> newIORef M.empty
+    <*> newIORef M.empty <*> newIORef IM.empty <*> newIORef M.empty
+    <*> newIORef M.empty <*> newIORef IM.empty
+    <*> newWTable <*> newWTable <*> newWTable <*> newWTable
+    <*> newIORef IM.empty <*> newIORef 0 <*> pure v2
+
+{-# INLINE curBuf #-}
+curBuf :: W -> IO WBuf
+curBuf w = WBuf <$> peek (wCur w)
 
 -- Insert some bytes into the byte stream
 putBs :: [Byte] -> Out ()
-putBs bs = Out [B bs] ()
+putBs bs = Out $ \w -> do { b <- curBuf w; wbBytes b bs }
 
 -- Insert one byte into the byte stream
+{-# INLINE putB #-}
 putB :: Byte -> Out ()
-putB b = putBs [b]
+putB x = Out $ \w -> do { b <- curBuf w; wbByte b x }
 
 -- Insert an Int value (between 0 and 255) into the byte stream
+{-# INLINE putI #-}
 putI :: Int -> Out ()
 putI n = if (n >= 0) && (n < 256)
          then putB $ toEnum n
          else internalError $ "BinData.putI value out of range: " ++ (show n)
 
--- Insert accounting marks into the byte stream
+{-# INLINE putIdx #-}
+putIdx :: W -> Int -> IO ()
+putIdx w n = do { b <- curBuf w; wbIdx b n }
 
-beginSection :: String -> Out ()
-beginSection s = Out [Start s] ()
-
-endSection :: Out ()
-endSection = Out [End] ()
-
+-- Names a part of an encoding; nothing is recorded
 section :: String -> Out () -> Out ()
-section s action = do { beginSection s; action; endSection }
+section _ action = action
+
+-- An occurrence of a shared value: its index, and on its first
+-- occurrence its payload in a new entry of its table
+{-# INLINE shared #-}
+shared :: (Ord k) => (W -> IORef (M.Map k Int)) -> (W -> WTable) -> k -> Out () -> Out ()
+shared keys table k payload = Out $ \w -> do
+  let ref = keys w
+  m <- readIORef ref
+  case M.lookup k m of
+    Just n -> putIdx w n
+    Nothing -> do
+      let t = table w
+      n <- newIndex t
+      writeIORef ref $! M.insert k n m
+      putIdx w n
+      inEntry w t n payload
+
+newIndex :: WTable -> IO Int
+newIndex t = do
+  n <- readIORef (wtNext t)
+  writeIORef (wtNext t) $! n + 1
+  (d, len) <- wbReserve (wtSpans t) 16
+  pokeByteOff d len (-1 :: Int)
+  pokeByteOff d (len + 8) (-1 :: Int)
+  wbSetLen (wtSpans t) (len + 16)
+  return n
+
+-- Write a payload as entry n of a table
+inEntry :: W -> WTable -> Int -> Out () -> IO ()
+inEntry w t n payload = inBuffer w payload $ \b -> do
+  off <- wbLen (wtBytes t)
+  len <- wbLen b
+  src <- wbPtr b
+  wbCopy (wtBytes t) src len
+  spans <- wbPtr (wtSpans t)
+  pokeByteOff spans (16 * n) off
+  pokeByteOff spans (16 * n + 8) len
+
+-- Write a payload to a buffer of its own (as an open table entry), and
+-- pass the buffer to k
+inBuffer :: W -> Out () -> (WBuf -> IO a) -> IO a
+inBuffer w payload k = do
+  spare <- readIORef (wSpare w)
+  b@(WBuf h) <- case spare of
+                  (x : xs) -> do { writeIORef (wSpare w) xs; return x }
+                  [] -> wbNew 256
+  prev <- peek (wCur w)
+  poke (wCur w) h
+  depth <- readIORef (wDepth w)
+  writeIORef (wDepth w) $! depth + 1
+  runOut payload w
+  writeIORef (wDepth w) depth
+  poke (wCur w) prev
+  r <- k b
+  wbSetLen b 0
+  modifyIORef' (wSpare w) (b :)
+  return r
+
+stringIdx :: W -> FString -> IO Int
+stringIdx w s = do
+  m <- readIORef (wStrIdx w)
+  let !k = fstringId s
+  case IM.lookup k m of
+    Just n -> return n
+    Nothing -> do
+      n <- readIORef (wNStr w)
+      writeIORef (wNStr w) $! n + 1
+      writeIORef (wStrIdx w) $! IM.insert k n m
+      modifyIORef' (wStrs w) (s :)
+      return n
+
+writePosition :: W -> Position -> IO ()
+writePosition w p =
+  runOut (shared wPosKeys wPositions (pos_key p) (writeBytes p)) w
+
+-- An occurrence of an Id, Position, Type or IType: format 1's sharing,
+-- or the format 2 resolver's index
+{-# INLINE orFormat2 #-}
+orFormat2 :: (W -> W2 -> IO Int) -> Out () -> Out ()
+orFormat2 resolve2 out1 = Out $ \w ->
+  case wV2 w of
+    Nothing -> runOut out1 w
+    Just st -> resolve2 w st >>= putIdx w
+
+-- Write a sub-value as a lazy chunk: the reader skips its bytes and
+-- decodes them on first force of the returned value (see fromBinLazy).
+-- A lazy chunk may not occur inside a shared value's payload.
+toBinLazy :: (Bin a) => a -> Out ()
+toBinLazy x = Out $ \w -> do
+  depth <- readIORef (wDepth w)
+  when (depth /= 0) $
+    internalError "BinData.toBinLazy: lazy value inside a shared value"
+  c <- readIORef (wNChunks w)
+  writeIORef (wNChunks w) $! c + 1
+  wbIdx (wBody w) c
+  start <- wbLen (wBody w)
+  runOut (toBin x) w
+  end <- wbLen (wBody w)
+  modifyIORef' (wChunks w) (IM.insert c (start, end - start))
+
+-- A wrapper whose Bin instance is the lazy-chunk encoding of the
+-- wrapped value
+newtype Lazy a = Lazy { unLazy :: a }
+
+instance (Bin a) => Bin (Lazy a) where
+  writeBytes (Lazy x) = toBinLazy x
+  readBytes = Lazy <$> fromBinLazy
 
 -- -------------------------------------------------------------
 -- The In monad makes it easy to parse a byte stream
 
+-- The reader's tables for one container: the whole encoding, the
+-- string table (eagerly interned unless walking), one lazily decoded
+-- (memoized per entry) table per other shared kind, the chunk index,
+-- and whether a lookup forces its entry (see mkLookupIdx).
+data Tables = Tables { tBytes      :: !BS.ByteString
+                     , tStrings    :: !(Array Int FString)
+                     , tIds        :: Array Int Id
+                     , tPositions  :: Array Int Position
+                     , tTypes      :: Array Int Type
+                     , tITypes     :: Array Int IType
+                     , tSorts      :: Array Int TISort  -- format 2 only
+                     , tChunks     :: !(UArray Int Int) -- offset, length pairs
+                     , tChunkCount :: !Int
+                     , tWalk       :: !Bool
+                     }
+
 -- The In monad reads from a fixed environment: the byte string, a small
--- mutable block holding the read offset and the running hash, and the
--- tables for shared structures. Whether to hash or not is decided once
--- per call to runIn. Keeping the per-byte state mutable means reading a
--- byte allocates nothing.
+-- mutable block holding the read offset and its limit, and the tables.
+-- Keeping the per-byte state mutable means reading a byte allocates
+-- nothing.  Every decode (the root, a table entry, a lazy chunk) runs
+-- with its own state block over the shared tables (see runAt).  In a
+-- strict run (decodeStrict) a lazy chunk is decoded in place instead of
+-- being deferred.
 
-data Env = Env { envBytes  :: !BS.ByteString
-               , envState  :: !(Ptr Word8) -- see stateOffset .. stateSize
-               , envTable  :: !(IORef BinTable)
-               , envHashed :: !Bool
-               }
+data Env s = Env { envBytes  :: !BS.ByteString
+                 , envState  :: !(STUArray s Int Int) -- see stateOffset .. stateSize
+                 , envTables :: !Tables
+                 , envStrict :: !Bool
+                 }
 
--- Layout of the mutable state block: the read offset (Int), then the
--- two Word32 halves of the running hash.
-stateOffset, stateHashX, stateHashY, stateSize :: Int
+-- Slots of the mutable state block: the read offset, the offset this run
+-- may not read past, and the number of chunks decoded in place (strict
+-- runs only).
+stateOffset, stateLimit, stateChunks, stateSize :: Int
 stateOffset = 0
-stateHashX  = 8
-stateHashY  = 12
-stateSize   = 16
+stateLimit  = 1
+stateChunks = 2
+stateSize   = 3
 
-{-# INLINE peekHash #-}
-peekHash :: Ptr Word8 -> IO Hash
-peekHash st = do x <- peekByteOff st stateHashX
-                 y <- peekByteOff st stateHashY
-                 return (Hash x y)
-
-{-# INLINE pokeHash #-}
-pokeHash :: Ptr Word8 -> Hash -> IO ()
-pokeHash st (Hash x y) = do pokeByteOff st stateHashX x
-                            pokeByteOff st stateHashY y
-
-newtype In a = In (Env -> IO a)
+-- Each run is a local strict ST computation (see runAt); a deferred
+-- decode is a pure thunk over the immutable tables.
+newtype In a = In (forall s. Env s -> ST s a)
 
 instance Monad In where
   return = pure
@@ -395,10 +756,17 @@ instance Applicative In where
   pure x = In $ \_ -> return x
   (<*>) = ap
 
+runInEnv :: In a -> Env s -> ST s a
+runInEnv (In f) env = f env
+
+-- Control.Exception.evaluate for ST: force x when the action runs.
+evaluateST :: a -> ST s a
+evaluateST x = ST (\s -> seq# x s)
+
 getN :: Int -> In [Byte]
 getN n = readN n getB
 
--- Read n values in order. In runs in IO, where replicateM and a recursive
+-- Read n values in order. In runs in strict ST, where replicateM and a recursive
 -- (x:) <$> ... hold one stack frame per element until the list ends; a long
 -- list overflows the stack. Accumulating and reversing runs in constant stack.
 {-# INLINE readN #-}
@@ -409,30 +777,22 @@ readN n0 r = go n0 []
 
 -- Advance the read offset past n bytes and return where they start.
 {-# INLINE advance #-}
-advance :: String -> Env -> Int -> IO Int
+advance :: String -> Env s -> Int -> ST s Int
 advance who env n = do
   let st = envState env
-  off <- peekByteOff st stateOffset :: IO Int
-  if n < 0 || off + n > BS.length (envBytes env)
+  off <- unsafeRead st stateOffset
+  lim <- unsafeRead st stateLimit
+  -- n can come from the file: compare without adding, so that it cannot wrap
+  if n < 0 || n > lim - off
     then internalError ("BinData." ++ who ++ ": unexpected end of byte stream")
-    else do pokeByteOff st stateOffset (off + n)
+    else do unsafeWrite st stateOffset (off + n)
             return off
-
--- Fold the bytes just read into the running hash, if this read is hashed.
-{-# INLINE hashWith #-}
-hashWith :: Env -> (Hash -> Hash) -> IO ()
-hashWith env f = when (envHashed env) $ do
-  let st = envState env
-  h <- peekHash st
-  let !h' = f h
-  pokeHash st h'
 
 {-# INLINE getB #-}
 getB :: In Byte
 getB = In $ \env -> do
   off <- advance "getB" env 1
   let !b = BSU.unsafeIndex (envBytes env) off
-  hashWith env (\h -> nextHashByte h b)
   return b
 
 -- Read n bytes as a slice of the input, without building a list.
@@ -440,7 +800,6 @@ getBS :: Int -> In BS.ByteString
 getBS n = In $ \env -> do
   off <- advance "getBS" env n
   let !s = BSU.unsafeTake n (BSU.unsafeDrop off (envBytes env))
-  hashWith env (\h -> BS.foldl' nextHashByte h s)
   return s
 
 -- get an Int value (between 0 and 255)
@@ -448,138 +807,116 @@ getI :: In Int
 getI = do { b <- getB; return (fromEnum b) }
 
 -- ------------------------------------------------------------------
--- The Shared typeclass simplifies the process of creating shared
--- structures in the output byte stream.
+-- Reading shared values: each kind is read from its table.
 
-class Shared k v | v -> k where
-  -- query if a key is already known (value is used only for its type)
-  knownAs   :: k -> v -> BinCache -> Maybe Int
-  -- add a (key,value) association
-  addKey    :: k -> v -> BinCache -> BinCache
-  -- reserve an index for a new value (value is used only for its type)
-  newVal    :: In (Int,v)
-  -- record a value for its index once it is fully constructed
-  recordVal :: Int -> v -> In ()
+class Shared v where
   -- get the value associated with a given index
   lookupIdx :: Int -> In v
 
--- Templates for instances. These take get/set functions for the
--- particular cache and table fields in a BinCache/BinTable and
--- generate a function appropriate for defining an instance of
--- Shared for the correct key and value type.
+-- Index a boxed array without forcing the element: a table entry stays
+-- the memoized thunk it is until a consumer needs the value.
+{-# INLINE lazyIndex #-}
+lazyIndex :: String -> Array Int v -> Int -> ST s v
+lazyIndex who arr idx =
+  case arr of
+    Array lo hi _ arr# ->
+      if idx < lo || idx > hi
+      then internalError $ "BinData.lookupIdx: invalid " ++ who ++
+                           " index " ++ show idx
+      else case indexArray# arr# (case idx - lo of I# i# -> i#) of
+             (# v #) -> return v
 
--- get the right cache, lookup the key and return the result
-mkKnownAs :: (Ord k) =>
-             (BinCache -> (Cache k)) ->
-             (k -> v -> BinCache -> Maybe Int)
-mkKnownAs get k _ bc = let (Known _ m) = get bc
-                       in M.lookup k m
+-- In a strict decode every lookup forces its entry, so each string and
+-- entry is forced at its first occurrence, as the sequential decoder
+-- did: readers intern strings beyond the string table (mkITAp forces
+-- idTExp and friends), and intern order must not depend on the layout.
+mkLookupIdx :: String -> (Tables -> Array Int v) -> Int -> In v
+mkLookupIdx who get idx = In $ \env ->
+  let tbl = envTables env
+  in if tWalk tbl then lazyIndex who (get tbl) idx >>= evaluateST
+     else lazyIndex who (get tbl) idx
 
--- get the right cache, add an mapping from key to the next index, and
--- put back the updated cache
-mkAddKey :: (Ord k) =>
-            (BinCache -> (Cache k)) ->
-            (BinCache -> (Cache k) -> BinCache) ->
-            (k -> v -> BinCache -> BinCache)
-mkAddKey get set k v bc = let (Known n m) = get bc
-                          in set bc (Known (n+1) (M.insert k n m))
-
--- get the right table, increment its index count and
--- put back the updated table while returning the fresh index
-{-# INLINE mkNewVal #-}
-mkNewVal :: (BinTable -> (Table v)) ->
-            (BinTable -> (Table v) -> BinTable) ->
-            In (Int,v)
-mkNewVal get set =
-  In $ \env -> do
-          bt <- readIORef (envTable env)
-          let (Known n m) = get bt
-          writeIORef (envTable env) $! set bt (Known (n+1) m)
-          return (n, undefined)
-
--- get the right table, add a mapping from the index to the value,
--- and put back the updated table while returning ()
-mkRecordVal ::(BinTable -> (Table v)) ->
-              (BinTable -> (Table v) -> BinTable) ->
-              (Int -> v -> In ())
-mkRecordVal get set idx v =
-  In $ \env -> do
-          bt <- readIORef (envTable env)
-          let (Known n m) = get bt
-          writeIORef (envTable env) $! (v `seq` set bt (Known n (M.insert idx v m)))
-
-
--- get the right table and look up the value for the given index
-mkLookupIdx ::(BinTable -> (Table v)) ->
-              (Int -> In v)
-mkLookupIdx get idx =
-  In $ \env -> do
-          bt <- readIORef (envTable env)
-          let (Known _ m) = get bt
-          case (M.lookup idx m) of
-            (Just v) -> return v
-            Nothing  -> internalError $ "BinData.lookupIdx: invalid index " ++ (show idx)
-
-
--- This is a convenience function that groups the sequence of operations
--- required to read a shared value.  It also hides the type trickery so
--- that no one will notice.  What is happening is that we need a way to
--- force the typechecker to infer the correct Shared instance for newVal,
--- which we do by having newVal return (in addition to the fresh index
--- we actually want) a dummy value of the type which uniquely determines
--- the Shared instance.  Then we use asTypeOf to force the typechecker
--- to unify the dummy value's type with the type of the return value.
---
--- Also note: the index is created before reading the value so that
--- indexes are assigned in the same top-down order as they are assigned
--- during writing.  This particularly affects recursive types.
-readShared :: (Bin a, Shared k a) => In a
-readShared = do tag <- getI
-                case tag of
-                  0 -> do (idx, dummy) <- newVal
-                          v <- readBytes
-                          recordVal idx (v `asTypeOf` dummy)
-                          return v
-                  1 -> do idx <- readBytes
-                          lookupIdx idx
-                  n -> internalError $ "BinData.readShared: invalid tag " ++ (show tag)
+-- A shared value occurs in the stream as its index into the table for
+-- its kind.  The table entry (or string) is already there; nothing is
+-- assigned or recorded while reading.
+readShared :: (Shared a) => In a
+readShared = do idx <- readBytes
+                lookupIdx idx
 
 -- actual Shared instance definitions
 
-instance Shared FString FString where
-  knownAs   = mkKnownAs string_cache
-  addKey    = mkAddKey string_cache set_string_cache
-  newVal    = mkNewVal string_table set_string_table
-  recordVal = mkRecordVal string_table set_string_table
-  lookupIdx = mkLookupIdx string_table
+instance Shared FString where
+  lookupIdx = mkLookupIdx "FString" tStrings
 
-instance Shared IdKey Id where
-  knownAs   = mkKnownAs id_cache
-  addKey    = mkAddKey id_cache set_id_cache
-  newVal    = mkNewVal id_table set_id_table
-  recordVal = mkRecordVal id_table set_id_table
-  lookupIdx = mkLookupIdx id_table
+instance Shared Id where
+  lookupIdx = mkLookupIdx "Id" tIds
 
-instance Shared Position Position where
-  knownAs   = mkKnownAs position_cache
-  addKey    = mkAddKey position_cache set_position_cache
-  newVal    = mkNewVal position_table set_position_table
-  recordVal = mkRecordVal position_table set_position_table
-  lookupIdx = mkLookupIdx position_table
+instance Shared Position where
+  lookupIdx = mkLookupIdx "Position" tPositions
 
-instance Shared TypeKey Type where
-  knownAs   = mkKnownAs type_cache
-  addKey    = mkAddKey type_cache set_type_cache
-  newVal    = mkNewVal type_table set_type_table
-  recordVal = mkRecordVal type_table set_type_table
-  lookupIdx = mkLookupIdx type_table
+instance Shared Type where
+  lookupIdx = mkLookupIdx "Type" tTypes
 
-instance Shared ITypeKey IType where
-  knownAs   = mkKnownAs itype_cache
-  addKey    = mkAddKey itype_cache set_itype_cache
-  newVal    = mkNewVal itype_table set_itype_table
-  recordVal = mkRecordVal itype_table set_itype_table
-  lookupIdx = mkLookupIdx itype_table
+instance Shared IType where
+  lookupIdx = mkLookupIdx "IType" tITypes
+
+lookupSort :: Int -> In TISort
+lookupSort = mkLookupIdx "TISort" tSorts
+
+-- ------------------------------------------------------------------
+-- Lazy chunks
+
+-- Read a sub-value written by toBinLazy.  The stream holds the chunk
+-- number; the chunk index gives the extent of its bytes, which start
+-- right here.  Normally the bytes are skipped and the value is a thunk
+-- that decodes them on first force (with its own state block over the
+-- shared tables, and an end-of-chunk check); in a strict run they are
+-- decoded now, in place.
+fromBinLazy :: (Bin a) => In a
+fromBinLazy = In $ \env -> do
+  c <- runInEnv readBytes env
+  let tbl = envTables env
+      st  = envState env
+  when (c < 0 || c >= tChunkCount tbl) $
+    internalError $ "BinData.fromBinLazy: invalid chunk number " ++ show c
+  let off = tChunks tbl ! (2*c)
+      len = tChunks tbl ! (2*c+1)
+  cur <- unsafeRead st stateOffset
+  when (cur /= off) $
+    internalError $ "BinData.fromBinLazy: chunk " ++ show c ++
+                    " expected at " ++ show off ++ ", found at " ++ show cur
+  if envStrict env
+    then do x <- runInEnv fromBin env
+            end <- unsafeRead st stateOffset
+            when (end /= off + len) $
+              internalError $ "BinData.fromBinLazy: chunk " ++ show c ++
+                              " decoded " ++ show (end - off) ++ " of " ++
+                              show len ++ " bytes"
+            n <- unsafeRead st stateChunks
+            unsafeWrite st stateChunks (n + 1)
+            return x
+    else do _ <- advance "fromBinLazy" env len
+            return (runST (runAt tbl False off (off + len) ("chunk " ++ show c) fromBin))
+
+-- Run a reader over [start, end) of the container with a fresh state
+-- block, requiring it to consume exactly those bytes.
+runAt :: Tables -> Bool -> Int -> Int -> String -> In a -> ST s a
+runAt tbl strict start end what (In f) = do
+  st <- newArray (0, stateSize - 1) 0
+  unsafeWrite st stateOffset start
+  unsafeWrite st stateLimit end
+  x <- f (Env (tBytes tbl) st tbl strict)
+  off <- unsafeRead st stateOffset
+  when (off /= end) $
+    internalError $ "BinData.decode: " ++ what ++ " decoded " ++
+                    show (off - start) ++ " of " ++ show (end - start) ++
+                    " bytes"
+  when strict $ do
+    seen <- unsafeRead st stateChunks
+    when (seen /= tChunkCount tbl) $
+      internalError $ "BinData.decodeStrict: " ++ show seen ++ " of " ++
+                      show (tChunkCount tbl) ++ " chunks reached"
+  return x
 
 -- ------------------------------------------------------------------
 -- The Bin typeclass defines automatic conversions to/from a
@@ -619,7 +956,7 @@ instance Bin Double where
   readBytes = do m <- fromBin; n <- fromBin; return (encodeFloat m n)
 
 instance Bin Int where
-  writeBytes i = toBin (toInteger i)
+  writeBytes i = Out $ \w -> do { b <- curBuf w; wbInt b i }
   -- The Integer encoding, read in Int arithmetic.  Int arithmetic wraps
   -- modulo the word size, as fromInteger of the exact value would.
   readBytes = loop 0
@@ -632,11 +969,7 @@ instance Bin Int where
                               else loop (n * baseInt + fromIntegral b)
 
 instance Bin Integer where
-  writeBytes i = if i < 0
-                 then putBs (emit (-i) [endNeg])
-                 else putBs (emit   i  [endPos])
-    where emit 0 bs = bs
-          emit n bs = emit (n `div` baseI) (fromInteger (n `mod` baseI) : bs)
+  writeBytes i = Out $ \w -> do { b <- curBuf w; wbInteger b i }
   -- Accumulate in Int while the value cannot overflow, so that the
   -- small values that make up most of a file allocate no Integer per byte.
   readBytes = small 0
@@ -760,20 +1093,29 @@ instance (Ord a, Bin a) => Bin (S.Set a) where
 -- Bin Ids, Positions, etc.
 
 instance Bin FString where
-  writeBytes = writeBytes . getFString
-  readBytes = mkFString <$> readBytes
+  writeBytes f = Out $ \w -> do { b <- curBuf w; wbFString b f }
+  readBytes = readFString
   -- FStrings are shared
-  toBin s = Out [S s] ()
+  toBin s = Out $ \w -> stringIdx w s >>= putIdx w
   fromBin = readShared
 
 instance {-# OVERLAPPABLE #-} Bin String where
-    writeBytes fs = do let bs = TE.encodeUtf8 $ T.pack fs
-                       toBin $ toInteger $ B.length bs
-                       putBs $ B.unpack bs
+    writeBytes fs = Out $ \w -> do { b <- curBuf w; wbString b fs }
     readBytes     = do len <- fromBin
                        bs <- getBS len
                        let !t = TSE.decodeUtf8 bs
                        return (TS.unpack t)
+
+-- mkFString of a Bin String, unforced.  The bytes are checked now, as the
+-- String reader decodes them now; well-formed UTF-8 is interned from its
+-- bytes (see SpeedyString's UTF-8), anything else as before.
+readFString :: In FString
+readFString = do len <- fromBin
+                 bs <- getBS len
+                 case mkFStringUtf8 bs of
+                   Just f -> return f
+                   Nothing -> do let !t = TSE.decodeUtf8 bs
+                                 return (mkFString (TS.unpack t))
 
 instance Bin Position where
     writeBytes (Position fs l c is_stdlib) = section "Position" $ do
@@ -789,9 +1131,11 @@ instance Bin Position where
         return (mkPositionFull fs l c is_stdlib)
 
     -- Positions are shared
-    toBin p = Out [P p] ()
+    toBin p = orFormat2 (\w st -> pos2 w st p) (Out $ \w -> writePosition w p)
     fromBin = readShared
 
+-- id2 (format 2) writes the payload of an Id that has no properties by
+-- hand: a change of this layout must be made there too.
 instance Bin Id where
     writeBytes i = section "Id" $
                    do let (mfs,fs) = getIdFStrings i
@@ -806,7 +1150,7 @@ instance Bin Id where
                    return (setIdProps (mkQId pos mfs fs) props)
 
     -- Ids are shared
-    toBin i = Out [I i] ()
+    toBin i = orFormat2 (\w st -> id2 w st i) (shared wIdKeys wIds (id_key i) (writeBytes i))
     fromBin = readShared
 
 instance Bin IdProp where
@@ -1415,7 +1759,7 @@ binBumpRet x
   | binStatsEnabled = unsafeDupablePerformIO (modifyIORef' cnBinTypeRead (+1) >> return x)
   | otherwise = x
 
--- | Counter snapshot for the -trace-ctype-stats dump.
+-- Counter snapshot for the -trace-ctype-stats dump.
 binTypeStats :: IO [(String, Int)]
 binTypeStats = do
     n <- readIORef cnBinTypeRead
@@ -1437,13 +1781,33 @@ instance Bin Type where
              n -> internalError $ "BinData.Bin(Type).readBytes: " ++ show n
 
     -- Type is shared
-    toBin t = Out [T t] ()
+    toBin t = orFormat2 (\w st -> type2 w st t) $ Out $ \w -> do
+      key <- typeKey w t
+      runOut (shared wTypeKeys wTypes key (writeBytes t)) w
     fromBin = readShared
+
+-- A format 2 Type table entry: the format 1 payload, except that a
+-- TyCon's sort is an index into the TISort table (see type2)
+readTypeF2 :: In Type
+readTypeF2 =
+    do i <- getI
+       case i of
+         0 -> do tvar <- fromBin; return (TVar tvar)
+         1 -> do c <- getI
+                 case c of
+                   0 -> do i <- fromBin; mk <- fromBin; s <- readBytes >>= lookupSort
+                           return (TCon (TyCon i mk s))
+                   1 -> do n <- fromBin; pos <- fromBin; return (TCon (TyNum n pos))
+                   2 -> do s <- fromBin; pos <- fromBin; return (TCon (TyStr s pos))
+                   n -> internalError $ "BinData.readTypeF2: TyCon " ++ show n
+         2 -> do t1 <- fromBin; t2 <- fromBin; return (TAp t1 t2)
+         3 -> do pos <- fromBin; i <- fromBin; return (TGen pos i)
+         n -> internalError $ "BinData.readTypeF2: " ++ show n
 
 instance Bin TyVar where
     writeBytes (TyVar i n k) = do toBin i; toBin n; toBin k
     readBytes = do i <- fromBin; n <- fromBin; k <- fromBin;
-                   return (TyVar i n k)
+                   return (loadedTyVar i n k)
 
 instance Bin TyCon where
     writeBytes (TyCon i mk s) = do putI 0; toBin i; toBin mk; toBin s
@@ -1544,7 +1908,26 @@ instance Bin IType where
                      n -> internalError $ "BinData.Bin(IType).readBytes: " ++ show n
 
     -- IType is shared
-    toBin t = Out [IT t] ()
+    toBin t = orFormat2 (\w st -> itype2 w st t) $ Out $ \w ->
+              case t of
+                ITForAll _ _ _ -> interior w
+                ITAp _ _ -> interior w
+                _ -> runOut (shared wITKeys wITypes (itype_key t) (writeBytes t)) w
+      -- An interior node's key is its node id, compared only with other
+      -- node ids, so it is found by number; it still goes into wITKeys,
+      -- whose shape decides how much of a leaf's key a lookup forces.
+      where interior w = do
+              let !nid = iTypeNodeId t
+              m <- readIORef (wITNodes w)
+              case IM.lookup nid m of
+                Just n -> putIdx w n
+                Nothing -> do
+                  let tbl = wITypes w
+                  n <- newIndex tbl
+                  writeIORef (wITNodes w) $! IM.insert nid n m
+                  modifyIORef' (wITKeys w) (M.insert (ITKI nid) n)
+                  putIdx w n
+                  inEntry w tbl n (writeBytes t)
     fromBin = readShared
 
 instance Bin IKind where
@@ -1571,128 +1954,696 @@ instance Bin UndefKind where
                      2 -> return UNoMatch
                      n -> internalError $ "BinData.Bin(UndefKind).readBytes: " ++ show n
 
--- ------------------------------------------------------------------
--- This is a debugging facility to help in determining what structures
--- contribute the most bytes to the output byte stream.
-
--- XXX This should be a trace flag, but tracing can overflow the stack
--- when the data is too large, so I am leaving it as a compile-time
--- setting for now.
-trace_bindata :: Bool
-trace_bindata = False
-
-type Histogram = M.Map String (Integer, Integer, Integer)
-
-incr :: (Integer, Integer, Integer ) -> (Integer, Integer, Integer)
-     -> (Integer, Integer, Integer)
-incr (x1,y1,z1) (x2,y2,z2) = (x1+x2, y1+y2, z1+z2)
-
-updateBytes :: [String] -> Integer -> Histogram -> Histogram
-updateBytes [] _ h = h
--- updateBytes (s:ss) n h = let upds = (s, (n,0,n)):[(p, (0,0,n)) | p <- ss]
---                          in map_insertManyWith incr upds h
-updateBytes (s:_) n h = M.insertWith incr s (n,0,n) h
-
-incrSection :: String -> Histogram -> Histogram
-incrSection s h = M.insertWith incr s (0,1,0) h
-
-showHist :: Histogram -> String
-showHist hist = let buckets = sort [ (n1,n2,n3,s)
-                                   | (s,(n1,n2,n3)) <- (M.toList hist) ]
-                    ls = [ (show n1) ++ " (" ++ (show n3) ++ ") count = " ++
-                           (show n2) ++ " : " ++ s
-                         | (n1,n2,n3,s) <- buckets ]
-                    total = [ "----------------------------"
-                            , (show (sum [ n | (n,_,_,_) <- buckets]))
-                            ]
-                in unlines (ls ++ total)
-
-buildHistogram :: [BinElem] -> Histogram
-buildHistogram bes = snd (foldl build (["<UNCLAIMED>"], M.empty) bes)
-  where build ([], _) _ = internalError "unbalanced accounting marks"
-        build (sec, hist) (B b) =
-          (sec, updateBytes sec (toInteger (length b)) hist)
-        build (sec, hist) (Start s) = ((s:sec), incrSection s hist)
-        build ((_:sec), hist) End   = (sec, hist)
-        build _ x = internalError $ "unexpected BinElem: " ++ (show x)
 
 -- ------------------------------------------------------------------
+-- Fixed-width integers and the footer
 
--- Convert BinData containing shared elements to BinData containing
--- only B elements, where the shared elements are put in the binary
--- stream the first time they occur and referenced by index thereafter.
+u64Bytes :: Int -> [Byte]
+u64Bytes n
+  | n < 0 = internalError $ "BinData: u64 out of range: " ++ show n
+  | otherwise = [ fromIntegral (n `shiftR` sh) | sh <- [0, 8, 16, 24, 32, 40, 48, 56] ]
 
--- This converts a BinElem for a shared value into BinData
--- matching (Left value) the first time it is encountered
--- and (Right idx) each time afterward, updating the cache
--- to track known values.
-share :: BinElem -> BinCache -> ([BinElem], BinCache)
-share (S s)   bc = share' s s bc
-share (I i)   bc = share' (id_key i) i bc
-share (P p)   bc = share' p p bc
-share (T t)   bc = share' (type_key t) t bc
-share (IT t)  bc = share' (itype_key t) t bc
--- share (ASL l) bc = share' l l bc
-share be      bc = ([be], bc)
+readUnsigned :: Int -> BS.ByteString -> Int -> Int
+readUnsigned width s o
+  -- o can come from the file: compare without adding, so that it cannot wrap
+  | o < 0 || o > BS.length s - width =
+      internalError "BinData.decode: index outside the container"
+  | otherwise = foldr (\k acc -> (acc `shiftL` 8) .|.
+                                 fromIntegral (BSU.unsafeIndex s (o + k)))
+                      0 (enumFromTo 0 (width - 1))
 
-share' :: (Bin v, Shared k v) => k -> v -> BinCache -> ([BinElem], BinCache)
-share' k x bc =
-          case (knownAs k x bc) of
-            (Just idx) -> (out_data $ do { putI 1; writeBytes idx }, bc)
-            Nothing    -> (out_data $ do { putI 0; writeBytes x },
-                           addKey k x bc)
+readU32 :: BS.ByteString -> Int -> Int
+readU32 = readUnsigned 4
+
+readU64 :: BS.ByteString -> Int -> Int
+readU64 = readUnsigned 8
+
+-- Where the regions are.  Every field is derivable from the regions'
+-- sizes, which lets the reader cross-check the whole layout at load.
+data Footer = Footer { fFormat     :: !Format
+                     , fBodiesEnd  :: !Int
+                     , fTables     :: ![(Int, Int, Int)] -- per Kind: entries start, index start, count
+                     , fStrStart   :: !Int
+                     , fStrCount   :: !Int
+                     , fChunkStart :: !Int
+                     , fChunkCount :: !Int
+                     }
+
+footerMagic :: Format -> [Byte]
+footerMagic fmt = map (fromIntegral . fromEnum) $
+                  case fmt of
+                    Format1 -> "BSCBIN01"
+                    Format2 -> "BSCBIN02"
+
+footerFields :: Format -> Int
+footerFields fmt = 1 + 3 * length (formatKinds fmt) + 4
+
+footerSize :: Format -> Int
+footerSize fmt = 8 * footerFields fmt + length (footerMagic fmt)
+
+footerBytes :: Footer -> [Byte]
+footerBytes ft =
+    concatMap u64Bytes ([fBodiesEnd ft] ++
+                        concat [ [a, b, c] | (a, b, c) <- fTables ft ] ++
+                        [fStrStart ft, fStrCount ft, fChunkStart ft, fChunkCount ft])
+    ++ footerMagic (fFormat ft)
+
+-- Out of line: inlined into decodeContainer, it makes every container
+-- read allocate more
+{-# NOINLINE parseFooter #-}
+parseFooter :: BS.ByteString -> Footer
+parseFooter s =
+    let len  = BS.length s
+        -- every format's magic has the same length
+        magic = BS.unpack (BS.drop (len - length (footerMagic Format1)) s)
+        fmt = case [ f | f <- [Format1, Format2], footerMagic f == magic ] of
+                [f] -> f
+                _ -> bad "footer"
+        base = len - footerSize fmt
+        field i = readU64 s (base + 8 * i)
+        nk = length (formatKinds fmt)
+        ft = Footer { fFormat     = fmt
+                    , fBodiesEnd  = field 0
+                    , fTables     = [ (field (1 + 3*k), field (2 + 3*k), field (3 + 3*k))
+                                    | k <- [0 .. nk - 1] ]
+                    , fStrStart   = field (1 + 3*nk)
+                    , fStrCount   = field (2 + 3*nk)
+                    , fChunkStart = field (3 + 3*nk)
+                    , fChunkCount = field (4 + 3*nk)
+                    }
+        bad what = internalError $ "BinData.decode: malformed container (" ++ what ++ ")"
+        -- The regions are contiguous: each starts where the previous ends,
+        -- and none ends after the footer starts.  The fields come from the
+        -- file, so each is bounded before it enters a sum or a product
+        -- (which could wrap).
+        checkTables start [] = start
+        checkTables start ((es, xs, n) : rest)
+          | es /= start || xs < es || xs > base
+            || n < 0 || n >= (base - xs) `div` 4 = bad "table"
+          | otherwise = checkTables (xs + 4 * (n + 1)) rest
+    in if len < footerSize fmt
+       then bad "footer"
+       else if fBodiesEnd ft < 0 || fBodiesEnd ft > base
+            then bad "bodies"
+            else let tend = checkTables (fBodiesEnd ft) (fTables ft)
+                 in if fStrStart ft /= tend || fStrCount ft < 0
+                    then bad "string table"
+                    else if fChunkStart ft < fStrStart ft || fChunkStart ft > base - 4
+                            || (base - 4 - fChunkStart ft) `divMod` 8 /= (fChunkCount ft, 0)
+                         then bad "chunk index"
+                         else ft
+
+-- ------------------------------------------------------------------
+-- Finishing the container
+
+-- A table's region: its entries in index order, then count+1 u32
+-- offsets.  An entry closes after the entries nested in it, so entries
+-- are put into index order here.
+finishTable :: TableKind -> WTable -> IO (BS.ByteString, BS.ByteString, Int)
+finishTable k t = do
+  n <- readIORef (wtNext t)
+  total <- wbLen (wtBytes t)
+  src <- wbPtr (wtBytes t)
+  spans <- wbPtr (wtSpans t)
+  out <- wbNew total
+  offs <- wbNew (4 * (n + 1))
+  let go i pos
+        | i >= n = return pos
+        | otherwise = do
+            off <- peekByteOff spans (16 * i) :: IO Int
+            len <- peekByteOff spans (16 * i + 8) :: IO Int
+            when (off < 0 || len < 0 || off + len > total) $
+              internalError $ "BinData.finishTable: " ++ show k ++ " entry " ++ show i
+            wbU32 offs pos
+            wbCopy out (src `plusPtr` off) len
+            go (i + 1) (pos + len)
+  end <- go 0 0
+  when (end /= total) $ internalError $ "BinData.finishTable: " ++ show k ++ " table"
+  wbU32 offs end
+  wbFree (wtBytes t)
+  wbFree (wtSpans t)
+  es <- wbFreeze out
+  os <- wbFreeze offs
+  return (es, os, n)
+
+-- The bodies region is complete: add the tables, the string table, the
+-- chunk index and the footer.
+finishW :: W -> IO B.ByteString
+finishW w = finishContainer Format1 w $
+  -- in formatKinds Format1 order
+  sequence [ finishTable KId (wIds w), finishTable KPosition (wPositions w)
+           , finishTable KType (wTypes w), finishTable KIType (wITypes w) ]
+
+-- The rest of finishing a container in a format, given the action that
+-- finishes its table regions
+finishContainer :: Format -> W -> IO [(BS.ByteString, BS.ByteString, Int)] ->
+                   IO B.ByteString
+finishContainer fmt w finishTables = do
+  depth <- readIORef (wDepth w)
+  when (depth /= 0) $ internalError "BinData.finishW: unclosed table entry"
+  bodiesEnd <- wbLen (wBody w)
+  bodies <- wbFreeze (wBody w)
+  readIORef (wSpare w) >>= mapM_ wbFree
+  free (wCur w)
+  tables <- finishTables
+  strs <- reverse <$> readIORef (wStrs w)
+  nStr <- readIORef (wNStr w)
+  when (length strs /= nStr) $ internalError "BinData.finishW: string table"
+  sb <- wbNew 65536
+  wbU32 sb nStr
+  mapM_ (wbFString sb) strs
+  strBytes <- wbFreeze sb
+  chunks <- readIORef (wChunks w)
+  nChunks <- readIORef (wNChunks w)
+  when (IM.size chunks /= nChunks) $ internalError "BinData.finishW: chunks"
+  cb <- wbNew (4 + 8 * nChunks)
+  wbU32 cb nChunks
+  mapM_ (\(off, len) -> wbU32 cb off >> wbU32 cb len) (IM.elems chunks)
+  chunkBytes <- wbFreeze cb
+  let place start (es, os, n) =
+        let xs = start + BS.length es
+        in (xs + BS.length os, (start, xs, n))
+      (strStart, tableFields) = mapAccumL place bodiesEnd tables
+      ft = Footer { fFormat = fmt
+                  , fBodiesEnd = bodiesEnd, fTables = tableFields
+                  , fStrStart = strStart, fStrCount = nStr
+                  , fChunkStart = strStart + BS.length strBytes
+                  , fChunkCount = nChunks }
+  return $ B.fromChunks ([bodies] ++ concat [ [es, os] | (es, os, _) <- tables ] ++
+                         [strBytes, chunkBytes, BS.pack (footerBytes ft)])
+
+-- Encode a value into a container.  The buffers are freed on the normal
+-- path only (finishW): after an exception they stay allocated until the
+-- process ends, and every caller is a compile that then stops or goes on
+-- to its next module.
+encodeIO :: (Bin a) => a -> IO B.ByteString
+encodeIO x = do
+  w <- newW
+  runOut (toBin x) w
+  finishW w
+
+-- ------------------------------------------------------------------
+-- The format 2 writer (see FORMAT 2 at the top)
+--
+-- The walk of Out, on a W that carries the format 2 state (wV2): the
+-- bodies region, strings and lazy chunks are written as in format 1,
+-- and an Id, Position, Type or IType occurrence is resolved by the
+-- functions below, into growable byte buffers (see WBuf) for each
+-- table's entries and offsets.  A shared value is looked up by a key
+-- made of numbers (FString ids, table indices, line and column numbers)
+-- and resolved to its index where it occurs, after its entry and its
+-- children's entries are written.  The keys identify exactly the
+-- values that format 1's keys identify.  A Type or TISort entry uses its payload,
+-- whose children are already indices.
+
+encodeV2 :: (Bin a) => a -> IO B.ByteString
+encodeV2 = encodeV2With True
+
+-- The same encoding with the memos of type2 off, so that every
+-- occurrence of a Type is resolved through the key maps.  A memo only
+-- skips work, so the bytes must be those of encodeV2: the reference that
+-- -check-bin-roundtrip compares against.
+encodeV2NoMemo :: (Bin a) => a -> IO B.ByteString
+encodeV2NoMemo = encodeV2With False
+
+encodeV2With :: (Bin a) => Bool -> a -> IO B.ByteString
+encodeV2With memo x = do
+  st0 <- newW2
+  let st = st0 { w2Memo = memo }
+  w <- newWWith (Just st)
+  runOut (toBin x) w
+  finishW2 w st
+
+-- Whether type2's memos are used (see encodeV2NoMemo)
+memoOn2 :: W2 -> IO Bool
+memoOn2 st = return (w2Memo st)
+
+apKey2 :: Int -> Int -> Int
+apKey2 na nb
+  | na < 0 || nb < 0 || na > 0x7fffffff || nb > 0x7fffffff =
+      internalError "BinData.apKey2: index out of range"
+  | otherwise = (na `shiftL` 32) .|. nb
+
+-- A table: its entries, their start offsets (u32, so far), and the
+-- next index
+data Table2 = Table2 { t2Entries :: !WBuf, t2Offsets :: !WBuf, t2Next :: !(IORef Int) }
+
+newTable2 :: IO Table2
+newTable2 = do e <- wbNew 4096; o <- wbNew 4096; n <- newIORef 0
+               return (Table2 e o n)
+
+-- Append an entry: its index
+addEntry2 :: Table2 -> BS.ByteString -> IO Int
+addEntry2 t bytes = addEntryWith2 t (`wbBS` bytes)
+
+-- Append the entry that f writes: its index.  The start offset is
+-- recorded before f runs, so f writes the bytes of this entry only: it
+-- must not add an entry to t.
+addEntryWith2 :: Table2 -> (WBuf -> IO ()) -> IO Int
+addEntryWith2 t f = do
+  n <- readIORef (t2Next t)
+  off <- wbLen (t2Entries t)
+  wbU32 (t2Offsets t) off
+  f (t2Entries t)
+  n' <- readIORef (t2Next t)
+  when (n' /= n) $ internalError "BinData.addEntryWith2: nested entry"
+  writeIORef (t2Next t) $! n + 1
+  return n
+
+-- The table region: the entries, then count+1 offsets
+finishTable2 :: Table2 -> IO (BS.ByteString, BS.ByteString, Int)
+finishTable2 t = do
+  len <- wbLen (t2Entries t)
+  wbU32 (t2Offsets t) len
+  n <- readIORef (t2Next t)
+  es <- wbFreeze (t2Entries t)
+  os <- wbFreeze (t2Offsets t)
+  return (es, os, n)
+
+-- The base name selects the outer bucket.
+data IdRest = IdRest {-# UNPACK #-} !Int {-# UNPACK #-} !PosKey [PropKey]
+  deriving (Eq, Ord)
+
+data W2 = W2
+  { w2IdKeys   :: !(IORef (IM.IntMap (M.Map IdRest Int)))  -- by base name id
+  , w2PosKeys  :: !(IORef (M.Map PosKey Int))
+  , w2ApKeys   :: !(IORef (IM.IntMap Int))  -- TAp, by its children's indices
+  , w2TyKeys   :: !(IORef (M.Map SBS.ShortByteString Int))  -- other Types, by payload
+  , w2SortKeys :: !(IORef (M.Map SBS.ShortByteString Int))
+  , w2ITKeys   :: !(IORef (M.Map ITypeKey Int))
+    -- values already resolved, most recent first, found by a content
+    -- key and confirmed by exact comparison (see type2): ground types
+    -- by canonical word, type variables by name, and TCon nodes and
+    -- sorts by tycon name
+  , w2SortMemo  :: !(IORef (M.Map (Int, Int) [(TISort, Int)]))
+  , w2WordMemo  :: !(IORef (IM.IntMap [(Type, Int)]))
+  , w2VarMemo   :: !(IORef (IM.IntMap [(Type, Int)]))
+  , w2TyConMemo :: !(IORef (M.Map (Int, Int) [(TyCon, Int)]))
+  , w2Ids      :: !Table2
+  , w2Pos      :: !Table2
+  , w2Types    :: !Table2
+  , w2ITypes   :: !Table2
+  , w2Sorts    :: !Table2
+  , w2Memo     :: !Bool  -- see memoOn2
+  }
+
+newW2 :: IO W2
+newW2 =
+  W2 <$> newIORef IM.empty <*> newIORef M.empty <*> newIORef IM.empty
+     <*> newIORef M.empty <*> newIORef M.empty <*> newIORef M.empty
+     <*> newIORef M.empty
+     <*> newIORef IM.empty <*> newIORef IM.empty <*> newIORef M.empty
+     <*> newTable2 <*> newTable2 <*> newTable2 <*> newTable2 <*> newTable2
+     <*> pure True
+
+-- The bodies region is complete: add the five tables, the string table,
+-- the chunk index and the footer.  W's format 1 tables are not used.
+finishW2 :: W -> W2 -> IO B.ByteString
+finishW2 w st = finishContainer Format2 w $ do
+  mapM_ (\t -> wbFree (wtBytes t) >> wbFree (wtSpans t))
+        [wIds w, wPositions w, wTypes w, wITypes w]
+  -- in formatKinds Format2 order
+  mapM finishTable2 [w2Ids st, w2Pos st, w2Types st, w2ITypes st, w2Sorts st]
+
+-- The payload of a shared value: its writeBytes, with each nested
+-- shared value as its index (resolved, and so entered in its table,
+-- first)
+payload2 :: W -> Out () -> IO BS.ByteString
+payload2 w payload = inBuffer w payload $ \b -> do
+  len <- wbLen b
+  src <- wbPtr b
+  BS.packCStringLen (castPtr src, len)
+
+id2 :: W -> W2 -> Id -> IO Int
+id2 w st i = do
+  let pos = getIdPosition i
+      props = getIdProps i
+      kb = fstringId (getIdBase i)
+      kr = IdRest (fstringId (getIdQual i)) (pos_key pos) (map prop_key props)
+  m <- readIORef (w2IdKeys st)
+  case IM.lookup kb m >>= M.lookup kr of
+    Just n -> return n
+    Nothing -> do
+      -- the payload of writeBytes: position, qualifier, base, properties
+      n <- if null props
+           then do np <- pos2 w st pos
+                   nq <- stringIdx w (getIdQual i)
+                   nb <- stringIdx w (getIdBase i)
+                   addEntryWith2 (w2Ids st) $ \e -> do
+                     wbIdx e np; wbIdx e nq; wbIdx e nb; wbByte e 0
+           else payload2 w (writeBytes i) >>= addEntry2 (w2Ids st)
+      modifyIORef' (w2IdKeys st) (IM.insertWith M.union kb (M.singleton kr n))
+      return n
+
+pos2 :: W -> W2 -> Position -> IO Int
+pos2 w st p = do
+  let k = pos_key p
+  m <- readIORef (w2PosKeys st)
+  case M.lookup k m of
+    Just n -> return n
+    Nothing -> do
+      n <- payload2 w (writeBytes p) >>= addEntry2 (w2Pos st)
+      modifyIORef' (w2PosKeys st) (M.insert k n)
+      return n
+
+itype2 :: W -> W2 -> IType -> IO Int
+itype2 w st t = do
+  let k = itype_key t
+  m <- readIORef (w2ITKeys st)
+  case M.lookup k m of
+    Just n -> return n
+    Nothing -> do
+      n <- payload2 w (writeBytes t) >>= addEntry2 (w2ITypes st)
+      modifyIORef' (w2ITKeys st) (M.insert k n)
+      return n
+
+-- A Type is resolved children first, so that a node's key holds their
+-- indices (the layout readTypeF2 reads).  The memos only skip work: each
+-- finds candidates by a content key and takes one only if it is the same
+-- value in every field the payload writes (sameType; Eq Type ignores
+-- positions, kinds and sorts), so a hit returns the index that resolving
+-- the value again would find and adds no entries.  A ground subtree is
+-- found by its canonical word (typeCanonId: equal words mean
+-- Eq-equal types), so a repeated occurrence costs one comparison walk
+-- instead of a lookup per node; a type variable by its name; and a TCon
+-- node and its sort by the tycon's name.
+type2 :: W -> W2 -> Type -> IO Int
+type2 w st t = do
+  on <- memoOn2 st
+  let wd = typeCanonId t
+  case t of
+    _ | not on -> type2' w st t
+    _ | wd >= 0 -> memo (w2WordMemo st) wd
+    TVar (TyVar i _ _) -> memo (w2VarMemo st) (fstringId (getIdBase i))
+    _ -> type2' w st t
+  where memo ref k = do
+          memoM <- readIORef ref
+          let cands = IM.findWithDefault [] k memoM
+          case [ n | (t', n) <- cands, sameType t t' ] of
+            (n : _) -> return n
+            [] -> do n <- type2' w st t
+                     modifyIORef' ref (IM.insert k (take 4 ((t, n) : cands)))
+                     return n
+
+type2' :: W -> W2 -> Type -> IO Int
+type2' w st t =
+  case t of
+    TAp a b -> do
+      na <- type2 w st a
+      nb <- type2 w st b
+      let k = apKey2 na nb
+      m <- readIORef (w2ApKeys st)
+      case IM.lookup k m of
+        Just n -> return n
+        Nothing -> do
+          n <- addEntryWith2 (w2Types st) $ \e -> do wbByte e 2; wbIdx e na; wbIdx e nb
+          modifyIORef' (w2ApKeys st) (IM.insert k n)
+          return n
+    TCon tc@(TyCon i mk s) -> do
+      -- strict: the lookup or id2 forces i next anyway, so interning order is kept
+      let !na = fstringId (getIdBase i)
+          !nq = fstringId (getIdQual i)
+          name = (na, nq)
+      on <- memoOn2 st
+      memoM <- readIORef (w2TyConMemo st)
+      let memo = if on then M.findWithDefault [] name memoM else []
+      case [ n | (tc', n) <- memo, sameTyCon tc tc' ] of
+        (n : _) -> return n
+        [] -> do
+          ni <- id2 w st i
+          ns <- sort2 w st name s
+          n <- entry2 w (w2Types st) (w2TyKeys st) $ Out $ \w' -> do
+                 b <- curBuf w'
+                 wbByte b 1; wbByte b 0; wbIdx b ni
+                 runOut (writeBytes mk) w'
+                 wbIdx b ns
+          when on $
+            modifyIORef' (w2TyConMemo st) (M.insert name (take 4 ((tc, n) : memo)))
+          return n
+    TDefMonad _ -> internalError "BinData.type2: TDefMonad"
+    _ -> entry2 w (w2Types st) (w2TyKeys st) (writeBytes t)
+
+-- The index of the sort of the tycon with this name.  A tycon keeps the
+-- position of each use and its sort does not, so a use at a new position
+-- misses the TCon memo with the sort already written: the sort is found
+-- here before its payload is written again.
+sort2 :: W -> W2 -> (Int, Int) -> TISort -> IO Int
+sort2 w st name s = do
+  on <- memoOn2 st
+  memoM <- readIORef (w2SortMemo st)
+  let cands = if on then M.findWithDefault [] name memoM else []
+  case [ n | (s', n) <- cands, sameSort s s' ] of
+    (n : _) -> return n
+    [] -> do
+      n <- entry2 w (w2Sorts st) (w2SortKeys st) (writeBytes s)
+      when on $
+        modifyIORef' (w2SortMemo st) (M.insert name (take 4 ((s, n) : cands)))
+      return n
+
+-- The index of the entry of table t whose payload is what out writes,
+-- found by that payload in ks: an entry with the same payload, or a new
+-- one
+entry2 :: W -> Table2 -> IORef (M.Map SBS.ShortByteString Int) -> Out () -> IO Int
+entry2 w t ks out = inBuffer w out $ \b -> do
+  len <- wbLen b
+  src <- wbPtr b
+  k <- SBS.packCStringLen (castPtr src, len)
+  m <- readIORef ks
+  case M.lookup k m of
+    Just n -> return n
+    Nothing -> do
+      n <- addEntryWith2 t (\e -> wbCopy e src len)
+      writeIORef ks $! M.insert k n m
+      return n
+
+-- Equality in every field that the writer stores (positions with
+-- pos_is_stdlib, Id properties, kinds and sorts included), so it implies
+-- that the two values have the same payload.  A type is a shared graph
+-- and these comparisons walk it as a tree, so they are cut short in two
+-- ways: two references to one heap object are equal without a walk, and
+-- a walk gives up, with False, when it has visited sameFuel nodes.  A
+-- False only makes the caller resolve the value node by node, as on any
+-- memo miss, and that finds the same index.
+sameType :: Type -> Type -> Bool
+sameType t t' = sameTypeN sameFuel t t' >= 0
+
+sameTyCon :: TyCon -> TyCon -> Bool
+sameTyCon c c' = sameTyConN sameFuel c c' >= 0
+
+sameSort :: TISort -> TISort -> Bool
+sameSort s s' = sameSortN sameFuel s s' >= 0
+
+sameFuel :: Int
+sameFuel = 256
+
+-- Whether two values are one heap object (False says nothing)
+samePtr :: a -> a -> Bool
+samePtr !x !y = isTrue# (reallyUnsafePtrEquality# x y)
+
+sameIf :: Int -> Bool -> Int
+sameIf n same = if same then n else -1
+
+-- The walks: the fuel that is left, or a negative number if the values
+-- differ or the fuel ran out
+sameTypeN :: Int -> Type -> Type -> Int
+sameTypeN n t t'
+  | n < 0 = n
+  | samePtr t t' = n
+  | otherwise =
+      case (t, t') of
+        (TAp f a, TAp f' a') -> sameTypeN (sameTypeN (n - 1) f f') a a'
+        (TCon c, TCon c') -> sameTyConN (n - 1) c c'
+        (TVar (TyVar i m k), TVar (TyVar i' m' k')) ->
+            sameIf n (m == m' && k == k' && sameId i i')
+        (TGen p m, TGen p' m') -> sameIf n (m == m' && samePos p p')
+        _ -> -1
+
+sameTyConN :: Int -> TyCon -> TyCon -> Int
+sameTyConN n c c'
+  | n < 0 = n
+  | samePtr c c' = n
+  | otherwise =
+      case (c, c') of
+        (TyCon i k s, TyCon i' k' s')
+            | sameId i i' && k == k' -> sameSortN n s s'
+        (TyNum v p, TyNum v' p') -> sameIf n (v == v' && samePos p p')
+        (TyStr x p, TyStr x' p') -> sameIf n (x == x' && samePos p p')
+        _ -> -1
+
+sameSortN :: Int -> TISort -> TISort -> Int
+sameSortN n s s'
+  | n < 0 = n
+  | samePtr s s' = n
+  | otherwise =
+      case (s, s') of
+        (TItype m t, TItype m' t') | m == m' -> sameTypeN n t t'
+        (TIdata cs e, TIdata cs' e') -> sameIf n (e == e' && sameList sameId cs cs')
+        (TIstruct su fs, TIstruct su' fs') ->
+            sameIf n (sameSub su su' && sameList sameId fs fs')
+        (TIabstract, TIabstract) -> n
+        (TIatf c ps r, TIatf c' ps' r') -> sameIf n (ps == ps' && r == r' && sameId c c')
+        _ -> -1
+
+sameSub :: StructSubType -> StructSubType -> Bool
+sameSub SStruct SStruct = True
+sameSub SClass SClass = True
+sameSub (SDataCon i nf) (SDataCon i' nf') = nf == nf' && sameId i i'
+sameSub (SInterface ps) (SInterface ps') = sameList samePragma ps ps'
+sameSub (SPolyWrap i c f) (SPolyWrap i' c' f') =
+  sameId i i' && sameId f f' &&
+  (case (c, c') of
+     (Nothing, Nothing) -> True
+     (Just x, Just x') -> sameId x x'
+     _ -> False)
+sameSub _ _ = False
+
+-- the other pragmas hold only strings
+samePragma :: IfcPragma -> IfcPragma -> Bool
+samePragma (PIArgNames is) (PIArgNames is') = sameList sameId is is'
+samePragma p p' = p == p'
+
+sameId :: Id -> Id -> Bool
+sameId i i' = id_key i == id_key i'
+
+samePos :: Position -> Position -> Bool
+samePos (Position f l c b) (Position f' l' c' b') = l == l' && c == c' && b == b' && f == f'
+
+sameList :: (a -> a -> Bool) -> [a] -> [a] -> Bool
+sameList eq (x : xs) (y : ys) = eq x y && sameList eq xs ys
+sameList _ [] [] = True
+sameList _ _ _ = False
+
+-- ------------------------------------------------------------------
+-- Reading the container
+
+getU32 :: In Int
+getU32 = do b0 <- getI; b1 <- getI; b2 <- getI; b3 <- getI
+            return (b0 .|. (b1 `shiftL` 8) .|. (b2 `shiftL` 16) .|. (b3 `shiftL` 24))
 
 
-compress :: [BinElem] -> [BinElem]
-compress bes = compress' (bes, unknownCache)
-  where compress' ((x@(B _):xs), cache) = x:(compress' (xs, cache))
-        compress' ((x@(Start _):xs), cache) = x:(compress' (xs, cache))
-        compress' ((x@(End):xs), cache) = x:(compress' (xs, cache))
-        compress' ((x:xs), cache) =
-          let (bes, cache') = share x cache
-          in -- trace ((show x) ++ " -> " ++ (show bes)) $
-             compress' (bes ++ xs, cache')
-        compress' ([], _) = []
+-- Validate the indices, intern the string table in order, and build
+-- the lazy tables.  A table entry is a pure thunk that decodes its
+-- bytes on first force (a local ST run over the immutable input); a
+-- parent entry may reference entries with higher indices.  When walking (a strict
+-- decode), strings are left for mkLookupIdx to intern.
+mkTables :: Bool -> BS.ByteString -> Footer -> ST s Tables
+mkTables walk s ft = do
+  let bodiesEnd = fBodiesEnd ft
+      bad what = internalError $ "BinData.decode: malformed container (" ++ what ++ ")"
+      -- entry offsets must start at zero, be non-decreasing and end at
+      -- the index
+      checkTable k (es, xs, n) =
+        let go i prev
+              | i > n     = when (prev /= xs - es) $ bad (show k ++ " table extent")
+              | otherwise = let o = readU32 s (xs + 4 * i)
+                            in if o < prev || (i == 0 && o /= 0)
+                               then bad (show k ++ " table offsets")
+                               else go (i + 1) o
+        in go (0 :: Int) 0
+  let fmt = fFormat ft
+  mapM_ (\(k, t) -> checkTable k t) (zip (formatKinds fmt) (fTables ft))
+  let emptyBoxed :: Array Int v
+      emptyBoxed = listArray (0, -1) []
+      tbl0 = emptyTables s
+  -- the string table, interned now (unless walking) and in table
+  -- order: FString ids are the Ord of every Id-keyed map, so this must
+  -- happen before and in the same order as a sequential decode would
+  -- have interned them
+  strs <- readStrTable walk s ft
+  let strArr = listArray (0, fStrCount ft - 1) strs :: Array Int FString
+  -- the chunk index: every chunk lies within the bodies region
+  chunks <- runAt tbl0 False (fChunkStart ft) (BS.length s - footerSize fmt) "chunk index" $ do
+              n <- getU32
+              when (n /= fChunkCount ft) $ bad "chunk count"
+              let loop i acc
+                    | i >= n    = return (reverse acc)
+                    | otherwise = do off <- getU32
+                                     len <- getU32
+                                     when (off + len > bodiesEnd) $ bad ("chunk " ++ show i)
+                                     loop (i + 1) (len : off : acc)
+              loop (0 :: Int) []
+  let nChunks = fChunkCount ft
+      chunkArr = listArray (0, 2 * nChunks - 1) chunks :: UArray Int Int
+      entryBounds (es, xs, _) i = (es + readU32 s (xs + 4 * i), es + readU32 s (xs + 4 * (i + 1)))
+      -- the tables are in formatKinds (= TableKind) order
+      lazyTableWith :: In v -> TableKind -> Array Int v
+      lazyTableWith rd k =
+        let t@(_, _, n) = fTables ft !! fromEnum k
+            entry i = let (a, b) = entryBounds t i
+                      in runST (runAt tables False a b (show k ++ " entry " ++ show i) rd)
+        in listArray (0, n - 1) [ entry i | i <- [0 .. n - 1] ]
+      lazyTable :: (Bin v) => TableKind -> Array Int v
+      lazyTable = lazyTableWith readBytes
+      tables = Tables { tBytes = s, tStrings = strArr
+                      , tIds = lazyTable KId, tPositions = lazyTable KPosition
+                      , tTypes = case fmt of
+                                   Format1 -> lazyTable KType
+                                   Format2 -> lazyTableWith readTypeF2 KType
+                      , tITypes = lazyTable KIType
+                      , tSorts = case fmt of
+                                   Format1 -> emptyBoxed
+                                   Format2 -> lazyTable KSort
+                      , tChunks = chunkArr, tChunkCount = nChunks
+                      , tWalk = walk }
+  return tables
 
--- Run the Out monad and extract a byte stream.  The resulting
--- byte stream is generated lazily through the monad and preserves
--- sharing.
+-- Tables with no entries, for the regions read before the tables exist
+emptyTables :: BS.ByteString -> Tables
+emptyTables s =
+  let emptyBoxed :: Array Int v
+      emptyBoxed = listArray (0, -1) []
+  in  Tables { tBytes = s, tStrings = emptyBoxed
+             , tIds = emptyBoxed, tPositions = emptyBoxed
+             , tTypes = emptyBoxed, tITypes = emptyBoxed
+             , tSorts = emptyBoxed
+             , tChunks = listArray (0, -1) [], tChunkCount = 0
+             , tWalk = False }
 
-runOut :: Out () -> [Byte]
-runOut (Out xs _) = let bes   = compress $ toList xs
-                        bytes = concat [ bs | B bs <- bes ]
-                    in -- trace ("xs = " ++ (show xs)) $
-                       -- trace ("bytes = " ++ (show bytes)) $
-                       if trace_bindata
-                       then trace (showHist (buildHistogram bes)) $ bytes
-                       else bytes
+-- The string table in table order, each string interned as it is read
+-- (unless walking: see mkTables)
+readStrTable :: Bool -> BS.ByteString -> Footer -> ST s [FString]
+readStrTable walk s ft =
+  runAt (emptyTables s) False (fStrStart ft) (fChunkStart ft) "string table" $ do
+    n <- getU32
+    when (n /= fStrCount ft) $
+      internalError "BinData.decode: malformed container (string count)"
+    let loop i acc
+          | i >= n    = return (reverse acc)
+          | otherwise = do f <- readFString
+                           fs <- if walk then return f
+                                 else In (\_ -> evaluateST f)
+                           loop (i + 1) (fs : acc)
+    loop (0 :: Int) []
 
--- Convenience function for encoding structures in the Bin typeclass
-encode :: (Bin a) => a -> [Byte]
-encode x = runOut (toBin x)
+decodeContainer :: (Bin a) => Bool -> BS.ByteString -> a
+decodeContainer strict s = runST $ do
+  let ft = parseFooter s
+  tbl <- mkTables strict s ft
+  x <- runAt tbl strict 0 (fBodiesEnd ft) "root" fromBin
+  when strict $ do
+    let force :: forall v s . Array Int v -> ST s ()
+        force arr = mapM_ evaluateST (elems arr)
+    force (tIds tbl)
+    force (tPositions tbl)
+    force (tTypes tbl)
+    force (tITypes tbl)
+    force (tSorts tbl)
+  return x
 
-runIn :: In a -> BS.ByteString -> Bool -> (a, Int, String)
-runIn (In f) bs do_hash = unsafePerformIO $ do
-  fp <- mallocForeignPtrBytes stateSize
-  withForeignPtr fp $ \st -> do
-    pokeByteOff st stateOffset (0 :: Int)
-    pokeHash st hashInit
-    tbl <- newIORef unknownTable
-    x <- f (Env bs st tbl do_hash)
-    off <- peekByteOff st stateOffset
-    h <- if do_hash
-         then showHash <$> peekHash st
-         else return ""
-    return (x, off, h)
-
+-- Decode a container.  The root is read now; shared table entries and
+-- lazy chunks are decoded on demand.
 decode :: (Bin a) => BS.ByteString -> a
-decode s = let (x, off, _) = runIn fromBin s False
-           in if off == BS.length s
-              then x
-              else internalError "BinData.decode: unused trailing bytes"
+decode = decodeContainer False
 
+-- Decode a container completely: every lazy chunk is decoded in place
+-- and every table entry is forced, so a malformed encoding (a bad tag,
+-- length or index) is reported here rather than on first use.  A field
+-- that an instance converts lazily (a toEnum of a stored number) is
+-- still checked only when it is used.
+decodeStrict :: (Bin a) => BS.ByteString -> a
+decodeStrict = decodeContainer True
+
+-- The hash authenticates the whole encoding: a fold over every byte,
+-- independent of what the consumer later forces.
 decodeWithHash :: (Bin a) => BS.ByteString -> (a,String)
-decodeWithHash s = let (x, off, hstr) = runIn fromBin s True
-                   in if off == BS.length s
-                      then (x, hstr)
-                      else internalError "BinData.decodeWithHash: unused trailing bytes"
+decodeWithHash s = (decode s, showHash (BS.foldl' nextHashByte hashInit s))

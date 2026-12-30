@@ -1,0 +1,5 @@
+checking package dependencies
+compiling DerivingViaHK.bs
+Error: "DerivingViaHK.bs", line 12, column 11: (T0000)
+  Illegal deriving: Weird via I: cannot delegate method weird, the class
+  parameter must be a whole argument or the whole result of the method

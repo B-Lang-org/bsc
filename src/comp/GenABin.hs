@@ -28,6 +28,7 @@ import qualified Data.Map as M
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Lazy as BL
 
 -- import Debug.Trace
 
@@ -40,14 +41,15 @@ headerBS :: B.ByteString
 headerBS = B.pack header
 
 genABinFile :: ErrorHandle -> String -> ABin -> IO ()
-genABinFile errh fn abin =
-    writeBinaryFileCatch errh fn (header ++ encode abin)
+genABinFile errh fn abin = do
+    bytes <- encodeIO abin
+    writeBinaryFileCatch errh fn (BL.append (BL.fromStrict headerBS) bytes)
 
 readABinFile :: ErrorHandle -> String -> B.ByteString -> (ABin, String)
 readABinFile errh nm s =
     let hlen = B.length headerBS
     in if B.take hlen s == headerBS
-       then (decode (B.drop hlen s), "")
+       then (decodeStrict (B.drop hlen s), "")
        --then (decodeWithHash (B.drop hlen s))
        else bsErrorUnsafe errh [(noPosition, EBinFileVerMismatch nm)]
 

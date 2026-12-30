@@ -1,0 +1,23 @@
+package ViaIdentifier() where
+
+-- "via" is a keyword only in a deriving clause
+
+class MyC a where
+  flag :: a -> Bool
+
+data W a = W a
+
+instance MyC (W a) where
+  flag _ = True
+
+struct Hop =
+  { via :: Int 8
+  ; cost :: Int 8
+  } deriving (Bits)
+    deriving MyC via W
+
+route :: Int 8 -> Int 8 -> Int 8
+route via dst = via + dst
+
+next :: Hop -> Int 8
+next h = route h.via h.cost

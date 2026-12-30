@@ -1,0 +1,13 @@
+package DerivingViaScope_A where
+
+-- Same names as DerivingViaScope_Lib, none of them usable for deriving
+-- via.  DerivingViaScope imports this package qualified, so none of them
+-- is what its deriving clause refers to.
+
+class MyShow a where
+  other :: a -> Bool
+
+data Hex a = Hex a | NotHex
+
+mshow :: a -> Fmt
+mshow _ = $format "decoy"

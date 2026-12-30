@@ -441,9 +441,19 @@ pBlockNT _ n nl xs sep =
         (t (replicate n ' ') <>
         foldr1 ($+$) (map (\ x -> x <> if nl then sep $+$ empty else sep) xs))
 
-ppDer :: PDetail -> [CTypeclass] -> Doc
-ppDer d [] = empty
-ppDer d is = text "deriving (" <> sepList (map (pvPrint d 0) is) (text ",") <> text ")"
+instance PVPrint CDeriving where
+  pvPrint d _ (CStock tcs) = t"deriving (" <> sepList (map (pvPrint d 0) tcs) (t",") <> t")"
+  pvPrint d _ (CVia tc tgt) = t"deriving" <+> pvPrint d 0 tc <+> t"via" <+> pvPrint d 0 tgt
+
+-- BSV takes a single deriving clause, so the stock classes of all the
+-- clauses are printed as one list.  BSV has no syntax for a via clause;
+-- it is printed as written in Classic.
+ppDer :: PDetail -> [CDeriving] -> Doc
+ppDer d drvs =
+    let stock = [ tc | CStock tcs <- drvs, tc <- tcs ]
+        vias = [ drv | drv@(CVia _ _) <- drvs ]
+    in  vcatList ([ pvPrint d 0 (CStock stock) | not (null stock) ] ++
+                  map (pvPrint d 0) vias) empty
 
 --isTerminated (Caction _ _) = True
 --isTerminated (Cdo _ _) = True

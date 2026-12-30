@@ -1,9 +1,11 @@
 module ISimplify(iSimplify) where
 
-import Data.List((\\))
+import Data.List((\\), findIndex)
 import qualified Data.Map as M
 import qualified Data.Set as S
 import Util(fromJustOrErr)
+import Flags(Flags, eagerPackUnpack)
+import PreIds(idPack, idUnpack)
 import PPrint
 import IntLit
 import ErrorUtil
@@ -26,54 +28,90 @@ import Eval
 --   * PrimConcat 0 n n _ x  -->  x
 --   * let d = Literal-Bits n in ... .fromInteger d NNN  -->   NNN
 
-iSimplify :: (NFData a) => IPackage a -> IPackage a
-iSimplify (IPackage pi lps ps ds) =
-    IPackage pi lps ps ({-iSimpDefs-} (iSimpDefs (iSimpDefs ds)))        -- XXX
+iSimplify :: (NFData a) => Flags -> IPackage a -> IPackage a
+iSimplify flags (IPackage pi lps ps ds) =
+    let eager = eagerPackUnpack flags
+    in  IPackage pi lps ps ({-iSimpDefs-} (iSimpDefs eager (iSimpDefs eager ds)))        -- XXX
 
-iSimpDefs :: NFData a => [IDef a] -> [IDef a]
-iSimpDefs ds = fixUpDefs $ iDefsMap (iSimp True) ds
+iSimpDefs :: NFData a => Bool -> [IDef a] -> [IDef a]
+iSimpDefs eager ds = fixUpDefs $ iDefsMap (iSimp eager True) ds
 
-iSimp :: (NFData a) => Bool -> IExpr a -> IExpr a
-iSimp n (ILam i t e) = ILam i t (iSimp n e)
-iSimp n (IAps e ts as) = iSimpAp' n (iSimp n (expDef e)) ts (map (iSimp n) as)
-iSimp _ e@(IVar _) = e
-iSimp n (ILAM i k e) = ILAM i k (iSimp n e)
-iSimp _ e@(ICon _ _) = e
-iSimp _ e = internalError ("iSimp: " ++ ppReadable e)
+iSimp :: (NFData a) => Bool -> Bool -> IExpr a -> IExpr a
+iSimp eager n (ILam i t e) = ILam i t (iSimp eager n e)
+iSimp eager n (IAps e ts as) = iSimpAp' eager n (iSimp eager n (expDef e)) ts (map (iSimp eager n) as)
+iSimp _ _ e@(IVar _) = e
+iSimp eager n (ILAM i k e) = ILAM i k (iSimp eager n e)
+iSimp _ _ e@(ICon _ _) = e
+iSimp _ _ e = internalError ("iSimp: " ++ ppReadable e)
 
 expDef :: IExpr a -> IExpr a
 expDef (ICon _ (ICDef _ e)) | isHarmless e = e
 expDef e = e
 
-iSimpAp' :: NFData a => Bool -> IExpr a -> [IType] -> [IExpr a] -> IExpr a
-iSimpAp' b f ts es = mapIExprPosition True (f, iSimpAp b f ts es)
+iSimpAp' :: NFData a => Bool -> Bool -> IExpr a -> [IType] -> [IExpr a] -> IExpr a
+iSimpAp' eager b f ts es = mapIExprPosition True (f, iSimpAp eager b f ts es)
 
-iSimpAp :: (NFData a) => Bool -> IExpr a -> [IType] -> [IExpr a] -> IExpr a
-iSimpAp n (ILAM i _ e) (t:ts) as = iSimpAp n (etSubst i t e) ts as
-iSimpAp n (ILam i _ e) [] (a:as)
+iSimpAp :: (NFData a) => Bool -> Bool -> IExpr a -> [IType] -> [IExpr a] -> IExpr a
+iSimpAp eager n (ILAM i _ e) (t:ts) as = iSimpAp eager n (etSubst i t e) ts as
+iSimpAp eager n (ILam i _ e) [] (a:as)
     | not (isKeepId i) && (isTriv a || countOcc i e <= 1) =
         let e' = eSubst i a e
-        in iSimpAp n e' [] as
-iSimpAp _ (ICon _ (ICPrim _ prim)) ts es | m /= Nothing = r
+        in iSimpAp eager n e' [] as
+iSimpAp _ _ (ICon _ (ICPrim _ prim)) ts es | m /= Nothing = r
   where m = doPrim prim ts es
         r = fromJustOrErr "iSimpAp ICPrim Nothing" m
-iSimpAp n f@(ICon _ (ICSel { selNo = k })) ts
+-- Under -hack-eager-pack-unpack (a debugging aid, see FlagsDecode), resolve
+-- pack/unpack coercion primitives against statically-known dictionaries,
+-- like the ICSel case below does for method selections -- restoring the
+-- static resolution a compiler without coercion holding performs.  The
+-- method is located by field name (not a hard-coded slot) so a change to
+-- the Bits class shape cannot silently pick the wrong field.
+-- Zero- and one-bit coercions are resolved unconditionally when the
+-- dictionary is statically known: the evaluator never holds them (a
+-- lawful one-bit instance is at most an inverter -- there is no
+-- cancellation win to defer for -- and held one-bit values would
+-- otherwise permeate the condition machinery), so resolving them here
+-- restores the old static folding for Bool logic and does the unfold
+-- once per .bo instead of once per elaboration use.
+iSimpAp eager n (ICon _ (ICPrim _ p)) ts (dict : es)
+    | p == PrimPack || p == PrimUnpack, n,
+      eager || smallWidth ts,
+      Just meth <- selectDictMethod meth_i dict
+    = iSimpAp eager n meth [] es
+  where meth_i = if p == PrimPack then idPack else idUnpack
+        smallWidth [_, ITNum w] = w <= 1
+        smallWidth _ = False
+iSimpAp eager n f@(ICon _ (ICSel { selNo = k })) ts
         es@(def : as) | n && m /= Nothing = {-trace (ppReadable (IAps f ts es, e'))-} e'
   where m = selectTuple (fromInteger k) def
         e = fromJustOrErr "iSimpAp ICSel Nothing" m
-        e' = iSimpAp n e [] as
-iSimpAp n e [] [] = e -- iSimp has already been called
-iSimpAp n f ts es = IAps f ts es
+        e' = iSimpAp eager n e [] as
+iSimpAp _ _ e [] [] = e -- iSimp has already been called
+iSimpAp _ _ f ts es = IAps f ts es
 
 selectTuple :: (NFData a) => Int -> IExpr a -> Maybe (IExpr a)
 selectTuple k (ICon di (ICDef { iConDef = def@(IAps (ICon _ (ICTuple { })) _ ms) })) | di `notElem` dVars e = Just e
   where e = ms !! k
 selectTuple k (IAps (ICon iii (ICDef { iConDef = body })) ts []) =
         -- trace ("getTuple " ++ ppReadable (iii,body)) $
-        case iSimpAp False body ts [] of
+        case iSimpAp False False body ts [] of
         IAps (ICon _ (ICTuple { })) _ ms -> Just $ ms !! k
         _ -> Nothing
 selectTuple _ _ = Nothing
+
+-- like selectTuple, but locating the field by name in the dictionary's
+-- fieldIds (used for the pack/unpack coercion primitives)
+selectDictMethod :: (NFData a) => Id -> IExpr a -> Maybe (IExpr a)
+selectDictMethod meth (ICon di (ICDef { iConDef = IAps (ICon _ (ICTuple { fieldIds = fs })) _ ms }))
+    | Just k <- findIndex (qualEq meth) fs,
+      (e : _) <- drop k ms, di `notElem` dVars e = Just e
+selectDictMethod meth (IAps (ICon _ (ICDef { iConDef = body })) ts []) =
+        case iSimpAp False False body ts [] of
+        IAps (ICon _ (ICTuple { fieldIds = fs })) _ ms
+            | Just k <- findIndex (qualEq meth) fs,
+              (e : _) <- drop k ms -> Just e
+        _ -> Nothing
+selectDictMethod _ _ = Nothing
 
 -- XXX should we do more PrimOps here?
 doPrim :: PrimOp -> [IType] -> [IExpr a] -> Maybe (IExpr a)

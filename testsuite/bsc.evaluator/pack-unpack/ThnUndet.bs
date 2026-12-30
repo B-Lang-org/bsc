@@ -1,0 +1,20 @@
+package ThnUndet where
+data T = TA | TB | TC | TD | TE deriving (Eq)
+instance Bits T 3 where
+  pack v = primSeq (message "ENTERED-PACK" ()) (case v of { TA -> 0; TB -> 1; TC -> 2; TD -> 3; TE -> 4 })
+  unpack v = primSeq (message "ENTERED-UNPACK" ()) (case v of { 0 -> TA; 1 -> TB; 2 -> TC; 3 -> TD; _ -> TE })
+{-# verilog mkThnUndet #-}
+mkThnUndet :: Module Empty
+mkThnUndet = module
+  s :: Reg (Bit 2) <- mkRegU
+  r :: Reg T <- mkRegU
+  r2 :: Reg T <- mkRegU
+  o1 :: Reg T <- mkRegU
+  o2 :: Reg T <- mkRegU
+  o3 :: Reg T <- mkRegU
+  let und2 :: T
+      und2 = case (0 :: Bit 2) of { 1 -> r }
+  rules
+    "thn": when True ==> o1 := if s == 2 then und2 else r2
+    "els": when True ==> o2 := if s == 2 then r2 else und2
+    "dc": when True ==> o3 := if s == 2 then r2 else _

@@ -1,0 +1,36 @@
+package UndetRaw where
+import FIFO
+data E = EA | EB | EC | ED | EE deriving (Bits, Eq)
+struct S = { a :: Bit 4; b :: Bit 4 } deriving (Bits)
+{-# verilog mkUndetRaw #-}
+mkUndetRaw :: Module Empty
+mkUndetRaw = module
+  h :: FIFO (Bit 2) <- mkFIFO
+  b1 :: Reg (Bit 1) <- mkRegU
+  rb :: Reg Bool <- mkRegU
+  re :: Reg E <- mkRegU
+  rs :: Reg S <- mkRegU
+  rb3 :: Reg (Bit 3) <- mkRegU
+  o1 :: Reg Bool <- mkRegU
+  o2 :: Reg (Bit 3) <- mkRegU
+  o3 :: Reg E <- mkRegU
+  o4 :: Reg E <- mkRegU
+  o5 :: Reg S <- mkRegU
+  o6 :: Reg (Bit 4) <- mkRegU
+  let vb :: Bool
+      vb = case h.first of { 1 -> rb }
+      vbits :: Bit 3
+      vbits = case h.first of { 1 -> rb3 }
+      ve :: E
+      ve = case h.first of { 1 -> EC }
+      vr :: E
+      vr = case h.first of { 1 -> re }
+      vs :: S
+      vs = case h.first of { 1 -> rs }
+  rules
+    "bool": when True ==> o1 := vb
+    "bits": when True ==> o2 := vbits
+    "econst": when True ==> o3 := ve
+    "ereg": when True ==> o4 := vr
+    "sreg": when True ==> o5 := vs
+    "sfield": when True ==> o6 := vs.a

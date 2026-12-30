@@ -1,0 +1,35 @@
+package OuterGuardCancel(P(..), mkOuterGuardCancel) where
+
+-- Direct cancellation in both directions when the held coercion itself
+-- sits under an outer implicit condition (_when_ g / _when_ h): the
+-- coercion still cancels without elaborating the instance methods while
+-- preserving px on the cancelled result.
+struct P =
+  hi :: Bit 4
+  lo :: Bit 4
+
+instance Bits P 8 where
+  pack x = primSeq (message "ENTERED-PACK" ()) (x.hi ++ x.lo)
+  unpack w = primSeq (message "ENTERED-UNPACK" ()) (P { hi = w[7:4]; lo = w[3:0] })
+
+{-# verilog mkOuterGuardCancel #-}
+mkOuterGuardCancel :: Module Empty
+mkOuterGuardCancel = module
+  g :: Reg Bool <- mkRegU
+  h :: Reg Bool <- mkRegU
+  raw :: Reg (Bit 8) <- mkRegU
+  a :: Reg (Bit 4) <- mkRegU
+  b :: Reg (Bit 4) <- mkRegU
+  dstBits :: Reg (Bit 8) <- mkRegU
+  dstHi :: Reg (Bit 4) <- mkRegU
+
+  let v :: P
+      v = _when_ g (unpack raw)
+      w :: Bit 8
+      w = _when_ h (pack (P { hi = a; lo = b }))
+
+  rules
+    "repack": when True ==> dstBits := pack v
+    "decode": when True ==>
+      let p :: P = unpack w
+      in  dstHi := p.hi

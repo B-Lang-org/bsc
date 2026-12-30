@@ -1,0 +1,23 @@
+package ImpCondHold(Pair(..), Ifc(..), mkImpCondHold) where
+
+import FIFO
+
+-- impCondOf of pack on a struct whose fields carry implicit conditions
+-- (FIFO nonempty, from f.first): pack unfolds eagerly when a field
+-- carries an implicit condition, so impCondOf recovers f$EMPTY_N.
+struct Pair =
+  hi :: Bit 4
+  lo :: Bit 4
+ deriving (Bits)
+
+interface Ifc =
+  rdy :: Bool {-# always_ready #-}
+
+{-# verilog mkImpCondHold #-}
+mkImpCondHold :: Module Ifc
+mkImpCondHold = module
+  f :: FIFO (Bit 4) <- mkFIFO
+  rules
+    "deq": when True ==> f.deq
+  interface Ifc
+    rdy = impCondOf (pack (Pair { hi = f.first; lo = f.first }))

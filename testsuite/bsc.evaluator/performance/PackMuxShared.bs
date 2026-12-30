@@ -1,0 +1,31 @@
+package PackMuxShared where
+
+-- A mux chain over packed structs in which every stage is used by the
+-- next two, with one field of the last stage unpacked at the end: the
+-- muxes merge held coercions, and the field selection after the
+-- cancelled round trip must see shared cells.  The chain has about 2^44
+-- paths, so a selection that walks it per path cannot finish.
+struct P =
+  hi :: Bit 4
+  lo :: Bit 4
+ deriving (Bits)
+
+depth :: Integer
+depth = 64
+
+chain :: Bit 65 -> Integer -> Bit 8 -> Bit 8 -> Bit 8
+chain sel i x y =
+    if i > depth then x
+    else chain sel (i + 1) (if (sel[i:i] :: Bit 1) == 1 then x else y) x
+
+{-# verilog sysPackMuxShared #-}
+sysPackMuxShared :: Module Empty
+sysPackMuxShared = module
+  a :: Reg (Bit 4) <- mkRegU
+  b :: Reg (Bit 4) <- mkRegU
+  sel :: Reg (Bit 65) <- mkRegU
+  o :: Reg (Bit 4) <- mkRegU
+  let r :: P
+      r = unpack (chain sel 2 (pack (P { hi = b; lo = a })) (pack (P { hi = a; lo = b })))
+  rules
+    "r": when True ==> o := r.hi

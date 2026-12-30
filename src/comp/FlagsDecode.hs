@@ -434,6 +434,7 @@ describeFlags showHidden =
 
 traceflags :: [String]
 traceflags = [
+          "check-bin-roundtrip",
           "debug-eval-free-vars",
           "no-tc-dict-pool",
           "no-use-layout",
@@ -546,6 +547,7 @@ defaultFlags bluespecdir = Flags {
         doICheck = True,
         dumpAll = Nothing,
         dumps = [],
+        eagerPackUnpack = False,
         enablePoisonPills = False,
         entry = Nothing,
         expandATSlimit = 20,
@@ -1208,6 +1210,10 @@ externalFlags = [
         ("g",
          (Arg "module" (\f s -> Left (f {genName = genName f ++ [s]})) (Just (FRTListString genName)),
           "generate code for `module' (requires -sim or -verilog)", Visible)),
+
+        ("hack-eager-pack-unpack",
+         (Toggle (\f x -> f {eagerPackUnpack=x}) (showIfTrue eagerPackUnpack),
+          "resolve pack/unpack coercions eagerly without holding", Hidden)),
 
         ("help",
          (NoArg Left Nothing,
@@ -1889,6 +1895,7 @@ showFlagsRaw flags =
           ("doICheck", show (doICheck flags)),
           ("dumpAll", show (dumpAll flags)),
           ("dumps", show (dumps flags)),
+          ("eagerPackUnpack", show (eagerPackUnpack flags)),
           ("enablePoisonPills", show (enablePoisonPills flags)),
           ("entry", show (entry flags)),
           ("expandATSlimit", show (expandATSlimit flags)),

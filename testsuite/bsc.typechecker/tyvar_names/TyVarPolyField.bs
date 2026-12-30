@@ -1,0 +1,10 @@
+package TyVarPolyField(Poly(..), Conv(..)) where
+
+-- A field whose type has a type variable of its own (a polymorphic
+-- field): the typechecked package keeps numbered type variables that
+-- the typechecker drew for it (tyvar_names.exp)
+
+data Poly = MkPoly (a -> a) Integer
+
+interface Conv n =
+    conv :: Bit n -> Bit m

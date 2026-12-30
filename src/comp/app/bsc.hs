@@ -111,7 +111,7 @@ import FixupDefs(fixupDefs, updDef, mkDictBuckets, DictEvMap, DictRedirects,
 import ISyntaxCheck(tCheckIPackage, tCheckIModule)
 import ISimplify(iSimplify)
 import BinUtil(BinMap, HashMap, readImports, replaceImportedSignatures)
-import GenBin(genBinFile)
+import GenBin(genBinFile, CPackageBin(..), stripImpSigs, checkRoundTrip, sortSched)
 import GenWrap(genWrap, WrapInfo(..))
 import GenFuncWrap(genFuncWrap, addFuncWrap)
 import GenForeign(genForeign)
@@ -228,6 +228,11 @@ dumpInternTable status = do
                 st <- getFileStatus file
                 when (isRegularFile st) (removeFile file)
             return (Just problem)
+
+-- Hidden flag -check-bin-roundtrip: round-trip the signatures and the
+-- typechecked package through the format 2 encoding (GenBin.checkRoundTrip).
+checkBinRoundTrip :: Bool
+checkBinRoundTrip = "-check-bin-roundtrip" `elem` progArgs
 
 {-# NOINLINE internDumpFile #-}
 internDumpFile :: IORef (Maybe FilePath)
@@ -508,6 +513,9 @@ compilePackage
     (mod, tcErrors, pkgsUsedInCode) <- cTypeCheck errh flags symt minst
     --putStr (ppReadable mod)
     t <- dump errh flags t DFtypecheck dumpnames mod
+    when checkBinRoundTrip $
+        checkRoundTrip "typechecked package" CPackageBin
+                       (\(CPackageBin p) -> sortSched p) (sortSched (stripImpSigs mod))
 
     when (not tcErrors) $ do
       let pm_warns = patternMatchWarnings flags symt minst mod
@@ -608,7 +616,13 @@ compilePackage
         -- module, via "updDef").
         dictBuckets = mkDictBuckets binmods
 
-    t <- dump errh flags t DFbinary dumpnames binmods
+    -- The imported packages' def bodies are decoded lazily (GenBin);
+    -- "dump" deepseqs its argument, which would decode every body of
+    -- every import here.  Force and print them only when -dbinary asks
+    -- for the dump; otherwise just record the phase.
+    t <- if hasDump flags DFbinary
+         then dump errh flags t DFbinary dumpnames binmods
+         else dumpStr errh flags t DFbinary dumpnames ""
 
     -- For "genModule" we construct a symbol table that includes all defs,
     -- not just those that are user visible.
@@ -639,7 +653,7 @@ compilePackage
 
     start flags DFisimplify
     let imods :: IPackage HeapData
-        imods = iSimplify imodsd
+        imods = iSimplify flags imodsd
     iPCheck flags symt imods "isimplify"
     t <- dump errh flags t DFisimplify dumpnames imods
     stats flags DFisimplify imods
@@ -770,6 +784,9 @@ compilePackage
     (bi_sig, pkgsUsedInExports) <- genUserSign errh symt msign
     -- Generate a type signature where everything is visible
     bo_sig <- genEverythingSign errh symt msign
+    when checkBinRoundTrip $ do
+        checkRoundTrip "user signature" id id bi_sig
+        checkRoundTrip "full signature" id id bo_sig
 
     -- Check for unused imports by combining packages from all three sources
     let (CPackage _ _ imports _ _ _ _) = mctx
@@ -781,7 +798,7 @@ compilePackage
 
     -- Generate binary version of the internal tree .bo file
     let bin_filename = putInDir (bdir flags) name binSuffix
-    genBinFile errh bin_filename bi_sig bo_sig imodr
+    genBinFile errh (eagerPackUnpack flags) bin_filename bi_sig bo_sig imodr
 
     -- Print one message for the two files
     let rel_binname = getRelativeFilePath bin_filename
