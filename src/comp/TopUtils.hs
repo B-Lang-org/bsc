@@ -6,9 +6,13 @@ module TopUtils where
 import Prelude hiding ((<>))
 #endif
 import Text.Printf(printf)
+import System.Directory(doesDirectoryExist, canonicalizePath)
+import System.Environment(lookupEnv, getExecutablePath, setEnv)
+import System.FilePath(takeDirectory, (</>))
 import System.IO(hFlush, stdout)
 import System.IO.Unsafe(unsafePerformIO)
 import System.CPUTime(getCPUTime)
+import qualified Control.Exception as CE
 import Control.Monad(when, unless)
 import Control.Monad.Trans(MonadIO(..))
 import Data.Maybe(fromMaybe)
@@ -44,6 +48,36 @@ dfltBluespecDir, dfltVSim, dfltMACRODEF :: String
 dfltBluespecDir = "/usr/local/lib/" ++ bluespec
 dfltVSim = "iverilog"
 dfltMACRODEF = "-D"
+
+-- Find the Bluespec runtime directory. An executable that sits in an
+-- installation uses that installation's lib directory (recognized by its
+-- Libraries subdirectory) whatever $BLUESPECDIR says: a value left in the
+-- environment for another installation must not redirect the tools. An
+-- executable outside an installation uses $BLUESPECDIR when it is set and
+-- not empty, and otherwise the traditional fixed location.
+--
+-- The result is also written back to the environment, because subprocesses
+-- (the simulator build scripts, generated Bluesim executables, and the Tcl
+-- side of bluetcl) expect $BLUESPECDIR to be set.
+getBluespecDir :: IO String
+getBluespecDir = do
+    minst <- CE.catch installDir noInstallDir
+    menv <- lookupEnv "BLUESPECDIR"
+    let dir = case (minst, menv) of
+                (Just d, _) -> d
+                (Nothing, Just d@(_:_)) -> d
+                _ -> dfltBluespecDir
+    setEnv "BLUESPECDIR" dir
+    return dir
+  where
+    installDir = do
+      exe <- getExecutablePath >>= canonicalizePath
+      let rel = takeDirectory (takeDirectory exe) </> "lib"
+      found <- doesDirectoryExist (rel </> "Libraries")
+      return (if found then Just rel else Nothing)
+    -- The executable's path cannot be read without /proc on Linux.
+    noInstallDir :: CE.IOException -> IO (Maybe String)
+    noInstallDir _ = return Nothing
 
 dfltCCompile, dfltCxxCompile :: String
 dfltCCompile = "cc"
