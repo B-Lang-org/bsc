@@ -1,0 +1,3 @@
+package AlphaLib where
+
+data Aye = Aye Bool

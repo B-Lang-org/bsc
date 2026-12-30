@@ -1,0 +1,8 @@
+package FrontEndChanged where
+
+value :: Bool
+#ifdef WRONG_TYPE
+value = (3 :: Integer)
+#else
+value = True
+#endif

@@ -1,0 +1,6 @@
+package FrontEndNoSrcX where
+
+import FrontEndNoSrcQ
+
+noSrcX :: Bool
+noSrcX = noSrcQ == noSrcQ

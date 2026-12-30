@@ -1,0 +1,7 @@
+package FrontEndSeed (seed) where
+
+data AlphaLib = Alpha
+data ZebraLib = Zebra
+
+seed :: Bool
+seed = True

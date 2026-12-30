@@ -1,0 +1,14 @@
+package FrontEndLetrecPoly where
+
+-- A local mutual recursion through a polymorphic definition without
+-- arguments, which the full compile cannot convert after typecheck
+-- (see frontend.exp)
+
+import List
+
+first :: Bool
+first = let evens :: List Bool
+            evens = cons False odds
+            odds :: List a
+            odds = if (head evens) then nil else nil
+        in  head evens

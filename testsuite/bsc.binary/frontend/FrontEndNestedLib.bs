@@ -1,0 +1,4 @@
+package FrontEndNestedLib where
+
+#define DECLARE_ITEM
+#include "FrontEndNested.bs.inc"

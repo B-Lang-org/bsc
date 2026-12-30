@@ -1,0 +1,3 @@
+package ZebraLib where
+
+data Zed = Zed Bool

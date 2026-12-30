@@ -9,15 +9,16 @@ import System.Process(system)
 import System.Exit(ExitCode(ExitFailure, ExitSuccess))
 import System.FilePath(takeDirectory)
 import System.IO(hFlush, stdout, hPutStr, stderr, hGetContents, hClose, hSetBuffering, BufferMode(LineBuffering))
-import System.IO(hSetEncoding, utf8)
+import System.IO(hSetEncoding, utf8, hPutStrLn)
 import System.Posix.Files(fileMode,  unionFileModes, ownerExecuteMode, groupExecuteMode, setFileMode, getFileStatus, fileAccess)
-import System.Directory(getDirectoryContents, doesFileExist, getCurrentDirectory)
+import System.Directory(getDirectoryContents, doesFileExist, getCurrentDirectory,
+                        getModificationTime, setModificationTime)
 import System.Time(getClockTime, ClockTime(TOD)) -- XXX: from old-time package
 import Data.Char(isSpace, ord)
 import Data.List(intersect, nub, partition, intersperse, sort,
-            isPrefixOf, isSuffixOf, unzip5, intercalate, foldl', tails)
+            isPrefixOf, isSuffixOf, unzip5, intercalate, tails)
 import Data.Time.Clock.POSIX(getPOSIXTime)
-import Data.Maybe(isJust, isNothing)
+import Data.Maybe(isJust, isNothing, fromMaybe)
 import Numeric(showOct)
 
 import Control.Monad(when, unless, filterM, liftM, foldM)
@@ -28,6 +29,7 @@ import qualified Control.Exception as CE
 import qualified Data.Map as M
 import qualified Data.Set as S
 import qualified Data.ByteString.Lazy as BL
+import qualified Data.ByteString as B
 import Data.IORef(IORef, newIORef, readIORef, writeIORef)
 import System.IO.Unsafe(unsafePerformIO)
 
@@ -42,13 +44,13 @@ import FileNameUtil(baseName, hasDotSuf, dropSuf, dirName, mangleFileName, store
                     mkAName, mkVName, mkVPICName,
                     mkNameWithoutSuffix,
                     mkSoName, mkObjName, mkMakeName,
-                    bscSrcSuffix, binSuffix,
+                    bscSrcSuffix, binSuffix, biSuffix, btpSuffix, bupSuffix,
                     hSuffix, cSuffix, cxxSuffix, cppSuffix, ccSuffix,
                     objSuffix, useSuffix,
                     genFileName, createEncodedFullFilePath,
                     getFullFilePath, getRelativeFilePath)
 import FileIOUtil(writeFileCatch, readFileMaybe, removeFileCatch,
-                  readFilePath, sameFileContents)
+                  readFilePath, sameFileContents, readBinaryFileCatch)
 import TopUtils
 import SystemCheck(doSystemCheck)
 import BuildSystem
@@ -62,6 +64,7 @@ import System.Posix.Files(isRegularFile)
 import Exceptions(bsCatch)
 import Flags(
         Flags(..),
+        FrontEndMode(..),
         storedFlagsPaths,
         DumpFlag(..),
         hasDump,
@@ -70,26 +73,30 @@ import FlagsDecode(
         Decoded(..),
         decodeArgs,
         updateFlags,
+        errRedundantProvisosBup,
         showFlags,
         showFlagsRaw,
+        flagsFingerprint,
         exitWithUsage,
         exitWithHelp,
         exitWithHelpHidden)
 import Error(internalError, ErrMsg(..), EMsgs(..),
              ErrorHandle, initErrorHandle, setErrorHandleFlags,
-             bsError, bsWarning, bsMessage,
-             exitFail, exitOK, exitFailWith)
+             bsError, bsErrorNoExit, bsWarning, bsMessage,
+             exitFail, exitOK, exitFailWith, takeDiagnostics)
 import Position(noPosition, cmdPosition)
 import CVPrint
 import Id
 import Backend
 import Pragma
-import VModInfo(VPathInfo, VPort)
+import VModInfo(VPathInfo)
 import Deriving(derive)
 import SymTab
 import MakeSymTab(mkSymTab, mkSymTabWithWarnings, mkSymTabBase, mkSymTabExtend, cConvInst,
                   getPackagesUsedInTypes)
 import TypeCheck(cCtxReduceIO, cTypeCheck)
+import CtxRed(SignProvisos)
+import Eval(rnf)
 import PatMatchCheck(patternMatchWarnings)
 import RedundantProvisos(checkRedundantProvisos)
 import PoisonUtils(mkPoisonedCDefn)
@@ -101,6 +108,7 @@ import ISyntax(IPackage(..), IModule(..),
 import ISyntaxUtil(iMkRealBool, iMkLitSize, iMkString{-, itSplit -}, isTrue)
 import InstNodes(getIStateLocs, flattenInstTree)
 import IConv(iConvPackage, iConvDef, iConvTStats)
+import IConvLet(mayHaveComplicatedLetrecCycle)
 import CType(cTypeConsStats)
 import GroundCType(groundCTypeStats)
 import BinData(binTypeStats)
@@ -112,11 +120,15 @@ import FixupDefs(fixupDefs, updDef, mkDictBuckets, DictEvMap, DictRedirects,
                  mkDictEvMapAndRedirects, extendDictRedirects)
 import ISyntaxCheck(tCheckIPackage, tCheckIModule)
 import ISimplify(iSimplify)
-import BinUtil(BinMap, HashMap, readImports, replaceImportedSignatures)
-import GenBin(genBinFile, CPackageBin(..), stripImpSigs, checkRoundTrip, sortSched)
+import BinUtil(BinMap, BiMap, HashMap, readImports, readImportsBi, replaceImportedSignatures)
+import GenBin(genBinFile, forceSignatures, CPackageBin(..), stripImpSigs, checkRoundTrip, sortSched)
+import GenBi(BiFile(..), genBiFile)
+import GenBtp(BtpFile(..), genBtpFile)
+import GenBup(BupFile(..), BupInput(..), BupStats(..), BupPackage(..), genBupFile,
+              readBupFile, readBupLibraries)
 import GenWrap(genWrap, WrapInfo(..))
-import GenFuncWrap(genFuncWrap, addFuncWrap)
-import GenForeign(genForeign)
+import GenFuncWrap(genFuncWrap, addFuncWrap, FuncInfo)
+import GenForeign(genForeign, checkForeign)
 import IExpand(iExpand)
 import IExpandUtils(HeapData)
 import ITransform(iTransform)
@@ -318,7 +330,9 @@ main' errh flags name =  do
     -- check system requirements
     doSystemCheck errh
 
-    let comp = if updCheck flags'
+    let comp = if hasDotSuf bupSuffix name
+               then checkBup
+               else if updCheck flags'
                then compile_with_deps
                else compile_no_deps
 
@@ -336,23 +350,43 @@ compile_with_deps :: ErrorHandle -> Flags -> String -> IO (Bool)
 compile_with_deps errh flags name = do
     let
         verb = showUpds flags && not (quiet flags)
+        checking = frontEndMode flags == CheckOnly
         -- the flags when re-compiling depended modules
         flags_depend = flags { updCheck = False,
                                genName = [],
                                showCodeGen = verb }
         -- the flags when re-compiling this module
         flags_this = flags_depend { genName = genName flags }
-        comp (success, binmap0, hashmap0) (fn, pkg, parse_warns) = do
+        -- -check-only gives each package it recompiles a -signature-only
+        -- pass, which writes the .bi that later packages read and the
+        -- .bup, and then checks that .bup as -check-only X.bup does
+        comp biRead biSeen named_current (success, binmap, hashmap) (fn, pkg, parse_warns) = do
             when (verb) $ putStrLnF ("compiling " ++ fn)
+            let fl = if fn == name then flags_this else flags_depend
+                fl_pass = if checking then fl { frontEndMode = SignatureOnly } else fl
             -- Show warnings for this file
             when (not $ null parse_warns) $ bsWarning errh parse_warns
-            let fl = if (fn == name)
-                     then flags_this
-                     else flags_depend
             t <- getNow
-            (cur_success, binmap, hashmap)
-                <- compilePackage errh fl t binmap0 hashmap0 fn pkg
-            return (cur_success && success, binmap, hashmap)
+            removeStaleBup errh fl_pass fn
+            -- and -check-only removes the .btp too: a pass or a check that
+            -- fails leaves no earlier status beside the .bi written again
+            when checking $ removeIfThere errh (putInDir (bdir fl) fn btpSuffix)
+            -- the signature pass of a current package (the named one, see
+            -- below) writes its .bi again; with the same bytes the file
+            -- keeps its time, so that what imports it stays current
+            restoreTime <- if named_current && fn == name
+                           then keepTimeIfSame (putInDir (bdir fl) fn biSuffix)
+                           else return (return ())
+            (cur_success, binmap', hashmap')
+                <- compileParsed errh fl_pass t binmap hashmap (Just biRead) biSeen fn pkg
+            restoreTime
+            -- a failed signature pass writes no .bup
+            ok <- if checking && cur_success
+                  then do -- the .btp records only the check's diagnostics
+                          _ <- takeDiagnostics errh
+                          checkBup errh fl (putInDir (bdir fl) fn bupSuffix)
+                  else return cur_success
+            return (ok && success, binmap', hashmap')
     when (verb) $ putStrLnF "checking package dependencies"
 
     t <- getNow
@@ -360,49 +394,181 @@ compile_with_deps errh flags name = do
 
     -- get the list of depended files which need recompiling (with parsed packages and warnings)
     start flags DFdepend
-    pkgs <- chkDeps errh flags name
+    -- a failure here stops the named package before comp removes its .bup
+    pkgs0 <- chkDeps errh flags name `CE.onException` removeStaleBup errh flags name
+    -- -check-only checks the named package even when its .btp is current
+    let named_current = checking && not (any ((== name) . fst3) pkgs0)
+    pkgs <- if named_current
+            then do (pkg, _, warns) <- parseFile errh flags False name
+                    return (pkgs0 ++ [(name, pkg, warns)])
+            else return pkgs0
     _ <- dump errh flags t DFdepend dumpnames (map fst3 pkgs)
 
     -- compile them
-    (ok, _, _) <- foldM comp (True, M.empty, M.empty) pkgs
+    biRead <- newIORef (M.empty, M.empty)
+    biSeen <- if checking then Just <$> newIORef S.empty else return Nothing
+    (ok, _, _) <- foldM (comp biRead biSeen named_current) (True, M.empty, M.empty) pkgs
 
     when (verb) $
-      if ok then
-          putStrLnF "All packages are up to date."
-      else putStrLnF "All packages compiled (some with errors)."
+      putStrLnF $ case (checking, ok) of
+                    (False, True) -> "All packages are up to date."
+                    (False, False) -> "All packages compiled (some with errors)."
+                    (True, True) -> "All packages checked."
+                    (True, False) -> "All packages checked (some with errors)."
 
     return ok
 
 compile_no_deps :: ErrorHandle -> Flags -> String -> IO (Bool)
 compile_no_deps errh flags name = do
+    removeStaleBup errh flags name
     (pkg, t, parse_warns) <- parseFile errh flags False name
 
     -- Show warnings for this file
     when (not $ null parse_warns) $ bsWarning errh parse_warns
 
-    (ok, _, _) <- compilePackage errh flags t M.empty M.empty name pkg
+    (ok, _, _) <- compileParsed errh flags t M.empty M.empty Nothing Nothing name pkg
     return ok
 
--------------------------------------------------------------------------
+-- One parsed package, by the pipeline of its mode: the full compile
+-- (compilePackage), -signature-only (signaturePackage) or -check-only
+-- (checkPackage).  Only the full compile reads .bo files, so the
+-- front-end-only pipelines leave the maps of those read so far as they
+-- are.  biRead: the .bi files that the signature passes of a -u run
+-- have read so far, which play the part of the two maps there
+-- (BiRead).  biSeen: -u -check-only's record of the packages whose .bi
+-- its signature passes have read (readImportsBi).
+compileParsed :: ErrorHandle -> Flags -> TimeInfo -> BinMap HeapData -> HashMap ->
+                 Maybe BiRead -> Maybe (IORef (S.Set String)) -> String -> CPackage ->
+                 IO (Bool, BinMap HeapData, HashMap)
+compileParsed errh flags t binmap hashmap biRead biSeen name pkg =
+    case frontEndMode flags of
+      FullCompile   -> compilePackage errh flags t binmap hashmap name pkg
+      SignatureOnly -> unchanged <$> signaturePackage errh flags t biRead biSeen name pkg
+      CheckOnly     -> unchanged <$> checkPackage errh flags t name pkg
+  where unchanged ok = (ok, binmap, hashmap)
 
-compilePackage ::
-    ErrorHandle ->
-    Flags ->
-    TimeInfo ->
-    BinMap HeapData ->
-    HashMap ->
-    String ->
-    CPackage ->
-    IO (Bool, BinMap HeapData, HashMap)
-compilePackage
-    errh
-    flags                -- user switches
-    tStart
-    binmap0
-    hashmap0
-    name_orig -- String --
-    min@(CPackage pkgId _ _ _ _ _ _) = do
+-- For a file that is about to be written again: an action for afterwards
+-- that gives the file its time back when it holds the same bytes
+keepTimeIfSame :: FilePath -> IO (IO ())
+keepTimeIfSame fn = do
+    exists <- doesFileExist fn
+    if not exists
+      then return (return ())
+      else do
+        old <- B.readFile fn
+        t <- getModificationTime fn
+        return $ CE.handle ignoreIO $ do
+            still <- doesFileExist fn
+            when still $ do
+                new <- B.readFile fn
+                when (new == old) $ setModificationTime fn t
+  where ignoreIO :: CE.IOException -> IO ()
+        ignoreIO _ = return ()
 
+-- -signature-only first removes the package's .bup, so that a compile
+-- that fails cannot leave an earlier one beside the files it rewrote
+removeStaleBup :: ErrorHandle -> Flags -> String -> IO ()
+removeStaleBup errh flags name =
+    when (frontEndMode flags == SignatureOnly) $
+        removeIfThere errh (putInDir (bdir flags) name bupSuffix)
+
+removeIfThere :: ErrorHandle -> String -> IO ()
+removeIfThere errh fn = do
+    stale <- doesFileExist fn
+    when stale $ removeFileCatch errh fn
+
+-- -signature-only: the phases through CtxReduce (ctxReducePackage), with
+-- the imports read from .bi files, then the package's .bi and .bup
+-- (writeSignature, writeBup).  biSeen: as compileParsed; with it,
+-- readImportsBi reports an import whose check failed, the first time a
+-- signature pass of the -u -check-only run reads its .bi.
+signaturePackage :: ErrorHandle -> Flags -> TimeInfo -> Maybe BiRead ->
+                    Maybe (IORef (S.Set String)) -> String -> CPackage -> IO Bool
+signaturePackage errh flags tStart biRead biSeen name_orig min@(CPackage pkgId _ _ _ _ _ _) = do
+    (name, dumpnames) <- beginPackage flags name_orig pkgId
+    (biClosure, CtxReduced { cr_time = t, cr_pkgsUsedInTypes = pkgsUsedInTypes,
+                             cr_mctx = mctx, cr_pkgsUsedInCtxReduce = pkgsUsedInCtxReduce,
+                             cr_symt = symt })
+        <- ctxReducePackage errh flags tStart dumpnames
+               (frontEndImports errh flags biRead biSeen min)
+    (ok, pkgsUsedInExports, t) <-
+        writeSignature errh flags t dumpnames name biClosure symt mctx
+    when ok $
+        writeBup errh flags t dumpnames name biClosure mctx
+                 (pkgsUsedInTypes, pkgsUsedInCtxReduce, pkgsUsedInExports)
+    return ok
+
+-- -check-only from source, without -u (see compile_with_deps): the
+-- phases through CtxReduce (ctxReducePackage), with the imports read from
+-- .bi files, the typecheck (typecheckPackage), then the package's .btp
+-- (writeCheck).
+checkPackage :: ErrorHandle -> Flags -> TimeInfo -> String -> CPackage -> IO Bool
+checkPackage errh flags tStart name_orig min@(CPackage pkgId _ _ _ _ _ _) = do
+    (name, dumpnames) <- beginPackage flags name_orig pkgId
+    (biClosure, CtxReduced { cr_time = t, cr_symt11 = symt11, cr_mder = mder,
+                             cr_pkgsUsedInTypes = pkgsUsedInTypes, cr_mctx = mctx,
+                             cr_pkgsUsedInCtxReduce = pkgsUsedInCtxReduce,
+                             cr_signProvisos = signProvisos, cr_symt = symt })
+        <- ctxReducePackage errh flags tStart dumpnames
+               (frontEndImports errh flags Nothing Nothing min)
+    (mod, tcErrors, pkgsUsedInCode, t) <-
+        typecheckPackage errh flags t dumpnames symt mctx (Just (symt11, mder, signProvisos))
+    writeCheck errh flags t dumpnames name biClosure symt
+               mctx mod tcErrors
+               [pkgsUsedInTypes, pkgsUsedInCtxReduce, pkgsUsedInCode] Nothing
+
+-- -check-only X.bup: checkPackage's steps after the table that follows
+-- CtxReduce, from what -signature-only recorded in the .bup (see
+-- writeBup), which is the only file read besides the library .bi files
+-- it refers to (found on the -p path).  Messages that the steps
+-- before it produce were reported by -signature-only, so the .btp holds
+-- only this run's.
+checkBup :: ErrorHandle -> Flags -> String -> IO Bool
+checkBup errh flags name_bup = do
+    tStart <- getNow
+    pwd <- getCurrentDirectory
+    let bup_name = createEncodedFullFilePath name_bup pwd
+
+    start flags DFimports
+    bytes <- readBinaryFileCatch errh noPosition name_bup
+    (bup0, bup_hash) <- readBupFile errh name_bup bytes
+    let name = bup_source bup0
+    setSyntax (if hasDotSuf bscSrcSuffix name then CLASSIC else BSV)
+    writeIORef internDumpFile (Just (putInDir (bdir flags) name "intern.json"))
+    -- the two runs must agree on everything but the mode and locations
+    when (bup_flags bup0 /= show (flagsFingerprint flags)) $
+        bsError errh [(cmdPosition, EGeneric
+            ("The flags differ from those of the -signature-only compile that wrote " ++
+             getRelativeFilePath bup_name ++ "."))]
+    -- it needs the package before context reduction
+    when (warnRedundantProvisos flags) $
+        bsError errh [errRedundantProvisosBup]
+    bup <- readBupLibraries errh (verbose flags) (ifcPath flags) bup0
+    let mctx@(CPackage pkgId _ _ impsigs _ _ _) = bup_package bup
+        dumpnames = (Just (baseName (dropSuf name)), Just (getIdString (unQualId pkgId)), Nothing)
+    when traceBup $
+        hPutStrLn stderr (unwords [ "bup read", getRelativeFilePath bup_name, "hash", bup_hash
+                                  , "signatures", show (length impsigs)
+                                  , "libraries", show (length [ () | Just _ <- bup_libs bup ]) ])
+    t <- dumpStr errh flags tStart DFimports dumpnames name_bup
+
+    start flags DFsympostctxreduce
+    symt <- mkSymTab errh mctx
+    t <- dump errh flags t DFsympostctxreduce dumpnames symt
+
+    (mod, tcErrors, pkgsUsedInCode, t) <-
+        typecheckPackage errh flags t dumpnames symt mctx Nothing
+
+    writeCheck errh flags t dumpnames bup_name [(pkgId, bup_hash)] symt
+               mctx mod tcErrors
+               [bup_used_types bup, bup_used_ctx bup, pkgsUsedInCode]
+               (Just (bup_used_exports bup))
+
+-- The start of each pipeline from source (compilePackage,
+-- signaturePackage, checkPackage): the package's encoded file name and
+-- the dump names.
+beginPackage :: Flags -> String -> Id -> IO (String, DumpNames)
+beginPackage flags name_orig pkgId = do
     -- Set syntax mode for the compilation pipeline (error messages, printing, etc.)
     setSyntax (if hasDotSuf bscSrcSuffix name_orig then CLASSIC else BSV)
 
@@ -411,29 +577,63 @@ compilePackage
     let name = createEncodedFullFilePath name_orig pwd
         dumpnames = (Just (baseName (dropSuf name)), Just (getIdString (unQualId pkgId)), Nothing)
 
+    -- where -trace-intern-table writes its dump (see dumpInternTable)
     writeIORef internDumpFile (Just (putInDir (bdir flags) name "intern.json"))
+    return (name, dumpnames)
 
-    clkTime <- getClockTime
-    epochTime <- getPOSIXTime
+-- The .bi files that the signature passes of one -u run have read, with
+-- the hashes that they record for each other (readImportsBi).  The run
+-- reads each file once, as a full compile reads each .bo once.
+type BiRead = IORef (BiMap, HashMap)
 
-    -- Values needed for the Environment module
-    let env =
-            [("compilerVersion",iMkString $ bscVersionStr True),
-             ("date",                iMkString $ show clkTime),
-             ("epochTime",      iMkLitSize 32 $ floor epochTime),
-             ("buildVersion",   iMkLitSize 32 $ buildnum),
-             ("genPackageName", iMkString $ getIdBaseString pkgId),
-             ("testAssert",        iMkRealBool $ testAssert flags)
-            ]
+-- The imports of a front-end-only pipeline, read from .bi files, with the
+-- hash of each package's .bi (readImportsBi).  biRead and biSeen: as
+-- compileParsed.
+frontEndImports :: ErrorHandle -> Flags -> Maybe BiRead -> Maybe (IORef (S.Set String)) ->
+                   CPackage -> IO (CPackage, [(Id, String)])
+frontEndImports errh flags biRead biSeen min@(CPackage pkgId _ _ _ _ _ _) = do
+    (bimap1, hashmap1) <- maybe (return (M.empty, M.empty)) readIORef biRead
+    -- A package without source can bring in the .bi of a package that
+    -- the run has yet to compile.  This pass is about to replace that
+    -- file, so the files read so far are dropped: the passes that
+    -- follow read the new one, and a package compiled with the old one
+    -- is reported (S0027).
+    let (bimap0, hashmap0) = if M.member (getIdString pkgId) bimap1
+                             then (M.empty, M.empty)
+                             else (bimap1, hashmap1)
+    seen0 <- mapM readIORef biSeen
+    (p, bimap, hashmap, seen, closure) <- readImportsBi errh flags bimap0 hashmap0 seen0 min
+    sequence_ (writeIORef <$> biRead <*> Just (bimap, hashmap))
+    sequence_ (writeIORef <$> biSeen <*> seen)
+    return (p, closure)
 
+-- What ctxReducePackage hands on to the rest of a pipeline
+data CtxReduced = CtxReduced {
+        cr_time :: TimeInfo,
+        cr_impsigs :: [CImportedSignature],
+        cr_funcs :: [FuncInfo],           -- the `noinline' functions
+        cr_gens :: [WrapInfo],            -- the modules GenWrap wrapped
+        cr_symt11 :: SymTab,              -- the table after Deriving
+        cr_mder :: CPackage,              -- the package after Deriving
+        cr_pkgsUsedInTypes :: S.Set Id,
+        cr_mctx :: CPackage,              -- the package after CtxReduce
+        cr_pkgsUsedInCtxReduce :: S.Set Id,
+        cr_signProvisos :: [SignProvisos],
+        cr_symt :: SymTab                 -- the table after CtxReduce
+    }
+
+-- The phases of each pipeline from source (compilePackage,
+-- signaturePackage, checkPackage) from reading the imports, by readImps,
+-- through CtxReduce and the symbol table that follows it.
+ctxReducePackage :: ErrorHandle -> Flags -> TimeInfo -> DumpNames ->
+                    IO (CPackage, r) -> IO (r, CtxReduced)
+ctxReducePackage errh flags tStart dumpnames readImps = do
     start flags DFimports
     -- Read imported signatures
-    (mimp@(CPackage _ _ imps impsigs _ _ _), binmap, hashmap)
-        <- readImports errh flags binmap0 hashmap0 min
+    (mimp@(CPackage _ _ _ impsigs _ _ _), fromRead) <- readImps
     when (hasDump flags DFimports) $
       let impsigs' = [ppReadable s |  (CImpSign _ _ s) <- impsigs]
       in mapM_ (putStr) impsigs'
-         --mapM_ (\ (CImpSign _ _ s) -> putStr (ppReadable s)) impsigs
     t <- dump errh flags tStart DFimports dumpnames mimp
 
     start flags DFopparse
@@ -511,6 +711,20 @@ compilePackage
     symt <- mkSymTabNext mctx
     t <- dump errh flags t DFsympostctxreduce dumpnames symt
 
+    return (fromRead,
+            CtxReduced { cr_time = t, cr_impsigs = impsigs, cr_funcs = funcs,
+                         cr_gens = gens, cr_symt11 = symt11, cr_mder = mder,
+                         cr_pkgsUsedInTypes = pkgsUsedInTypes, cr_mctx = mctx,
+                         cr_pkgsUsedInCtxReduce = pkgsUsedInCtxReduce,
+                         cr_signProvisos = signProvisos, cr_symt = symt })
+
+-- The typecheck of each checking pipeline (compilePackage, checkPackage,
+-- checkBup), from the package after CtxReduce and the table built from
+-- it: ConvInst, typecheck, then the messages that read the result.
+typecheckPackage :: ErrorHandle -> Flags -> TimeInfo -> DumpNames -> SymTab -> CPackage ->
+                    Maybe (SymTab, CPackage, [SignProvisos]) ->
+                    IO (CPackage, Bool, S.Set Id, TimeInfo)
+typecheckPackage errh flags t dumpnames symt mctx mProvisoCtx = do
     -- Turn instance declarations into ordinary definitions
     start flags DFconvinst
     let minst = cConvInst errh symt mctx
@@ -525,12 +739,68 @@ compilePackage
         checkRoundTrip "typechecked package" CPackageBin
                        (\(CPackageBin p) -> sortSched p) (sortSched (stripImpSigs mod))
 
+    -- Reads only what the dumps above forced (see PatMatchCheck).
     when (not tcErrors) $ do
       let pm_warns = patternMatchWarnings flags symt minst mod
       when (not (null pm_warns)) $ bsWarning errh pm_warns
+      case mProvisoCtx of
+        Just (symt11, mder, signProvisos) | warnRedundantProvisos flags ->
+          checkRedundantProvisos errh flags symt11 symt mder signProvisos mod
+        _ -> return ()
 
-    when (warnRedundantProvisos flags && not tcErrors) $
-      checkRedundantProvisos errh flags symt11 symt mder signProvisos mod
+    return (mod, tcErrors, pkgsUsedInCode, t)
+
+-------------------------------------------------------------------------
+
+-- The full compile: the phases through CtxReduce (ctxReducePackage),
+-- with the imports read from .bo files, the typecheck
+-- (typecheckPackage), the internal phases, the modules to synthesize,
+-- then the .bo file.  -u hands the maps of the .bo files read so far
+-- from one package to the next.
+compilePackage ::
+    ErrorHandle ->
+    Flags ->
+    TimeInfo ->
+    BinMap HeapData ->
+    HashMap ->
+    String ->
+    CPackage ->
+    IO (Bool, BinMap HeapData, HashMap)
+compilePackage
+    errh
+    flags                -- user switches
+    tStart
+    binmap0
+    hashmap0
+    name_orig -- String --
+    min@(CPackage pkgId _ _ _ _ _ _) = do
+
+    (name, dumpnames) <- beginPackage flags name_orig pkgId
+
+    clkTime <- getClockTime
+    epochTime <- getPOSIXTime
+
+    -- Values needed for the Environment module
+    let env =
+            [("compilerVersion",iMkString $ bscVersionStr True),
+             ("date",                iMkString $ show clkTime),
+             ("epochTime",      iMkLitSize 32 $ floor epochTime),
+             ("buildVersion",   iMkLitSize 32 $ buildnum),
+             ("genPackageName", iMkString $ getIdBaseString pkgId),
+             ("testAssert",        iMkRealBool $ testAssert flags)
+            ]
+
+    ((binmap, hashmap),
+     CtxReduced { cr_time = t, cr_impsigs = impsigs, cr_funcs = funcs, cr_gens = gens,
+                  cr_symt11 = symt11, cr_mder = mder, cr_pkgsUsedInTypes = pkgsUsedInTypes,
+                  cr_mctx = mctx, cr_pkgsUsedInCtxReduce = pkgsUsedInCtxReduce,
+                  cr_signProvisos = signProvisos, cr_symt = symt })
+        <- ctxReducePackage errh flags tStart dumpnames $ do
+               (p, bm, hm) <- readImports errh flags binmap0 hashmap0 min
+               return (p, (bm, hm))
+
+    (mod, tcErrors, pkgsUsedInCode, t) <-
+        typecheckPackage errh flags t dumpnames symt mctx (Just (symt11, mder, signProvisos))
 
     --when (early flags) $ return ()
     let prefix = dirName name ++ "/"
@@ -784,25 +1054,10 @@ compilePackage
     t <- getNow
     -- Finally, generate interface files
     start flags DFwriteBin
-
-    -- Class defaults remain source templates in signatures, so record their
-    -- defining scope once before generating either view of the signature.
-    let msign = qualifyClassDefaults errh symt mctx
-    -- Generate the user-visible type signature
-    (bi_sig, pkgsUsedInExports) <- genUserSign errh symt msign
-    -- Generate a type signature where everything is visible
-    bo_sig <- genEverythingSign errh symt msign
-    when checkBinRoundTrip $ do
-        checkRoundTrip "user signature" id id bi_sig
-        checkRoundTrip "full signature" id id bo_sig
-
-    -- Check for unused imports by combining packages from all three sources
-    let (CPackage _ _ imports _ _ _ _) = mctx
-        allUsedPkgs = S.unions [pkgsUsedInTypes, pkgsUsedInCtxReduce, pkgsUsedInCode, pkgsUsedInExports]
-        importedPkgs = [i | (CImpId _ i) <- imports]
-        unusedPkgs = filter (\pkg -> not (S.member pkg allUsedPkgs)) importedPkgs
-        unusedWarns = [(getPosition pkg, WUnusedImport (pfpString pkg)) | pkg <- unusedPkgs]
-    when (not (null unusedWarns)) $ bsWarning errh unusedWarns
+    (m_bi_sig, bo_sig) <-
+        genSignatures errh symt mctx
+                      [pkgsUsedInTypes, pkgsUsedInCtxReduce, pkgsUsedInCode] Nothing
+    let bi_sig = fromJustOrErr "compilePackage: no user signature" m_bi_sig
 
     -- Generate binary version of the internal tree .bo file
     let bin_filename = putInDir (bdir flags) name binSuffix
@@ -822,6 +1077,149 @@ compilePackage
 
     return (success && not tcErrors, binmap, hashmap)
 
+
+-- Warn about the imports that no stage of the compile used
+warnUnusedImports :: ErrorHandle -> CPackage -> [S.Set Id] -> IO ()
+warnUnusedImports errh (CPackage _ _ imports _ _ _ _) usedSets = do
+    let allUsedPkgs = S.unions usedSets
+        importedPkgs = [i | (CImpId _ i) <- imports]
+        unusedWarns = [(getPosition pkg, WUnusedImport (pfpString pkg))
+                      | pkg <- importedPkgs, not (S.member pkg allUsedPkgs)]
+    when (not (null unusedWarns)) $ bsWarning errh unusedWarns
+
+-- The package's signatures as its .bo stores them, with genUserSign's
+-- and genEverythingSign's messages, then the warning for the imports
+-- that no stage used: usedSets, and the packages that the exports use.
+-- Checking a .bup, those come from the .bup (bupUsedExports) and there
+-- is no user-visible signature.  Shared by the full compile and writeCheck.
+genSignatures :: ErrorHandle -> SymTab -> CPackage -> [S.Set Id] ->
+                 Maybe (S.Set Id) -> IO (Maybe CSignature, CSignature)
+genSignatures errh symt mctx usedSets bupUsedExports = do
+    -- Class defaults remain source templates in signatures, so record their
+    -- defining scope once before generating either view of the signature.
+    let msign = qualifyClassDefaults errh symt mctx
+    -- Generate the user-visible type signature
+    (m_bi_sig, pkgsUsedInExports) <-
+        case bupUsedExports of
+          Nothing -> do (bi_sig, used) <- genUserSign errh symt msign
+                        return (Just bi_sig, used)
+          Just used -> return (Nothing, used)
+    -- Generate a type signature where everything is visible
+    bo_sig <- genEverythingSign errh symt msign
+    when checkBinRoundTrip $ do
+        mapM_ (checkRoundTrip "user signature" id id) m_bi_sig
+        checkRoundTrip "full signature" id id bo_sig
+
+    -- Check for unused imports by combining packages from all four sources
+    warnUnusedImports errh mctx (usedSets ++ [pkgsUsedInExports])
+    return (m_bi_sig, bo_sig)
+
+-- -signature-only: write the package's .bi.  genUserSign reads only the
+-- post-ctxreduce package and the symbol table built from it, so this is
+-- the signature that the full compile stores in the .bo.
+writeSignature :: ErrorHandle -> Flags -> TimeInfo -> DumpNames -> String ->
+                  [(Id, String)] -> SymTab -> CPackage ->
+                  IO (Bool, S.Set Id, TimeInfo)
+writeSignature errh flags t dumpnames name closure symt
+               mctx@(CPackage pkgId _ _ _ _ ds _) = do
+    -- typecheck (not reached here) rejects a top-level definition without
+    -- a type signature, which the signature would silently leave out
+    let unsigned = [ (getIdPosition i, ENoTopTypeSign (pfpString i))
+                   | CValue i _ <- ds ]
+    ok <- if null unsigned
+          then return True
+          else if enablePoisonPills flags
+               then bsErrorNoExit errh unsigned >> return False
+               else bsError errh unsigned
+    start flags DFwriteSig
+    let msign = qualifyClassDefaults errh symt mctx
+    (bi_sig, pkgsUsedInExports) <- genUserSign errh symt msign
+    when checkBinRoundTrip $ checkRoundTrip "user signature" id id bi_sig
+    let bi_filename = putInDir (bdir flags) name biSuffix
+    genBiFile errh bi_filename (BiFile pkgId closure bi_sig)
+    when (verbose flags) $
+         putStrLnF ("Interface file created: " ++ getRelativeFilePath bi_filename)
+    t <- dumpStr errh flags t DFwriteSig dumpnames bi_filename
+    return (ok, pkgsUsedInExports, t)
+
+-- -signature-only: also write the package's .bup, the input of
+-- -check-only X.bup (see GenBup).  closure is every imported package with
+-- the hash of the .bi read for it.
+writeBup :: ErrorHandle -> Flags -> TimeInfo -> DumpNames -> String -> [(Id, String)] ->
+            CPackage -> (S.Set Id, S.Set Id, S.Set Id) -> IO ()
+writeBup errh flags t dumpnames name closure mctx usedSets = do
+    start flags DFwriteUntyped
+    when checkBinRoundTrip $
+        checkRoundTrip "untyped package" BupPackage
+                       (\(BupPackage p) -> sortSched p) (sortSched (stripImpSigs mctx))
+    let bup_filename = putInDir (bdir flags) name bupSuffix
+        inp = BupInput { bupi_source = name
+                       , bupi_flags = show (flagsFingerprint flags)
+                       , bupi_package = mctx
+                       , bupi_bi_hashes = M.fromList [ (getIdString i, h) | (i, h) <- closure ]
+                       , bupi_used = usedSets
+                       , bupi_full = "-bup-full-imports" `elem` progArgs
+                       , bupi_keep_pos = "-bup-keep-positions" `elem` progArgs }
+    (stats, hash) <- genBupFile errh bup_filename inp
+    when traceBup $ hPutStrLn stderr (showBupStats bup_filename hash stats)
+    when (verbose flags) $
+         putStrLnF ("Untyped package file created: " ++ getRelativeFilePath bup_filename)
+    _ <- dumpStr errh flags t DFwriteUntyped dumpnames bup_filename
+    return ()
+
+-- Hidden flag -trace-bup: one line per .bup written or read
+traceBup :: Bool
+traceBup = "-trace-bup" `elem` progArgs
+
+showBupStats :: String -> String -> BupStats -> String
+showBupStats fn hash st =
+    let (kept, entries) = bups_entries st
+        (bl, bsig) = bups_bytes st
+    in  unwords [ "bup write", getRelativeFilePath fn, "hash", hash
+                , "entries", show kept ++ "/" ++ show entries
+                , "lib", show (fst (bups_lib st)) ++ "/" ++ show (snd (bups_lib st))
+                , "names", show (bups_names st)
+                , "strings", show (bups_strings st)
+                , "bytes", show bl ++ "+" ++ show bsig
+                , "stripped-files", show (bups_stripped st)
+                , "passes", show (bups_passes st) ]
+
+-- -check-only: write the package's .btp after typecheck.
+writeCheck :: ErrorHandle -> Flags -> TimeInfo -> DumpNames -> String ->
+              [(Id, String)] -> SymTab -> CPackage ->
+              CPackage -> Bool -> [S.Set Id] -> Maybe (S.Set Id) -> IO Bool
+writeCheck errh flags t dumpnames name closure symt
+           mctx@(CPackage pkgId _ _ _ _ _ _) tcmod tcErrors usedSets
+           bupUsedExports = do
+    _ <- checkForeign errh tcmod
+    -- iConvPackage reports EMutualRecursionComplicatedClause where its
+    -- result is forced; convert the package, as the full compile does,
+    -- only when that can happen
+    let simp = simplify flags tcmod
+    when (mayHaveComplicatedLetrecCycle simp) $ do
+        let (lifted, lifted_defs) =
+                if liftDicts flags then liftDictsPkg errh flags symt simp
+                else (simp, [])
+        imod <- iConvPackage errh flags symt lifted_defs lifted
+        _ <- CE.evaluate (rnf lifted)
+        _ <- CE.evaluate (rnf (imod :: IPackage HeapData))
+        return ()
+    start flags DFwriteTyped
+    (m_bi_sig, bo_sig) <- genSignatures errh symt mctx usedSets bupUsedExports
+    forceSignatures (fromMaybe (CSignature pkgId [] [] []) m_bi_sig) bo_sig
+    diags <- takeDiagnostics errh
+    let ok = not tcErrors
+        btpOf (p, ds) = BtpFile pkgId closure ok ds (CPackageBin p)
+        unBtp c = let CPackageBin p = btp_package c in (sortSched p, btp_diagnostics c)
+        contents = (stripImpSigs tcmod, diags)
+    when checkBinRoundTrip $
+        checkRoundTrip "typed package file" btpOf unBtp (sortSched (fst contents), diags)
+    let btp_filename = putInDir (bdir flags) name btpSuffix
+    genBtpFile errh btp_filename (flagsFingerprint flags) (btpOf contents)
+    when (verbose flags) $
+         putStrLnF ("Typed package file created: " ++ getRelativeFilePath btp_filename)
+    _ <- dumpStr errh flags t DFwriteTyped dumpnames btp_filename
+    return ok
 
 genModule ::
     ErrorHandle ->

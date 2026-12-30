@@ -1,0 +1,7 @@
+package FrontEndOrder where
+
+import FrontEndSeed
+import FrontEndNames
+
+ready :: Bool
+ready = seed

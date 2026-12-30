@@ -1,0 +1,11 @@
+package FrontEndTowerCls where
+
+import FrontEndTower
+
+-- A class whose default body names the top of the tower.  The .bup of a
+-- package that imports this one stores the body with its positions.
+class HasK a where
+    kk :: a -> T22 -> Bool
+    kk _ x = let y :: T22
+                 y = x
+             in  k y

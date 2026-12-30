@@ -1,0 +1,6 @@
+package FrontEndClient where
+
+import FrontEndChanged
+
+use :: Bool
+use = value

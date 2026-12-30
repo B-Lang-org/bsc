@@ -1,6 +1,6 @@
 {-# LANGUAGE FlexibleInstances #-}
 {-# OPTIONS_GHC -Werror -fwarn-incomplete-patterns #-}
-module GenBin(genBinFile, readBinFile, readBinFileStrict, readBinPackage,
+module GenBin(genBinFile, forceSignatures, readBinFile, readBinFileStrict, readBinPackage,
               CPackageBin(..), stripImpSigs, checkRoundTrip, sortSched) where
 
 import Control.Monad(when)
@@ -31,7 +31,7 @@ doTrace = elem "-trace-genbin" progArgs
 -- .bo file tag -- change this whenever the .bo format changes
 -- See also GenABin.header
 header :: [Byte]
-header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-bo-20261230-01"
+header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-bo-20261230-02"
 
 headerBS :: B.ByteString
 headerBS = B.pack header
@@ -47,6 +47,12 @@ genBinFile errh fn bi_sig bo_sig ipkg = do
     let poisoned = any hasPoisonPill [ e | IDef _ _ e _ <- ipkg_defs ipkg ]
     bytes <- encodeIO (bi_sig, bo_sig, BoPackage poisoned ipkg)
     writeBinaryFileCatch errh fn (BL.append (BL.fromStrict headerBS) bytes)
+
+-- Force the two signatures as genBinFile encodes them, for the errors
+-- that raises (such as an ambiguous constructor in a class default), in
+-- a compile that writes no .bo
+forceSignatures :: CSignature -> CSignature -> IO ()
+forceSignatures bi_sig bo_sig = () <$ encodeIO (bi_sig, bo_sig)
 
 -- The authenticating hash is a fold over every byte after the tag,
 -- computed here (eagerly) from the raw bytes: it does not depend on
@@ -285,8 +291,10 @@ instance Bin CField where
 -- needed by CField defaulting
 
 instance Bin CClause where
+    -- A local clause can start in a file that supplies an imported
+    -- declaration, even when no local definition starts in that file.
     writeBytes (CClause ps qs e) =
-        section "CClause" $ do toBin ps; toBin qs; toBin e
+        section "CClause" $ keepPositions $ do toBin ps; toBin qs; toBin e
     readBytes = do when doTrace $ traceM ("read CClause")
                    ps <- fromBin; qs <- fromBin; e <- fromBin;
                    return (CClause ps qs e)

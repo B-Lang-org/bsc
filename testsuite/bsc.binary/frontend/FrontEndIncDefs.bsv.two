@@ -1,0 +1,5 @@
+// one more line than FrontEndIncDefs.bsv.one
+
+typedef struct { Bool flag; } IncT deriving (Bits);
+
+function IncT incT(Bool b) = IncT { flag: b };

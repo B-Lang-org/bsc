@@ -1,0 +1,7 @@
+package FrontEndNames where
+
+import ZebraLib
+import AlphaLib
+
+pair :: Zed -> Aye -> (Zed, Aye)
+pair z a = (z, a)

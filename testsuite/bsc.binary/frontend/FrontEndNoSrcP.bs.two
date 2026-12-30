@@ -1,0 +1,6 @@
+package FrontEndNoSrcP where
+
+type NoSrcWidth = 16
+
+noSrcP :: Bit NoSrcWidth
+noSrcP = 2

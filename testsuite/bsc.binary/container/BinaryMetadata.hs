@@ -1,10 +1,10 @@
 -- Semantic equality ignores source metadata that a binary round trip must keep.
 module Main (main) where
 
-import Control.Monad (forM_, unless)
+import Control.Monad (forM_, unless, when)
 import qualified Data.ByteString.Lazy as BL
 
-import BinData (Bin, decodeStrict, encodeIO, encodeV2)
+import BinData (Bin, decodeStrict, encodeIO, encodeV2, encodeV2NoMemo)
 import CType (Type(..), TyCon(..), TyVar(..), TISort(..), Kind(..), StructSubType(..))
 import FStringCompat (mkFString)
 import Id (Id, IdProp(..), getIdPosition, getIdProps, mkId, setIdProps)
@@ -20,10 +20,13 @@ checkField name wrap project = do
               observe (a, b, c) = map project [a, b, c]
           unless (observe xs == expected) $ fail ("invalid fixture " ++ name)
           bytes <- writer xs
+          when (fmt == "v2") $ do
+            plain <- encodeV2NoMemo xs
+            unless (bytes == plain) $ putStrLn ("memo changed bytes for " ++ name)
           let after = observe (decodeStrict (BL.toStrict bytes))
           unless (after == expected) $
             putStrLn (name ++ " " ++ fmt ++ " " ++ show expected ++ " -> " ++ show after)
-  mapM_ checkOne [("bo", encodeIO), ("v2", encodeV2)]
+  mapM_ checkOne [("bo", encodeIO), ("v2", encodeV2), ("nomemo", encodeV2NoMemo)]
 
 check :: Bin a => String -> (Position -> a) -> (a -> Maybe Position) -> IO ()
 check name wrap project =

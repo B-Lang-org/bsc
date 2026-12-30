@@ -1,0 +1,6 @@
+package FrontEndNoSrcY where
+
+import FrontEndNoSrcP
+
+noSrcY :: Bit NoSrcWidth
+noSrcY = noSrcP

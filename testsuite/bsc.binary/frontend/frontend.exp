@@ -8,3 +8,580 @@ compile_pass RoundTripForms.bsv "-check-bin-roundtrip"
 compile_pass RoundTripMemo.bs "-check-bin-roundtrip"
 compile_pass RoundTrip.bs "-check-bin-roundtrip"
 compile_pass RoundTripBSV.bsv "-check-bin-roundtrip"
+
+# Front-end-only compiles, which write no .bo
+proc front_end_pass { source mode {options ""} {nodeps 0} } {
+    incr_stat "front_end_pass"
+    if [bsc_compile $source "$mode $options" $nodeps] then {
+        pass "`$source' passes $mode"
+    } else {
+        fail "`$source' should pass $mode"
+    }
+}
+
+proc front_end_fail { source mode {options ""} {nodeps 0} } {
+    incr_stat "front_end_fail"
+    if [bsc_compile $source "$mode $options" $nodeps] then {
+        fail "`$source' should fail $mode"
+    } else {
+        pass "`$source' fails $mode"
+    }
+}
+
+# Copy a full compile's output, with the final -u message worded as
+# -check-only words it
+proc copy_as_checked { file1 file2 } {
+    global srcdir
+    global subdir
+    set dir [file join [absolute $srcdir] $subdir]
+    set in [open [file join $dir $file1] r]
+    set text [read $in]
+    close $in
+    set out [open [file join $dir $file2] w]
+    puts -nonewline $out [string map \
+        {"All packages compiled (some with errors)." \
+         "All packages checked (some with errors)." \
+         "All packages are up to date." "All packages checked."} $text]
+    close $out
+}
+
+# -signature-only writes the signature that the full compile stores
+compile_pass FrontEndA.bs
+front_end_pass FrontEndA.bs -signature-only "-check-bin-roundtrip"
+if { [do_internal_checks] } {
+    dumpbi FrontEndA.bo
+    dumpbi FrontEndA.bi
+    compare_file [make_dumpbi_output_name FrontEndA.bi] \
+        [make_dumpbi_output_name FrontEndA.bo]
+}
+
+# imports are read from .bi files only
+compile_pass FrontEndLib.bs
+front_end_fail FrontEndUsesLib.bs -signature-only "" 1
+find_regexp [make_bsc_output_name FrontEndUsesLib.bs] {S0004}
+
+# -check-only typechecks against the .bi files
+front_end_pass FrontEndB.bs -check-only "-check-bin-roundtrip"
+if { [do_internal_checks] } {
+    dumpbo FrontEndB.btp
+    find_regexp [make_dumpbo_output_name FrontEndB.btp] {^Status: ok$}
+}
+
+# Compare the same diagnostics with the import current in both modes.
+# The preceding check used different flags for the import.
+front_end_pass FrontEndA.bs -check-only
+compile_fail FrontEndBad.bs
+copy [make_bsc_output_name FrontEndBad.bs] FrontEndBad.bs.full-out
+front_end_fail FrontEndBad.bs -check-only
+compare_file [make_bsc_output_name FrontEndBad.bs] FrontEndBad.bs.full-out
+
+# and, continuing after the error, a .btp with the poisoned definition
+# (the final -u message says that the packages were checked)
+front_end_pass FrontEndA.bs -check-only "-continue-after-errors"
+compile_fail FrontEndBad.bs "-continue-after-errors"
+copy_as_checked [make_bsc_output_name FrontEndBad.bs] FrontEndBad.bs.full-out
+front_end_fail FrontEndBad.bs -check-only "-continue-after-errors"
+compare_file [make_bsc_output_name FrontEndBad.bs] FrontEndBad.bs.full-out
+if { [do_internal_checks] } {
+    dumpbo FrontEndBad.btp
+    find_regexp [make_dumpbo_output_name FrontEndBad.btp] {^Status: failed$}
+    find_regexp [make_dumpbo_output_name FrontEndBad.btp] {primPoisonedDef}
+}
+
+front_end_fail FrontEndUsesLib.bs -check-only "" 1
+find_regexp [make_bsc_output_name FrontEndUsesLib.bs] {S0004}
+
+# and the errors that a full compile reports after typecheck: a foreign
+# function imported twice (T0091), a local mutual recursion that cannot
+# be converted (S0066), and an ambiguous constructor in the default of an
+# unexported class, found when the .bo signatures are written (S0015)
+foreach {source tag} {FrontEndForeign.bsv T0091 FrontEndLetrec.bs S0066 \
+                      FrontEndLetrecPoly.bs S0066 FrontEndDefault.bs S0015} {
+    compile_fail_error $source $tag
+    copy [make_bsc_output_name $source] $source.full-out
+    front_end_fail $source -check-only
+    compare_file [make_bsc_output_name $source] $source.full-out
+}
+
+# -u -check-only checks the imports it recompiles, as -u compiles them
+compile_fail_error FrontEndUsesBodyErr.bs T0080
+copy [make_bsc_output_name FrontEndUsesBodyErr.bs] FrontEndUsesBodyErr.bs.full-out
+erase FrontEndBodyErr.bi
+erase FrontEndBodyErr.btp
+front_end_fail FrontEndUsesBodyErr.bs -check-only
+compare_file [make_bsc_output_name FrontEndUsesBodyErr.bs] FrontEndUsesBodyErr.bs.full-out
+
+# and, continuing after errors, warn about an import whose check failed as
+# -u warns about a .bo with poisoned definitions (G0088)
+erase FrontEndBodyErr.bi
+erase FrontEndBodyErr.btp
+front_end_fail FrontEndUsesBodyErr.bs -check-only "-continue-after-errors"
+find_regexp [make_bsc_output_name FrontEndUsesBodyErr.bs] \
+    {G0088\)\n  File FrontEndBodyErr.btp contains definitions}
+find_n_strings [make_bsc_output_name FrontEndUsesBodyErr.bs] \
+    "All packages checked (some with errors)." 1
+
+# -u -check-only says that it checked, and does not check again an import
+# whose .bi and .btp are current (a foreign import writes no .ba here)
+erase FrontEndBdpi.bi
+erase FrontEndBdpi.btp
+front_end_pass FrontEndUsesBdpi.bs -check-only
+find_n_strings [make_bsc_output_name FrontEndUsesBdpi.bs] "compiling ./FrontEndBdpi.bsv" 1
+find_n_strings [make_bsc_output_name FrontEndUsesBdpi.bs] "All packages checked." 1
+string_does_not_occur [make_bsc_output_name FrontEndUsesBdpi.bs] "up to date"
+front_end_pass FrontEndUsesBdpi.bs -check-only
+string_does_not_occur [make_bsc_output_name FrontEndUsesBdpi.bs] "FrontEndBdpi.bsv"
+
+# Whether two files hold the same bytes
+proc compare_bytes { file1 file2 } {
+    global srcdir
+    global subdir
+    incr_stat "compare_bytes"
+    set dir [file join [absolute $srcdir] $subdir]
+    set data {}
+    foreach f [list $file1 $file2] {
+        if { ! [file exists [file join $dir $f]] } {
+            fail "`$f' does not exist"
+            return
+        }
+        set in [open [file join $dir $f] r]
+        fconfigure $in -translation binary
+        lappend data [read $in]
+        close $in
+    }
+    if { [lindex $data 0] eq [lindex $data 1] } {
+        pass "`$file1' has the bytes of `$file2'"
+    } else {
+        fail "`$file1' should have the bytes of `$file2'"
+    }
+}
+
+# Whether the file has lines holding each of the strings once, in order
+proc find_lines_in_order { filename strings } {
+    set re ""
+    foreach s $strings {
+        find_n_strings $filename $s 1
+        regsub -all {[][\\.*+?(){}^$|]} $s {\\&} esc
+        if { $re ne "" } {
+            append re {\n(.*\n)*}
+        }
+        append re ".*$esc.*"
+    }
+    find_regexp $filename $re
+}
+
+# The first dependency interns two later package names in reverse order.
+foreach mode {-signature-only -check-only} {
+    front_end_pass FrontEndOrder.bs $mode
+    find_lines_in_order [make_bsc_output_name FrontEndOrder.bs] \
+        {"compiling ./ZebraLib.bs" "compiling ./AlphaLib.bs"}
+}
+
+# A current companion cannot make an obsolete signature usable.
+foreach mode {-signature-only -check-only} {
+    front_end_pass FrontEndNames.bs $mode
+    copy ZebraLib.bi ZebraLib.saved.bi
+    copy ZebraLib.bs ZebraLib.bi
+    front_end_pass FrontEndNames.bs $mode
+    find_regexp [make_bsc_output_name FrontEndNames.bs] {compiling .*ZebraLib\.bs}
+    compare_bytes ZebraLib.bi ZebraLib.saved.bi
+    copy ZebraLib.saved.bi ZebraLib.bi
+}
+
+# A changed preprocessor flag can introduce a body error in an import.
+front_end_pass FrontEndClient.bs -check-only "-cpp"
+front_end_pass FrontEndClient.bs -check-only "-cpp"
+string_does_not_occur [make_bsc_output_name FrontEndClient.bs] "compiling ./FrontEndChanged.bs"
+front_end_fail FrontEndClient.bs -check-only "-cpp -Xcpp -DWRONG_TYPE"
+find_regexp [make_bsc_output_name FrontEndClient.bs] \
+    {FrontEndChanged\.bs", line [0-9]+, column [0-9]+: \(T0020\)}
+
+# Package sets in a dump have the lexical order used by the file writer.
+front_end_pass FrontEndNames.bs -signature-only
+if { [do_internal_checks] } {
+    dumpbo FrontEndNames.bup
+    find_regexp [make_dumpbo_output_name FrontEndNames.bup] \
+        {^Used in types: AlphaLib Prelude ZebraLib$}
+}
+
+# -u -check-only gives each package it recompiles, the named one too, a
+# -signature-only pass, which writes the .bi that later packages read and
+# the .bup, and then checks the .bup, as -check-only X.bup does (-trace-bup
+# reports each .bup read).  A chain FrontEndChainA <- FrontEndChainB <-
+# FrontEndChainC, from scratch:
+set chain_passes {
+    "compiling ./FrontEndChainA.bs"
+    "Interface file created: FrontEndChainA.bi"
+    "Untyped package file created: FrontEndChainA.bup"
+    "Typed package file created: FrontEndChainA.btp"
+    "compiling ./FrontEndChainB.bs"
+    "Interface file created: FrontEndChainB.bi"
+    "Untyped package file created: FrontEndChainB.bup"
+    "Typed package file created: FrontEndChainB.btp"
+    "compiling FrontEndChainC.bs"
+    "Interface file created: FrontEndChainC.bi"
+    "Untyped package file created: FrontEndChainC.bup"
+    "Typed package file created: FrontEndChainC.btp"
+    "All packages checked."
+}
+set chain {FrontEndChainA FrontEndChainB FrontEndChainC}
+foreach p $chain {
+    foreach s {bi bup btp bo} {
+        erase $p.$s
+    }
+}
+front_end_pass FrontEndChainC.bs -check-only "-v -trace-bup"
+find_lines_in_order [make_bsc_output_name FrontEndChainC.bs] $chain_passes
+foreach p $chain {
+    find_lines_in_order [make_bsc_output_name FrontEndChainC.bs] \
+        [list "Untyped package file created: $p.bup" "bup read $p.bup" \
+              "Typed package file created: $p.btp"]
+}
+# the front end runs once per package, so FrontEndChainA's warnings are
+# reported once
+find_n_strings [make_bsc_output_name FrontEndChainC.bs] "(P0223)" 1
+find_n_strings [make_bsc_output_name FrontEndChainC.bs] "(T0160)" 1
+nukedir frontend_u
+mkdir frontend_u
+foreach p $chain {
+    foreach s {bi btp} {
+        copy $p.$s frontend_u/$p.$s
+    }
+}
+
+# then checks only the named package again
+front_end_pass FrontEndChainC.bs -check-only
+string_does_not_occur [make_bsc_output_name FrontEndChainC.bs] "FrontEndChainA"
+string_does_not_occur [make_bsc_output_name FrontEndChainC.bs] "FrontEndChainB"
+find_n_strings [make_bsc_output_name FrontEndChainC.bs] "compiling FrontEndChainC.bs" 1
+
+# and a check of a current package at the bottom of the chain writes its
+# .bi with the same bytes and leaves the file's time alone, so the
+# packages that import it stay current.  File times are compared in
+# whole seconds, so the check runs a second after the files were made.
+after 1000
+front_end_pass FrontEndChainA.bs -check-only
+front_end_pass FrontEndChainC.bs -check-only
+string_does_not_occur [make_bsc_output_name FrontEndChainC.bs] "FrontEndChainA"
+string_does_not_occur [make_bsc_output_name FrontEndChainC.bs] "FrontEndChainB"
+find_n_strings [make_bsc_output_name FrontEndChainC.bs] "compiling FrontEndChainC.bs" 1
+
+# A .bup that -u wrote is checked by a standalone -check-only too (the
+# flags fingerprint leaves out what -u sets only for printing)
+foreach p $chain {
+    front_end_pass $p.bup -check-only "" 1
+}
+
+# A .bup that ends before its first container does is refused as a file
+# of another version (S0005)
+set bup_dir [file join [absolute $srcdir] $subdir]
+set bup_in [open [file join $bup_dir FrontEndChainA.bup] r]
+fconfigure $bup_in -translation binary
+set bup_head [read $bup_in 30]
+close $bup_in
+set bup_out [open [file join $bup_dir FrontEndCut.bup] w]
+fconfigure $bup_out -translation binary
+puts -nonewline $bup_out $bup_head
+close $bup_out
+compile_fail_error FrontEndCut.bup S0005 1 "-check-only" 1
+
+# Every .bi is that of a standalone -signature-only compile, and every
+# .btp records the messages, status and package of a standalone check of
+# the .bup that compile writes (the .bup, and so the .btp's record of it,
+# can differ: under -u the earlier packages have interned strings first)
+foreach p $chain {
+    front_end_pass $p.bs -signature-only "" 1
+    compare_bytes frontend_u/$p.bi $p.bi
+    front_end_pass $p.bup -check-only "" 1
+    if { [do_internal_checks] } {
+        dumpbo frontend_u/$p.btp
+        dumpbo $p.btp
+        compare_file [make_dumpbo_output_name frontend_u/$p.btp] \
+            [make_dumpbo_output_name $p.btp]
+    }
+}
+
+# A changed import gets both passes again, and what imports it is checked
+# again
+touch FrontEndChainA.bs
+front_end_pass FrontEndChainC.bs -check-only "-v"
+find_lines_in_order [make_bsc_output_name FrontEndChainC.bs] $chain_passes
+# and the run reads each .bi of the chain once: its signature passes hand
+# on the files that they have read, as a full compile does with the .bo
+# files
+find_n_strings [make_bsc_output_name FrontEndChainC.bs] "read ./FrontEndChainA.bi" 1
+find_n_strings [make_bsc_output_name FrontEndChainC.bs] "read ./FrontEndChainB.bi" 1
+
+# and so does an import missing only its .btp, or only its .bi
+foreach s {btp bi} {
+    erase FrontEndChainA.$s
+    front_end_pass FrontEndChainC.bs -check-only "-v"
+    find_lines_in_order [make_bsc_output_name FrontEndChainC.bs] $chain_passes
+}
+
+# A body error in the bottom package of a chain is reported by the check
+# of its .bup, after its signature pass has written its .bi
+foreach p {FrontEndBodyErr FrontEndUsesBodyErr FrontEndChainBodyErr} {
+    foreach s {bi bup btp} {
+        erase $p.$s
+    }
+}
+front_end_fail FrontEndChainBodyErr.bs -check-only
+find_lines_in_order [make_bsc_output_name FrontEndChainBodyErr.bs] \
+    {"compiling ./FrontEndBodyErr.bs" "(T0080)"}
+string_does_not_occur [make_bsc_output_name FrontEndChainBodyErr.bs] "FrontEndUsesBodyErr"
+files_exist {FrontEndBodyErr.bi FrontEndBodyErr.bup}
+
+# and, continuing after errors, the first signature pass that reads its
+# .bi warns that its check failed: the middle package's
+foreach p {FrontEndBodyErr FrontEndUsesBodyErr FrontEndChainBodyErr} {
+    foreach s {bi bup btp} {
+        erase $p.$s
+    }
+}
+front_end_fail FrontEndChainBodyErr.bs -check-only "-continue-after-errors"
+find_lines_in_order [make_bsc_output_name FrontEndChainBodyErr.bs] \
+    {"compiling ./FrontEndBodyErr.bs" "(T0080)" "compiling ./FrontEndUsesBodyErr.bs"
+     "(G0088)" "compiling FrontEndChainBodyErr.bs"
+     "All packages checked (some with errors)."}
+
+# A check that fails leaves no .btp of an earlier check beside the .bi
+# that its signature pass wrote again
+proc file_is_absent { file } {
+    global srcdir
+    global subdir
+    if { [file exists [file join [absolute $srcdir] $subdir $file]] } {
+        fail "`$file' should not exist"
+    } else {
+        pass "`$file' does not exist"
+    }
+}
+foreach s {bi bup btp} {
+    erase FrontEndStale.$s
+}
+copy FrontEndStale.bs.passes FrontEndStale.bs
+front_end_pass FrontEndStale.bs -check-only
+files_exist {FrontEndStale.bi FrontEndStale.btp}
+copy FrontEndStale.bs.fails FrontEndStale.bs
+front_end_fail FrontEndStale.bs -check-only
+files_exist {FrontEndStale.bi FrontEndStale.bup}
+file_is_absent FrontEndStale.btp
+
+# An import is current when its .btp lies beside its .bi, where a reader
+# of the .bi looks for it: with FrontEndChainA.bi in the -bdir directory,
+# the .btp beside the source does not count, and the package is checked
+nukedir frontend_split
+mkdir frontend_split
+front_end_pass FrontEndChainA.bs -signature-only "-bdir frontend_split" 1
+front_end_pass FrontEndChainB.bs -check-only "-bdir frontend_split"
+files_exist {frontend_split/FrontEndChainA.btp frontend_split/FrontEndChainB.btp}
+
+# and only when it has the tag of this compiler's format: a .btp, or in
+# -signature-only a .bup, that is some other file counts as missing, and
+# the package is compiled again
+nukedir frontend_tag
+mkdir frontend_tag
+front_end_pass FrontEndChainA.bs -signature-only "-bdir frontend_tag" 1
+front_end_pass FrontEndChainB.bs -check-only "-bdir frontend_tag"
+copy FrontEndChainA.bs frontend_tag/FrontEndChainA.btp
+front_end_pass FrontEndChainB.bs -check-only "-bdir frontend_tag"
+find_n_strings [make_bsc_output_name FrontEndChainB.bs] \
+    "compiling ./FrontEndChainA.bs" 1
+front_end_pass FrontEndChainB.bs -signature-only "-bdir frontend_tag"
+string_does_not_occur [make_bsc_output_name FrontEndChainB.bs] "compiling"
+copy FrontEndChainA.bs frontend_tag/FrontEndChainA.bup
+front_end_pass FrontEndChainB.bs -signature-only "-bdir frontend_tag"
+find_n_strings [make_bsc_output_name FrontEndChainB.bs] \
+    "compiling ./FrontEndChainA.bs" 1
+
+# The .btp does not depend on where the imported .bi files were found:
+# two copies of the import closure, at different paths
+nukedir frontend_paths
+foreach d {frontend_paths/a frontend_paths/b/c frontend_paths/out_a frontend_paths/out_b} {
+    mkdir $d
+}
+foreach d {frontend_paths/a frontend_paths/b/c} {
+    foreach p {Prelude PreludeBSV Vector List Array} {
+        copy [file join [get_bsdir] Libraries $p.bi] $d/$p.bi
+    }
+    copy FrontEndA.bi $d/FrontEndA.bi
+}
+front_end_pass FrontEndB.bs -check-only "-p frontend_paths/a -bdir frontend_paths/out_a" 1
+front_end_pass FrontEndB.bs -check-only "-p frontend_paths/b/c -bdir frontend_paths/out_b" 1
+compare_file frontend_paths/out_a/FrontEndB.btp frontend_paths/out_b/FrontEndB.btp
+
+# The shared include contributes a declaration to one package and
+# only an expression to the other.
+front_end_pass FrontEndNested.bs -signature-only "-cpp"
+foreach input {FrontEndNested.bs FrontEndNested.bup} {
+    front_end_pass $input -check-only "-cpp" 1
+    find_regexp [make_bsc_output_name $input] \
+        {FrontEndNested\.bs\.inc", line 4, column 4: \(T0169\)}
+}
+
+# A .bup stores an imported position without line and column, so that a
+# line shift in an import leaves the importer's .bup as it is; that holds
+# for a definition in a file that the import includes too
+foreach v {one two} {
+    copy FrontEndIncDefs.bsv.$v FrontEndIncDefs.bsv
+    front_end_pass FrontEndIncA.bsv -signature-only "" 1
+    front_end_pass FrontEndIncB.bsv -signature-only "" 1
+    copy FrontEndIncB.bup FrontEndIncB.$v.bup
+}
+compare_bytes FrontEndIncB.two.bup FrontEndIncB.one.bup
+
+# An edit of a definition's body that moves no line changes neither the
+# package's .bi nor an importer's .bi and .bup, so nothing downstream is
+# done again; an edit of a type changes the .bi
+proc bytes_differ { file1 file2 } {
+    global srcdir
+    global subdir
+    incr_stat "bytes_differ"
+    set dir [file join [absolute $srcdir] $subdir]
+    set data {}
+    foreach f [list $file1 $file2] {
+        if { ! [file exists [file join $dir $f]] } {
+            fail "`$f' does not exist"
+            return
+        }
+        set in [open [file join $dir $f] r]
+        fconfigure $in -translation binary
+        lappend data [read $in]
+        close $in
+    }
+    if { [lindex $data 0] ne [lindex $data 1] } {
+        pass "`$file1' differs from `$file2'"
+    } else {
+        fail "`$file1' should differ from `$file2'"
+    }
+}
+foreach v {one two three} {
+    copy FrontEndBody.bs.$v FrontEndBody.bs
+    front_end_pass FrontEndBody.bs -signature-only "" 1
+    copy FrontEndBody.bi FrontEndBody.$v.bi
+    copy FrontEndBody.bup FrontEndBody.$v.bup
+    if { $v ne "three" } {
+        front_end_pass FrontEndBodyUser.bs -signature-only "" 1
+        copy FrontEndBodyUser.bi FrontEndBodyUser.$v.bi
+        copy FrontEndBodyUser.bup FrontEndBodyUser.$v.bup
+    }
+}
+compare_bytes FrontEndBody.two.bi FrontEndBody.one.bi
+bytes_differ FrontEndBody.two.bup FrontEndBody.one.bup
+compare_bytes FrontEndBodyUser.two.bi FrontEndBodyUser.one.bi
+compare_bytes FrontEndBodyUser.two.bup FrontEndBodyUser.one.bup
+bytes_differ FrontEndBody.three.bi FrontEndBody.one.bi
+
+# The check of a .bup refuses flags that differ from those of the
+# -signature-only compile that wrote it
+copy FrontEndBody.bs.one FrontEndBody.bs
+front_end_pass FrontEndBody.bs -signature-only "" 1
+front_end_fail FrontEndBody.bup -check-only "-no-aggressive-conditions" 1
+find_regexp [make_bsc_output_name FrontEndBody.bup] \
+    {The flags differ from those of the -signature-only compile}
+# An incremental signature build must make a handoff its matching
+# check can consume, even when only a semantic flag changed.
+front_end_pass FrontEndBody.bs -signature-only "-no-aggressive-conditions"
+front_end_pass FrontEndBody.bup -check-only "-no-aggressive-conditions" 1
+front_end_pass FrontEndBody.bs -signature-only "-no-aggressive-conditions"
+string_does_not_occur [make_bsc_output_name FrontEndBody.bs] "compiling FrontEndBody.bs"
+
+# but not flags that only say where files are, such as the path of the
+# bloogle database
+front_end_pass FrontEndBody.bs -signature-only "-bloogle-db frontend_db_one.txt" 1
+front_end_pass FrontEndBody.bup -check-only "-bloogle-db frontend_db_two.txt" 1
+
+# -warn-redundant-provisos needs the package before context reduction,
+# which the check of a .bup does not have, so it needs -check-only
+# without -u
+front_end_fail FrontEndB.bs -check-only "-warn-redundant-provisos"
+find_regexp [make_bsc_output_name FrontEndB.bs] \
+    {-warn-redundant-provisos needs a check of the source file}
+# (refused before any package is compiled)
+string_does_not_occur [make_bsc_output_name FrontEndB.bs] "compiling"
+front_end_pass FrontEndB.bs -check-only "-warn-redundant-provisos" 1
+
+# Both modes stop before code generation, so a back end is refused
+compile_fail_error FrontEndA.bs S0102 1 "-check-only -verilog"
+compile_fail_error FrontEndA.bs S0102 1 "-signature-only -sim"
+
+# and the modes are refused where no source is compiled: code generation
+# from .ba files (-c) and linking (-e)
+compile_no_source_fail_error "front_end_codegen" \
+    {-no-show-timestamps -no-show-version -check-only -verilog -c mkFrontEnd} S0102
+compile_no_source_fail_error "front_end_link" \
+    {-no-show-timestamps -no-show-version -signature-only -sim -e mkFrontEnd} S0102
+
+# The two modes exclude each other, in either order, and have no off form
+compile_fail_error FrontEndA.bs S0103 1 "-signature-only -check-only"
+compile_fail_error FrontEndA.bs S0103 1 "-check-only -signature-only"
+compile_fail_error FrontEndA.bs S0010 1 "-signature-only -no-check-only"
+
+# A .btp stores the diagnostics that the check reported.  A suppressed
+# warning is not one of them, and neither is the summary of the
+# suppression (S0080): it counts a whole run and is printed when the run
+# ends
+front_end_pass FrontEndChainA.bs -check-only "-suppress-warnings T0160" 1
+find_n_strings [make_bsc_output_name FrontEndChainA.bs] "(S0080)" 1
+string_does_not_occur [make_bsc_output_name FrontEndChainA.bs] "(T0160)"
+if { [do_internal_checks] } {
+    dumpbo FrontEndChainA.btp
+    string_does_not_occur [make_dumpbo_output_name FrontEndChainA.btp] "S0080"
+    string_does_not_occur [make_dumpbo_output_name FrontEndChainA.btp] "T0160"
+}
+
+# A package without source can bring the .bi of a package into a -u run
+# before the run compiles that package.  FrontEndNoSrcQ, which has no
+# source here, imports FrontEndNoSrcP, whose source has changed since.
+# The passes that follow the pass of FrontEndNoSrcP read its new .bi,
+# and the package that was compiled with the old one is reported
+copy FrontEndNoSrcP.bs.one FrontEndNoSrcP.bs
+copy FrontEndNoSrcQ.bs.src FrontEndNoSrcQ.bs
+front_end_pass FrontEndNoSrcQ.bs -signature-only
+erase FrontEndNoSrcQ.bs
+after 1000
+copy FrontEndNoSrcP.bs.two FrontEndNoSrcP.bs
+front_end_fail FrontEndNoSrcTop.bs -signature-only
+find_n_strings [make_bsc_output_name FrontEndNoSrcTop.bs] "(S0027)" 1
+
+# Whether the run-time statistics file of a compile (+RTS -t<file>
+# --machine-readable) shows fewer bytes allocated than the limit
+proc rts_allocated_below { statsfile limit } {
+    global srcdir
+    global subdir
+    set f [file join [absolute $srcdir] $subdir $statsfile]
+    set text ""
+    if { ! [catch {open $f r} in] } {
+        set text [read $in]
+        close $in
+    }
+    if { [regexp {"bytes allocated", "([0-9]+)"} $text -> n] && $n < $limit } {
+        pass "`$statsfile' shows less than $limit bytes allocated"
+    } else {
+        fail "`$statsfile' should show less than $limit bytes allocated"
+    }
+}
+
+# The default body of an imported class is stored in a .bup with its
+# positions.  A type in it is still resolved once.  The default body of
+# FrontEndTowerCls names the top of a tower of pair synonyms in which
+# each level uses the level below twice.  The -signature-only run of
+# an importer allocates under 100 MB, where a walk along every path of
+# the tower allocates 13 GB.
+front_end_pass FrontEndTower.bs -signature-only "" 1
+front_end_pass FrontEndTowerCls.bs -signature-only "" 1
+front_end_pass FrontEndTowerUser.bs -signature-only \
+    "+RTS -tFrontEndTowerUser.bs.rts-stats --machine-readable -RTS" 1
+rts_allocated_below FrontEndTowerUser.bs.rts-stats 1000000000
+front_end_pass FrontEndTowerUser.bup -check-only "" 1
+
+# The keep rule of a .bup finds what the package reaches in passes over
+# the imported entries (-trace-bup reports their number).  A chain of
+# references that all point the same way takes a fixed number of
+# passes: the 30 classes of FrontEndFwdCls are in source order, each
+# has the next one as its superclass, and the importer names the first.
+# With every pass in one direction this chain took 31 passes.
+front_end_pass FrontEndFwdCls.bs -signature-only "" 1
+front_end_pass FrontEndFwdClsUser.bs -signature-only "-trace-bup" 1
+find_regexp [make_bsc_output_name FrontEndFwdClsUser.bs] \
+    {^bup write FrontEndFwdClsUser.bup .* entries 30/30 .* passes 3$}

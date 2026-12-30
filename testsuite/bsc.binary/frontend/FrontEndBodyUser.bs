@@ -1,0 +1,8 @@
+package FrontEndBodyUser where
+
+-- An importer of FrontEndBody (frontend.exp)
+
+import FrontEndBody
+
+twice :: Integer -> Integer
+twice n = step (step n)

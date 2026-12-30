@@ -1,0 +1,7 @@
+package FrontEndNoSrcTop where
+
+import FrontEndNoSrcX
+import FrontEndNoSrcY
+
+noSrcTop :: Bool
+noSrcTop = noSrcX && (noSrcY == noSrcY)
