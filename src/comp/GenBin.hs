@@ -26,7 +26,7 @@ doTrace = elem "-trace-genbin" progArgs
 -- .bo file tag -- change this whenever the .bo format changes
 -- See also GenABin.header
 header :: [Byte]
-header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-bo-20261220-1"
+header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-bo-20261220-2"
 
 headerBS :: B.ByteString
 headerBS = B.pack header
@@ -191,12 +191,12 @@ instance Bin CInternalSummand where
 -- Bin COriginalSummand
 
 instance Bin COriginalSummand where
-    writeBytes (COriginalSummand is ts fns mn) =
+    writeBytes (COriginalSummand is ts fns mn mct) =
         section "COriginalSummand" $
-        do toBin is; toBin ts; toBin fns; toBin mn
+        do toBin is; toBin ts; toBin fns; toBin mn; toBin mct
     readBytes = do when doTrace $ traceM("read COriginalSummand")
-                   is <- fromBin; ts <- fromBin; fns <- fromBin; mn <- fromBin
-                   return (COriginalSummand is ts fns mn)
+                   is <- fromBin; ts <- fromBin; fns <- fromBin; mn <- fromBin; mct <- fromBin
+                   return (COriginalSummand is ts fns mn mct)
 
 -- ----------
 -- Bin CField
@@ -359,6 +359,7 @@ instance Bin CExpr where
     writeBytes (CSubUpdate pos e_vec (e_h, e_l) e_rhs) = do
       putI 42; toBin pos; toBin e_vec; toBin e_h;
       toBin e_l; toBin e_rhs
+    writeBytes (CConOutT i1 i2) = do putI 43; toBin i1; toBin i2
     readBytes =
         do tag <- getI
            case tag of
@@ -426,6 +427,7 @@ instance Bin CExpr where
              42 -> do pos <- fromBin; e_vec <- fromBin; e_h <- fromBin;
                       e_l <- fromBin; e_rhs <- fromBin
                       return (CSubUpdate pos e_vec (e_h, e_l) e_rhs)
+             43 -> do i1 <- fromBin; i2 <- fromBin; return (CConOutT i1 i2)
              n -> internalError $ "GenBin.Bin(CExpr).readBytes: " ++ show n
 
 instance Bin CAssocDepFun where
@@ -616,7 +618,7 @@ instance Bin (IConInfo a) where
         internalError "GenBin.Bin(IConInfo).writeBytes: ICForeign with cookie"
     writeBytes (ICCon t cti)    = do putI 3; toBin t; toBin cti
     writeBytes (ICIs t cti)     = do putI 4; toBin t; toBin cti
-    writeBytes (ICOut t cti)    = do putI 5; toBin t; toBin cti
+    writeBytes (ICOut t cti mc) = do putI 5; toBin t; toBin cti; toBin mc
     writeBytes (ICTuple t is)   = do putI 6; toBin t; toBin is
     writeBytes (ICSel t i j)    = do putI 7; toBin t; toBin i; toBin j
     writeBytes (ICVerilog t ui v tss) =
@@ -672,7 +674,7 @@ instance Bin (IConInfo a) where
                               return (ICForeign t n isC ps Nothing)
                      3  -> do cti <- fromBin; return (ICCon t cti)
                      4  -> do cti <- fromBin; return (ICIs t cti)
-                     5  -> do cti <- fromBin; return (ICOut t cti)
+                     5  -> do cti <- fromBin; mc <- fromBin; return (ICOut t cti mc)
                      6  -> do is <- fromBin; return (ICTuple t is)
                      7  -> do i <- fromBin; j <- fromBin; return (ICSel t i j)
                      8  -> do ui <- fromBin

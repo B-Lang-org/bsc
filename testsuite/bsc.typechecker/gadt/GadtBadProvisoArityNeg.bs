@@ -1,0 +1,6 @@
+package GadtBadProvisoArityNeg where
+
+-- Wrong-arity class application in a where-constructor context must fail at
+-- declaration time.
+data BrokenArity where
+    MkBrokenArity :: (Eq Bool Bool) => BrokenArity

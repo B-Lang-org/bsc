@@ -10,7 +10,7 @@ import Error(internalError, EMsg, ErrorHandle, bsWarning, bsError)
 import Flags(Flags)
 import CSyntax
 import Type
-import CType(getTyVarId, isGeneratedTVar, tVar, tVarKind,
+import CType(getArgKinds, getTyVarId, isGeneratedTVar, tVar, tVarKind,
              hasTForall, mkTForall, allTyVarIds, replaceTyVarsCQ)
 import Subst
 import Pred
@@ -126,6 +126,21 @@ instance CtxRed CDefn where
 -}
     -- XXX do data&class?
 
+    -- The payload struct of a constructor with stored evidence has fields
+    -- that mention its parameters at their declared kinds, so the
+    -- parameters are bound while its fields are reduced.  Every other
+    -- struct keeps the earlier rule (parameters free).
+    ctxRed (Cstruct vis ss@(SDataCon _ _ (Just _)) idk vs fs ds) = do
+        sy <- getSymTab
+        let i = iKName idk
+            structKs = case findType sy i of
+                         Just (TypeInfo _ k _ _ _) -> getArgKinds k
+                         _ -> []
+            hdrBvs = zipWith tVarKind vs (structKs ++ repeat KStar)
+        addBoundTVs hdrBvs
+        fs' <- mapM ctxRed fs
+        popBoundTVs
+        return (Cstruct vis ss idk vs fs' ds)
     ctxRed (Cstruct vis ss idk vs fs ds) = do
         fs' <- mapM ctxRed fs
         return (Cstruct vis ss idk vs fs' ds)
@@ -312,6 +327,7 @@ instance CtxRed CExpr where
     ctxRed (CConT ti i es) = do
         es' <- ctxRed es
         return (CConT ti i es')
+    ctxRed e@(CConOutT _ _) = return e
     ctxRed e@(Cattributes _) = return e
     ctxRed e = internalError ("ctxRed: " ++ ppReadable e)
 

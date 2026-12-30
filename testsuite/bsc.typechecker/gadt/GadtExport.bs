@@ -1,0 +1,14 @@
+package GadtExport(Boxed(..), ExprIx(..), ExpMulti(..), mkBoxed8) where
+
+data Boxed where
+    MkBoxed :: (Bits a n, Eq a) => a -> Boxed
+
+data ExprIx a where
+    IxBool :: Bool -> ExprIx Bool
+    IxPair :: ExprIx x -> ExprIx y -> ExprIx (x, y)
+
+mkBoxed8 :: UInt 8 -> Boxed
+mkBoxed8 x = MkBoxed x
+
+data ExpMulti a where
+    (ExpPrimary, ExpSecondary) :: a -> Bool -> ExpMulti a

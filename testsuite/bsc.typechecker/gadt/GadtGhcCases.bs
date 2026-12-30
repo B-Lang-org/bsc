@@ -1,0 +1,183 @@
+package GadtGhcCases where
+
+-- 1. Transitive existential bridge variable `b` across nested GADTs.
+data EqT a b where
+    Refl :: EqT a a
+
+data Chain a c where
+    Step :: EqT a b -> EqT b c -> Chain a c
+
+collapseChain :: Chain a c -> a -> c
+collapseChain (Step Refl Refl) x = x
+
+-- 2. Earlier GADT pattern refines later sibling pattern's type
+-- so tuple destructuring `(x, b)` in argument 2 typechecks.
+data PairWitness l where
+    PW :: Bit 8 -> PairWitness (Bit 8, Bool)
+
+depPair :: PairWitness l -> l -> Bit 8
+depPair (PW base) (x, b) = if b then base + x else base
+
+-- 3. Dual existential witnesses refining the same outer variable `a`
+-- in BOTH orientations (`EqT w a` and `EqT a w`), across simultaneous clause
+-- patterns, sequential nested `case`, and tuple `case`.
+data SetM1 a where
+    SM1 :: (Arith w) => EqT w a -> w -> SetM1 a
+
+data SetM2 a where
+    SM2 :: (Arith w) => EqT a w -> w -> SetM2 a
+
+addDualClause :: SetM1 a -> SetM2 a -> a
+addDualClause (SM1 Refl x) (SM2 Refl y) = x + y
+
+addDualSeq :: SetM1 a -> SetM2 a -> a
+addDualSeq s1 s2 =
+    case s1 of
+      SM1 p1 x ->
+        case s2 of
+          SM2 p2 y ->
+            case p1 of
+              Refl ->
+                case p2 of
+                  Refl -> x + y
+
+addDualTuple :: SetM1 a -> SetM2 a -> a
+addDualTuple s1 s2 =
+    case (s1, s2) of
+      (SM1 Refl x, SM2 Refl y) -> x + y
+
+-- 4. Literal sub-pattern inside existential constructor (`rmPatLit`
+-- filter uses the unpacked `Eq a` and `Literal a` dictionaries).
+data ExLit where
+    MkExLit :: (Eq a, Literal a, Bits a sa) => a -> ExLit
+
+isZeroEx :: ExLit -> Bool
+isZeroEx (MkExLit 0) = True
+isZeroEx (MkExLit _) = False
+
+-- 5. Higher-kinded GADT (`(* -> *) -> *`) + nested GADT
+-- existential dictionary extraction with `@` as-pattern.
+data (HKPair :: (* -> *) -> *) f where
+    MkHKPair :: f b -> b -> HKPair f
+
+data Sel a where
+    SelBool :: Sel Bool
+    SelByte :: Sel (UInt 8)
+
+evalHKPair :: HKPair Sel -> UInt 8
+evalHKPair (MkHKPair SelBool b) = if b then 1 else 0
+evalHKPair (MkHKPair SelByte u) = u + 10
+
+data TyRep a where
+    TyEq :: (Eq a) => TyRep (Maybe a)
+
+data TypedBox a where
+    ConstBox :: TyRep a -> a -> TypedBox a
+
+data DynBox where
+    MkDynBox :: TypedBox a -> DynBox
+
+cmpDynBox :: DynBox -> Bool
+cmpDynBox (MkDynBox box@(ConstBox TyEq v)) =
+    case box of
+      ConstBox _ w -> v == w
+
+-- 6. Function-arrow refinement on variable (`r ~ (b -> a)`).
+data RightList r final where
+    RightNil  :: RightList final final
+    RightCons :: b -> RightList a final -> RightList (b -> a) final
+
+collapseRight :: r -> RightList r final -> final
+collapseRight f RightNil = f
+collapseRight f (RightCons b rest) = collapseRight (f b) rest
+
+-- 7. Annotated existential refined by nested GADT.
+data ExpGADT t where
+    ExpByte :: Bit 8 -> ExpGADT (Bit 8)
+
+data Hidden where
+    MkHidden :: ExpGADT t -> ExpGADT t -> Hidden
+
+weird2 :: Hidden -> ExpGADT (Bit 8)
+weird2 (MkHidden (ExpByte _) a) = a
+
+readExpByte :: ExpGADT (Bit 8) -> Bit 8
+readExpByte (ExpByte v) = v
+
+-- 8. Omitted impossible GADT constructor (`OnlyY :: OnlyD TagY`
+-- omitted at `OnlyD TagX`) compiles with zero warnings and executes cleanly.
+data TagX = MkTagX
+data TagY = MkTagY
+
+data OnlyD a where
+    OnlyX :: Bit 8 -> OnlyD TagX
+    OnlyY :: Bool -> OnlyD TagY
+
+getOnlyX :: OnlyD TagX -> Bit 8
+getOnlyX (OnlyX v) = v
+
+-- 9. Non-refining `where` constructor works unannotated
+-- and in rule conditions; type synonym inside GADT return index is valid.
+data PlainWhere a where
+    MkPlain :: a -> PlainWhere a
+  deriving (Bits)
+
+unPlainTop :: PlainWhere Bool -> Bool
+unPlainTop pw =
+    let unPlainNot (MkPlain x) = not x
+    in unPlainNot pw
+
+type ByteSyn = Bit 8
+
+data SynIx a where
+    LitByteSyn :: Bit 8 -> SynIx ByteSyn
+
+unSynIx :: SynIx ByteSyn -> Bit 8
+unSynIx (LitByteSyn v) = v
+
+-- 10. Pure existential (`null evidence`) allows outer FD improvement.
+data PureEx where
+    MkPureEx :: (Bits a sa) => a -> PureEx
+
+pureExOuterFD :: PureEx -> Bit 8
+pureExOuterFD ex =
+    let w = case ex of
+              MkPureEx _ -> zeroExtend (4'h5 :: Bit 4)
+    in w + 1
+
+-- 11. Existential + higher-rank struct field unpacked together.
+struct PolyLow =
+    low4 :: (Bits b nb, Add 4 kb nb) => b -> Bit 4
+
+data ExWithHR where
+    MkExWithHR :: (Bits a na, Add 4 ka na) => a -> PolyLow -> ExWithHR
+
+runExWithHR :: ExWithHR -> Bit 4
+runExWithHR (MkExWithHR x (PolyLow { low4 = f })) =
+    f x ^ f (8'h03 :: UInt 8)
+
+{-# verilog sysGadtGhcCases #-}
+sysGadtGhcCases :: Module Empty
+sysGadtGhcCases = module
+    rPlain :: Reg (PlainWhere Bool) <- mkReg (MkPlain True)
+    rules
+      "run": when MkPlain flag <- rPlain, flag ==> do
+        let c1 = collapseChain (Step Refl Refl) (8'd19 :: Bit 8)
+            c2 = depPair (PW 8'd10) (8'd7, True)
+            s1 :: SetM1 (UInt 8) = SM1 Refl 8'd12
+            s2 :: SetM2 (UInt 8) = SM2 Refl 8'd30
+            c3 = addDualClause s1 s2 + addDualSeq s1 s2 + addDualTuple s1 s2
+            ok4 = isZeroEx (MkExLit (8'd0 :: UInt 8)) && not (isZeroEx (MkExLit (16'd5 :: Bit 16)))
+            c5 = evalHKPair (MkHKPair SelBool True) + evalHKPair (MkHKPair SelByte 8'd4)
+            ok5 = cmpDynBox (MkDynBox (ConstBox TyEq (Valid (8'd3 :: UInt 8))))
+            stepFn :: Bool -> Bit 8 -> Bit 8
+            stepFn b x = if b then x + 1 else x
+            c6 = collapseRight stepFn (RightCons True (RightCons 8'd41 RightNil))
+            c7 = readExpByte (weird2 (MkHidden (ExpByte 8'd1) (ExpByte 8'd77)))
+            c8 = getOnlyX (OnlyX 8'd55)
+            ok9 = not (unPlainTop (MkPlain True)) && (unSynIx (LitByteSyn 8'd9) == 8'd9)
+            c10 = pureExOuterFD (MkPureEx True)
+            c11 = runExWithHR (MkExWithHR (16'h00A6 :: Bit 16) (PolyLow { low4 = \ v -> truncate (pack v) }))
+        $display "c1=%0d c2=%0d c3=%0d ok4=%0d c5=%0d ok5=%0d c6=%0d c7=%0d c8=%0d ok9=%0d c10=%0d c11=%0h"
+                 c1 c2 c3 ok4 c5 ok5 c6 c7 c8 ok9 c10 c11
+        $finish 0

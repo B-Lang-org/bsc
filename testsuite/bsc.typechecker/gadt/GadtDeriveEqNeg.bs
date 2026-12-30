@@ -1,0 +1,6 @@
+package GadtDeriveEqNeg where
+
+-- Standard deriving Eq is rejected on refining data ... where declarations
+data Expr a where
+    LitBool :: Bool -> Expr Bool
+  deriving (Eq)

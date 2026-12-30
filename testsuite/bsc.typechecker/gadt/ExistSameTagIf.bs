@@ -1,0 +1,29 @@
+package ExistSameTagIf where
+
+-- Regression test for improveIf on same-tag existential constructors carrying
+-- distinct existential type arguments at runtime condition c.
+data SizedBits where
+    Exact :: Bit n -> SizedBits
+
+bitLen :: (Bits a n) => a -> Integer
+bitLen _ = valueOf n
+
+widthOf :: SizedBits -> UInt 16
+widthOf (Exact b) = fromInteger (bitLen b)
+
+{-# verilog sysExistSameTagIf #-}
+sysExistSameTagIf :: Module Empty
+sysExistSameTagIf = module
+    sel :: Reg Bool <- mkReg True
+    step :: Reg (UInt 2) <- mkReg 0
+    rules
+        "r0": when step == 0 ==> action
+            let chosen = if sel then Exact (8'h5A :: Bit 8) else Exact (16'hBEEF :: Bit 16)
+            $display "sel1=%0d" (widthOf chosen)
+            sel := False
+            step := 1
+        "r1": when step == 1 ==> action
+            let chosen = if sel then Exact (8'h5A :: Bit 8) else Exact (16'hBEEF :: Bit 16)
+            $display "sel0=%0d" (widthOf chosen)
+            step := 2
+            $finish 0

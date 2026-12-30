@@ -1,0 +1,12 @@
+package GadtScrutUnknown where
+
+data Tag a where
+    TagBool :: Bool -> Tag Bool
+
+-- Constrained GADT index on scrutinee must not contain unsolved metavariables (T0177)
+top :: Bool
+top =
+    let bad x =
+            case x of
+                TagBool b -> b
+    in  bad (TagBool True)

@@ -1,0 +1,10 @@
+package GadtDupQualGenNeg where
+
+data Tag a where
+    KBool :: Bool -> Tag Bool
+
+-- Duplicate pattern variable inside a source pattern-guard generator must fail
+-- with T0011 before splitting.
+bad :: Tag a -> Bool
+bad t when (KBool x, x) <- (t, True) = x
+bad _ = False

@@ -107,6 +107,7 @@ instance Types CExpr where
     apSub s (Crules ps rs) = Crules ps (apSub s rs)
     apSub s (CTApply e ts) = CTApply (apSub s e) (apSub s ts)
     apSub s (CSelectT ti i) = CSelectT ti i
+    apSub s (CConOutT ti i) = CConOutT ti i
     apSub s (CStructT t fs) = CStructT (apSub s t) (mapSnd (apSub s) fs)
     apSub s (CCon1 ti i e) = CCon1 ti i (apSub s e)
     apSub s (CConT t i es) = CConT t i (apSub s es)
@@ -151,6 +152,7 @@ instance Types CExpr where
     tv (Crules ps rs) = tv rs
     tv (CTApply e ts) = tv (e, ts)
     tv (CSelectT ti i) = []
+    tv (CConOutT ti i) = []
     tv (CStructT t fs) = tv (t, map snd fs)
     tv (CCon1 ti i e) = tv e
     tv (CConT t i es) = tv es
