@@ -1,0 +1,69 @@
+package HoleClassDefault(C(..), D(..), E(..), F(..), BoolAndBits(..),
+                         W(..), u1, u2, u3) where
+
+-- A typed hole in a default of a class is reported once, with the type
+-- that it has in the class: also when several instances take the
+-- default, and when none does.
+
+-- two instances take the default
+class C a where
+    cval :: a -> Bit 8
+    cval _ = __
+    cname :: a -> Bit 4
+
+-- the type of the default depends on the instance
+class D a where
+    dval :: a
+    dval = __
+    dtag :: a -> Bit 4
+
+-- no instance takes the default
+class E a where
+    eval :: a -> Bit 8
+    eval _ = __
+    etag :: a -> Bit 4
+
+struct BoolAndBits =
+    flag :: Bool
+    bits :: Bit 8
+
+-- two holes of different types in one default
+class F a where
+    fval :: a -> BoolAndBits
+    fval _ = BoolAndBits { flag = __; bits = __ }
+    ftag :: a -> Bit 4
+
+instance C Bool where
+    cname _ = 1
+
+instance C (Bit 4) where
+    cname _ = 2
+
+data W a = W a
+
+-- the compiler reduces the context of this instance to
+-- "Bits a n, Add 1 n sm", with a type variable "n" that it generates
+instance (Bits (Maybe a) sm) => C (W a) where
+    cname _ = 3
+
+instance D Bool where
+    dtag _ = 1
+
+instance D (Bit 4) where
+    dtag _ = 2
+
+instance E Bool where
+    eval _ = 0
+    etag _ = 1
+
+instance F Bool where
+    ftag _ = 1
+
+u1 :: Bit 8
+u1 = cval True
+
+u2 :: Bit 8
+u2 = cval (3 :: Bit 4)
+
+u3 :: BoolAndBits
+u3 = fval True

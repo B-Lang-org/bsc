@@ -1,0 +1,66 @@
+checking package dependencies
+compiling HoleParts.bs
+Warning: "HoleParts.bs", line 8, column 10: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Bool
+Warning: "HoleParts.bs", line 13, column 22: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Maybe (Prelude.Bit 8)
+Warning: "HoleParts.bs", line 18, column 5: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Bit 8
+Warning: "HoleParts.bs", line 23, column 15: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Bit 8
+Warning: "HoleParts.bs", line 28, column 11: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Bit 8
+Warning: "HoleParts.bs", line 33, column 18: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Bit 8
+Warning: "HoleParts.bs", line 38, column 11: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Bit 8
+Warning: "HoleParts.bs", line 42, column 7: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Bit 8 -> Prelude.Bit 8
+Warning: "HoleParts.bs", line 45, column 11: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Bit 8
+Warning: "HoleParts.bs", line 49, column 12: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Bit 8
+Warning: "HoleParts.bs", line 56, column 24: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Bit 8
+Warning: "HoleParts.bs", line 68, column 25: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Bool
+Warning: "HoleParts.bs", line 77, column 12: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.String
+Warning: "HoleParts.bs", line 85, column 25: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Bool
+Warning: "HoleParts.bs", line 93, column 34: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.ActionValue a__
+Warning: "HoleParts.bs", line 102, column 12: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.String
+Warning: "HoleParts.bs", line 112, column 26: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Bool
+Warning: "HoleParts.bs", line 124, column 39: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.ActionValue a__
+Warning: "HoleParts.bs", line 131, column 49: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Bit 8
+Warning: "HoleParts.bs", line 140, column 19: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.String
+Warning: "HoleParts.bs", line 149, column 39: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Integer
+All packages are up to date.

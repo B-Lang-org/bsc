@@ -1,0 +1,9 @@
+checking package dependencies
+compiling HoleBsvForms.bsv
+Warning: "HoleBsvForms.bsv", line 7, column 37: (T0169)
+  Typed hole `__' has the inferred type:
+    Bit#(8)
+Warning: "HoleBsvForms.bsv", line 13, column 14: (T0169)
+  Typed hole `__' has the inferred type:
+    Bit#(8)
+All packages are up to date.

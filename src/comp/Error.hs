@@ -798,6 +798,7 @@ data ErrMsg =
         | WIncoherentMatch String String
         | WOrphanInst String
         | WTransitiveIncoherentMatch String String String
+        | WTypedHole String -- inferred type
         | EModInstWrongArgs [Position]
         | EAmbiguous [(String, Position, [(String, [Position])])]
         | EAmbiguousExplCtx [Doc] [Doc] Doc
@@ -3014,6 +3015,11 @@ getErrorText (WTransitiveIncoherentMatch pred root_pred root_inst) =
      s2par ("Proviso " ++ pred ++ " is satisfied by a dictionary that transitively " ++
             "depends on an incoherent match of " ++ root_pred ++
             " against instance " ++ root_inst))
+
+getErrorText (WTypedHole t) =
+    (Type 169, empty,
+     s2par ("Typed hole " ++ quote "__" ++ " has the inferred type:") $$
+     nest 2 (text t))
 
 -- Generation Errors
 

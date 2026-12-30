@@ -1,0 +1,15 @@
+package HoleStructDefault(Pair(..), p1, p2) where
+
+-- A default of a struct field is typechecked in each place that uses
+-- it: a typed hole in it is reported once.
+
+struct Pair =
+    a :: Bit 8
+    b :: Bit 8
+    b = __
+
+p1 :: Pair
+p1 = Pair { a = 1 }
+
+p2 :: Pair
+p2 = Pair { a = 2 }

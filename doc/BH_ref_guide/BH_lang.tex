@@ -2098,6 +2098,55 @@ compiler can often exploit this to produce better circuits.
 
 % ----------------------------------------------------------------
 
+\subsection{Typed holes}
+
+\label{sec-exprs-typedhole}
+
+\index{typed hole}
+\index{=underscoreunderscore@\te{\US\US} (typed hole)}
+An expression that is not yet written can be left as a \emph{typed
+hole}.  It is written as two underscores.  The compiler treats it as a
+``don't care'' expression (section {\ref{sec-exprs-wildcard}}) and
+reports the type that it has inferred for it in a warning (T0169).
+
+\gram{aexp}{\term{\US\US}}
+
+For example, this package
+\begin{verbatim}
+package Example where
+
+f :: Bit 8 -> Bit 8
+f x = x + __
+\end{verbatim}
+is accepted with the warning
+\begin{verbatim}
+Warning: "Example.bs", line 4, column 10: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Bit 8
+\end{verbatim}
+
+The name \te{\US\US} is a typed hole only where no variable of that
+name is in scope.  It is also an ordinary identifier, and where a
+variable of that name is in scope the name refers to that variable.
+
+A typed hole in a default of a class is reported once, where the class
+is defined, with the type that it has there.  The instances that take
+the default get a ``don't care'' value.  A typed hole in a default of a
+struct or interface field is reported in each package that uses the
+default.
+
+The typed holes of a package are also reported when another definition
+of the package has a type error.  A typed hole whose type is not
+determined is reported with a generated type variable (such as
+\te{a\US\US}).  Where the context needs that type, for example to
+convert the value to bits, the compiler reports an error instead.
+
+The warning becomes an error with the flag
+\te{-promote-warnings T0169}, and it is suppressed with the flag
+\te{-suppress-warnings T0169}.
+
+% ----------------------------------------------------------------
+
 \subsection{Actions}
 
 \label{sec-actions}

@@ -1,0 +1,12 @@
+package HoleBound(f, g) where
+
+-- A bound "__" is the variable, not a typed hole.
+
+-- function argument
+f :: Bit 8 -> Bit 8
+f __ = __ + 1
+
+-- local definition
+g :: Bit 8
+g = let __ = 5
+    in  __

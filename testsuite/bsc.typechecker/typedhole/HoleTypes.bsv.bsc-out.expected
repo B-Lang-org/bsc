@@ -1,0 +1,21 @@
+checking package dependencies
+compiling HoleTypes.bsv
+Warning: "HoleTypes.bsv", line 16, column 24: (T0169)
+  Typed hole `__' has the inferred type:
+    _m__#(Reg#(Bit#(8)))
+Warning: "HoleTypes.bsv", line 19, column 18: (T0169)
+  Typed hole `__' has the inferred type:
+    Action
+Warning: "HoleTypes.bsv", line 24, column 19: (T0169)
+  Typed hole `__' has the inferred type:
+    function Bit#(8) f(Bit#(4) x1)
+Warning: "HoleTypes.bsv", line 28, column 13: (T0169)
+  Typed hole `__' has the inferred type:
+    HoleTypes::S
+Warning: "HoleTypes.bsv", line 32, column 13: (T0169)
+  Typed hole `__' has the inferred type:
+    Bit#(0)
+Warning: "HoleTypes.bsv", line 35, column 13: (T0169)
+  Typed hole `__' has the inferred type:
+    Bool
+All packages are up to date.
