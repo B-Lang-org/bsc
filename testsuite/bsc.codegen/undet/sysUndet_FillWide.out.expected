@@ -1,0 +1,144 @@
+  0
+ mk None
+ keepBig None
+ orNone None
+ r1 00 000000000000000000
+ r2 00 000000000000000000
+  1
+ mk Unit
+ keepBig Unit
+ orNone Unit
+ r1 00 000000000000000000
+ r2 00 000000000000000000
+  2
+ mk Small 82
+ keepBig None
+ orNone Small 82
+ r1 00 000000000000000000
+ r2 00 000000000000000000
+  3
+ mk Big 07f01d2fc06780fe03
+ keepBig Big 07f01d2fc06780fe03
+ orNone Big 07f01d2fc06780fe03
+ r1 00 000000000000000000
+ r2 00 000000000000000000
+  4
+ mk None
+ keepBig None
+ orNone None
+ r1 00 000000000000000000
+ r2 00 000000000000000000
+  5
+ mk Unit
+ keepBig Unit
+ orNone None
+ r1 00 000000000000000000
+ r2 00 000000000000000000
+  6
+ mk Small 86
+ keepBig None
+ orNone None
+ r1 00 000000000000000000
+ r2 00 000000000000000000
+  7
+ mk Big 0fe03d2f80e781fc07
+ keepBig Big 0fe03d2f80e781fc07
+ orNone None
+ r1 00 000000000000000000
+ r2 00 000000000000000000
+  8
+ mk None
+ keepBig None
+ orNone None
+ r1 00 000000000000000000
+ r2 00 000000000000000000
+  9
+ mk Unit
+ keepBig Unit
+ orNone Unit
+ r1 00 11dc452f7107823b88
+ r2 00 11dc452f7107823b88
+ 10
+ mk Small 8a
+ keepBig None
+ orNone Small 8a
+ r1 01 000000000000000000
+ r2 01 13d84d2f6127827b09
+ 11
+ mk Big 17d05d2f416782fa0b
+ keepBig Big 17d05d2f416782fa0b
+ orNone Big 17d05d2f416782fa0b
+ r1 10 15d4552f514782ba8a
+ r2 10 000000000000000000
+ 12
+ mk None
+ keepBig None
+ orNone None
+ r1 11 17d05d2f416782fa0b
+ r2 11 17d05d2f416782fa0b
+ 13
+ mk Unit
+ keepBig Unit
+ orNone None
+ r1 00 19cc652f318783398c
+ r2 00 19cc652f318783398c
+ 14
+ mk Small 8e
+ keepBig None
+ orNone None
+ r1 01 000000000000000000
+ r2 01 1bc86d2f21a783790d
+ 15
+ mk Big 1fc07d2f01e783f80f
+ keepBig Big 1fc07d2f01e783f80f
+ orNone None
+ r1 10 1dc4752f11c783b88e
+ r2 10 000000000000000000
+ 16
+ mk None
+ keepBig None
+ orNone None
+ r1 11 1fc07d2f01e783f80f
+ r2 11 1fc07d2f01e783f80f
+ 17
+ mk Unit
+ keepBig Unit
+ orNone Unit
+ r1 11 1fc07d2f01e783f80f
+ r2 11 1fc07d2f01e783f80f
+ 18
+ mk Small 92
+ keepBig None
+ orNone Small 92
+ r1 11 1fc07d2f01e783f80f
+ r2 11 1fc07d2f01e783f80f
+ 19
+ mk Big 27b09d2ec26784f613
+ keepBig Big 27b09d2ec26784f613
+ orNone Big 27b09d2ec26784f613
+ r1 11 1fc07d2f01e783f80f
+ r2 11 1fc07d2f01e783f80f
+ 20
+ mk None
+ keepBig None
+ orNone None
+ r1 11 1fc07d2f01e783f80f
+ r2 11 1fc07d2f01e783f80f
+ 21
+ mk Unit
+ keepBig Unit
+ orNone None
+ r1 11 1fc07d2f01e783f80f
+ r2 11 1fc07d2f01e783f80f
+ 22
+ mk Small 96
+ keepBig None
+ orNone None
+ r1 11 1fc07d2f01e783f80f
+ r2 11 1fc07d2f01e783f80f
+ 23
+ mk Big 2fa0bd2e82e785f417
+ keepBig Big 2fa0bd2e82e785f417
+ orNone None
+ r1 11 1fc07d2f01e783f80f
+ r2 11 1fc07d2f01e783f80f
