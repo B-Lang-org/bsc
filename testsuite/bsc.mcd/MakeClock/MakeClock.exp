@@ -4,4 +4,6 @@
 # behavior is changed, it is being given a separate expected file.
 
 
-test_c_veri_bsv_modules_options MakeClockTest "" -keep-fires
+# Under Verilator the FIFO between the clock domains is read unreset
+# (see verilator_no_reset_edge_bug in config/unix.exp).
+test_c_veri_bsv_modules_options MakeClockTest "" -keep-fires "" "" [verilator_no_reset_edge_bug]

@@ -1,0 +1,259 @@
+# Self-test of the simulator-specific parts of the harness
+# (config/unix.exp, config/verilog.tcl, scripts/filter-testdirs.pl).
+# Almost all of that logic is keyed on the name of the Verilog
+# simulator, so a run under the default simulator does not reach it:
+# each check here selects the simulator for its call.  Nothing is
+# compiled or simulated, and no check is reported as unsupported.
+
+proc harness_check { what ok } {
+    if { $ok } then {
+        pass "harness: $what"
+    } else {
+        fail "harness: $what"
+    }
+}
+
+# evaluate SCRIPT as if the Verilog simulator were SIM
+proc harness_as { sim script } {
+    global verilog_compiler
+    set saved $verilog_compiler
+    set verilog_compiler $sim
+    set rc [catch { uplevel 1 $script } res]
+    set verilog_compiler $saved
+    if { $rc } then {
+        return "error: $res"
+    }
+    return $res
+}
+
+proc harness_write { name text } {
+    global srcdir subdir
+    set f [open [file join [absolute $srcdir] $subdir $name] w]
+    puts -nonewline $f $text
+    close $f
+}
+
+proc harness_read { name } {
+    global srcdir subdir
+    set f [open [file join [absolute $srcdir] $subdir $name] r]
+    set text [read $f]
+    close $f
+    return $text
+}
+
+# the reason for which the link of TOP would be refused under Verilator
+proc harness_scan { objects top {options ""} } {
+    global srcdir subdir
+    set here [absolute $srcdir]
+    cd [file join $here $subdir]
+    set why [harness_as verilator { vsim_design_unsupported $objects $top $options }]
+    cd $here
+    return $why
+}
+
+# ---------------
+# the design scan follows instantiations, not words
+
+harness_write hs_helper.v "module hs_helper(CLK, o);\n  input CLK; output o;\n  ClockGen #(.v1Width(1)) g(.CLK_OUT(o));\nendmodule\n"
+harness_write hs_real.v "module hs_real(CLK, RST_N);\n  input CLK; input RST_N; wire o;\n  hs_helper h(.CLK(CLK), .o(o));\nendmodule\n"
+harness_write hs_param.v "module hs_param(CLK, RST_N);\n  input CLK; input RST_N; wire o;\n  hs_helper #(.W(1)) h(.CLK(CLK), .o(o));\nendmodule\n"
+harness_write hs_comment.v "module hs_comment(CLK, RST_N);\n  input CLK; input RST_N;\n  // behaves like hs_helper h (\n  /* ClockGen g(\n   */\nendmodule\n"
+harness_write hs_wire.v "module hs_wire(CLK, RST_N);\n  input CLK; input RST_N;\n  wire hs_helper;\n  wire hs_helper\$out;\n  assign hs_helper = hs_helper\$out;\nendmodule\n"
+harness_write hs_string.v "module hs_string(CLK, RST_N);\n  input CLK; input RST_N;\n  initial \$display(\"hs_helper h ( and ClockGen g (\");\nendmodule\n"
+harness_write hs_col0.v "module hs_col0(CLK, RST_N);\n  input CLK; input RST_N; wire o;\nClockGen g(.CLK_OUT(o));\nendmodule\n"
+harness_write hs_alias.v "module hs_alias(CLK, .a(x), .b(x));\n  input CLK; inout x;\nendmodule\n"
+harness_write hs_alias_param.v "module hs_alias_param #(parameter W = 1)(CLK, .a(x), .b(x));\n  input CLK; inout x;\nendmodule\n"
+harness_write hs_plain.v "module hs_plain(CLK, RST_N);\n  input CLK; input RST_N;\n  reg r;\n  always @(posedge CLK) r <= RST_N;\nendmodule\n"
+mkdir hs_vdir
+harness_write hs_vdir/hs_in_vdir.v "module hs_in_vdir(CLK, RST_N);\n  input CLK; input RST_N; wire o;\n  ClockInverter ci(.CLK_IN(CLK), .CLK_OUT(o));\nendmodule\n"
+
+harness_check "plain design is not refused" \
+    [expr {[harness_scan {hs_plain.v} hs_plain] == ""}]
+harness_check "primitive in a submodule is found" \
+    [string match "instantiates ClockGen:*" [harness_scan {hs_real.v} hs_real]]
+harness_check "primitive behind a parameterised instance is found" \
+    [string match "instantiates ClockGen:*" [harness_scan {hs_param.v} hs_param]]
+harness_check "primitive at column 0 is found" \
+    [string match "instantiates ClockGen:*" [harness_scan {hs_col0.v} hs_col0]]
+harness_check "module name in a comment is no instance" \
+    [expr {[harness_scan {hs_comment.v} hs_comment] == ""}]
+harness_check "module name as a net name is no instance" \
+    [expr {[harness_scan {hs_wire.v} hs_wire] == ""}]
+harness_check "module name in a string is no instance" \
+    [expr {[harness_scan {hs_string.v} hs_string] == ""}]
+harness_check "port alias in a module header is found" \
+    [string match "hs_alias aliases inout ports*" [harness_scan {hs_alias.v} hs_alias]]
+harness_check "port alias behind a parameter list is found" \
+    [string match "hs_alias_param aliases inout ports*" [harness_scan {hs_alias_param.v} hs_alias_param]]
+harness_check "design in a -vdir directory is read" \
+    [string match "instantiates ClockInverter:*" \
+         [harness_scan {} hs_in_vdir {-vsearch +:hs_vdir -vdir hs_vdir}]]
+harness_check "design outside the searched directories is not read" \
+    [expr {[harness_scan {} hs_in_vdir] == ""}]
+harness_check "no refusal under another simulator" \
+    [expr {[harness_as iverilog { vsim_design_unsupported {hs_real.v} hs_real }] == ""}]
+
+# ---------------
+# a refused link excuses the checks of its own executable only
+
+verinorun_end
+harness_as verilator { verinorun_auto_check {hs_real.v} hs_real }
+harness_check "refused link: its own run is skipped" \
+    [expr {[harness_as verilator { verinorun_active hs_real }] == 1}]
+harness_check "refused link: another executable still runs" \
+    [expr {[harness_as verilator { verinorun_active hs_other }] == 0}]
+harness_check "refused link: its missing output is excused" \
+    [expr {[verinorun_covers hs_real.out] == 1 && [verinorun_covers hs_real.v.out] == 1}]
+harness_check "refused link: any other missing file is a failure" \
+    [expr {[verinorun_covers never_produced.out] == 0 && \
+           [verinorun_covers hs_real2.out] == 0 && \
+           [verinorun_covers hs_real.c.out] == 0 && \
+           [verinorun_covers hs_real.bsc-vcomp-out] == 0}]
+verinorun_forget hs_real
+harness_check "refused link: nothing is excused once it is reported" \
+    [expr {[harness_as verilator { verinorun_active }] == 0 && [verinorun_covers hs_real.out] == 0}]
+
+# ---------------
+# manual spans
+
+harness_check "verinorun rejects an empty simulator list" \
+    [expr {[catch { verinorun {} "reason" }] == 1}]
+harness_check "verinorun rejects an empty reason" \
+    [expr {[catch { verinorun verilator "" }] == 1}]
+harness_check "verinorun rejects an unknown simulator" \
+    [expr {[catch { verinorun verilatr "reason" }] == 1}]
+harness_check "a rejected verinorun opens no span" \
+    [expr {[harness_as verilator { verinorun_active }] == 0}]
+
+verinorun verilator "harness self-test"
+harness_check "span is active under the listed simulator only" \
+    [expr {[harness_as verilator { verinorun_active }] == 1 && \
+           [harness_as iverilog { verinorun_active }] == 0}]
+harness_check "span: a missing file is a failure until its simulation is skipped" \
+    [expr {[verinorun_covers hs_a.out] == 0}]
+harness_as verilator { verinorun_note_skip hs_a }
+harness_check "span: the output of a skipped simulation is excused" \
+    [expr {[verinorun_covers hs_a.out] == 1 && [verinorun_covers hs_b.out] == 0}]
+verinorun_end
+harness_check "verinorun_end closes the span" \
+    [expr {[harness_as verilator { verinorun_active }] == 0 && [verinorun_covers hs_a.out] == 0}]
+
+# the hooks that DejaGnu runs around each test file, for both tool names
+foreach hook {bsc_init _init} {
+    verinorun verilator "harness self-test"
+    harness_as verilator { verinorun_auto_check {hs_real.v} hs_real }
+    set rc [catch { $hook vsim_harness.exp }]
+    harness_check "$hook clears the skip state" \
+        [expr {$rc == 0 && [harness_as verilator { verinorun_active }] == 0 && \
+               [verinorun_covers hs_real.out] == 0}]
+}
+foreach hook {bsc_finish _finish} {
+    verinorun verilator "harness self-test"
+    harness_as verilator { verinorun_auto_check {hs_real.v} hs_real }
+    set rc [catch { $hook }]
+    harness_check "$hook clears the skip state" \
+        [expr {$rc == 0 && [harness_as verilator { verinorun_active }] == 0 && \
+               [verinorun_covers hs_real.out] == 0}]
+}
+verinorun_end
+
+# ---------------
+# time limit of a simulation
+
+set saved_timeout ""
+if { [info exists env(VSIM_RUN_TIMEOUT)] } then {
+    set saved_timeout $env(VSIM_RUN_TIMEOUT)
+}
+catch { unset env(VSIM_RUN_TIMEOUT) }
+set default_prefix [harness_as verilator { vsim_run_timeout_prefix }]
+harness_check "time limit: 300 seconds by default" \
+    [regexp {^(g?timeout -k 10 300 )?$} $default_prefix]
+set env(VSIM_RUN_TIMEOUT) ""
+harness_check "time limit: an empty value is the default" \
+    [expr {[harness_as verilator { vsim_run_timeout_prefix }] == $default_prefix}]
+set env(VSIM_RUN_TIMEOUT) 30
+harness_check "time limit: a number of seconds is used" \
+    [regexp {^(g?timeout -k 10 30 )?$} [harness_as verilator { vsim_run_timeout_prefix }]]
+foreach bad {0 000 abc -5 1.5 {30 s}} {
+    set env(VSIM_RUN_TIMEOUT) $bad
+    harness_check "time limit: `$bad' is refused" \
+        [string match "error: VSIM_RUN_TIMEOUT must be*" \
+             [harness_as verilator { vsim_run_timeout_prefix }]]
+}
+harness_check "time limit: none under another simulator" \
+    [expr {[harness_as iverilog { vsim_run_timeout_prefix }] == ""}]
+if { $saved_timeout == "" } then {
+    unset env(VSIM_RUN_TIMEOUT)
+} else {
+    set env(VSIM_RUN_TIMEOUT) $saved_timeout
+}
+harness_check "output limit: none under another simulator" \
+    [expr {[harness_as iverilog { vsim_run_output_to hs.out }] == ">& hs.out"}]
+
+# ---------------
+# expected files and known-bug entries per simulator
+
+harness_write hs_golden.expected.verilator "x\n"
+harness_check "expected file of the simulator is preferred" \
+    [expr {[harness_as verilator { vsim_keyed_expected hs_golden.expected }] == "hs_golden.expected.verilator"}]
+harness_check "expected file of another simulator is not used" \
+    [expr {[harness_as iverilog { vsim_keyed_expected hs_golden.expected }] == "hs_golden.expected"}]
+harness_check "reference expected file is the fallback" \
+    [expr {[harness_as verilator { vsim_keyed_expected hs_none.expected }] == "hs_none.expected"}]
+erase hs_golden.expected.verilator
+harness_check "known-bug entry excuses only the comparison under verilator" \
+    [expr {[harness_as verilator { vsim_veribug_output_only }] == 1 && \
+           [harness_as iverilog { vsim_veribug_output_only }] == 0}]
+harness_check "reset-edge entry names verilator only" \
+    [expr {[harness_as verilator { verilator_no_reset_edge_bug }] == "verilator" && \
+           [harness_as iverilog { verilator_no_reset_edge_bug }] == ""}]
+
+# ---------------
+# simulator messages that are not output of the design
+
+harness_write hs_raw.out "first\n%Warning: hs.v:12: \$readmem file ended before specified final address (IEEE 1800-2023 21.4)\n%Warning: \$dumpvar ignored as not preceded by \$dumpfile\n%Warning: something else\nlast\n- hs.v:20: Verilog \$finish\nafter\n"
+clean_verilator_output hs_raw.out hs_clean.out
+harness_check "verilator output: \$readmem and \$dumpvar notes and the \$finish tail are dropped" \
+    [expr {[harness_read hs_clean.out] == "first\n%Warning: something else\nlast\n"}]
+
+# ---------------
+# the TESTDIRS filter of the parallel test list
+
+proc harness_filter { testdirs } {
+    global env
+    set script [file join [get_test_config_dir] .. scripts filter-testdirs.pl]
+    set list "./bsc.lib/a/a.exp\n./bsc.libextra/b/b.exp\n./bsc.mcd/c/c.exp\n"
+    set saved ""
+    set had [info exists env(TESTDIRS)]
+    if { $had } then {
+        set saved $env(TESTDIRS)
+    }
+    set env(TESTDIRS) $testdirs
+    set rc [catch { exec perl $script << $list 2>/dev/null } res]
+    regsub {\n?child process exited abnormally$} $res "" res
+    if { $had } then {
+        set env(TESTDIRS) $saved
+    } else {
+        unset env(TESTDIRS)
+    }
+    return [list $rc [regexp -all -inline {\S+} $res]]
+}
+
+harness_check "TESTDIRS: empty selects every test" \
+    [expr {[harness_filter ""] == [list 0 {./bsc.lib/a/a.exp ./bsc.libextra/b/b.exp ./bsc.mcd/c/c.exp}]}]
+harness_check "TESTDIRS: a prefix ends at a directory boundary" \
+    [expr {[harness_filter "bsc.lib"] == [list 0 {./bsc.lib/a/a.exp}]}]
+harness_check "TESTDIRS: leading ./ and trailing / are ignored" \
+    [expr {[harness_filter "./bsc.lib/ bsc.mcd/c"] == [list 0 {./bsc.lib/a/a.exp ./bsc.mcd/c/c.exp}]}]
+harness_check "TESTDIRS: a prefix without tests selects no test and fails" \
+    [expr {[harness_filter "bsc.lib bsc.nosuchdir"] == [list 1 {TESTDIRS-selects-no-test}]}]
+harness_check "TESTDIRS: a comma is not a separator" \
+    [expr {[harness_filter "bsc.lib,bsc.mcd"] == [list 1 {TESTDIRS-selects-no-test}]}]
+harness_check "TESTDIRS: the list of a failed selection stops run-tests-setup" \
+    [catch { exec perl [file join [get_test_config_dir] .. scripts double-directory.pl] \
+                 << "TESTDIRS-selects-no-test\n" 2>/dev/null }]
+
+# ---------------
+
+erase_many {hs_*.{v,out}}
+nukedir hs_vdir

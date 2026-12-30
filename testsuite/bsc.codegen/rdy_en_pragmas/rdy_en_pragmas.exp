@@ -8,9 +8,11 @@ compile_verilog_fail_error AlwaysReadyNotOK.bsv G0006 1
 test_c_veri_bsv_modules_options AlwaysReadyNotOK mkTestReady "-unsafe-always-ready"
 
 # the gating cases probably should work if we fix the treatment of gating
-test_c_veri_bsv_modules_options AlwaysEnabledGated1 mkTestGated1 "-unsafe-always-ready"
+# (under Verilator the register on the gated clock starts unreset: see
+# verilator_no_reset_edge_bug in config/unix.exp)
+test_c_veri_bsv_modules_options AlwaysEnabledGated1 mkTestGated1 "-unsafe-always-ready" "" "" [verilator_no_reset_edge_bug]
 
-test_c_veri_bsv_modules_options AlwaysEnabledGated2 mkTestGated2 "-unsafe-always-ready"
+test_c_veri_bsv_modules_options AlwaysEnabledGated2 mkTestGated2 "-unsafe-always-ready" "" "" [verilator_no_reset_edge_bug]
 
 compile_verilog_pass TestEnableFail.bsv
 if { $vtest == 1 } {

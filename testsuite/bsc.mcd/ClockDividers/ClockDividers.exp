@@ -1,10 +1,10 @@
 
 # procedure to test Verilog simulation with different RTL gen flags
 # (assumes that the the only module is the top)
-proc test_veri { top } {
+proc test_veri { top {veribug ""} } {
     # test without inlining
     test_veri_only_bsv_modules_options \
-	"$top" {} {-no-inline-reg} "sys$top.v.out.expected"
+	"$top" {} {-no-inline-reg} "sys$top.v.out.expected" $veribug
     copy "$top.bi" "$top.bi.no-inline-reg"
     copy "$top.bo" "$top.bo.no-inline-reg"
     copy "$top.bsv.bsc-vcomp-out" "$top.bsv.bsc-vcomp-out.no-inline-reg"
@@ -18,7 +18,7 @@ proc test_veri { top } {
 
     # test with inlining
     test_veri_only_bsv_modules_options \
-	"$top" {} {-inline-reg} "sys$top.v.out.expected"
+	"$top" {} {-inline-reg} "sys$top.v.out.expected" $veribug
     copy "$top.bi" "$top.bi.inline-reg"
     copy "$top.bo" "$top.bo.inline-reg"
     copy "$top.bsv.bsc-vcomp-out" "$top.bsv.bsc-vcomp-out.inline-reg"
@@ -47,7 +47,9 @@ test_veri ClockInv
 test_veri GatedClockInv
 
 # test for Reset Inversion
-test_veri ResetInv
+# (under Verilator the inverted reset is never asserted: see
+# verilator_no_reset_edge_bug in config/unix.exp)
+test_veri ResetInv [verilator_no_reset_edge_bug]
 
 ## a test for a crossing using fifos
 test_veri_only_bsv ClockDivFifo2 "sysClockDivFifo2.v.out.expected"
@@ -58,11 +60,21 @@ compile_verilog_fail_error ClockDivFifo1.bsv S0015
 
 
 ## a test for a showing offset on the mkClockDividerOffset
+# sysClockDivOffset links (no ClockGen in its closure) but does not
+# reach $finish under Verilator: the test ends when a register on the
+# divided clock passes a bound, and without a reset edge (see
+# verilator_no_reset_edge_bug in config/unix.exp) that register starts
+# unreset, about 1.4e9 ticks below the bound.
+verinorun verilator "does not finish: bsc's verilator driver gives the design no reset edge (src/Verilator/sim_main.cpp)"
 test_veri_only_bsv ClockDivOffset  sysClockDivOffset.v.out.expected
+verinorun_end
 
 
 ## a test for mkGatedClockDivider
+# does not reach $finish under Verilator, like ClockDivOffset above
+verinorun verilator "does not finish: bsc's verilator driver gives the design no reset edge (src/Verilator/sim_main.cpp)"
 test_veri_only_bsv GatedClockDiv "sysGatedClockDiv.v.out.expected"
+verinorun_end
 
 ## Test the clock dividers in Bluesim
 test_c_only_bsv ClockInv
