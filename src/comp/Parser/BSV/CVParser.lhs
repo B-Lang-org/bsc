@@ -2804,9 +2804,23 @@ Parse a pattern and return it
 >        s   <- pQuotedString <?> "string"
 >        return (CPLit $ CLiteral pos $ LString s)
 
+A numeric literal preceded by a minus sign; as in expressions (see
+pNumericLiteral), the sign is part of the literal
+
+> pNegativeNumericLiteralPattern :: SV_Parser CPat
+> pNegativeNumericLiteralPattern =
+>     do pos <- getPos
+>        pSymbol SV_SYM_minus
+>        pat <- pNumericLiteralPattern
+>        case pat of
+>          CPLit (CLiteral _ lit) ->
+>              return (CPNegLit (CLiteral pos lit))
+>          _ -> failWithErr (pos, ENegMixedLitPat (pvpString pat))
+
 > pConstPattern :: SV_Parser CPat
 > pConstPattern =
 >         pNumericLiteralPattern                  -- numbers
+>     <|> pNegativeNumericLiteralPattern          -- negated numbers
 >     <|> pStringLiteralPattern                   -- strings
 
 > pEnumPattern :: SV_Parser CPat

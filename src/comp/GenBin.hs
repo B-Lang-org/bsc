@@ -228,6 +228,7 @@ instance Bin CPat where
     writeBytes (CPAny p) = do putI 4; toBin p
     writeBytes (CPLit l) = do putI 5; toBin l
     writeBytes (CPMixedLit pos n ns) = do putI 6; toBin pos; toBin n; toBin ns
+    writeBytes (CPNegLit l) = do putI 10; toBin l
     writeBytes (CPOper ops) = do putI 7; toBin ops
     writeBytes (CPCon1 i1 i2 p) = do putI 8; toBin i1; toBin i2; toBin p
     writeBytes (CPConTs i1 i2 ts ps) =
@@ -250,6 +251,7 @@ instance Bin CPat where
                      9 -> do i1 <- fromBin; i2 <- fromBin;
                              ts <- fromBin; ps <- fromBin;
                              return (CPConTs i1 i2 ts ps)
+                     10 -> do l <- fromBin; return (CPNegLit l)
                      n -> internalError $ "GenBin.Bin(CPat).readBytes: " ++ show n
 
 instance Bin CPOp where

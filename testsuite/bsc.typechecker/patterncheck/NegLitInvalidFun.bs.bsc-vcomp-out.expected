@@ -1,0 +1,7 @@
+checking package dependencies
+compiling NegLitInvalidFun.bs
+code generation for sysNegLitInvalidFun starts
+Error: "NegLitInvalidFun.bs", line 7, column 8: (T0051)
+  Literal -3 is not a valid Bit#(2).
+  During elaboration of `sysNegLitInvalidFun' at "NegLitInvalidFun.bs", line
+  11, column 0.

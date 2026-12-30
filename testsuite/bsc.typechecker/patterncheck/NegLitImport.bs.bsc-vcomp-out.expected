@@ -1,0 +1,6 @@
+checking package dependencies
+compiling NegLitImport.bs
+code generation for sysNegLitImport starts
+Compilation message: "NegLitImport.bs", line 18, column 14: arm least -1 1 = 012
+Verilog file created: sysNegLitImport.v
+All packages are up to date.

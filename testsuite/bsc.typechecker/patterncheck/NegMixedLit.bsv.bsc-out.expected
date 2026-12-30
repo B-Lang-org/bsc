@@ -1,0 +1,3 @@
+checking package dependencies
+Error: "NegMixedLit.bsv", line 4, column 15: (P0230)
+  A literal pattern with wildcard digits cannot be negated: `'b10?1'

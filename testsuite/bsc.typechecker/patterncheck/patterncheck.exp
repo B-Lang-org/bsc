@@ -227,6 +227,59 @@ compile_pass_warning PatCond.bs T0166 1
 # blow up compile time
 compile_pass_no_warning OutOfRange.bsv
 
+# the minus sign of a negative literal pattern is part of the literal,
+# which wraps on Bit; Int#(n) matches can be exhaustive (or redundant)
+# via negatives
+compile_pass_warning NegLit.bsv T0165 1
+erase NegLit.bo
+compile_pass_warning NegLit.bsv T0166 6
+compare_file NegLit.bsv.bsc-out
+compile_pass_warning NegLitFun.bs T0165 3
+erase NegLitFun.bo
+compile_pass_warning NegLitFun.bs T0166 2
+compare_file NegLitFun.bs.bsc-out
+
+# a negated sized literal is the bit pattern of its value
+compile_pass_warning NegLitSized.bsv T0165 1
+erase NegLitSized.bo
+compile_pass_warning NegLitSized.bsv T0166 2
+compare_file NegLitSized.bsv.bsc-out
+
+# two expansions of one include file that differ only in the width of a
+# negative literal are two source matches: the first function has two
+# arms that can never match, and the second is not checked
+compile_pass_warning NegLitSpelling.bsv T0166 2
+
+# the arm that each value takes, read at elaboration; UInt takes no
+# negative unsized literal, and Bit#(n) none below -2^(n-1)
+if { $vtest == 1 } {
+compile_verilog_pass_no_warning NegLitValue.bsv sysNegLitValue
+compare_file NegLitValue.bsv.bsc-vcomp-out
+compile_verilog_pass_no_warning NegLitValueFun.bs sysNegLitValueFun
+compare_file NegLitValueFun.bs.bsc-vcomp-out
+compile_verilog_fail_error NegLitInvalid.bsv T0051 1 sysNegLitInvalid
+compare_file NegLitInvalid.bsv.bsc-vcomp-out
+compile_verilog_fail_error NegLitInvalidFun.bs T0051 1 sysNegLitInvalidFun
+compare_file NegLitInvalidFun.bs.bsc-vcomp-out
+}
+
+# A negative literal pattern in an exported typeclass default is written
+# to the .bo, and an importer that inherits the default reads it back.
+compile_pass_no_warning NegLitProvider.bs
+if { $vtest == 1 } {
+compile_verilog_pass_no_warning NegLitImport.bs sysNegLitImport
+compare_file NegLitImport.bs.bsc-vcomp-out
+}
+
+# a literal with wildcard digits cannot be negated
+compile_fail_error NegMixedLit.bsv P0230
+compare_file NegMixedLit.bsv.bsc-out
+
+# Classic: a negative literal is not a clause argument unless it is
+# parenthesized, so a clause that defines the minus operator still parses
+compile_fail_error NegLitArg.bs P0005
+compile_pass_no_warning NegLitMinusOp.bs
+
 # a literal match over a wide Bit type is analyzed through the unbounded
 # path; the finite path's bit-cube cost grows with the width, so a wide
 # domain must not be treated as finite (this width hung before the cap)

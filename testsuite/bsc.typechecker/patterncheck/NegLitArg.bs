@@ -1,0 +1,6 @@
+package NegLitArg where
+
+-- a negative literal that is a clause argument needs parentheses
+f :: Int 2 -> Bit 2
+f -1 = 0
+f _ = 1

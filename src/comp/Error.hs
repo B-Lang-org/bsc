@@ -474,6 +474,7 @@ data ErrMsg =
         | EUnsupportedNumUndetermined String -- ^ number with x's and z's
         | EUnsupportedPatAll1 String    -- ^ '1 not supported as pattern
         | EMixedLitInNonPatCase String  -- ^ ? not allowed in non-pattern case
+        | ENegMixedLitPat String        -- ? not allowed in a negated literal pattern
         | EUnsupportedImport !String !String -- ^ package, identifier: only "foo::*" supported for imports
         | EMissingProvisoArgs !String   -- ^ missing proviso arguments for typeclass...
 
@@ -1913,6 +1914,10 @@ getErrorText (WUnusedDef i) =
      s2par ("Definition of " ++ quote i ++ " is not used."))
 getErrorText ENotUTF8 =
     (Parse 224, empty, s2par "File encoding is not UTF-8")
+getErrorText (ENegMixedLitPat num) =
+    (Parse 230, empty,
+     s2par ("A literal pattern with wildcard digits cannot be negated: " ++
+            quote num))
 
 -- Type check and elaboration errors
 
