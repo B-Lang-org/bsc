@@ -1,6 +1,7 @@
 module Lex(Token(..), LexItem(..), LFlags(..), prLexItem,
            lexStart, lexStartWithPos,
-           isIdChar, isSym, convLexErrorToErrMsg) where
+           isIdChar, isSym, convLexErrorToErrMsg,
+           Representable(..), checkRepresentable) where
 -- Bluespec lexical analysis.  Written for speed, not beauty!
 import Numeric(readFloat)
 import Data.Char
@@ -485,3 +486,112 @@ svKeywordSet =
 svSymbolSet :: S.Set String
 svSymbolSet =
     S.fromList [str | (tok, str, svVer) <- svSymbolTable]
+
+-- Utilities for checking symbols based on the GHC lexical syntax.
+
+data Representable = RepId | RepSym
+
+-- | Returns whether a name can be represented at all in Haskell syntax. This
+-- essentially just checks if the string parses as @varid@, @conid@, @varsym@,
+-- or @consym@ from the Haskell 2010 report.
+checkRepresentable :: String -> Maybe Representable
+checkRepresentable name
+  | name `elem` reserved = Nothing
+  | length name >= 2 && all (== '-') name = Nothing
+  | isVarIdOrConIdOrReservedId name = Just RepId
+  | isVarSymOrConSymOrReservedOpOrDashes name = Just RepSym
+  | otherwise = Nothing
+  where
+    isSmallOrLarge :: Char -> Bool
+    -- The classes of GHC's lexer (alexGetByte in GHC.Parser.Lexer), which
+    -- differ from the Unicode properties Lowercase and Uppercase: a letter
+    -- with or without case starts a name, a modifier letter does not.
+    isSmallOrLarge ch =
+      ch == '_'
+        || generalCategory ch
+          `elem` [UppercaseLetter, TitlecaseLetter, LowercaseLetter, OtherLetter]
+    isUnicodeDigit :: Char -> Bool
+    isUnicodeDigit ch = generalCategory ch == DecimalNumber
+    -- Despite what the Haskell 2010 Report says, the 'otherwise' case is _not_
+    -- 'isPunctuation ch || isSymbol ch'; GHC has its own split based on general
+    -- category.
+    isHsSymbol :: Char -> Bool
+    isHsSymbol ch
+      | ch `elem` ("(),;[]`{}_\"'" :: [Char]) = False
+      | otherwise = generalCategory ch `elem` hsSymbolCategories
+    hsSymbolCategories :: [GeneralCategory]
+    hsSymbolCategories =
+      [ ConnectorPunctuation,
+        DashPunctuation,
+        OtherPunctuation,
+        MathSymbol,
+        CurrencySymbol,
+        ModifierSymbol,
+        OtherSymbol
+      ]
+
+    isVarIdOrConIdOrReservedId :: String -> Bool
+    isVarIdOrConIdOrReservedId [] = False
+    isVarIdOrConIdOrReservedId (hd : tl) = isSmallOrLarge hd && all isIdRest tl
+      where
+        isIdRest :: Char -> Bool
+        isIdRest ch =
+          isSmallOrLarge ch
+            || isUnicodeDigit ch
+            || ch == '\''
+            || generalCategory ch
+              `elem` [ModifierLetter, NonSpacingMark, LetterNumber, OtherNumber]
+    isVarSymOrConSymOrReservedOpOrDashes :: String -> Bool
+    isVarSymOrConSymOrReservedOpOrDashes [] = False
+    isVarSymOrConSymOrReservedOpOrDashes s = all isHsSymbol s
+
+    -- The list of strings that are @reservedid@ and @reservedop@.
+    reserved :: [String]
+    reserved =
+      [ "case",
+        "class",
+        "data",
+        "default",
+        "deriving",
+        "do",
+        "else",
+        "foreign",
+        "if",
+        "import",
+        "in",
+        "infix",
+        "infixl",
+        "infixr",
+        "instance",
+        "let",
+        "module",
+        "newtype",
+        "of",
+        "then",
+        "type",
+        "where",
+        -- Reserved by GHC with the extensions that Hoogle turns on: forall,
+        -- and the Unicode forms of forall, ::, =>, ->, <-, the linear arrow
+        -- and the two banana brackets.
+        "forall",
+        "\x2200",
+        "\x2237",
+        "\x21d2",
+        "\x2192",
+        "\x2190",
+        "\x22b8",
+        "\x2987",
+        "\x2988",
+        "_",
+        "..",
+        ":",
+        "::",
+        "=",
+        "\\",
+        "|",
+        "<-",
+        "->",
+        "@",
+        "~",
+        "=>"
+      ]

@@ -1,0 +1,24 @@
+# Tests for bo2bloogle, which prints the declarations of .bo files as text
+# for the Bloogle search tool. The tool is installed next to bsc.
+
+set bo2bloogle [which bo2bloogle]
+
+compile_pass Bo2BloogleBsv.bsv
+compile_pass Bo2BloogleDecls.bs
+
+# The output is UTF-8 text also when the locale has another encoding:
+# Bo2BloogleDecls exports an operator that is outside ASCII
+exit_status "env LC_ALL=C $bo2bloogle testpkg Bo2BloogleBsv.bo Bo2BloogleDecls.bo" 0 bo2bloogle.out
+
+# Instances and comments hold compiler-made names; all other lines are compared
+compare_file_filtered bo2bloogle.out {} {-e /^instance\ /d -e /^--/d}
+
+# A name that Haskell reserves is dropped with a comment that says so
+find_n_strings bo2bloogle.out {the name "|" is not valid in Haskell} 1
+
+# The usage text is not an error when it is asked for
+exit_status "$bo2bloogle --help" 0 bo2bloogle-help.out
+find_n_strings bo2bloogle-help.out {Usage: bo2bloogle PACKAGE-NAME PATHS...} 1
+
+# A .bo file in the place of the package name is a mistake, not a name
+exit_status "$bo2bloogle Bo2BloogleBsv.bo Bo2BloogleDecls.bo" 1 bo2bloogle-noname.out

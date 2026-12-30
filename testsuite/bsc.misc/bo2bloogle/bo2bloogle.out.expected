@@ -1,0 +1,33 @@
+@package testpkg
+@version 0
+
+module Bo2BloogleBsv
+data Holder data_
+held :: Holder data_ -> data_
+hold :: Holder data_ -> (data_ -> Action)
+data Stage in_ out
+apply :: Stage in_ out -> (in_ -> out)
+data Packet data_
+payload :: Packet data_ -> data_
+last :: Packet data_ -> Bool
+data Part role_
+who :: Part role_ -> role_
+
+module Bo2BloogleDecls
+data Full a
+first :: Full a -> a
+second :: Full a -> Bool
+data Hidden
+mkHidden :: (Bool -> Hidden)
+data Colour a
+Plain :: Colour a
+Mixed :: a -> Bool -> Colour a
+data Opaque
+mkOpaque :: (Bool -> Opaque)
+class (Eq a) => Sized a n | a -> n
+type family WidthOf a
+width :: (Sized a n) => (a -> (Bit n))
+widen :: (Sized a n, Add n k m) => (a -> (Bit m))
+class Join a
+plain :: (Join a) => (a -> a)
+(∘∘) :: ((b -> c) -> (a -> b) -> a -> c)
