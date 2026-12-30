@@ -140,11 +140,11 @@ vpath %.cxx ../
 
 # -------------------------
 
-$(LIB_PRIM): $(PRIM_OBJS)
+$(LIB_PRIM): version $(PRIM_OBJS) Makefile
 	$(RM) $(LIB_PRIM)
 	$(AR) $(ARFLAGS) $(LIB_PRIM) $(PRIM_OBJS)
 
-$(LIB_KERNEL): $(KERNEL_OBJS)
+$(LIB_KERNEL): version $(KERNEL_OBJS) Makefile
 	$(RM) $(LIB_KERNEL)
 	$(AR) $(ARFLAGS) $(LIB_KERNEL) $(KERNEL_OBJS)
 
