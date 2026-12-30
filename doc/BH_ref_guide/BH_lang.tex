@@ -1494,25 +1494,28 @@ implementation is not in {\BH}.
 
 \index{foreign@\te{foreign} (keyword)|textbf}
 \gram{topDefn}{\term{foreign} \nterm{varId} \term{::} \nterm{type} \opt{ \term{=} \nterm{string} }
-	\opt{ \term{,} \term{(} \many{\nterm{string}} \term{)} }
+	\opt{ \term{,} \term{(} \many{\nterm{string}} \term{,} \nterm{string} \term{)} }
     }
 
 The optional string gives the name of the external ``function'' to
 use.  If no string is given the same name as the {\BH} name is used.
 The optional strings in parentheses are the port names of the {\veri} module
-that implements the function.  Without port names positional arguments
-will be used.
+that implements the function: one name for each argument, then a comma
+and the name of the result port.  Without port names the function is
+not bound to a module, and a call of it becomes a call of a foreign
+function of that name.
 
 Example:
 \begin{verbatim}
- foreign countOnes :: Bit n -> Bit 32 = "pop_count"
+ foreign countOnes :: Bit n -> Bit 32 = "pop_count",("x","count")
 \end{verbatim}
 
 A call to \te{countOnes} will instantiate the {\veri} \te{pop{\US}count}
-module.  It should have the same number of arguments (with the same
-type) as the {\BH} function, {\em and} an additional trailing
-argument which is the result.  If the function is (size) polymorphic
-the instantiated types will be used as {\veri} parameters.
+module.  It should have one input port for each argument of the {\BH}
+function (with the same width) and an output port for the result.  If
+the function is (size) polymorphic the instantiated sizes are passed as
+{\veri} instance parameters, {\em by name}: each parameter has the name
+of a numeric type variable of the declaration.
 
 Example: using the declaration above an action, with the type of \te{x} being \te{Bit 5},
 \begin{verbatim}
@@ -1520,8 +1523,31 @@ Example: using the declaration above an action, with the type of \te{x} being \t
 \end{verbatim}
 will translate to something like
 \begin{verbatim}
-  pop_count #(5) ires1(R_x, I_y);
+  pop_count #(.n(5)) ires1(.x(R_x), .count(I_y));
 \end{verbatim}
+
+Since the parameters are passed by name, these rules apply to a function
+that is bound to a module:
+\begin{itemize}
+\item The module must declare a parameter with the name of each numeric
+type variable of the declaration; the order of the parameters does not
+matter.  A {\veri} tool rejects an instance that names a parameter which
+the module does not have.  Two names that are exchanged are still legal
+{\veri} (a tool reports at most a mismatch of port widths), so check
+that each type variable has the name of the parameter that it stands
+for.  (Earlier versions of the compiler passed the sizes by position.)
+\item The name of each numeric type variable must be a {\veri}
+identifier that is not a {\veri} keyword, so it cannot contain a prime
+(error T0172).  A type variable begins with a lower-case letter or an
+underscore; a module whose parameter names begin with an upper-case
+letter needs a small wrapper module that renames them.
+\item A bit width that depends on a type variable must be that variable
+alone, as in \te{Bit n}.  A computed width such as \te{Bit (TAdd n 1)}
+is rejected (error T0162), because the module would have to repeat the
+computation; give such a width a type variable of its own.  A width
+without type variables, such as \te{Bit 8} or \te{Bit (SizeOf T)}, is
+accepted and passes no parameter.
+\end{itemize}
 
 %\begin{NOTE}
 %This feature may go away, requiring that {\veri} modules be imported

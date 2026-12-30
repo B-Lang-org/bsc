@@ -1,0 +1,41 @@
+package ForeignParams(sysForeignParams) where
+
+-- A foreign function bound to a Verilog module passes its numeric type
+-- arguments as instance parameters NAMED by the type variables.  The
+-- module ForeignParamsMod declares "ow" before "iw", so each result is
+-- wrong if the values are ever passed by position.
+foreign vboth :: Bit iw -> Bit ow = "ForeignParamsMod",("i","o")
+
+-- A type variable of another kind (here the unused argument of a type
+-- synonym) is not a parameter.
+type Tagged tag n = Bit n
+
+foreign vtagged :: Tagged tag iw -> Bit ow = "ForeignParamsMod",("i","o")
+
+-- A width without type variables passes no parameter: "iw" keeps the
+-- default of the module (8).
+foreign vliteral :: Bit 8 -> Bit ow = "ForeignParamsMod",("i","o")
+
+struct Pair =
+    hi :: Bit 3
+    lo :: Bit 5
+  deriving (Bits)
+
+foreign vsizeof :: Bit (SizeOf Pair) -> Bit ow = "ForeignParamsMod",("i","o")
+
+-- Without a port list the function is not bound to a module and takes
+-- no parameters, so the rules for names and widths do not apply.
+foreign vunbound :: Bit n' -> Bit (TAdd n' 1) = "unbound_function"
+
+{-# verilog sysForeignParams #-}
+sysForeignParams :: Module Empty
+sysForeignParams =
+  module
+    rules
+      when True ==>
+        action
+          $display "both    %h" ((vboth (0x5a :: Bit 12)) :: Bit 40)
+          $display "tagged  %h" ((vtagged (0x5a :: Bit 12)) :: Bit 24)
+          $display "literal %h" ((vliteral (0x5a :: Bit 8)) :: Bit 24)
+          $display "sizeof  %h" ((vsizeof (0x5a :: Bit 8)) :: Bit 32)
+          $finish 0

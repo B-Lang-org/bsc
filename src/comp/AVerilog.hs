@@ -1641,7 +1641,7 @@ ubInst :: [VId] -> VId -> VMItem
 ubInst ids mod = VMInst
                  { vi_module_name  = mod,
                    vi_inst_name    = pref verilogInstancePrefix mod,
-                   vi_inst_params  = Right [],
+                   vi_inst_params  = [],
                    vi_inst_ports   = [(i, Just (VEVar i)) | i <- ids]
                  }
 
@@ -1823,10 +1823,7 @@ class VUse a where
 instance VUse VId where
     vuses x = [x]
 
-instance {-# OVERLAPPING #-} VUse String where
-    vuses x = []
-
-instance {-# OVERLAPPABLE #-} (VUse a) => VUse [a] where
+instance (VUse a) => VUse [a] where
     vuses xs = concatMap vuses xs
 
 instance (VUse a) => VUse (Maybe a) where
@@ -1835,10 +1832,6 @@ instance (VUse a) => VUse (Maybe a) where
 
 instance (VUse a, VUse b) => VUse (a,b) where
     vuses (x,y) = vuses x ++ vuses y
-
-instance (VUse a, VUse b) => VUse (Either a b) where
-    vuses (Left es) = vuses es
-    vuses (Right as) = vuses as
 
 instance VUse VMItem where
     vuses (VMDecl d) = vuses d
