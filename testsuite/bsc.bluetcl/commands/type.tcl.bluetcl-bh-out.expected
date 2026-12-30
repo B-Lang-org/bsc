@@ -290,3 +290,5 @@ Prelude.Tuple2 a b
 Test Vector TaggedUnionPoly Array List PreludeBSV Prelude
 TaggedUnion {(TaggedUnionPoly.NSRK :: * -> * -> * -> # -> *) n s r k} polymorphic {members {{{TaggedUnionPoly.Fin n k} N} {{TaggedUnionPoly.Fin s k} S} {{TaggedUnionPoly.Fin r k} R}}} {position {TaggedUnionPoly.bsv 9 3}}
 
+Enum {(OVLAssertions.OVLSeverityLevel :: *)} {members {OVL_FATAL OVL_ERROR OVL_WARNING OVL_INFO DEFAULT ILLEGAL}} {width 3} {position {%/Libraries/OVLAssertions.bsv 17 33 {Library OVLAssertions}}}
+

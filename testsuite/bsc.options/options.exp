@@ -122,7 +122,37 @@ files_exist { simfiles/mkDummyModule.cxx \
 #files_exist simfiles/mkDummyModule.cexe
 }
 
-# Test the above flags with absolute paths?
+# An absolute output directory equal to the working directory must still
+# yield relative file names, even with a trailing slash.
+set absdir [file normalize $here]
+
+if {$vtest == 1} {
+touch DummyModule.bsv
+compile_verilog_pass DummyModule.bsv "" "-vdir $absdir/vfiles"
+find_n_strings [make_bsc_vcomp_output_name DummyModule.bsv] \
+               "Verilog file created: vfiles/mkDummyModule.v" 1
+touch DummyModule.bsv
+compile_verilog_pass DummyModule.bsv "" "-vdir $absdir"
+find_n_strings [make_bsc_vcomp_output_name DummyModule.bsv] \
+               "Verilog file created: ./mkDummyModule.v" 1
+touch DummyModule.bsv
+compile_verilog_pass DummyModule.bsv "" "-vdir $absdir/"
+find_n_strings [make_bsc_vcomp_output_name DummyModule.bsv] \
+               "Verilog file created: ./mkDummyModule.v" 1
+}
+
+if {$ctest == 1} {
+link_objects_pass bfiles/mkDummyModule mkDummyModule "-simdir $absdir"
+find_n_strings [make_bsc_ccomp_output_name mkDummyModule] \
+               "Bluesim object created: ./mkDummyModule.{h,o}" 1
+files_exist { mkDummyModule.cxx mkDummyModule.h mkDummyModule.o }
+# Both spellings must locate the same objects.
+link_objects_pass bfiles/mkDummyModule mkDummyModule "-simdir $absdir/"
+find_n_strings [make_bsc_ccomp_output_name mkDummyModule] \
+               "Bluesim object reused: ./mkDummyModule.{h,o}" 1
+link_objects_pass bfiles/mkDummyModule mkDummyModule \
+                  "-simdir $absdir -parallel-sim-link 2"
+}
 
 
 ###########

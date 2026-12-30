@@ -10,6 +10,9 @@ module FileNameUtil where
 -- ==================================================
 
 import System.Directory
+import Data.List(isPrefixOf, sortOn, stripPrefix)
+import Data.Maybe(mapMaybe)
+import Data.Ord(Down(..))
 import Numeric(showInt)
 
 import Util(rTake)
@@ -159,17 +162,32 @@ mangleFileName s =
 
 -- =====
 
--- This creates a full file path from the relative path and the pwd.
--- The pwd is encoded in the full path using /// (instead of /).
--- This allows either the full or relative path to be extracted for
--- output (in error messages, cross reference info, etc).
--- Paths which were provided absolutely have /// at the beginning.
+-- The /// marker separates the directory from the name used in diagnostics.
+-- Encoding the working directory as "." keeps it out of .bo and .ba files.
+-- The full name remains valid because bsc never changes directory.
+-- Only a literal directory prefix matches.  Symlinks and alternate spellings
+-- of that prefix keep their absolute names, as do paths outside the directory.
+-- An `include position keeps the name found on the search path, which can
+-- be absolute even for a file under the working directory.
 
 createEncodedFullFilePath :: FilePath -> FilePath -> FilePath
 createEncodedFullFilePath filePath pwd
-    | head (filePath ++ " ") == '/'     = "//" ++ filePath
-    | take 2 (filePath ++ "  ") == "./" = pwd ++ "///" ++ (drop 2 filePath)
-    | otherwise                         = pwd ++ "///" ++ filePath
+    | "/" `isPrefixOf` filePath =
+        case (null pwd', filePath == pwd', stripPrefix (pwd' ++ "/") filePath) of
+          (False, True, _)        -> ".///."
+          (False, _, Just rel)    -> ".///" ++ relPart rel
+          _                       -> "//" ++ filePath
+    | "./" `isPrefixOf` filePath = ".///" ++ (drop 2 filePath)
+    | otherwise                  = ".///" ++ filePath
+  where pwd' = trimSlashes pwd
+        -- An empty or slash-prefixed suffix would put an appended file
+        -- name under / when decoded.  The directory itself needs ".".
+        relPart rel = case dropWhile (== '/') rel of
+                        ""   -> "."
+                        rel' -> rel'
+
+trimSlashes :: FilePath -> FilePath
+trimSlashes = reverse . dropWhile (== '/') . reverse
 
 -- /// is replaced with /
 getFullFilePath :: FilePath -> FilePath
@@ -201,6 +219,23 @@ getRelativeFilePathInternal path =
     in if (prefix == "///")
        then drop 3 rest
        else getRelativeFilePathInternal (drop 1 rest)
+
+-- Only the .ba copy of a flag may use "." for the working directory
+-- or "%" for the installation.  Runtime flags need their original paths.
+storedPath :: FilePath -> FilePath -> FilePath -> FilePath
+storedPath pwd bsdir path =
+    let -- The innermost matching directory wins.  Stable sorting gives
+        -- the installation precedence when the two directories coincide.
+        anchors = sortOn (Down . length . fst)
+                    [ (d, a) | (dir, a) <- [(bsdir, "%"), (pwd, ".")]
+                             , let d = trimSlashes dir, not (null d) ]
+        under (d, a)
+            | path == d = Just a
+            | Just rel <- stripPrefix (d ++ "/") path = Just (a ++ "/" ++ rel)
+            | otherwise = Nothing
+    in  case mapMaybe under anchors of
+          (p:_) -> p
+          []    -> path
 
 -- =====
 
