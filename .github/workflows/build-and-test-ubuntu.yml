@@ -49,13 +49,11 @@ jobs:
         uses: haskell/ghcup-setup@v1
         with:
           ghc: ${{ inputs.ghc_version }}
-          cabal: recommended
-      # Until BSC uses cabal to build, pre-install these packages
-      - name: Install Haskell dependencies
+          cabal: 3.16.1.0
+      # The cabal build fetches the compiler's Haskell libraries from Hackage
+      - name: Update the package index
         shell: bash
-        run: |
-          cabal update
-          cabal v1-install old-time regex-compat split strict-concurrency syb
+        run: cabal update
       # Restore previous ccache cache of compiled object files. Use a SHA
       # in the key so that a new cache file is generated after every build,
       # and have the restore-key use the most recent.
@@ -94,7 +92,27 @@ jobs:
             fi
 
           make -j ${CORES} GHCJOBS=2 GHCRTSFLAGS='+RTS -M5G -A128m -RTS' install-src
+
+          # Also build and install the other programs of the package, so
+          # that the link check below sees all of them
+          make -C src/comp -j ${CORES} GHCJOBS=2 GHCRTSFLAGS='+RTS -M5G -A128m -RTS' install-extra
+
           tar czf inst.tar.gz inst
+      - name: Check which programs link Tcl and the solvers
+        run: |
+          # All programs link one library: only bluetcl may need libtcl,
+          # and only bsc and bluetcl may need the solver libraries
+          for name in bsc bluetcl bsc2bsv bsv2bsc dumpba dumpbo showrules vcdcheck; do
+            needed=$(readelf -d "inst/bin/$name")
+            for lib in libtcl libstp libyices; do
+              case "$lib:$name" in
+                libtcl:bluetcl | libstp:bsc | libstp:bluetcl | libyices:bsc | libyices:bluetcl) want=yes ;;
+                *) want=no ;;
+              esac
+              if echo "$needed" | grep -q "NEEDED.*$lib"; then have=yes; else have=no; fi
+              [ "$have" = "$want" ] || { echo "$name: needs $lib: $have (expected: $want)"; exit 1; }
+            done
+          done
       - name: CCache stats
         env:
           CCACHE_DIR: ${{ GITHUB.WORKSPACE }}/ccache
@@ -121,8 +139,8 @@ jobs:
           popd
       # Check that .ghci has all the right flags to load the source.
       # This is important for text editor integration & tools like ghcid
-      # NB after Build, which generates BuildVersion.hs and Warmup.hs and
-      # builds stp, yices and htcl.
+      # NB after Build: .ghci loads Warmup from the built library (-package bsc),
+      # BuildVersion.hs from src/comp, and links the solvers from inst/lib/SAT.
       - name: Check GHCI :load
         run: |
           cd src/comp
