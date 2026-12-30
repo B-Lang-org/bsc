@@ -14,13 +14,14 @@ compare_file ContextOnClassSubset.bs.bsc-out
 
 compile_pass TypeClassMethodWithContext.bs
 
-# A locally generalized binding creates two equivalent dictionary predicates,
-# which are joined into one forwarding edge.  Instantiate the binding at two
-# different phantom stages and widths, using observably different dictionaries.
+# Type checking inlines simple aliases. Both calls must use the binding's
+# own generalized dictionary, including the calls inside relay.
 compile_pass DictForwardingMultiInst.bsv \
     {-let-gen -dtypecheck=DictForwardingMultiInst.typecheck.out -dliftdicts=DictForwardingMultiInst.liftdicts.out} 1
 find_regexp DictForwardingMultiInst.typecheck.out \
-    {_tcdict[0-9]+[ \t]*=[ \t]+_tcdict[0-9]+[ \t]*;}
+    {(?s)\mtwice (_tcdict[0-9]+)\s*=.*?\(DictForwardingMultiInst\.stamp\s+\S+\s+\S+\s+\1\s+value\)\s+\(DictForwardingMultiInst\.stamp\s+\S+\s+\S+\s+\1\s+value\)}
+find_regexp DictForwardingMultiInst.typecheck.out \
+    {(?s)\mrelay (_tcdict[0-9]+)\s*=.*?\(twice\s+\S+\s+\S+\s+\1\s+value\).*?\(twice\s+\S+\s+\S+\s+\1\s+value\)}
 find_regexp_fail DictForwardingMultiInst.liftdicts.out \
     {_tcdict[0-9]+[ \t]*=[ \t]+_tcdict[0-9]+[ \t]*;}
 test_c_veri_bsv_modules_options DictForwardingMultiInst {} {-let-gen} \

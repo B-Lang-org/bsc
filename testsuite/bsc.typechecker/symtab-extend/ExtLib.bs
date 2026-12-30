@@ -1,0 +1,21 @@
+package ExtLib where
+
+-- Imported by the tests of this directory.  The instances below have
+-- contexts over classes for which the importing package derives instances.
+
+data Wrap a = Wrap a
+  deriving (Bits)
+
+class Describe a where
+  describe :: a -> Integer
+
+instance (Eq a) => Describe (Wrap a) where
+  describe (Wrap x) = if x == x then 1 else 0
+
+data Raw a = Raw (Bit (SizeOf a))
+
+uncook :: (Bits a sa) => a -> Raw a
+uncook x = Raw (pack x)
+
+needsRep :: (Generic a Bool) => a -> Bool
+needsRep _ = True

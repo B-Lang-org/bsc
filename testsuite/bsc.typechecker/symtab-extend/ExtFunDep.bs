@@ -1,0 +1,13 @@
+package ExtFunDep where
+
+-- The context Generic Color Bool comes from the type of an imported
+-- function.  The Generic instance of Color is added to the symbol table
+-- after the import, and its representation type is not Bool: the report
+-- must name that instance.
+
+import ExtLib
+
+data Color = Red | Green | Blue
+
+x :: Bool
+x = needsRep Red

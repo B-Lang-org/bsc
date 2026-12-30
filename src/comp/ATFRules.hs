@@ -31,7 +31,6 @@ import qualified Data.Map as M
 import qualified Data.IntMap.Strict as IM
 import qualified Data.IntSet as IS
 import Data.IORef(IORef, newIORef, readIORef, atomicModifyIORef')
-import Data.List(foldl')
 import Data.Maybe(fromMaybe, isJust)
 import Control.Monad(foldM, guard)
 import System.IO.Unsafe(unsafePerformIO, unsafeDupablePerformIO)
@@ -329,7 +328,9 @@ solveCtx :: ATFRules -> Int -> M.Map Id IType -> [Pred]
          -> Maybe (M.Map Id IType)
 solveCtx rules@(ATFRules _ symt _) fuel binds0 ctx = do
     guard (fuel > 0)
-    let curClass c = fromMaybe c (findSClass symt (name c))
+    let curClass c = case findSClass symt (name c) of
+                   Just c' | name c' == name c -> c'
+                   _ -> c
         pats = [ (curClass c, map cvtType ts) | IsIn c ts <- ctx ]
     loop fuel binds0 pats
   where

@@ -80,8 +80,9 @@ test_c_veri_bsv OverlapCtxReduce
 #
 compile_pass_no_warning SelfRecursiveInstance.bsv \
     {-dtypecheck=SelfRecursiveInstance.typecheck.out -dliftdicts=SelfRecursiveInstance.liftdicts.out}
+# The recursive instance must take its own dictionary after alias inlining.
 find_regexp SelfRecursiveInstance.typecheck.out \
-    {let \{ _tcdict[0-9]+ ::[^\n]*;\n[ \t]*_tcdict[0-9]+[ \t]*=[ \t]+_tcdict[0-9]+[ \t]*;\n[ \t]*_tcdict[0-9]+ ::}
+    {let \{ (_tcdict[0-9]+) :: SelfRecursiveInstance\.MyEq [^\n]*;\s+\1\s*=\s+SelfRecursiveInstance\.SelfRecursiveInstance\.MyEq~\S+\s+\S+\s+\1;}
 find_regexp_fail SelfRecursiveInstance.liftdicts.out \
     {_tcdict[0-9]+[ \t]*=[ \t]+_tcdict[0-9]+[ \t]*;}
 compile_pass_no_warning SelfRecursiveInstance.bsv {-no-lift-dicts}

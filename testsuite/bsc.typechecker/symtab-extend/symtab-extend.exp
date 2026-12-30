@@ -1,0 +1,19 @@
+# The symbol tables after GenWrap, Deriving and CtxReduce extend the
+# initial table.  What an import brings in is converted once, for the
+# initial table, so a class inside an imported type or instance context
+# carries the instances of that table only.  These sources need an
+# instance that Deriving adds and reach it through such a class.  Each is
+# compiled twice: with the default, and with -rebuild-symtab, which builds
+# every table from scratch.
+
+foreach opts {{} {-rebuild-symtab}} {
+    erase ExtLib.bo
+    erase ExtDerived.bo
+
+    # the context of an imported instance needs derived Eq and Bits instances
+    compile_verilog_pass ExtDerived.bs {} $opts
+
+    # the type of an imported function needs a Generic instance that
+    # conflicts with the derived one, and the report names the derived one
+    compile_fail_error ExtFunDep.bs T0159 1 $opts
+}
