@@ -1,0 +1,20 @@
+package UseWriteBin where
+
+import Vector
+import WriteBin
+
+-- Uses each definition that WriteBin exports, so that every lazy def
+-- body of WriteBin.bo is decoded (container.exp)
+
+{-# verilog sysUseWriteBin #-}
+sysUseWriteBin :: Module Empty
+sysUseWriteBin = module
+    cnt :: Reg (UInt 8) <- mkReg 0
+    cmd :: Reg (Cmd 16) <- mkReg (Cmd { op = Sub; lhs = 7; rhs = 3 })
+    rules
+      "show": when cnt < 6 ==>
+        action
+          cnt := cnt + 1
+          cmd := advance cnt cmd
+          $display "%0d %h %h" cnt (eval cmd) (pack (step (replicate cmd)))
+      "done": when cnt == 6 ==> $finish 0
