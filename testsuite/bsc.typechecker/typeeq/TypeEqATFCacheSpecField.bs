@@ -1,0 +1,27 @@
+package TypeEqATFCacheSpecField where
+
+import TypeEqATFCacheSpecFieldLib
+
+-- A more specific instance than the one behind the imported cache entry.
+instance Pick (OkTag, OkTag) 4 where
+  encodePick _ = 4'hA
+
+class Marker a where {}
+instance Marker Bool where {}
+
+-- Every use here is under an explicit context, so this package adds no
+-- cache entry of its own, and the field type is not written here: the
+-- library functions make the values.  The widths follow the instance above.
+underGiven :: (Marker a) => a -> Reg (Bit 4) -> Action
+underGiven _ r = do
+  useUnknown r (OkTag, OkTag)
+  showOnes (OkTag, OkTag)
+
+{-# verilog sysTypeEqATFCacheSpecField #-}
+sysTypeEqATFCacheSpecField :: Module Empty
+sysTypeEqATFCacheSpecField = module
+  r :: Reg (Bit 4) <- mkRegU
+  rules
+    "run": when True ==> do
+      underGiven True r
+      $finish 0

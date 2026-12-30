@@ -1,0 +1,22 @@
+package TypeEqDeferredUntouchableNeg where
+
+class PickType a tag | tag -> a where
+  pickVal :: tag -> a -> Bool
+
+instance PickType (Bit 8) Bool where
+  pickVal _ x = x == 0
+
+struct Arm b =
+  runArm :: (TypeEq b Bool) => () -> Bool
+
+-- Inside arm, PickType u Bool defers because u (sink's argument type) is an
+-- untouchable outer metavariable; deferring PickType u Bool out to bad must be
+-- rejected with T0175 rather than solving u := Bit 8 outside the scope.
+bad :: b -> Arm b
+bad _ =
+  letseq sink z = True
+         useSink :: (PickType t Bool) => (t -> Bool) -> Bool
+         useSink _ = True
+         arm :: (TypeEq b Bool) => () -> Bool
+         arm _ = useSink sink
+  in Arm { runArm = arm }

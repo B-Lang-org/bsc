@@ -1,0 +1,7 @@
+package TypeEqStrCatNeg where
+
+-- TStrCat is not injective: TStrCat "a" "bc" == TStrCat "ab" "c",
+-- so given TypeEq (TStrCat a b) (TStrCat c d) must NOT equate a with c.
+forge :: (TypeEq (TStrCat a b) (TStrCat c d)) =>
+         StrArg a -> StrArg b -> StrArg c -> StrArg d -> StrArg c
+forge x _ _ _ = x

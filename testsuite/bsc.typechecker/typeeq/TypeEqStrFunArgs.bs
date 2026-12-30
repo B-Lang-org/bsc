@@ -1,0 +1,32 @@
+package TypeEqStrFunArgs where
+
+data (SP :: $ -> *) s = SP
+
+-- Two applications of the same string function unify by their arguments.
+idCat :: SP (TStrCat a b) -> SP (TStrCat a b)
+idCat x = x
+
+m1 :: SP (TStrCat "x" c) -> SP (TStrCat "x" c)
+m1 v = idCat v
+
+m2 :: SP (TStrCat a b) -> SP (TStrCat a b)
+m2 v = idCat v
+
+idN :: SP (TNumToStr n) -> SP (TNumToStr n)
+idN x = x
+
+m3 :: SP (TNumToStr k) -> SP (TNumToStr k)
+m3 v = idN v
+
+-- the two halves are recovered from the argument type
+halves :: SP (TStrCat a b) -> (SP a, SP b)
+halves _ = (SP, SP)
+
+name :: SP s -> String
+name _ = stringOf s
+
+m4 :: SP c -> String
+m4 v = let p :: SP (TStrCat "pre_" c)
+           p = SP
+           (l, r) = halves p
+       in  name l

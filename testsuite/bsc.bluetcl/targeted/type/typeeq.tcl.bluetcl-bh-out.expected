@@ -1,0 +1,7 @@
+TypeEqAlias PreludeBSV Prelude
+----------
+Typeclass {(Prelude.TypeEq :: * -> * -> *) _v100 _v101} {dependencies {{_v100 determines _v101} {_v101 determines _v100}}} coherent {members {}}
+----------
+Typeclass {(Prelude.TypeEq :: $ -> $ -> *) _v100 _v101} {dependencies {{_v100 determines _v101} {_v101 determines _v100}}} coherent {members {}}
+----------
+Alias {(TypeEqAlias.SatDict :: *)} {Prelude.TypeEq "hello" "hello"} {position {TypeEqAlias.bs 4 5}}

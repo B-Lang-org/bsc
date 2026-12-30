@@ -1,0 +1,4 @@
+package TypeEqOpenWorldLib where
+
+class Rel a b | a -> b where {}
+instance Rel Bool Bool where {}

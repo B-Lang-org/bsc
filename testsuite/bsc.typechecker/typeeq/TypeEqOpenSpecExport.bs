@@ -1,0 +1,40 @@
+package TypeEqOpenSpecExport where
+
+-- 1. Open-world class whose visible instance has a type variable in its FD input:
+-- a client package may legally add a more-specific specialization with a
+-- different output (e.g. `instance Rel (Maybe Fresh) Integer`).
+class Rel a b | a -> b where {}
+instance Rel (Maybe t) Bool where {}
+
+-- 2. A class with an associated type, and a ground FD input (KeyTag).
+data KeyTag = KeyTag
+
+class HasOut k v | k -> v where
+  type OutTy k = v
+
+instance HasOut Bool Bool where {}
+
+-- Single justified abstract ATF projection (one-way rewrite OutTy k -> v)
+projOut :: (HasOut k v) => k -> OutTy k -> v
+projOut _ v = v
+
+-- Enclosing function supplies TypeEq a Bool, so interface method `when` guard
+-- (including a nested local TypeEq definition) sees the enclosing equality.
+interface GuardedEqIfc a =
+  pingOk :: (TypeEq a Bool) => a -> Bool
+
+mkGuardedOk :: (TypeEq a Bool) => a -> GuardedEqIfc a
+mkGuardedOk x =
+  interface GuardedEqIfc
+    pingOk _ = True when
+      (let h :: (TypeEq t Bool) => t -> Bool
+           h _ = x
+       in  h True)
+
+-- 3. An instance at the ground FD input, with a premise (see
+-- TypeEqPremiseOpaqueNeg).
+class Need t where {}
+instance Need Bool where {}
+
+class SealedPremise a b | a -> b where {}
+instance (Need (OutTy KeyTag)) => SealedPremise KeyTag (Bool -> Bool) where {}

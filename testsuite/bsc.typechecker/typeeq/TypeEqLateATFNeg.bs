@@ -1,0 +1,22 @@
+package TypeEqLateATFNeg where
+
+data KeyTag = KeyTag
+
+class Seal k v | k -> v where {}
+instance Seal KeyTag (Bool -> Bool) where {}
+
+class HasKey t k | t -> k where
+  type KeyOf t = k
+
+class (Seal (KeyOf t) b) => SubSeal t b where {}
+
+struct Box t b =
+  unBox :: b
+
+-- The inner proviso makes `KeyOf t` equal to KeyTag, which is the FD input of
+-- the outer superclass `Seal (KeyOf t) b`.  That does not make `b` a function.
+outer :: (SubSeal t b) => t -> b -> Box t b
+outer _ v =
+  let inner :: (HasKey t KeyTag) => b
+      inner x = not x
+  in  Box { unBox = v }

@@ -159,15 +159,25 @@ analyzeType' flags symtab unqual_ty primpair_is_interface = doRight analyze (kin
              else -- Right OverApplied
                   -- (this can't happen, because kindCheck catches it)
                   Left [(pos, EStrKindArg)]
-         (TCon (TyCon i _ _), as) ->
+         (TCon (TyCon i mk _), as) ->
              -- the other fields are bogus before typechecking
-             analyzeTCon t i as
+             analyzeTCon t i mk as
 
-    analyzeTCon :: CType -> Id -> [CType] -> Either [EMsg] TypeAnalysis
-    analyzeTCon t i as | (i == idArrow noPosition) =
+    analyzeTCon :: CType -> Id -> Maybe Kind -> [CType] -> Either [EMsg] TypeAnalysis
+    analyzeTCon t i _ as | (i == idArrow noPosition) =
         -- XXX check for full application?
         Right Function
-    analyzeTCon t i as =
+    -- The kind-specific classes of TypeEq share the entry of TypeEq;
+    -- the kind is the one that the name of the class carries.
+    analyzeTCon t i mk as | isTypeEqDictId i && i /= idTypeEq =
+        case (findType symtab idTypeEq) of
+          Just (TypeInfo (Just qi) k vs tisort _) ->
+              let k' = case mk of
+                         Just kk -> kk
+                         Nothing -> k
+              in  analyzeNonNumTCon t qi k' vs as (null (tv as)) tisort
+          _ -> Right Unknown
+    analyzeTCon t i _ as =
        -- look up the type
        case (findType symtab i) of
          Nothing -> Right Unknown

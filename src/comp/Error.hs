@@ -2158,12 +2158,13 @@ getErrorText (ETypeEqImpossible t1 t2) =
 
 getErrorText (EOuterTyVarUntouchable subj) =
     (Type 175, empty,
-     s2par ((if null subj
-             then "An expression"
-             else "The expression " ++ quote subj) ++
-            " inside a local type-refinement scope would constrain an " ++
-            "unannotated outer type variable.  Add an explicit type signature " ++
-            "to the enclosing binding or expression."))
+     let ctxs = if isClassic() then "contexts" else "provisos"
+     in  s2par ((if null subj
+                 then "An expression"
+                 else "The expression " ++ quote subj) ++
+                " inside a definition whose " ++ ctxs ++ " imply a type equality " ++
+                "would constrain an unannotated outer type variable.  Add an " ++
+                "explicit type signature to the enclosing binding or expression."))
 
 getErrorText ECannotDeclareTypeEqInstance =
     (Type 176, empty,

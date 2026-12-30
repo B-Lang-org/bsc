@@ -1,0 +1,6 @@
+package TypeEqStrNumToStrNeg where
+
+data (StrArg :: $ -> *) s = StrArg
+
+bad :: StrArg s -> StrArg (TNumToStr n)
+bad x = x

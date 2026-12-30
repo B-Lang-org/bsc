@@ -1,0 +1,38 @@
+package TypeEqOuterAnnotated where
+
+struct ArmB a =
+  runArmB :: (TypeEq a Bool) => () -> Bool
+
+useB :: (Bool, t) -> (t -> Bool) -> Bool
+useB (_, y) k = k y
+
+useI :: (Integer, t) -> (t -> Bool) -> Bool
+useI (_, y) k = k y
+
+demoB :: (a, a) -> ArmB a
+demoB p =
+  letseq sink :: a -> Bool
+         sink _ = True
+         armB :: (TypeEq a Bool) => () -> Bool
+         armB _ = useB p sink
+         armI :: (TypeEq a Integer) => () -> Bool
+         armI _ = useI p sink
+  in ArmB { runArmB = armB }
+
+-- An ordinary class constraint without functional dependencies (Eq a) must
+-- not set an untouchability mark that freezes outer inference on sink.
+demoOrdFree :: a -> Bool
+demoOrdFree x =
+  letseq sink _ = True
+         inner :: (Eq a) => a -> Bool
+         inner y = sink False && (x == y)
+  in sink False
+
+sysTypeEqOuterAnnotated :: Module Empty
+sysTypeEqOuterAnnotated = module
+  rules
+    "run": when True ==> do
+      let b1 = (demoB (True, False)).runArmB ()
+          b2 = demoOrdFree (8'h42 :: Bit 8)
+      $display "b1=%0d b2=%0d" b1 b2
+      $finish 0

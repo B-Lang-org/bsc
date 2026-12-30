@@ -61,7 +61,8 @@ import Id
 import IdPrint
 import PreStrings (fsAcute)
 import PreIds(idPrimUnit, idPrimPair, idIsModule,
-              idAction, idActionValue, idPrimSelectFn, id_read)
+              idAction, idActionValue, idPrimSelectFn, id_read,
+              idTypeEq, isTypeEqDictId)
 import CType
 import VModInfo
 import SchedInfo
@@ -1256,7 +1257,10 @@ instance PVPrint TyVar where
     pvPrint d _ (TyVar i _ _) = pvpId d i
 
 instance PVPrint TyCon where
-    pvPrint d _ (TyCon i _ _) = pvpId d i
+    pvPrint d _ (TyCon i _ _)
+        | d /= PDDebug && isTypeEqDictId i =
+            pvpId d (setIdPosition (getPosition i) idTypeEq)
+        | otherwise = pvpId d i
     pvPrint d _ (TyNum i _) = text (itos i)
     pvPrint d _ (TyStr s _) = text (show s)
 

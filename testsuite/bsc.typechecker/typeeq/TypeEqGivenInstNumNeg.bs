@@ -1,0 +1,14 @@
+package TypeEqGivenInstNumNeg where
+
+import TypeEqGivenInstLib
+
+data KeyTag = KeyTag
+
+-- more specific instance for a type of this package
+instance SizeFor (Maybe KeyTag) 4 where
+  szId _ x = x
+
+-- `applyFn (Fn { run = castW })` calls castW with the dictionary of the
+-- general instance (n = 8), so the proviso must not be read as n = 4.
+castW :: (TypeEq a (Maybe KeyTag), SizeFor a n) => a -> Bit n -> Bit 4
+castW _ x = x

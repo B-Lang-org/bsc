@@ -1,0 +1,17 @@
+package TypeEqEnclosingNoEqNeg where
+
+data EnclTag = EnclTag
+
+class Marker a where
+  mark :: a -> Bit 8
+
+class (Rel :: * -> # -> *) a n | a -> n where {}
+
+-- A nested definition with its own signature does not use the provisos of
+-- the enclosing definition, whatever classes those provisos name.  Only a
+-- TypeEq proviso makes the enclosing provisos available.
+useOuter :: (Marker EnclTag, Rel EnclTag 16) => () -> Bit 8
+useOuter _ =
+  let inner :: () -> Bit 8
+      inner _ = mark EnclTag
+  in inner ()

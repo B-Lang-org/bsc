@@ -1,0 +1,29 @@
+package TypeEqWanted where
+
+same :: (TypeEq a b) => a -> b -> Bool
+same _ _ = True
+
+sameMaybe :: (TypeEq (Maybe a) (Maybe Bool)) => a -> Bool
+sameMaybe x = not x
+
+sameNum :: (TypeEq n 8) => Bit n -> Bit 8
+sameNum x = x
+
+-- Bare reference exercising reflexive variable-side dictionary specialization
+-- without an outer application's updateContexts pass.
+witness :: (TypeEq a Bool) => Bool
+witness = True
+
+useWitness :: Bool
+useWitness = witness
+
+sysTypeEqWanted :: Module Empty
+sysTypeEqWanted = module
+  rules
+    "run": when True ==> do
+      let b1 = same True False
+          b2 = sameMaybe False
+          b3 = useWitness
+          v  = sameNum (8'hA5)
+      $display "b1=%0d b2=%0d b3=%0d v=%0h" b1 b2 b3 v
+      $finish 0

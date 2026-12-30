@@ -1,0 +1,26 @@
+package TypeEqRegAction where
+
+-- The content type of the register is known only through the TypeEq
+-- context.  The reads and the write of r go through the implicit _read
+-- and _write at the refined type, and each firing of the rule runs the
+-- ActionValue once.
+
+bump :: (TypeEq a (Bit 8)) => Reg a -> ActionValue a
+bump r = do
+    r := r + 1
+    return r
+
+{-# verilog sysTypeEqRegAction #-}
+sysTypeEqRegAction :: Module Empty
+sysTypeEqRegAction =
+  module
+    r :: Reg (Bit 8) <- mkReg 5
+    n :: Reg (Bit 2) <- mkReg 0
+    rules
+      "step": when n < 3 ==> do
+          v <- bump r
+          $display "v=%0d r=%0d" v r
+          n := n + 1
+      "done": when n == 3 ==> do
+          $display "final r=%0d" r
+          $finish 0

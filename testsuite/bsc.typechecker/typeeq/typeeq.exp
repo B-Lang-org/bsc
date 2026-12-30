@@ -1,0 +1,191 @@
+# Tests for poly-kinded TypeEq and local equality scopes
+
+test_c_veri TypeEqWanted
+test_c_veri_bsv TypeEqWantedBSV
+compile_fail_error TypeEqWantedNeg.bs T0187
+
+test_c_veri TypeEqKinds
+
+# Verify that CtxRed preserves declared TypeEq provisos and dictionary lambdas
+if { $vtest == 1 } {
+    compile_verilog_pass TypeEqCtxRedKeep.bs sysTypeEqCtxRedKeep "-dctxreduce -dinternal"
+    find_regexp [make_bsc_vcomp_output_name TypeEqCtxRedKeep.bs] {asBool :: \(Prelude\.TypeEq}
+    find_regexp [make_bsc_vcomp_output_name TypeEqCtxRedKeep.bs] {TypeEqCtxRedKeep\.asBool :: .*Prelude\.TypeEq}
+}
+test_c_veri TypeEqCtxRedKeep
+
+test_c_veri TypeEqSymmetry
+
+# Non-injective type functions and variable-headed applications:
+# whole-term equalities succeed (with symmetry and transitivity), while
+# argument projection and recursive self-proofs are rejected.
+test_c_veri TypeEqOpaquePositive
+compile_fail_error TypeEqStrCatNeg.bs T0020
+compile_fail_error TypeEqVarAppNeg.bs T0020
+compile_fail_error TypeEqStrRecFwdNeg.bs T0187
+compile_fail_error TypeEqStrRecRevNeg.bs T0187
+compile_fail_error TypeEqStrNumToStrNeg.bs T0187
+compile_fail_error TypeEqStrOccursRecNeg.bs T0187
+compile_pass TypeEqStrFunArgs.bs
+compile_pass TypeEqStrOrder.bs
+
+# Relational / incoherent / uncovered-FD / zero-multiplier provisos must not
+# manufacture output equalities; uncovered outputs must terminate cleanly.
+compile_fail_error TypeEqRelIncoherentNeg.bs T0020
+compile_fail_error TypeEqUncoveredFDNeg.bs T0020
+compile_fail_error TypeEqNoInstFDNeg.bs T0081
+compile_fail_error TypeEqMulZeroNeg.bs T0131
+compile_fail_error TypeEqMulZeroScopeNeg.bs T0131
+compile_pass TypeEqOpenWorldLib.bs
+compile_fail_error TypeEqOpenWorldAbstractNeg.bs T0020
+compile_fail_error TypeEqUnsafeATF1Neg.bs T0020
+compile_fail_error TypeEqUnsafeATF2Neg.bs T0020
+compile_fail_error TypeEqUnsafeATFEq1Neg.bs T0020
+compile_fail_error TypeEqUnsafeATFEq2Neg.bs T0020
+test_c_veri TypeEqUncoveredTerm
+
+# A register read, a register write and an ActionValue under a TypeEq context
+test_c_veri TypeEqRegAction
+compile_fail_error TypeEqUncoveredValNeg.bs T0020
+
+# A proviso is never improved from an instance: the caller builds the
+# dictionary and may use an instance that the defining package cannot see.
+compile_fail_error TypeEqGivenInstNeg.bs T0020
+compile_pass TypeEqGivenInstLib.bs
+compile_fail_error TypeEqGivenInstNumNeg.bs T0131
+compile_fail_error TypeEqGivenInstFieldNeg.bs T0131
+compile_fail_error TypeEqGivenInstBitsNeg.bs T0131 2
+compile_fail_error TypeEqLateATFNeg.bs T0084
+
+# Outer unsolved metavariables are untouchable inside local equality scopes
+# (both arm orders, both residual orders, and deferred class obligations), while
+# FD-free classes (Eq) and annotated bindings succeed.
+compile_fail_error TypeEqOuterUntouchable.bs T0175 2
+compile_fail_error TypeEqOuterUntouchableRev.bs T0175 2
+compile_fail_error TypeEqOuterNumUntouchableNeg.bs T0175
+compile_fail_error TypeEqResidualOrder1Neg.bs T0175
+compile_fail_error TypeEqResidualOrder2Neg.bs T0175
+compile_fail_error TypeEqDeferredUntouchableNeg.bs T0175
+compile_fail_error TypeEqGroundUntouchableNeg.bs T0175
+test_c_veri TypeEqOuterAnnotated
+
+# A definition with provisos and no TypeEq proviso is not an equality scope:
+# outer type variables stay inferable, and the enclosing provisos stay hidden
+# from a nested definition that has its own signature.
+compile_pass TypeEqNestedProvisoBSV.bsv
+compile_pass TypeEqNestedProviso.bs
+compile_fail_error TypeEqEnclosingNoEqNeg.bs T0031
+compile_fail_error TypeEqEnclosingNoEqNegBSV.bsv T0031
+compile_fail_error TypeEqNumClashNeg.bsv T0131
+
+# Enclosing class givens, superclasses,
+# associated types + TypeEq in both proviso orders, and binder shadowing
+test_c_veri TypeEqOuterGiven
+test_c_veri TypeEqSuperclass
+compile_object_pass TypeEqOpenSpecExport.bs
+compile_fail_error TypeEqOpenSpecNeg.bs T0020
+compile_fail_error TypeEqOpenSpecGroundNeg.bs T0020
+compile_fail_error TypeEqPremiseOpaqueNeg.bs T0081
+compile_fail_error TypeEqPairwiseAbstractATFNeg.bs T0020
+compile_fail_error TypeEqPairwiseAbstractATFNeg2.bs T0020
+compile_fail_error TypeEqPairwiseNoEqNeg.bs T0020
+compile_fail_error TypeEqMethodReadyNeg.bs T0020
+compile_fail_error TypeEqMethodReadyNestedNeg.bs T0020
+test_c_veri TypeEqOpenSpecClient
+test_c_veri TypeEqAssocOrder
+test_c_veri TypeEqGhcCases
+test_c_veri TypeEqRefinementCases
+compile_fail_error TypeEqShadowBinderNeg.bs T0131
+compile_pass TypeEqGivenATF.bs
+compile_pass TypeEqGivenATFLib.bs
+test_c_veri TypeEqGivenATFClient
+compile_pass TypeEqClassChain.bs
+compile_pass TypeEqGivenConflict.bs
+compile_pass TypeEqQuantified.bs
+
+# Arrow-typed TypeEq refinement and direct clause decomposition
+test_c_veri TypeEqApplyArrow
+
+# Type synonyms (including parameter-dropping synonyms)
+test_c_veri TypeEqSynonym
+test_c_veri TypeEqPhantomSyn
+compile_fail_error TypeEqSynonymNeg.bs T0020
+
+# Impossible TypeEq givens (distinct injective constructors or rigid occurs check)
+compile_fail_error TypeEqImpossibleNeg.bs T0188
+compile_fail_error TypeEqOccursNeg.bs T0188
+
+# Sibling equality scopes do not leak across definitions
+test_c_veri TypeEqSiblings
+test_c_veri TypeEqNumSiblings
+test_c_veri_bsv TypeEqOuterLetHelperBSV
+
+# Separate compilation (.bo round-trip across kinds *, #, $, * -> *, and type-valued TypeEq)
+compile_pass TypeEqExport.bs
+test_c_veri TypeEqImport
+compile_pass TypeEqTypeValuedExport.bs
+test_c_veri TypeEqTypeValuedImport
+compile_fail_error TypeEqPrintNeg.bs T0020
+find_n_strings [make_bsc_output_name TypeEqPrintNeg.bs] "Wrap Prelude.TypeEq" 1
+find_n_strings [make_bsc_output_name TypeEqPrintNeg.bs] "TypeEq_" 0
+test_c_veri TypeEqPrintType
+
+# User-declared TypeEq instances are forbidden; local TypeEq class shadowing still works
+compile_fail_error TypeEqUserInstNeg.bs T0176
+test_c_veri TypeEqShadowPkg
+
+# tsATFCache publication: the closed coherent OkTag result hits the cache
+# across .bo import during elaboration; local, enclosing, and incoherent proofs
+# never hit the cache (and coherent width 8 is preserved over incoherent 16).
+compile_fail_error TypeEqATFCacheIso.bs T0032
+compile_pass TypeEqATFCacheExport.bs "-incoherent-instance-matches -suppress-warnings T0158"
+if { $vtest == 1 } {
+    compile_verilog_pass TypeEqATFCacheImport.bs sysTypeEqATFCacheImport "-trace-atf-cache -suppress-warnings T0127"
+    find_n_strings [make_bsc_vcomp_output_name TypeEqATFCacheImport.bs] "ATF cache hit:" 1
+    find_n_strings [make_bsc_vcomp_output_name TypeEqATFCacheImport.bs] "ATF cache hit: (TypeEqATFCacheExport.PickWidth," 1
+    find_n_strings [make_bsc_vcomp_output_name TypeEqATFCacheImport.bs] {[Prelude.PrimPair TypeEqATFCacheExport.OkTag TypeEqATFCacheExport.OkTag])} 1
+    find_n_strings [make_bsc_vcomp_output_name TypeEqATFCacheImport.bs] " -> 32" 1
+    find_n_strings [make_bsc_vcomp_output_name TypeEqATFCacheImport.bs] "ATF cache hit: (TypeEqATFCacheExport.PickIncohWidth" 0
+    find_n_strings [make_bsc_vcomp_output_name TypeEqATFCacheImport.bs] "ATF cache hit: (TypeEqATFCacheExport.PickViaIncohWidth" 0
+    find_regexp [make_bsc_vcomp_output_name TypeEqATFCacheImport.bs] {ATF cache miss: .*PickIncohWidth}
+    find_regexp [make_bsc_vcomp_output_name TypeEqATFCacheImport.bs] {ATF cache miss: .*PickViaIncohWidth}
+    find_regexp [make_bsc_vcomp_output_name TypeEqATFCacheImport.bs] {ATF cache miss: .*LocalTag}
+    find_regexp [make_bsc_vcomp_output_name TypeEqATFCacheImport.bs] {ATF cache miss: .*EnclTag}
+    erase TypeEqATFCacheImport.bo
+    erase sysTypeEqATFCacheImport.v
+}
+test_c_veri TypeEqATFCacheImport
+
+# A proof that uses a recursive dictionary binding is not published: the
+# second package closes a cycle between two instances, and elaboration
+# has to miss the cache and resolve the width afresh.
+compile_pass TypeEqATFCacheRecLib.bs
+if { $vtest == 1 } {
+    compile_verilog_pass TypeEqATFCacheRec.bs sysTypeEqATFCacheRec "-trace-atf-cache -suppress-warnings T0127"
+    find_n_strings [make_bsc_vcomp_output_name TypeEqATFCacheRec.bs] "ATF cache hit: (TypeEqATFCacheRecLib.RecPickWidth" 0
+    find_regexp [make_bsc_vcomp_output_name TypeEqATFCacheRec.bs] {ATF cache miss: .*RecPickWidth}
+    erase TypeEqATFCacheRec.bo
+    erase sysTypeEqATFCacheRec.v
+}
+test_c_veri TypeEqATFCacheRec
+
+# A client instance that is more specific than the instance behind an
+# imported cache entry: the uses in the client follow the client instance.
+compile_pass TypeEqATFCacheSpecLib.bs
+test_c_veri TypeEqATFCacheSpec
+
+# The same, when functions of the library make the values of the field type
+# and every use in the client is under an explicit context.  The client adds
+# no cache entry then, and the imported entry must not stand in for it.
+compile_pass TypeEqATFCacheSpecFieldLib.bs
+if { $vtest == 1 } {
+    compile_verilog_pass TypeEqATFCacheSpecField.bs sysTypeEqATFCacheSpecField "-trace-atf-cache -suppress-warnings T0127"
+    find_n_strings [make_bsc_vcomp_output_name TypeEqATFCacheSpecField.bs] " -> 32" 0
+    find_n_strings [make_bsc_vcomp_output_name TypeEqATFCacheSpecField.bs] "ATF cache hit: (TypeEqATFCacheSpecFieldLib.PickWidth" 0
+    find_regexp [make_bsc_vcomp_output_name TypeEqATFCacheSpecField.bs] {ATF cache miss: .*PickWidth}
+    erase TypeEqATFCacheSpecField.bo
+    erase sysTypeEqATFCacheSpecField.v
+}
+test_c_veri TypeEqATFCacheSpecField
+test_c_veri TypeEqATFCacheSpecFieldEq
+compile_fail_error TypeEqSelfNestedATFNeg.bs T0188

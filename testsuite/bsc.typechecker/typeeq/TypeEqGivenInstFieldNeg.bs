@@ -1,0 +1,14 @@
+package TypeEqGivenInstFieldNeg where
+
+import TypeEqGivenInstLib
+
+data KeyTag = KeyTag
+
+-- more specific instance for a type of this package
+instance SizeFor (Maybe KeyTag) 4 where
+  szId _ x = x
+
+-- No TypeEq proviso: the field body is checked under the field's own proviso
+-- `SizeFor (Maybe KeyTag) n`, and `applyFn mkFn` supplies n = 8.
+mkFn :: Fn (Maybe KeyTag)
+mkFn = Fn { run = \ _ x -> x }

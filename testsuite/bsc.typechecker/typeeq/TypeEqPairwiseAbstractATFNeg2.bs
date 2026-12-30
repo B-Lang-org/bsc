@@ -1,0 +1,11 @@
+package TypeEqPairwiseAbstractATFNeg2 where
+
+class D a b | a -> b where
+  type Proj a = b
+
+instance D Bool Bool where {}
+
+-- Reversed dictionary order (D t y before D u x) and plain duplicate abstract
+-- dictionaries without TypeEq must also reject x ~ y.
+badRev :: (TypeEq u t, D t y, D u x) => u -> t -> x -> y
+badRev _ _ v = v

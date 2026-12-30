@@ -1,0 +1,17 @@
+package TypeEqGivenATFClient where
+
+import TypeEqGivenATFLib
+
+data TagKey = TagKey
+
+instance HasView TagKey (ViewS Bool) where {}
+
+{-# verilog sysTypeEqGivenATFClient #-}
+sysTypeEqGivenATFClient :: Module Empty
+sysTypeEqGivenATFClient = module
+  rules
+    when True ==> do
+      let s = ViewS { fn = \ b -> (b, True); tag = True }
+      let (v, b) = useView TagKey s
+      $display "v=%0h b=%0d" v b
+      $finish 0

@@ -1,8 +1,8 @@
 {-# LANGUAGE CPP #-}
 module TIMonad(
         TI,
-        apSubTI, apEqSub, apEqSubTI,
-        CATFCache, mergeCATFCaches,
+        apSubTI, apEqSubTI,
+        CATFCache, mergeCATFCaches, CATFKeys,
         TIResult(..), runTI, err, errs, twarn, handle,
         getAllowIncoherent, maskAllowIncoherent,
         getFlags, setFlags, getSymTab,
@@ -23,7 +23,7 @@ module TIMonad(
         literalCls, realLiteralCls, sizedLiteralCls, stringLiteralCls,
         numEqCls,
         updAssumpPos,
-        recordPackageUse, recordATFResult,
+        recordPackageUse, recordATFResult, recordATFUnpublished,
         incrementSatStack, decrementSatStack, getSatStack, mkTSSatElement, TSSatElement,
               pushSatStackContext, popSatStackContext
         , tiRecoveringFromError
@@ -36,6 +36,7 @@ import Prelude hiding ((<>))
 #endif
 
 import PFPrint
+import FStringCompat(getFString)
 import Id
 import IdPrint
 import Position
@@ -99,10 +100,17 @@ data TStatePersistent = TStatePersistent {
    -- zero type variables (whose source names are not unique across definitions),
    -- must be proven with zero local `EPred` assumptions active, and must come
    -- from a closed proof subtree with no incoherent or open-recursive bindings.
-   tsATFCache :: CATFCache
+   tsATFCache :: CATFCache,
+   -- The keys of the ground associated-type applications that this package
+   -- resolved by an instance in a proof that does not qualify for
+   -- tsATFCache.  Elaboration of this package takes no imported cache entry
+   -- for them: it resolves them in its own instance environment.
+   tsATFUnpublished :: CATFKeys
 }
 
 type CATFCache = M.Map (Id, [Type]) Type
+
+type CATFKeys = S.Set (Id, [Type])
 
 mergeCATFCaches :: CATFCache -> CATFCache -> CATFCache
 mergeCATFCaches = M.union
@@ -162,6 +170,7 @@ buildEqCanon th ecRaw =
             case cmpIdLex i1 i2 of
               EQ -> compare k1 k2
               o  -> o
+        cmpTyConLex (TyStr s1 _) (TyStr s2 _) = compare (getFString s1) (getFString s2)
         cmpTyConLex c1 c2 = compare c1 c2
         cmpTypeLex (TCon c1) (TCon c2) = cmpTyConLex c1 c2
         cmpTypeLex (TCon _)  _         = LT
@@ -220,8 +229,8 @@ buildEqCanon th ecRaw =
         opaqueMap = foldl' addCls M.empty (EC.classes ecNorm)
     in  EqCanon th opaqueMap ecNorm
 
--- One frame of local equality assumptions, pushed and popped in lockstep
--- with tsExplPreds.
+-- One frame of local equality assumptions, pushed and popped together
+-- with the matching frame of tsExplPreds.
 -- Invariants:
 --   * ec_subst (es_canon) is idempotent and cumulative across enclosing scopes;
 --     its domain contains only rigid bound TyVars (never unification metavariables).
@@ -325,7 +334,7 @@ rewriteOpaqueType mp t0
   where
     maxDepth = M.size mp
     stepAp f a = expandSyn (normTAp f a)
-    go !depth vis t
+    go depth vis t
         | depth > maxDepth =
             internalError ("TIMonad.rewriteOpaqueType: exceeded map size bound: " ++
                            ppReadable (depth, maxDepth, t))
@@ -411,7 +420,8 @@ initPersistentState flags ai s = TStatePersistent {
     tsAllowIncoherent = ai,
     tsRecoveredErrors = [],
     tsUsedPackages = S.empty,
-    tsATFCache = M.empty
+    tsATFCache = M.empty,
+    tsATFUnpublished = S.empty
   }
 
 initRecoverState :: TStateRecover
@@ -429,7 +439,8 @@ data TIResult a = TIResult {
     tiResult       :: Either [EMsg] a,
     tiWarnings     :: [WMsg],
     tiUsedPackages :: S.Set Id,
-    tiATFCache     :: CATFCache
+    tiATFCache     :: CATFCache,
+    tiATFUnpublished :: CATFKeys
   }
 
 runTI :: Flags -> Bool -> SymTab -> TI a -> TIResult a
@@ -437,7 +448,8 @@ runTI flags ai s m = TIResult {
     tiResult       = mkFinalResult result rec_errors,
     tiWarnings     = tsWarns pState,
     tiUsedPackages = tsUsedPackages pState,
-    tiATFCache     = tsATFCache pState
+    tiATFCache     = tsATFCache pState,
+    tiATFUnpublished = tsATFUnpublished pState
   }
   where (result, pState) = runTIState flags ai s m
         rec_errors = tsRecoveredErrors pState
@@ -538,6 +550,11 @@ recordATFResult :: Id -> [Type] -> Type -> TI ()
 recordATFResult atfId args result =
     lift (modify addATF)
   where addATF s = s { tsATFCache = M.insert (atfId, args) result (tsATFCache s) }
+
+recordATFUnpublished :: Id -> [Type] -> TI ()
+recordATFUnpublished atfId args =
+    lift (modify addKey)
+  where addKey s = s { tsATFUnpublished = S.insert (atfId, args) (tsATFUnpublished s) }
 
 -- XXX maybe someday get rid of this function and replace with catchError
 handle :: TI a -> (EMsgs -> TI a) -> TI a

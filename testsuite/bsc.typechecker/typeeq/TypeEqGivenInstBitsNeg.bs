@@ -1,0 +1,10 @@
+package TypeEqGivenInstBitsNeg where
+
+-- Prelude's `instance Bits (Bit n) n` is no exception: another package can
+-- declare `instance Bits (Bit 3) 5` and call castW with it.
+castW :: (TypeEq a (Bit 3), Bits a m) => a -> Bit m -> Bit 3
+castW _ x = x
+
+-- The order of the two provisos makes no difference.
+castW2 :: (Bits a m, TypeEq a (Bit 3)) => a -> Bit m -> Bit 3
+castW2 _ x = x

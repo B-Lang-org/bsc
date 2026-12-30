@@ -1,0 +1,13 @@
+package TypeEqPrintType where
+
+data (Wrap :: ($ -> $ -> *) -> *) f = Wrap (Bit 8)
+
+-- printType shows the class TypeEq at a kind other than * and # by its
+-- public name.
+{-# verilog sysTypeEqPrintType #-}
+sysTypeEqPrintType :: Module Empty
+sysTypeEqPrintType = module
+  rules
+    "run": when True ==> do
+      $display (printType (typeOf ((Wrap 8'h42) :: Wrap TypeEq)))
+      $finish 0

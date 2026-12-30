@@ -1054,7 +1054,7 @@ removeImpliedPredWPs qpwps ds pwps = do
 
 findReducedPreds :: [Pred] -> [VPred] -> TI [(VPred, [VPred])]
 findReducedPreds ds vps = do
-  eps <- getTopExplPreds
+  eps <- getExplPredsForTIExpl
   eds <- mapM mkEPred ds
   bvs <- getBoundTVs
   let reduceOne vp = do

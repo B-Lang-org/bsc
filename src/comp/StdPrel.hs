@@ -106,7 +106,9 @@ clsAdd symT = Class {
         allowIncoherent = Just False,
         isComm = True,
         pkg_src = Just idPrelude,
-        assocTypes = []
+        assocTypes = [],
+        cs_sound_fds_strict = bss,
+        cs_sound_fds_incoh  = bss
         }
   where vs  = [tvarh1, tvarh2, tvarh3]
         bss = [[False, False, True], [False, True, False], [True, False, False]]
@@ -372,7 +374,9 @@ clsMax = Class {
         allowIncoherent = Just False,
         isComm = True,
         pkg_src = Just idPrelude,
-        assocTypes = []
+        assocTypes = [],
+        cs_sound_fds_strict = bss,
+        cs_sound_fds_incoh  = bss
         }
   where vs  = [tvarh1, tvarh2, tvarh3]
         bss = [[False, False, True]]
@@ -468,7 +472,9 @@ clsMin = Class {
         allowIncoherent = Just False,
         isComm = True,
         pkg_src = Just idPrelude,
-        assocTypes = []
+        assocTypes = [],
+        cs_sound_fds_strict = bss,
+        cs_sound_fds_incoh  = bss
         }
   where vs  = [tvarh1, tvarh2, tvarh3]
         bss = [[False, False, True]]
@@ -568,7 +574,9 @@ clsLog = Class {
         allowIncoherent = Just False,
         isComm = False,
         pkg_src = Just idPrelude,
-        assocTypes = []
+        assocTypes = [],
+        cs_sound_fds_strict = bss,
+        cs_sound_fds_incoh  = bss
         }
   where vs  = [tvarh1, tvarh2]
         bss = [[False, True]]
@@ -667,7 +675,9 @@ clsMul symT = Class {
         allowIncoherent = Just False,
         isComm = True,
         pkg_src = Just idPrelude,
-        assocTypes = []
+        assocTypes = [],
+        cs_sound_fds_strict = [[False, False, True]],
+        cs_sound_fds_incoh  = [[False, False, True]]
         }
   where vs  = [tvarh1, tvarh2, tvarh3]
         bss = [[False, False, True], [False, True, False], [True, False, False]]
@@ -942,7 +952,9 @@ clsDiv = Class {
         allowIncoherent = Just False,
         isComm = False,
         pkg_src = Just idPrelude,
-        assocTypes = []
+        assocTypes = [],
+        cs_sound_fds_strict = bss,
+        cs_sound_fds_incoh  = bss
         }
   where vs  = [tvarh1, tvarh2, tvarh3]
         bss = [[False, False, True]]
@@ -1005,7 +1017,9 @@ clsNumEq symT =
             allowIncoherent = Just False,
             isComm = True,
             pkg_src = Just idPrelude,
-            assocTypes = []
+            assocTypes = [],
+            cs_sound_fds_strict = [],
+            cs_sound_fds_incoh  = []
             }
   where vs  = [tvarh1, tvarh2]
         bss = [[False, True], [True, False]]
@@ -1075,7 +1089,9 @@ clsTypeEq symT k =
             allowIncoherent = Just False,
             isComm = True,
             pkg_src = Just idPrelude,
-            assocTypes = []
+            assocTypes = [],
+            cs_sound_fds_strict = [],
+            cs_sound_fds_incoh  = []
             }
   where vs  = [tVarKind v1 k, tVarKind v2 k]
         bss = [[False, True], [True, False]]
