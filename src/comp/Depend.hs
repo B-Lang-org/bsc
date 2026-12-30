@@ -3,7 +3,7 @@ module Depend(chkDeps, parseFile, chkParse, doCPP, genDepend, genFileDepend,
               outlaw_sv_kws_as_classic_ids) where
 
 import Data.Maybe(isJust)
-import Data.List(nub)
+import Data.List(foldl')
 import Control.Monad(when)
 import System.Process(system)
 import System.Exit(ExitCode(..))
@@ -14,6 +14,7 @@ import GHC.IO.Exception(IOErrorType(..))
 import Data.Time.Clock.POSIX(utcTimeToPOSIXSeconds)
 import qualified Control.Exception as CE
 import qualified Data.Map as DM
+import qualified Data.Sequence as Seq
 import qualified Data.Set as S
 
 import TmpNam(tmpNam, localTmpNam)
@@ -200,20 +201,23 @@ getInfo errh flags gflags fname pkg@(CPackage i _ imps _ _ defs incs) warns = do
                                        (PPforeignImport i) <- pps ],
                       compileStatus = status }
 
--- Return packages in reverse discovery order, as expected by the
--- Bluetcl dependency commands. The visited set never determines order.
+-- Return packages in reverse discovery order for the dependency commands.
+-- The queue follows source imports, including ties between independent packages.
 transClose :: ErrorHandle -> Flags -> PkgInfo -> IO ([EMsg], [PkgInfo])
 transClose errh flags root =
-    go (S.singleton (pkgName root)) [] [root] (imports root)
+    go (S.singleton (pkgName root)) [] [root] (Seq.fromList (imports root))
   where
-    go _ errs done [] = return (errs, done)
-    go seen errs done (n:ns)
-        | n `S.member` seen = go seen errs done ns
-        | otherwise = do
-            epi <- getPkgInfo errh flags n
-            case epi of
-                Left em -> go seen (em:errs) done ns
-                Right pi -> go (S.insert n seen) errs (pi:done) (ns ++ imports pi)
+    go seen errs done pending =
+        case Seq.viewl pending of
+          Seq.EmptyL -> return (errs, done)
+          n Seq.:< ns
+            | n `S.member` seen -> go seen errs done ns
+            | otherwise -> do
+                epi <- getPkgInfo errh flags n
+                case epi of
+                  Left em -> go seen (em:errs) done ns
+                  Right pi -> go (S.insert n seen) errs (pi:done)
+                                 (foldl' (Seq.|>) ns (imports pi))
 
 -- This tries to return a list of all files that will be generated from
 -- this file after codegen.
@@ -470,4 +474,4 @@ genFileDepend errh flags name = do
     let extrFiles :: PkgInfo -> [FilePath]
         extrFiles p | Binary <- compileStatus p = []
                     | otherwise = fileName p : includes p
-    return (errs, nub $ concatMap extrFiles pis)
+    return (errs, stableOrdNub $ concatMap extrFiles pis)
