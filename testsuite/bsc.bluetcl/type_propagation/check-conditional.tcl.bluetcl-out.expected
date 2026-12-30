@@ -1,5 +1,5 @@
 PASS mkConditionalTypes: physical alternatives acquire the result layout; controls and wider concatenation do not
 PASS mkConditionalCaseTypes: physical alternatives acquire the result layout; controls and wider concatenation do not
-PASS mkConditionalCseTypes: shared physical branch unions two nominal sets; unrelated branches stay distinct
+PASS mkConditionalCseTypes: shared physical branch joins both selections and their sibling candidates
 PASS mkConditionalBoundaries: typed alternatives do not transfer whole-value layouts to operation inputs
 PASS: conditional candidate sets survive .ba reload

@@ -1,0 +1,5 @@
+PASS mkArrayFlow: physical result/sibling candidates, controls, and serialized reload
+PASS mkOutputFlow: physical result/sibling candidates, controls, and serialized reload
+PASS mkCopyResultFlow: physical result/sibling candidates, controls, and serialized reload
+PASS mkLateCReg: physical result/sibling candidates, controls, and serialized reload
+PASS mkLateRWire: physical result/sibling candidates, controls, and serialized reload
