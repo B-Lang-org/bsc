@@ -72,6 +72,7 @@ module BinData ( Byte
 import ErrorUtil(internalError)
 import IOUtil(progArgs)
 import System.IO.Unsafe(unsafePerformIO, unsafeDupablePerformIO)
+import System.Mem.StableName(StableName, makeStableName, hashStableName)
 
 import FStringCompat
 import PreIds(idDefaultClock)
@@ -146,33 +147,84 @@ allKinds = [minBound .. maxBound]
 -- -------------------------------------------------------------
 -- Sharing keys
 
--- We don't use Id as a key since the Eq instance for Id only
--- compares the strings, but we want to distinguish Ids with
--- different properties, positions, etc.
-data IdKey = IK FString FString Position [IdProp]
+-- Sharing must distinguish every serialized field.  In particular an Id
+-- inside a property compares by name only, and Eq Position omits the library bit.
+data IdKey = IK FString FString PosKey [PropKey]
+  deriving (Eq, Ord, Show)
+
+data PropKey = Joined IdKey IdKey | Inlined [PosKey] | Plain IdProp
   deriving (Eq, Ord, Show)
 
 id_key :: Id -> IdKey
-id_key i = IK (getIdBase i) (getIdQual i) (getIdPosition i) (getIdProps i)
+id_key i = IK (getIdBase i) (getIdQual i) (pos_key (getIdPosition i))
+              (map prop_key (getIdProps i))
 
--- We don't use the Type as a key since the Eq instance for some
--- elements of Type (like TyVar) ignore Kinds in the equaliy test.
+prop_key :: IdProp -> PropKey
+prop_key (IdP_TypeJoin a b) = Joined (id_key a) (id_key b)
+prop_key (IdPInlinedPositions ps) = Inlined (map pos_key ps)
+prop_key p = Plain p
+
+-- Type equality can ignore serialized fields such as a variable's kind.
 data TypeKey = TKV IdKey Int Kind
-             | TKC IdKey (Maybe Kind) TISort
-             | TKN Integer Position
-             | TKS FString Position
-             | TKA TypeKey TypeKey
-             | TKG Position Int
+             | TKC IdKey (Maybe Kind) SortKey
+             | TKN Integer PosKey
+             | TKS FString PosKey
+             | TKA Int Int
+             | TKG PosKey Int
   deriving (Eq, Ord, Show)
 
-type_key :: Type -> TypeKey
-type_key (TVar (TyVar i n k))  = TKV (id_key i) n k
-type_key (TCon (TyCon i mk s)) = TKC (id_key i) mk s
-type_key (TCon (TyNum n p))    = TKN n p
-type_key (TCon (TyStr s p))    = TKS s p
-type_key (TAp t1 t2)           = TKA (type_key t1) (type_key t2)
-type_key (TGen p n)            = TKG p n
-type_key (TDefMonad _) = internalError $ "BinData.type_key: TDefMonad"
+-- Use child numbers in type keys. Recursively expanding a shared
+-- synonym here would retain a tree with one node per path. Stable names
+-- only skip work. Equal payloads get the same number even on a miss,
+-- and shared still assigns the wire indices in first-use order.
+typeKey :: W -> Type -> IO Int
+typeKey w !t = do
+  sn <- makeStableName t
+  let h = hashStableName sn
+  memo <- readIORef (wTypeMemo w)
+  case IM.lookup h memo >>= lookup sn of
+    Just n -> return n
+    Nothing -> do
+      key <- case t of
+        TVar (TyVar i n k) -> return (TKV (id_key i) n k)
+        TCon (TyCon i mk s) -> TKC (id_key i) mk <$> sortKey w s
+        TCon (TyNum n p) -> return (TKN n (pos_key p))
+        TCon (TyStr s p) -> return (TKS s (pos_key p))
+        TAp f a -> TKA <$> typeKey w f <*> typeKey w a
+        TGen p n -> return (TKG (pos_key p) n)
+        TDefMonad _ -> internalError "BinData.typeKey: TDefMonad"
+      keys <- readIORef (wTypeNodes w)
+      n <- case M.lookup key keys of
+             Just i -> return i
+             Nothing -> do
+               let !i = M.size keys
+               writeIORef (wTypeNodes w) $! M.insert key i keys
+               return i
+      modifyIORef' (wTypeMemo w) (IM.insertWith (++) h [(sn, n)])
+      return n
+
+-- A struct subtype retains the shape of its pragmas.  The separate Id
+-- keys supply the metadata omitted by its derived comparison.
+data SortKey = SKType Integer Int
+             | SKData [IdKey] Bool
+             | SKStruct StructSubType [IdKey] [IdKey]
+             | SKAbstract
+             | SKAtf IdKey [Int] Int
+  deriving (Eq, Ord, Show)
+
+sortKey :: W -> TISort -> IO SortKey
+sortKey w (TItype n t) = SKType n <$> typeKey w t
+sortKey _ (TIdata cs e) = return (SKData (map id_key cs) e)
+sortKey _ (TIstruct sub fs) =
+  return (SKStruct sub (map id_key (subIds sub)) (map id_key fs))
+  where
+    subIds SStruct = []
+    subIds SClass = []
+    subIds (SDataCon i _) = [i]
+    subIds (SPolyWrap i c f) = i : f : maybe [] pure c
+    subIds (SInterface ps) = concat [ is | PIArgNames is <- ps ]
+sortKey _ TIabstract = return SKAbstract
+sortKey _ (TIatf c ps r) = return (SKAtf (id_key c) ps r)
 
 -- We don't use the IType as a key since the Eq instance for some
 -- variants (like ITForAll) ignore Kinds in the equality test.
@@ -203,14 +255,12 @@ itype_key (ITCon i k s)      = ITKC (id_key i) k s
 itype_key (ITNum n)          = ITKN n
 itype_key (ITStr s)          = ITKS s
 
--- A stored Position's key: its file, line and column, which are what
--- Position's Eq and Ord compare.  Position's fields are strict, so
--- this forces exactly what any comparison of the Position would.
-data PosKey = PosKey {-# UNPACK #-} !Int {-# UNPACK #-} !Int {-# UNPACK #-} !Int
-  deriving (Eq, Ord)
+-- The library bit is part of the payload even at identical coordinates.
+data PosKey = PosKey {-# UNPACK #-} !Int {-# UNPACK #-} !Int {-# UNPACK #-} !Int !Bool
+  deriving (Eq, Ord, Show)
 
 pos_key :: Position -> PosKey
-pos_key (Position f l c _) = PosKey (fstringId f) l c
+pos_key (Position f l c lib) = PosKey (fstringId f) l c lib
 
 -- -------------------------------------------------------------
 -- Byte buffers
@@ -443,7 +493,9 @@ data W = W
   , wNStr     :: !(IORef Int)
   , wIdKeys   :: !(IORef (M.Map IdKey Int))
   , wPosKeys  :: !(IORef (M.Map PosKey Int))
-  , wTypeKeys :: !(IORef (M.Map TypeKey Int))
+  , wTypeNodes :: !(IORef (M.Map TypeKey Int))
+  , wTypeMemo  :: !(IORef (IM.IntMap [(StableName Type, Int)]))
+  , wTypeKeys  :: !(IORef (M.Map Int Int))
   , wITKeys   :: !(IORef (M.Map ITypeKey Int))
     -- the interior entries of wITKeys, by node id
   , wITNodes  :: !(IORef (IM.IntMap Int))
@@ -466,8 +518,9 @@ newW = do
   poke cur h
   W cur body <$> newIORef 0 <*> newIORef []
     <*> newIORef IM.empty <*> newIORef [] <*> newIORef 0
-    <*> newIORef M.empty <*> newIORef M.empty <*> newIORef M.empty <*> newIORef M.empty
-    <*> newIORef IM.empty
+    <*> newIORef M.empty <*> newIORef M.empty
+    <*> newIORef M.empty <*> newIORef IM.empty <*> newIORef M.empty
+    <*> newIORef M.empty <*> newIORef IM.empty
     <*> newWTable <*> newWTable <*> newWTable <*> newWTable
     <*> newIORef IM.empty <*> newIORef 0
 
@@ -1657,7 +1710,9 @@ instance Bin Type where
              n -> internalError $ "BinData.Bin(Type).readBytes: " ++ show n
 
     -- Type is shared
-    toBin t = shared wTypeKeys wTypes (type_key t) (writeBytes t)
+    toBin t = Out $ \w -> do
+      key <- typeKey w t
+      runOut (shared wTypeKeys wTypes key (writeBytes t)) w
     fromBin = readShared
 
 instance Bin TyVar where
