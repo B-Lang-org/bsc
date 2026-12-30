@@ -208,6 +208,14 @@ test_c_veri_bsv StructUninitOK2
 test_uninit_fail SingleFieldStructUninitErr.bsv
 
 # -------------------------
+# Interfaces
+
+# The uninitialized value of an interface has uninitialized fields, like a
+# structure.  The message names the method, through a subinterface too.
+#
+test_uninit_fail InterfaceUninitErr1.bsv 2
+
+# -------------------------
 # Combinations
 
 # Test bit vectors inside Vector and structs

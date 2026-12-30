@@ -1,0 +1,17 @@
+checking package dependencies
+compiling InterfaceUninitErr1.bsv
+code generation for mkInterfaceUninitErr1 starts
+Error: "InterfaceUninitErr1.bsv", line 14, column 9: (G0028)
+  `foo.other.read' uses uninitialized value (the position shown is the
+  object's declaration). If this error is unexpected, please consult KPNS #32.
+  During elaboration of the body of rule `test' at "InterfaceUninitErr1.bsv",
+  line 17, column 9.
+  During elaboration of `mkInterfaceUninitErr1' at "InterfaceUninitErr1.bsv",
+  line 12, column 8.
+Error: "InterfaceUninitErr1.bsv", line 14, column 9: (G0028)
+  `foo.top' uses uninitialized value (the position shown is the object's
+  declaration). If this error is unexpected, please consult KPNS #32.
+  During elaboration of the body of rule `test' at "InterfaceUninitErr1.bsv",
+  line 17, column 9.
+  During elaboration of `mkInterfaceUninitErr1' at "InterfaceUninitErr1.bsv",
+  line 12, column 8.
