@@ -1,0 +1,107 @@
+##### mkPortsLeaf
+  CAN_FIRE_flat_put : Prelude.Bool
+  CAN_FIRE_pop : Prelude.Bool
+  CAN_FIRE_pre_put : Prelude.Bool
+  CAN_FIRE_push : Prelude.Bool
+  CAN_FIRE_tick : Prelude.Bool
+  CLK : Prelude.Clock
+  EN_P_put : Prelude.Bool
+  EN_pop : Prelude.Bool
+  EN_put : Prelude.Bool
+  P_get : Prelude.Bit 4
+  P_put_x : Prelude.Bit 4
+  RDY_P_get : Prelude.Bool
+  RDY_P_put : Prelude.Bool
+  RDY_get : Prelude.Bool
+  RDY_pop : Prelude.Bool
+  RDY_put : Prelude.Bool
+  RST_N : Prelude.Reset
+  WILL_FIRE_flat_put : Prelude.Bool
+  WILL_FIRE_pop : Prelude.Bool
+  WILL_FIRE_pre_put : Prelude.Bool
+  WILL_FIRE_push : Prelude.Bool
+  WILL_FIRE_tick : Prelude.Bool
+  count : Prelude.Bit 8
+  dat : Prelude.Bit 4
+  get : Prelude.Bit 4
+  go : Prelude.Bool
+  peekOK : Prelude.Bool
+  peekVal : Prelude.Bit 4
+  pop : Prelude.Bit 4
+  pushOK : Prelude.Bool
+  put_x : Prelude.Bit 4
+  q$CLR : Prelude.Bool
+  q$DEQ : Prelude.Bool
+  q$D_IN : Prelude.Bit 4
+  q$D_OUT : Prelude.Bit 4
+  q$EMPTY_N : Prelude.Bool
+  q$ENQ : Prelude.Bool
+  q$FULL_N : Prelude.Bool
+  r$D_IN : Prelude.Bit 4
+  r$EN : Prelude.Bool
+  s$D_IN : Prelude.Bit 4
+  s$EN : Prelude.Bool
+  ticks$D_IN : Prelude.Bit 8
+  ticks$EN : Prelude.Bool
+PASS: mkPortsLeaf: all 44 names have a wire type
+##### mkPortsTop
+  CAN_FIRE_RL_a : Prelude.Bool
+  CAN_FIRE_RL_b : Prelude.Bool
+  CAN_FIRE_RL_c : Prelude.Bool
+  CAN_FIRE_RL_d : Prelude.Bool
+  CAN_FIRE_RL_e : Prelude.Bool
+  CAN_FIRE_RL_f : Prelude.Bool
+  CAN_FIRE_RL_g : Prelude.Bool
+  CAN_FIRE_RL_p : Prelude.Bool
+  CAN_FIRE_RL_t : Prelude.Bool
+  CLK : Prelude.Clock
+  RST_N : Prelude.Reset
+  WILL_FIRE_RL_a : Prelude.Bool
+  WILL_FIRE_RL_b : Prelude.Bool
+  WILL_FIRE_RL_c : Prelude.Bool
+  WILL_FIRE_RL_d : Prelude.Bool
+  WILL_FIRE_RL_e : Prelude.Bool
+  WILL_FIRE_RL_f : Prelude.Bool
+  WILL_FIRE_RL_g : Prelude.Bool
+  WILL_FIRE_RL_p : Prelude.Bool
+  WILL_FIRE_RL_t : Prelude.Bool
+  acc$D_IN : Prelude.Bit 8
+  acc$EN : Prelude.Bool
+  creg$D_IN : Prelude.Bit 4
+  creg$EN : Prelude.Bool
+  creg$port1__write_1 : Prelude.Bit 4
+  leaf$EN_P_put : Prelude.Bool
+  leaf$EN_pop : Prelude.Bool
+  leaf$EN_put : Prelude.Bool
+  leaf$P_get : Prelude.Bit 4
+  leaf$P_put_x : Prelude.Bit 4
+  leaf$RDY_P_put : Prelude.Bool
+  leaf$RDY_pop : Prelude.Bool
+  leaf$RDY_put : Prelude.Bool
+  leaf$count : Prelude.Bit 8
+  leaf$dat : Prelude.Bit 4
+  leaf$get : Prelude.Bit 4
+  leaf$go : Prelude.Bool
+  leaf$peekOK : Prelude.Bool
+  leaf$peekVal : Prelude.Bit 4
+  leaf$pop : Prelude.Bit 4
+  leaf$pushOK : Prelude.Bool
+  leaf$put_x : Prelude.Bit 4
+  m$ADDR_1 : Prelude.Bit 2
+  m$ADDR_2 : Prelude.Bit 2
+  m$A_1 : Prelude.Bit 4
+  m$A_2 : Prelude.Bit 4
+  m$A_3 : Prelude.Bit 4
+  m$A_4 : Prelude.Bit 4
+  m$B_1 : Prelude.Bit 2
+  m$B_2 : Prelude.Bit 2
+  m$B_3 : Prelude.Bit 2
+  m$B_4 : Prelude.Bit 2
+  m$DOUT_1 : Prelude.Bit 4
+  m$DOUT_2 : Prelude.Bit 4
+  m$ENABLE_1 : Prelude.Bool
+  m$ENABLE_2 : Prelude.Bool
+  m$ENABLE_3 : Prelude.Bool
+  m$ENABLE_4 : Prelude.Bool
+PASS: mkPortsTop: all 58 names have a wire type
+PASS: mkPortsTop: no unnumbered name for a method with several copies
