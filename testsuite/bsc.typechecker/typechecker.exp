@@ -50,3 +50,7 @@ compile_fail_error FinAndBSV_ExplicitBits.bsv T0035 2 -let-gen
 # Fix a bug where lost substitution info resuts in "assert failed: IAp"
 compile_pass FailIAp.bs
 compile_pass FailIAp2.bs
+
+# Type arguments with the names of the quantifiers in the internal type of
+# a field selector
+compile_pass TypeArgBinderNames.bs
