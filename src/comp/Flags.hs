@@ -50,6 +50,7 @@ data Flags = Flags {
         dumpAll :: Maybe (Maybe FilePath), -- maybe dump to file or stdout
         dumps :: [(DumpFlag, Maybe FilePath)], -- dump to file or stdout
         enablePoisonPills :: Bool,
+        elabOnly :: Bool,
         entry :: Maybe String,
         expandATSlimit :: Int,
         expandIf :: Bool,
