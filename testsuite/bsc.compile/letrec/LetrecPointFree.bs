@@ -1,0 +1,10 @@
+package LetrecPointFree where
+
+import List
+
+result :: Bool
+result = let xs :: List Bool
+             xs = cons False ys
+             ys :: List a
+             ys = if head xs then nil else nil
+         in head xs

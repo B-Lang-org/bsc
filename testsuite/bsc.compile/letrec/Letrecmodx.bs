@@ -2,9 +2,7 @@ package Letrecmodx(sysLetrecmodx) where
 
 import List
 
--- sometimes function arguments are OK, sometimes not.
--- It's generally unpredictable, due to whether rewriting
--- into point-free form occurs.
+-- Like Letrecmodbool, but with arithmetic dictionaries.
 seven :: Integer
 seven = let evens :: Integer -> List Integer
             evens x = cons x (map ((+) 1) odds)

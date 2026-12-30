@@ -4286,15 +4286,10 @@ getErrorText (EABinNameMismatch lookup_name filename filemodname) =
 
 getErrorText (EMutualRecursionComplicatedClause d) =
     (System 66, empty,
-     s2par ("Unable to process local mutual recursion of '" ++
-            d ++ "' due to function " ++
-            "arguments, patterns, or qualifiers.  " ++
-            "Perhaps you may rewrite definitions of the form") $$
-            nest 2 (s2par "f x = y") $$
-                 s2par "into" $$
-            nest 2 (s2par "f = let { temp x = y } in temp"))
-    -- But rewriting is not so helpful of a suggestion if
-    -- this is coming from internally generated code.
+     s2par ("The local definition '" ++ d ++ "' is polymorphic and " ++
+            "cannot participate in mutual recursion.  Give the mutually " ++
+            "recursive definitions monomorphic types or move them to the " ++
+            "top level."))
 
 getErrorText (ESystemCWrapperRuleBeforeMethod methods) =
     (System 67, empty,
