@@ -1,0 +1,48 @@
+package InstHeadDropsVar where
+
+-- A synonym in an instance head can ignore one of its parameters.
+-- The instance still quantifies over that variable, so a type variable
+-- of the same name at a use site is a different variable.
+
+type Ph a = Bit 8
+
+class C t where
+  cv :: t -> Integer
+
+instance C (Ph a) where
+  cv _ = 7
+
+-- "a" is numeric here; the instance's "a" has kind *
+f :: Bit a -> Bit 8 -> Integer
+f _ x = cv x
+
+-- "a" is a type constructor here
+h :: a Bool -> Bit 8 -> Integer
+h _ x = cv x
+
+type ConstBool b = Bool
+
+class D t where
+  d :: t -> String
+
+-- the method reads the ignored parameter
+instance D (ConstBool b) where
+  d _ = printType (typeOf ((_ :: b)))
+
+-- g1 and g2 differ only in the name of their type variable
+g1 :: t -> String
+g1 _ = d True
+
+g2 :: b -> String
+g2 _ = d True
+
+{-# synthesize sysInstHeadDropsVar #-}
+sysInstHeadDropsVar :: Module Empty
+sysInstHeadDropsVar = module
+  rules
+    when True ==> do
+      $display "%0d" (f (0 :: Bit 3) 0)
+      $display "%0d" (h (Just True) 0)
+      $display (g1 (0 :: Bit 8))
+      $display (g2 (0 :: Bit 8))
+      $finish
