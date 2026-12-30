@@ -1,0 +1,19 @@
+package ListOrderConv where
+
+-- Instances of two imported classes: a good one of the first class,
+-- then one with a kind error for each class, the one of the second
+-- class first.  The error of the first of these in source order is
+-- reported.  The heads name only imported classes and types: an error
+-- in a head that needs the kind of a local class or type is found by
+-- kind inference, whatever the order of the conversion.
+
+import ListOrderCls
+
+instance Pick (Maybe a) Bool where
+    pick _ _ = 0
+
+instance Pick2 Maybe Bool where
+    pick2 _ _ = 1
+
+instance Pick List Bool where
+    pick _ _ = 2

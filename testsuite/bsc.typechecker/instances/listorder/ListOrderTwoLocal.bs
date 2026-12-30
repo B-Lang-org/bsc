@@ -1,0 +1,12 @@
+package ListOrderTwoLocal where
+
+import ListOrderCls
+
+-- Two instances of this package that cannot be ordered.  The report is
+-- anchored at the first one and names them in source order.
+
+instance Pick2 a Bool where
+    pick2 _ _ = 1
+
+instance Pick2 Bool b where
+    pick2 _ _ = 2

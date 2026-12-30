@@ -1,0 +1,12 @@
+package ListOrderImported where
+
+-- The two imported instances cannot be ordered.  The report names them
+-- in signature order (ListOrderP before ListOrderQ), whatever the order
+-- of the import lines.
+
+import ListOrderQ
+import ListOrderP
+import ListOrderCls
+
+one :: Bit 8
+one = 1

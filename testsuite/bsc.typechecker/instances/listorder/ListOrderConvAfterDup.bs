@@ -1,0 +1,21 @@
+package ListOrderConvAfterDup where
+
+-- For -no-use-prelude and -legacy-inst-index: with no imported class,
+-- the class below is the first one whose instances are compared.  Its
+-- third instance uses a data type as a proviso, which is an error of
+-- the conversion.  Every head is converted before the first pair of a
+-- class is compared, so that error is reported and not the duplicate.
+
+data W a = W a
+
+class C a where
+    c :: a -> a
+
+instance C (W a) where
+    c x = x
+
+instance C (W a) where
+    c x = x
+
+instance (W a) => C (a -> a) where
+    c x = x

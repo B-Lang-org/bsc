@@ -1,0 +1,6 @@
+package ListOrderQ where
+
+import ListOrderCls
+
+instance Pick2 a Bool where
+    pick2 _ _ = 2
