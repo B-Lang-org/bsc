@@ -182,7 +182,16 @@ newtype ErrorHandle = ErrorHandle (IORef ErrorState)
 -- takes the Flag values as arguments
 initErrorHandle :: IO ErrorHandle
 initErrorHandle = do
-  ref <- newIORef initErrorState
+  let init_state = ErrorState {
+                     promotionSet = SomeMsgs S.empty,
+                     demotionSet = SomeMsgs S.empty,
+                     suppressionSet = SomeMsgs S.empty,
+                     suppressedCount = 0,
+                     bloogleDbPath = Nothing,
+                     bloogleResults = M.empty,
+                     openHandles = []
+                   }
+  ref <- newIORef init_state
   return (ErrorHandle ref)
 
 initErrorState :: ErrorState
@@ -839,7 +848,7 @@ data ErrMsg =
         | WIncoherentMatch String String
         | WOrphanInst String
         | WTransitiveIncoherentMatch String String String
-        | ECoherentTransitiveIncoherentMatch String String String
+        | WTypedHole String (Maybe String) -- inferred type, bloogle type query
         | EModInstWrongArgs [Position]
         | EAmbiguous [(String, Position, [(String, [Position])])]
         | EAmbiguousExplCtx [Doc] [Doc] Doc
@@ -1160,6 +1169,8 @@ data ErrMsg =
         | ETooManyBackends
         | EDollarNoVerilog
         | EDollarLink
+        | EElabOnlyNotSrcCompile
+        | EElabOnlyNoElab
         | EWrongBackend String String
         | ENoOptUndetNoXZ String
 
@@ -1183,6 +1194,7 @@ data ErrMsg =
 
         -- ABin (.ba) file issues
         | WExtraABinFiles [String]
+        | WNoABinForVerilogRegen String
         | EMissingABinModFile String (Maybe String)
         | EMissingABinForeignFuncFile String String
         | EMultipleABinFilesForName String [String]
@@ -1195,6 +1207,11 @@ data ErrMsg =
 
         -- Bluesim-specific errors/warnings
         | EBluesimNoXZ String
+
+        -- Errors for the .ba -> code generation mode (-c)
+        | EGenWithEntry String
+        | EGenWithSrcFile String
+        | EGenWithSystemC
 
         -- Errors/warnings from the SystemC wrapper generator
         | ESystemCWrapperComboPaths String
@@ -4299,6 +4316,12 @@ getErrorText (WExtraABinFiles filenames) =
     (System 39, empty,
      s2par ("The following elaboration files were not used in the design:") $$
      nest 2 (sepList (map text filenames) comma))
+getErrorText (WNoABinForVerilogRegen topmod) =
+    (System 99, empty,
+     s2par ("No elaboration file (.ba) was found for module " ++
+            ishow topmod ++ " or one of its submodules, so BSC cannot " ++
+            "check whether the generated Verilog is up to date; linking " ++
+            "will use the Verilog files found on the search path."))
 getErrorText (EMissingABinModFile module_name mparent) =
     (System 40, empty,
      case (mparent) of
@@ -4412,6 +4435,17 @@ getErrorText EDollarLink =
     (System 57, empty,
      s2par ("The flag -remove-dollar in only supported for compiling source, not linking."))
 
+getErrorText EElabOnlyNotSrcCompile =
+    (System 100, empty,
+     s2par ("The flag -elab-only is only supported when compiling source, " ++
+            "not when linking or generating code with -c."))
+
+getErrorText EElabOnlyNoElab =
+    (System 101, empty,
+     s2par ("The flag -elab-only cannot be combined with -no-elab: " ++
+            "suppressing both the .v and the .ba files would leave no " ++
+            "generated output."))
+
 -- Removed System 58 ELicenseUnavailable, BSC is now open source
 -- Removed System 59 WLicenseExpires, BSC is now open source
 -- Removed System 60 WWaitForLicense, BSC is now open source
@@ -4447,15 +4481,10 @@ getErrorText (EABinNameMismatch lookup_name filename filemodname) =
 
 getErrorText (EMutualRecursionComplicatedClause d) =
     (System 66, empty,
-     s2par ("Unable to process local mutual recursion of '" ++
-            d ++ "' due to function " ++
-            "arguments, patterns, or qualifiers.  " ++
-            "Perhaps you may rewrite definitions of the form") $$
-            nest 2 (s2par "f x = y") $$
-                 s2par "into" $$
-            nest 2 (s2par "f = let { temp x = y } in temp"))
-    -- But rewriting is not so helpful of a suggestion if
-    -- this is coming from internally generated code.
+     s2par ("The local definition '" ++ d ++ "' is polymorphic and " ++
+            "cannot participate in mutual recursion.  Give the mutually " ++
+            "recursive definitions monomorphic types or move them to the " ++
+            "top level."))
 
 getErrorText (ESystemCWrapperRuleBeforeMethod methods) =
     (System 67, empty,
@@ -4660,6 +4689,22 @@ getErrorText (EMissingVPIWrapperFile fname is_dpi) =
      let ifctype = if is_dpi then "DPI" else "VPI"
      in  s2par ("Cannot find the " ++ ifctype ++ " file " ++ ishow fname ++
                 " in the Verilog search path."))
+
+getErrorText (EGenWithEntry entry) =
+    (System 96, empty,
+     s2par ("The flag -c generates code from an elaborated module; " ++
+            "it cannot be combined with -e (linking).  To link " ++
+            ishow entry ++ ", run bsc again with -e."))
+
+getErrorText (EGenWithSrcFile fname) =
+    (System 97, empty,
+     s2par ("The flag -c operates on elaborated (.ba) files, so a " ++
+            "source file (" ++ ishow fname ++ ") cannot be provided.  " ++
+            "To compile and generate from source, use -g."))
+
+getErrorText EGenWithSystemC =
+    (System 98, empty,
+     s2par ("The flag -c is not supported with -systemc; use -sim."))
 
 -- Runtime errors
 getErrorText (EMutuallyExclusiveRulesFire r1 r2) =

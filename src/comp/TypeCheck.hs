@@ -15,11 +15,13 @@ import PFPrint
 import Position(Position)
 import Id
 import Error(internalError, EMsg, WMsg, ErrMsg(..),
-             ErrorHandle, bsError, bsErrorNoExit, bsWarning)
+             ErrorHandle, bsError, bsErrorNoExit, bsWarning,
+             bsWarningsAndErrors)
 import ContextErrors
 import Flags(Flags, enablePoisonPills, allowIncoherentMatches)
 import CSyntax
-import CType(isCanonType)
+import CType(isCanonType, getArrows, splitTAp, isTConArrow, isTConPair)
+import PreIds(idPrimUnit)
 import PoisonUtils
 import Undefined(UndefKind(..))
 import Type
