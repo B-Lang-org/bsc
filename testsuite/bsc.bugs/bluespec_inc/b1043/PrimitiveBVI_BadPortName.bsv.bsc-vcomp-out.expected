@@ -1,0 +1,8 @@
+checking package dependencies
+compiling PrimitiveBVI_BadPortName.bsv
+code generation for sysPrimitiveBVI_BadPortName starts
+Error: "PrimitiveBVI_BadPortName.bsv", line 15, column 11: (G0124)
+  Cannot find a port named `RST' in the import of Verilog module named
+  `CrossingRegN'. Check that the port names match between the Verilog and BVI.
+  Port `RST_N' has been renamed to `RST' throughout Bluespec's Verilog
+  library.

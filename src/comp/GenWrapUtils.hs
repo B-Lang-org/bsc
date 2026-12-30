@@ -4,12 +4,14 @@ module GenWrapUtils where
 import FStringCompat
 import Util(rTake, rDrop)
 import ErrorUtil
+import Position
 import Id
 import Pragma
 import PreIds
 import CSyntax
+import CSyntaxUtil(posLiteral, numLiteralAt)
 import CType
-import Undefined (UndefKind(..))
+import Undefined (UndefKind(..), uNotUsedInteger)
 
 -- ====================
 
@@ -91,4 +93,22 @@ getDefArgs dcls t =
 mkTypeProxyExpr :: CType -> CExpr
 mkTypeProxyExpr ty = CHasType (CAny (getPosition ty) UNotUsed) $ CQType [] ty
 
+-- A proxy for the WrapField field-name type argument, evaluating to a
+-- raw undefined stamped with the given position.  The Prelude's
+-- port-name checks report their errors at getEvalPosition of this
+-- proxy.  A plain don't-care (mkTypeProxyExpr) would not do:
+-- class-dispatched undefined construction rebuilds the nullary StrArg
+-- constructor and the position is lost.
+mkStrArgProxyExpr :: Position -> CType -> CExpr
+mkStrArgProxyExpr pos ty =
+    let e = cVApply idRawUndef [posLiteral pos, numLiteralAt pos uNotUsedInteger]
+    in  CHasType e (CQType [] ty)
+
+-- Where to report a port-name error for an interface field: at the
+-- field's declaration, unless that is in a standard library (as for the
+-- fields of Get and Put).  The user cannot act on a library line, so
+-- such a field reports at the given enclosing position instead.
+fieldErrPosition :: Position -> Id -> Position
+fieldErrPosition outer f =
+    getMostUsefulPosition [getIdPosition f, outer] noPosition
 
