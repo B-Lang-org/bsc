@@ -1,0 +1,4 @@
+package UnboundFieldBloogle(unboundField) where
+
+unboundField :: a -> Action
+unboundField x = x.deq

@@ -23,6 +23,8 @@ import Error(internalError, EMsg, WMsg, ErrMsg(..),
 import ContextErrors
 import Flags(Flags, enablePoisonPills, allowIncoherentMatches)
 import CSyntax
+import CType(getArrows, splitTAp, isTConArrow, isTConPair)
+import PreIds(idPrimUnit)
 import PoisonUtils
 import Undefined(UndefKind(..))
 import Type
@@ -149,7 +151,7 @@ reportTypedHoles d = return d
 reportHoles :: [(Position, Type)] -> TI ()
 reportHoles hs =
     let (poss, ts) = unzip hs
-    in  mapM_ twarn [ (pos, WTypedHole (pfpString t))
+    in  mapM_ twarn [ (pos, WTypedHole (pfpString t) (holeTypeQuery t))
                     | (pos, t) <- zip poss (niceTypes ts) ]
 
 isHoleReport :: WMsg -> Bool
@@ -169,7 +171,7 @@ dropRepeatedHoleReports ws
     | not (any isHoleReport ws) = ws  -- nearly always
     | otherwise = dropSeen S.empty ws
   where dropSeen _ [] = []
-        dropSeen seen (w@(pos, WTypedHole t) : rest)
+        dropSeen seen (w@(pos, WTypedHole t _) : rest)
             | (pos, t) `S.member` seen = dropSeen seen rest
             | otherwise = w : dropSeen (S.insert (pos, t) seen) rest
         dropSeen seen (w : rest) = w : dropSeen seen rest
@@ -244,6 +246,34 @@ holesInExpr h (CmoduleVerilogT t m ui c r ses fs sch ps) =
 -- (CVar, CLit, CLitT, CSelectT, CForeignFuncCT, Cattributes, CAny,
 -- and CAnyT for an ordinary dont-care)
 holesInExpr _ e = pure e
+
+-- The type of a typed hole as a bloogle type query (see -bloogle-db).
+-- A bloogle database holds types as "bo2bloogle" prints them, whatever
+-- the syntax of the source file: names without a package, and each
+-- application, function and tuple in parentheses.  Type variables are
+-- renamed in order, so that equal queries are run once.  A type that is
+-- not determined at all has no query: every library value matches it.
+holeTypeQuery :: Type -> Maybe String
+holeTypeQuery (TVar _) = Nothing
+holeTypeQuery t = query t
+  where
+    names = zip (tv t) [ 't' : show n | n <- [(1 :: Int) ..] ]
+    query (TVar v) = lookup v names
+    query (TCon (TyCon i _ _)) | i == idPrimUnit = Just "()"
+                               | otherwise = Just (getIdBaseString i)
+    query (TCon (TyNum n _)) = Just (show n)
+    query ty@(TAp (TAp (TCon c@(TyCon {})) _) _)
+        | isTConArrow c = let (as, r) = getArrows ty
+                          in  parts " -> " (as ++ [r])
+        | isTConPair c = parts ", " (tupleParts ty)
+    query ty@(TAp _ _) = let (f, as) = splitTAp ty in parts " " (f : as)
+    -- a type-level string, or a type that checked code does not have
+    query _ = Nothing
+    parts s ts = do qs <- mapM query ts
+                    return ("(" ++ intercalate s qs ++ ")")
+    tupleParts (TAp (TAp (TCon c@(TyCon {})) a) b)
+        | isTConPair c = a : tupleParts b
+    tupleParts ty = [ty]
 
 -- Force the substitution to make sure we don't drag around cruft.
 getSubst' :: TI Subst

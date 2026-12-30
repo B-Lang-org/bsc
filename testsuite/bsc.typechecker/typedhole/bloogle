@@ -1,0 +1,79 @@
+#!/bin/sh
+# Stand-in for bloogle in the -bloogle-db tests, so that they need
+# neither the program nor a database.  It accepts only the call that
+# bsc makes,
+#     bloogle search -- <db> <query>
+# and appends the database and the query of each call to the file
+# bloogle-calls.out in the current directory.  It answers only the
+# queries of the tests.  Unless noted, an answer is what bloogle 0.1.2
+# prints for a database of the standard libraries.
+
+if [ $# -ne 4 ] || [ "$1" != "search" ] || [ "$2" != "--" ] ; then
+    echo "stub bloogle: unexpected arguments: $*" 1>&2
+    exit 2
+fi
+
+printf '%s | %s\n' "$3" "$4" >> bloogle-calls.out
+
+# a database that the program cannot read
+if [ "$3" = "broken.db" ] ; then
+    echo "Error, database does not exist (run 'bloogle generate' first)" 1>&2
+    exit 1
+fi
+
+case "$4" in
+  ":: ((Bit 8) -> (Bit 8) -> (Bit 8))")
+    # a type search: more lines than bsc shows, and a note
+    echo "Prelude min :: (a -> a -> a)"
+    echo "Prelude max :: (a -> a -> a)"
+    echo "Prelude (&) :: (a -> a -> a)"
+    echo "Prelude (^) :: (a -> a -> a)"
+    echo "Prelude (~^) :: (a -> a -> a)"
+    echo "Prelude (^~) :: (a -> a -> a)"
+    echo "Prelude (+) :: (a -> a -> a)"
+    echo "-- plus more results not shown, pass --count=20 to see more"
+    ;;
+  "is:exact head")
+    echo "List head :: ((List a) -> a)"
+    echo "ListN head :: (Add 1 m n) => ((ListN n a) -> a)"
+    echo "Vector head :: (Add 1 m n) => ((Vector n a) -> a)"
+    ;;
+  "is:exact List.head")
+    # the search matches the package of a qualified name by prefix
+    echo "List head :: ((List a) -> a)"
+    echo "ListN head :: (Add 1 m n) => ((ListN n a) -> a)"
+    ;;
+  "is:exact <->")
+    echo "Connectable (<->) :: (Connectable a b, IsModule m c) => (a -> b -> (m Empty))"
+    ;;
+  "is:exact Vector")
+    echo "module Vector"
+    echo "Vector data Vector n a"
+    ;;
+  "is:exact Connectable")
+    echo "module Connectable"
+    echo "Connectable class Connectable a b"
+    ;;
+  "is:exact deq")
+    echo "AlignedFIFOs deq :: AlignedFIFO a -> Action"
+    echo "BRAM deq :: GetS a -> Action"
+    echo "Clocks deq :: SyncFIFOIfc a_type -> Action"
+    echo "Clocks deq :: SyncFIFO0Ifc -> Action"
+    echo "Clocks deq :: FIFOF_MC a -> Action"
+    echo "FIFO deq :: FIFO a -> Action"
+    echo "FIFOF deq :: FIFOF a -> Action"
+    echo "-- plus more results not shown, pass --count=20 to see more"
+    ;;
+  "is:exact Rnd_Nearest_Even")
+    # a database has the data constructors only if the program that
+    # wrote it lists them
+    echo "FloatingPoint Rnd_Nearest_Even :: RoundMode"
+    ;;
+  "is:exact u"[0-9][0-9])
+    # not a library name: for the test of the limit on lookups
+    echo "Limit ${4#is:exact } :: Bit 8"
+    ;;
+  *)
+    echo "No results found"
+    ;;
+esac

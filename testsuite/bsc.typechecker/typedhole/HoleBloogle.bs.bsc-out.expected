@@ -1,0 +1,12 @@
+checking package dependencies
+compiling HoleBloogle.bs
+Warning: "HoleBloogle.bs", line 4, column 14: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Bit 8 -> Prelude.Bit 8 -> Prelude.Bit 8
+  bloogle found these approximate matches:
+    Prelude min :: (a -> a -> a)
+    Prelude max :: (a -> a -> a)
+    Prelude (&) :: (a -> a -> a)
+    Prelude (^) :: (a -> a -> a)
+    Prelude (~^) :: (a -> a -> a)
+All packages are up to date.

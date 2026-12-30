@@ -1,0 +1,8 @@
+checking package dependencies
+compiling UnboundBloogle.bs
+Error: "UnboundBloogle.bs", line 4, column 17: (T0004)
+  Unbound variable `head'
+  bloogle found these exact name matches:
+    List head :: ((List a) -> a)
+    ListN head :: (Add 1 m n) => ((ListN n a) -> a)
+    Vector head :: (Add 1 m n) => ((Vector n a) -> a)

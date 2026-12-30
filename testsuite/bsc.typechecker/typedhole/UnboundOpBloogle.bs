@@ -1,0 +1,5 @@
+package UnboundOpBloogle(mkUnboundOp) where
+
+mkUnboundOp :: Reg (Bit 8) -> Reg (Bit 8) -> Module Empty
+mkUnboundOp a b = module
+    a <-> b

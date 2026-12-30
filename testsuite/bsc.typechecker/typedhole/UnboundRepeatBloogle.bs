@@ -1,0 +1,10 @@
+package UnboundRepeatBloogle(r1, r2, r3) where
+
+r1 :: List (Bit 8) -> Bit 8
+r1 = head
+
+r2 :: List Bool -> Bool
+r2 = head
+
+r3 :: List (Bit 8) -> Bit 8
+r3 xs = head xs

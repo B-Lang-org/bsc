@@ -1,0 +1,6 @@
+checking package dependencies
+compiling UnboundQualBloogle.bs
+Error: "UnboundQualBloogle.bs", line 4, column 19: (T0004)
+  Unbound variable `List.head'
+  bloogle found these exact name matches:
+    List head :: ((List a) -> a)

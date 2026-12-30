@@ -1,0 +1,7 @@
+checking package dependencies
+compiling UnboundClassBloogle.bs
+Error: "UnboundClassBloogle.bs", line 3, column 17: (T0007)
+  Unbound type constructor `Connectable'
+  bloogle found these exact name matches:
+    module Connectable
+    Connectable class Connectable a b
