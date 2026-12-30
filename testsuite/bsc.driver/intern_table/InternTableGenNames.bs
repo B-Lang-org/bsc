@@ -1,0 +1,27 @@
+package InternTableGenNames where
+
+-- strings spelled like the names that the typechecker generates, and
+-- near misses of them: each is one table entry, spelled as written
+-- (intern_table.exp)
+data (WrapStr :: $ -> *) s = WrapStr
+
+a :: WrapStr "_tcdict1001"
+a = WrapStr
+
+b :: WrapStr "_tctyvar0"
+b = WrapStr
+
+c :: WrapStr "_tctemp999999999999999"
+c = WrapStr
+
+d :: WrapStr "_tctemp1000000000000000"
+d = WrapStr
+
+e :: WrapStr "_tcdict007"
+e = WrapStr
+
+f :: WrapStr "_tctyvar"
+f = WrapStr
+
+g :: WrapStr "_tcdict12x"
+g = WrapStr

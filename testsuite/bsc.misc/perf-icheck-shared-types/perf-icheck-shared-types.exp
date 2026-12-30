@@ -1,0 +1,25 @@
+# Performance tripwire for the internal typecheck (ISyntaxCheck) on types
+# with shared subtrees.
+#
+# SharedGroundTypes builds a perfectly-sharing binary type tower: P0 = Bit 8
+# and Pk = (P{k-1}, P{k-1}).  P40 has 41 distinct types and 2^40 leaves.
+#
+#   useArg   instantiates a type parameter with P40: the check needs the
+#            kind of the type argument.
+#   useOpen  instantiates it with (b, P40): the kind of an open type that
+#            has P40 inside it.
+#   useFun   calls a function whose instantiated type contains P40: the
+#            check normalizes that type before it compares argument types.
+#   useNum   is useFun with a numeric type function beside P40: that type
+#            has no associated type function, so it is normal as well.
+#
+# Each must cost one step per distinct type, not one per path: a kind walk
+# or a normalizer walk that follows every path visits 2^40 leaves.
+#
+# Completing the compile is the assertion.  It takes a fraction of a
+# second; with either walk it does not finish.
+#
+# The source is checked in; the tower shape above is its complete
+# regeneration specification.
+
+compile_pass SharedGroundTypes.bs
