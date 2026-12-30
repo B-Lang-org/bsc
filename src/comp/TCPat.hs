@@ -13,7 +13,8 @@ import Pred
 import Scheme
 import Assump
 import TIMonad
-import TCMisc(unify, unifyFnFrom, unifyFnTo, mkVPred, niceTypes, expandFullType)
+import TCMisc(unify, unifyFnFrom, mkVPred, niceTypes,
+              polyFieldScheme, polyPatVars, instantiateStructType)
 import PreIds(idPrimUnit, tupleIds, idComma, idPrimPair, idPrimFst, idPrimSnd)
 import CSyntax
 import CType(leftTyCon, getArrows, isTypeUnit)
@@ -58,16 +59,12 @@ tiPat' td pat@(CPstruct mb c ips) = do
                i : _ -> -- report the qualified type name (qc)
                         err (getPosition i, ENotField (pfpString qc) (pfpString i))
                [] -> do
-                 let mkTS t KStar = return t
-                     mkTS t (Kfun ka k) = do v <- newTVar "tiPat CPstruct" ka c; mkTS (TAp t v) k
-                     mkTS _ (KVar v) = internalError ("TCPat.tiPat': KVar " ++ show v)
-                     mkTS _ KNum = internalError ("TCPat.tiPat': KNum")
-                     mkTS _ KStr = internalError ("TCPat.tiPat': KStr")
-                 st <- mkTS (TCon tyc) k
-                 _ <- unify pat st td
-                 psasips <- mapM (tiPField qc td) ips
+                 st <- instantiateStructType c tyc
+                 eq_ps <- unify pat st td
+                 psasips <- mapM (tiPField qc st) ips
                  let (pss, ass, ips') = unzip3 psasips
-                 return (concat pss, concat ass, CPstruct (Just True) c ips')
+                     qc' = setIdPosition (getPosition c) qc
+                 return (eq_ps ++ concat pss, concat ass, CPstruct (Just True) qc' ips')
    handleStruct _ = internalError ("tiPat': struct disambig didn't return expected TyCon")
 
 tiPat' td pat@(CPAny {}) = do
@@ -128,15 +125,15 @@ tiPCon td c args = do
 
 -- The caller should already have checked that the field Id is valid
 tiPField :: Id -> Type -> (Id, CPat) -> TI ([VPred], [Assump], (Id, CPat))
-tiPField si rt (i, p) =
-     do
-        rt' <- apSubTI rt >>= expandFullType
-        (i' :>: sc, _, _) <- findFields rt' i
-        (qs :=> t', _)   <- freshInst "B" i sc
-        (t,eq_ps) <- unifyFnTo i p t' rt
-        (ps, as, p')     <- tiPat' t p
-        qs'              <- concatMapM (mkVPred (getPosition i)) qs
-        return (eq_ps++ps++qs', as, (i', p'))
+tiPField _ rt (i, p) = do
+    (isPolyOrQual, eq_ps, fsc, i', t_res) <- polyFieldScheme p rt i
+    if isPolyOrQual
+      then do
+        as <- polyPatVars i' fsc p
+        return (eq_ps, as, (i', p))
+      else do
+        (ps, as, p') <- tiPat' t_res p
+        return (eq_ps ++ ps, as, (i', p'))
 
 tiPats :: [Type] -> [CPat] -> TI ([VPred], [Assump], [CPat])
 tiPats ts pats = do

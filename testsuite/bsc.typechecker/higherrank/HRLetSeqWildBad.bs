@@ -1,0 +1,9 @@
+package HRLetSeqWildBad where
+
+struct Tech =
+    wrap :: a -> a
+
+bad :: Bool
+bad =
+    letseq Tech { wrap = _ } = True
+    in  True

@@ -59,3 +59,15 @@ compile_ppp_pass Map.bsv
 
 # typeclass with associated type function
 compile_ppp_pass TypeclassATF.bsv
+
+# typedef struct with field provisos
+compile_ppp_pass StructFieldProvisos.bsv
+compile_pass StructFieldProvisos.bsv {-dparsed}
+find_n_strings StructFieldProvisos.bsv.bsc-out {function (function Bool f(Bool x1)) getFn();} 1
+
+# a prototype without arguments whose result is a function is printed with
+# that result type, not as a prototype that takes the arguments of the result
+compile_ppp_pass ZeroArgFunctionResult.bsv
+compile_pass ZeroArgFunctionResult.bsv {-dparsed}
+find_n_strings ZeroArgFunctionResult.bsv.bsc-out {method (function Bool f(Bool x1)) getFn();} 1
+find_n_strings ZeroArgFunctionResult.bsv.bsc-out {function (function Bool f(t x1)) getFnC();} 1

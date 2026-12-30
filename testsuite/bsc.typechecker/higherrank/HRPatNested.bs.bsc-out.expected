@@ -1,0 +1,6 @@
+checking package dependencies
+compiling HRPatNested.bs
+Error: "HRPatNested.bs", line 7, column 22: (T0172)
+  The field `HRPatNested.val' has its own type variables or contexts. A
+  pattern for it must be a variable, as-pattern, or `_'. Bind a variable and
+  match on its result in the body.

@@ -1,0 +1,26 @@
+package HRAsWidthAssoc where
+
+-- Quantified signature whose return type retains an associated type resolved
+-- by its own dictionary argument (checks ISyntaxCheck under ITForAll).
+asWidth :: (Bits a n) => a -> Bit n -> Bit (SizeOf a)
+asWidth _ x = x
+
+struct WidthBox =
+    conv :: (Bits b m) => b -> Bit m -> Bit (SizeOf b)
+
+mkBox :: WidthBox
+mkBox = WidthBox { conv = \ _ v -> v }
+
+{-# verilog sysHRAsWidthAssoc #-}
+sysHRAsWidthAssoc :: Module Empty
+sysHRAsWidthAssoc =
+    module
+        done :: Reg Bool <- mkReg False
+        rules
+            "check": when not done ==> action
+                let WidthBox { conv = f } = mkBox
+                let b1 = asWidth True 1'b1
+                let b8 = f (8'h5a :: Bit 8) 8'ha5
+                $display "%0d %0h" b1 b8
+                done := True
+                $finish 0

@@ -1,0 +1,70 @@
+package HRGhcCases where
+
+-- 1. Higher-kinded outer parameter `c :: * -> *` applied to an inner
+-- quantified variable `x`, plus two-step polymorphic unwrap.
+struct (FA :: (* -> *) -> *) c =
+  runFA :: c x
+
+struct PolyMaybe =
+  mkDef :: (Eq a, Literal a) => Maybe a
+
+unwrapFA :: FA Maybe -> Bool
+unwrapFA fa =
+  case fa of
+    FA { runFA = emp } ->
+      let mBool :: Maybe Bool = emp
+          mBit  :: Maybe (Bit 8) = emp
+      in not (isValid mBool) && not (isValid mBit)
+
+unwrapTwoStep :: PolyMaybe -> Bool
+unwrapTwoStep pm =
+  letseq PolyMaybe { mkDef = m } = pm
+         b1 = case (m :: Maybe (UInt 8)) of
+                Valid v -> v == 0
+                Invalid -> False
+         b2 = case (m :: Maybe (Int 16)) of
+                Valid v -> v == 0
+                Invalid -> False
+  in b1 && b2
+
+-- 2. Updating a monomorphic sibling field in a struct update preserves
+-- full polymorphism of untouched higher-rank fields.
+struct CounterHR =
+  checkEq :: (Eq a) => a -> a -> Bool
+  count   :: UInt 8
+
+bumpCount :: CounterHR -> CounterHR
+bumpCount c = c { count = c.count + 5 }
+
+-- 3. Mutually recursive top-level definitions over a multi-field
+-- proviso-bearing higher-rank struct with overlapping binder names.
+struct Codec a =
+  lowByte :: (Bits b nb, Add 8 k nb) => a -> b -> Bit 8
+  xorLow  :: (Bits a_in na, Add 8 k1 na, Bits b_in nb, Add 8 k2 nb) => a_in -> b_in -> Bit 8
+
+mkCodec :: Bit 8 -> Codec (Bit 8)
+mkCodec mask =
+  Codec {
+    lowByte = \ seed v -> seed ^ truncate (pack v);
+    xorLow  = \ x y -> combineViaCodec mask x y
+  }
+
+combineViaCodec :: (Bits x nx, Add 8 kx nx, Bits y ny, Add 8 ky ny) => Bit 8 -> x -> y -> Bit 8
+combineViaCodec mask vx vy =
+  let c = mkCodec mask
+  in c.lowByte (truncate (pack vx)) vy
+
+{-# verilog sysHRGhcCases #-}
+sysHRGhcCases :: Module Empty
+sysHRGhcCases = module
+  rules
+    "run": when True ==> do
+      let ok1 = unwrapFA (FA { runFA = Invalid })
+          ok2 = unwrapTwoStep (PolyMaybe { mkDef = Valid 0 })
+          c0  = CounterHR { checkEq = \ x y -> x == y; count = 3 }
+          c1  = bumpCount c0
+          ok3 = c1.checkEq True True && not (c1.checkEq (8'h12 :: Bit 8) (8'h34 :: Bit 8))
+          cd  = mkCodec 8'hFF
+          xr  = cd.xorLow (16'h00AA :: Bit 16) (16'h0055 :: UInt 16)
+      $display "ok1=%0d ok2=%0d cnt=%0d ok3=%0d xr=%0h" ok1 ok2 c1.count ok3 xr
+      $finish 0

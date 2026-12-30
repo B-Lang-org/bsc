@@ -2580,28 +2580,37 @@ fullTypeNormalizer flags symt cache (ITForAll i k t) = changed1 (ITForAll i k) t
 fullTypeNormalizer flags symt cache t@(ITAp _ _)
     | (f@(ITCon atfId _ (TIatf { atf_param_idxs = pIdxs })), as) <- splitITAp t
     , length as == length pIdxs  -- Only attempt to reduce type functions that are fully applied.
-    , as' <- map (changedOrId $ fullTypeNormalizer flags symt cache) as
+    , cas <- map (fullTypeNormalizer flags symt cache) as
+    , let anyArgChanged = any isChanged cas
+          as' = zipWith changedOr as cas
     , all canNorm as'
-    = Changed $ case M.lookup (atfId, as') cache of
+    = case M.lookup (atfId, as') cache of
         Just result ->
+          Changed $
           tracep doTraceATFCache
             ("fullTypeNormalizer - ATF cache hit: " ++ ppReadable (atfId, as') ++
              " -> " ++ ppReadable result)
             result
-        Nothing -> normTFun $ foldl ITAp f as'
+        Nothing -> normTFun anyArgChanged (if anyArgChanged then foldl ITAp f as' else t)
   where -- The cache is keyed on concrete types; ITVar and ITForAll can't be looked up
         canNorm (ITVar _)        = False
         canNorm (ITForAll _ _ _) = False
         canNorm (ITAp f a)       = canNorm f && canNorm a
         canNorm _                = True
-        normTFun t =
+        isChanged (Changed _)    = True
+        isChanged Unchanged      = False
+        normTFun argsChanged t_in =
           let t' = tracep doTraceATFCacheMiss
-                     ("fullTypeNormalizer - ATF cache miss: " ++ ppReadable t)
-                     (iConvT flags symt $ iToCT t)
+                     ("fullTypeNormalizer - ATF cache miss: " ++ ppReadable t_in)
+                     (iConvT flags symt $ iToCT t_in)
           in case splitITAp t' of
-               ((ITCon _ _ (TIatf {})), _) -> internalError $
-                    "fullTypeNormalizer - unsimplified: " ++ ppReadable (t,t')
-               _ -> t'
+               -- Unreduced ATF (for example, inside an unapplied dictionary-taking
+               -- field whose proviso has no instance at the outer type): leave
+               -- intact rather than crashing.
+               ((ITCon _ _ (TIatf {})), _)
+                 | t' == t_in -> if argsChanged then Changed t_in else Unchanged
+                 | otherwise  -> Changed t'
+               _ -> Changed t'
 fullTypeNormalizer flags symt cache (ITAp f a) = changed2 normITAp f a f' a'
   where f' = fullTypeNormalizer flags symt cache f
         a' = fullTypeNormalizer flags symt cache a

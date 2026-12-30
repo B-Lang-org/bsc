@@ -1,0 +1,21 @@
+package HRBindEffect where
+
+-- The action of a bind runs once, however many fields its pattern binds
+-- and however many times a polymorphic field is used.
+
+struct Tech =
+    wrap  :: (Bits a sa) => a -> Bit sa
+    twice :: (Arith b) => b -> b
+
+mkTech :: ActionValue Tech
+mkTech = do
+    $display "mkTech"
+    return (Tech { wrap = pack; twice = \ x -> x + x })
+
+sysHRBindEffect :: Module Empty
+sysHRBindEffect = module
+  rules
+    when True ==> do
+      t@(Tech { wrap = w; twice = d }) <- mkTech
+      $display "w1=%0h w8=%0h d4=%0d d8=%0d t8=%0h" (w True) (w (8'hCD :: Bit 8)) (d (3 :: Bit 4)) (d (100 :: Bit 8)) (t.wrap (8'hEF :: Bit 8))
+      $finish 0

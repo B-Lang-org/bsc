@@ -1,0 +1,11 @@
+package HRLetSeqNestedConNeg where
+
+struct BoxMaybe =
+    val :: Maybe a
+
+-- a constructor sub-pattern can fail to match, so a sequential let
+-- rejects it for this field as for any other field
+bad :: BoxMaybe -> Bool
+bad bx =
+    letseq BoxMaybe { val = Just _ } = bx
+    in  True

@@ -1,0 +1,23 @@
+package HRPatAssocType where
+
+-- Field return type uses associated type SizeOf on a field-local variable.
+struct Packer =
+    toBits :: (Bits b n) => b -> Bit (SizeOf b)
+
+usePackerCase :: Packer -> (Bit 1, Bit 8)
+usePackerCase (Packer { toBits = f }) = (f True, f (8'h3C :: UInt 8))
+
+usePackerLet :: Packer -> (Bit 1, Bit 8)
+usePackerLet p =
+    letseq Packer { toBits = f } = p
+    in  (f False, f (8'h7F :: UInt 8))
+
+sysHRPatAssocType :: Module Empty
+sysHRPatAssocType = module
+  rules
+    when True ==> do
+      let p = Packer { toBits = \ x -> pack x }
+      let (a1, a8) = usePackerCase p
+      let (b1, b8) = usePackerLet p
+      $display "a1=%0h a8=%0h b1=%0h b8=%0h" a1 a8 b1 b8
+      $finish 0

@@ -1,0 +1,11 @@
+package HRLetRecNeg where
+
+struct Poly =
+    ident :: a -> a
+
+-- Recursive let instantiates field matches monomorphically, so using f at
+-- two distinct types must fail.
+bad :: Poly -> (Bool, Bit 8)
+bad p =
+    let Poly { ident = f } = p
+    in  (f True, f 8'h12)
