@@ -185,3 +185,34 @@ compile_pass DupObjTop.bsv {-p +:libdir3:libdir4}
 compare_file DupObjTop.bsv.bsc-out
 
 # -----
+# Check dependency and cycle order and allocation growth on deep chains
+
+if { [llength [info procs bluehs_run_pass]] > 0 } {
+    bluehs_run_pass SCCOrder.hs
+} else {
+    set here [absolute $srcdir]
+    set testdir [file join $here $subdir]
+    set compdir [file normalize [file join $testdir ../../../src/comp]]
+    set runghc [auto_execok runghc]
+    if { [file exists "$compdir/SCC.hs"] && [file exists "$compdir/BuildVersion.hs"] && $runghc ne "" } {
+        cd $testdir
+        set output "SCCOrder.hs.runghc-out"
+        set cmd [list $runghc "-i$compdir" "-i$compdir/Libs" SCCOrder.hs >& $output]
+        set status [exec_with_log "runghc" $cmd 2]
+        if { $status != 0 && [file exists $output] } {
+            set fd [open $output r]
+            verbose -log [read $fd] 1
+            close $fd
+        }
+        cd $here
+        if { $status == 0 } {
+            pass "runghc SCCOrder.hs"
+        } else {
+            fail "runghc SCCOrder.hs (exit status $status)"
+        }
+    } else {
+        untested "SCCOrder.hs (bluehs/runghc unavailable)"
+    }
+}
+
+# -----
