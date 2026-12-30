@@ -350,6 +350,7 @@ library
     Verilog
     Version
     Warmup
+    GroundCType
     Wires
     Yices
     YicesFFI
