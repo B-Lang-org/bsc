@@ -342,7 +342,7 @@ genWrapE generating ppmap cpack@(CPackage packageId exps imps impsigs fixs ds in
        let ifcdefns = map genifc_cdefn newFlatIfcs  -- new interface definitions
 
        -- create new new module definitions for the CPackage
-       newModule_s <- mapM (mkNewModDef genIfcMap) moduledefs
+       newModule_s <- concatMapM (mkNewModDef genIfcMap) moduledefs
 
        to_Defs <- mapM mkTo_ trs
        from_Defs <- mapM mkFrom_ trs
@@ -1306,8 +1306,10 @@ mkCtxs ty =
 -- boundary called "<modname>_" which has bitified arguments and wraps
 -- around the actual module definition (lifted with liftM), unpacking
 -- the values before applying the module def to them.
+-- The module body is a definition of its own, "<modname>__", at its type
+-- in the Module monad.
 
-mkNewModDef :: M.Map Id GeneratedIfc -> ModDefInfo -> GWMonad CDefn
+mkNewModDef :: M.Map Id GeneratedIfc -> ModDefInfo -> GWMonad [CDefn]
 mkNewModDef genIfcMap (def@(CDef i (CQType _ t) dcls), cqt, vtis, vps) =
  do
    --traceM ("mkNewModDef: " ++ ppReadable def)
@@ -1347,9 +1349,12 @@ mkNewModDef genIfcMap (def@(CDef i (CQType _ t) dcls), cqt, vtis, vps) =
    exprs <- mapM convVar arg_infos
 
    -- make the new def
-   let -- the call to the module body (as written by the user) with its
-       -- un-bitified and vectorized arguments
-       mexp = cApply 10 (CVar i) exprs
+   let -- Keep the source binding local to preserve proviso error order.
+       preId = preSynthId (modIdRename vps i)
+       body = Cletseq [CLValueSign def []] (CVar i)
+       preDef = CValueSign (CDef preId (CQType [] t) [CClause [] [] body])
+       -- Call the typed body with its un-bitified and vectorized arguments.
+       mexp = cApply 10 (CVar preId) exprs
        -- statements to record the port-types of module arguments
        -- (for the current module)
        arg_sptStmts = map (uncurry saveTopModPortTypeStmt) arg_pts
@@ -1365,10 +1370,8 @@ mkNewModDef genIfcMap (def@(CDef i (CQType _ t) dcls), cqt, vtis, vps) =
               else mexp
        -- liftM of the do-block
        to  = cVApply idLiftM [CVar (to_Id tyId), lexp]
-       -- let-define the user's module around the expr we just created
-       lte = Cletseq [CLValueSign def []] to
        -- the clause for the new def we're creating
-       cls = CClause (map CPVar vs) [] lte
+       cls = CClause (map CPVar vs) [] to
 
    -- produce the context and new base-type for the new def
    let tvs = map cTVarNum (take (length ts) tmpTyVarIds)
@@ -1385,7 +1388,7 @@ mkNewModDef genIfcMap (def@(CDef i (CQType _ t) dcls), cqt, vtis, vps) =
    --traceM( "mkNewModDef vs: " ++ ppReadable vs )
    --traceM( "mkNewModDef res: " ++ ppReadable result )
    --traceM( "mkNewModDef def" ++ ppReadable def )
-   return result
+   return [preDef, result]
  where
 
    collectIfcInfo :: CField -> GWMonad  (Id, CType, [IfcPragma])
