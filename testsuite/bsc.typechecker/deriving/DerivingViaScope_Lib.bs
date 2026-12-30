@@ -1,0 +1,9 @@
+package DerivingViaScope_Lib where
+
+class MyShow a where
+  mshow :: a -> Fmt
+
+data Hex a = Hex a
+
+instance (Bits a n) => MyShow (Hex a) where
+  mshow (Hex a) = $format "%h" a

@@ -1,0 +1,25 @@
+package DerivingViaScope(sysDerivingViaScope) where
+
+-- The class, the via target and the delegated method are the ones in
+-- scope, not same-named definitions that are imported qualified or
+-- defined as values here.
+
+import qualified DerivingViaScope_A
+import DerivingViaScope_Lib
+
+data Radix = Hex | Dec
+
+mshow :: Hex a -> Fmt
+mshow _ = $format "local"
+
+data Foo = Foo (Int 8)
+  deriving (Bits)
+  deriving MyShow via Hex
+
+sysDerivingViaScope :: Module Empty
+sysDerivingViaScope = module
+  rules
+    when True ==> do
+      $display (DerivingViaScope_Lib.mshow $ Foo 42)
+      $display (DerivingViaScope_A.mshow $ Foo 42)
+      $finish
