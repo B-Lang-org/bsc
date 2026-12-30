@@ -19,6 +19,8 @@ import Data.Char(isDigit, isSpace)
 import Data.Maybe
 import Data.List
 import Control.Monad(foldM, when)
+import qualified Data.IntMap.Strict as IM
+import qualified Data.IntSet as IS
 import qualified Data.Map as M
 import qualified Data.Set as S
 import System.IO.Unsafe(unsafePerformIO)
@@ -31,13 +33,14 @@ import CType
 import FStringCompat(mkFString)
 import Id
 import Error(internalError, EMsg, ErrMsg(..))
-import Flags(Flags, useProvisoSAT)
+import Flags(Flags, useProvisoSAT, maxTIStackDepth)
 import Type
 import TypeOps(isPrimTFunName)
 import Subst
 import Assump
 import Scheme
 import SolvedBinds
+import DictPool
 import Unify
 import Pred
 import SATPred
@@ -197,16 +200,14 @@ satisfyX dvs es ps = do
         return (rs', nsbs <++ sbs)
 
 satisfyXStream :: DVS -> [EPred] -> [VPred] -> TI ([VPred], SolvedBinds)
-satisfyXStream _   es [] = return ([], emptySBs)
+satisfyXStream _   _  [] = return ([], emptySBs)
 satisfyXStream dvs es ps = do
         -- satTraceM ("satisfy enter: " ++ ppString (dvs, ps))
--- it is not clear if applying the substitution here wins or not
         s0 <- getSubst
         SolveResult rs sbs s <- satisfy' dvs (apSub s0 es) (apSub s0 ps)
---      SolveResult rs sbs s <- satisfy' dvs es ps
         -- satTraceM ("satisfy exit: " ++ ppString (rs,sbs,s) ++ "\n")
         extSubst "satisfyX" s
-        return $ (rs, apSub s sbs)
+        return (rs, apSub s sbs)
 
 -- break up preds into those affected by a substitution and those not
 -- in order to loop more efficiently in satisfy'
@@ -227,34 +228,8 @@ satisfy' dvs es ps = do
        -- satTraceM ("satisfy (result)' = " ++ ppString result)
        return result
   where
-        -- sMany
-        -- Arguments:
-        --   dvs - dependent vars, when attempting "last resort" satisfying
-        --   es - given preds, which can be assumed for satisfying other preds
-        --   rs - preds which we tried to satisfy but couldn't
-        --   bs - bindings resulting from satisfying
-        --   s  - substitution resulting from satisfying
-        --   ps - the predicates to try satisfying
-        -- Try satisfying each pred in "ps" in turn.  If "sat" reduces the
-        -- pred via a committable coherent instance match (no other instance
-        -- and no in-scope given could ever satisfy it), we commit: keep the
-        -- bindings and substitution, continue with the residual goals in
-        -- place of the pred.  If "sat" cannot reduce it entirely and the
-        -- reduction is not committable (an incoherent match, or a given may
-        -- yet discharge it), we ignore the result of "sat" and put the
-        -- original predicate aside (in "rs") to retry.  If "sat" can reduce
-        -- the pred entirely, we add the bindings and substitution to the
-        -- current result.  If
-        -- the subst gives us new information about any of the unsatisfied
-        -- preds ("rs") then we attempt to solve those again (put them back
-        -- in "ps") in case progress can be made with the new information.
-        --
-        -- Note that we do allow partial results from numeric typeclasses
-        -- (but only when not attempting "last resort" satisfying, though
-        -- is that condition even necessary?).
-        --
-        sMany :: DVS -> [EPred] -> [VPred] -> SolvedBinds -> Subst -> [VPred] ->
-                 TI SolveResult
+        sMany :: DVS -> [EPred] -> [VPred] -> SolvedBinds
+                 -> Subst -> [VPred] -> TI SolveResult
         sMany dvs es rs sbs s [] =
             {- satTrace ("sMany: rs=" ++ ppReadable rs) $ -} do
             (rs', s', sbs') <- joinNeededCtxs rs
@@ -275,22 +250,11 @@ satisfy' dvs es ps = do
             SatResult x_needed x_sbs x_s x_commit <- sat dvs es p
             -- satTrace ("sMany: sat=" ++ ppReadable (p, x_needed)) $ return ()
             case x_needed of
-                -- a committable partial reduction: the instance choice is
-                -- final, so commit it rather than retrying from scratch.
-                -- (The committed pred is NOT added to "es": discharging a
-                -- later equal pred against its dictionary would create a
-                -- binding that references an earlier-merged binding, which
-                -- the SolvedBinds merge order forbids; later equal preds
-                -- simply reduce through the same instance again.)
                 needed@(_:_) | x_commit == Committable && not (vpIsPreClass p) ->
                     let (changed_rs, unchanged_rs) = split_rs x_s rs
-                    in  sMany (dvsSub x_s dvs) (apSub x_s es) unchanged_rs
-                              (x_sbs <++ sbs) (x_s @@ s)
+                    in  sMany (dvsSub x_s dvs) (apSub x_s es)
+                              unchanged_rs (x_sbs <++ sbs) (x_s @@ s)
                               (apSub x_s (needed ++ changed_rs ++ ps))
-                -- if the predicate failed to reduce away completely,
-                -- put it aside and ignore its result,
-                -- except when it's a numeric typeclass and we're not doing
-                -- "last resort" satisfying
                 (_:_) | not (vpIsPreClass p) || isJust dvs ->
                     sMany dvs es (p:rs) sbs s ps
                 new_ps ->
@@ -332,7 +296,9 @@ mkATFClassPred tag posType clsId pIdxs tIdx atfArgs targetType = do
 --                           -- warn  T0158 if -incoherent-instance-matches is on
 -- Uses the stored DirectIncoherence info for accurate position and root-cause message.
 warnTransitiveIncoherent :: SolvedBinds -> TI SolvedBinds
-warnTransitiveIncoherent sbs = do
+warnTransitiveIncoherent sbs
+  | not (sbsHasIncoh sbs) && not (sbsHasDirectIncoh sbs) = return sbs
+  | otherwise = do
     let sbs' = computeTransitiveIncoherent sbs
         newlyIncoherent = getIncoherentIds sbs' `S.difference` getIncoherentIds sbs
     mapM_ (diagnoseOne (bindTypes sbs') (directIncoherences sbs') (bindClasses sbs'))
@@ -431,6 +397,10 @@ joinCtxs bound_tyvars vps = listToMaybe (mapMaybe matchBlobs joined_blob_list)
 -- putting the original predicate aside to retry.  Incoherent is also
 -- meaningful for a complete reduction (see Commitment).  Unreduced is
 -- returned with the predicate itself when it could not be reduced.
+--
+-- When a package DictPool is active in TIMonad (tsDictPool), poolSat
+-- consults and records coherent derivations keyed by normal ground
+-- fundep inputs (see poolSat below).
 sat :: DVS -> [EPred] -> VPred -> TI SatResult
 sat dvs ps p =
     satTrace ("sat: trying " ++ ppReadable p ++ " in " ++ ppReadable ps) $ do
@@ -444,6 +414,8 @@ sat dvs ps p =
                                  [resolvedTys !! i | i <- paramIdxs]
                                  (resolvedTys !! targetIdx)
                | (atfTC, paramIdxs, targetIdx) <- assocTypes p_cl ]
+    rec_on <- recActive
+    when rec_on $ recLog (EvGoal p_cl p_tys)
     let lookfor_result :: Maybe (Bind, (Subst, [(Type,Type)]))
         -- I'm a little worried that matching against the whole_stack
         -- will have lexical scoping issues where p will match against
@@ -452,24 +424,13 @@ sat dvs ps p =
         -- the TIMonad is reset for each top-level definition.
         lookfor_result = lookfor bound_tyvars p whole_stack
     case lookfor_result of
-      Just (b, (s, [])) ->
+      Just (b, (s, [])) -> do
+         when rec_on $ recLog EvLookfor
          -- tie the recursive knot!
-         -- traces ("recursive knot: " ++ (ppString p) ++ " = " ++ (ppString lookfor_result))$
          case p of
            (VPred vp (PredWithPositions (IsIn cl tys) poss _))
             | (name cl) == (CTypeclass idBits)
                -> err (makeERecursiveBitsErrorMessage poss tys cl)
-                  {-
-                  internalError (
-                                   "cl: " ++ (ppString cl) ++
-                                   "\n\ntys: " ++ (ppString tys) ++
-                                   "\n\npos: " ++ (ppString pos) ++
-                                   "\n\nlf: " ++ (ppString lookfor_result) ++
-                                   "\n\nvp: " ++ (ppString vp) ++
-                                   "\n\nvp tys: " ++ (pfpString tys) ++
-                                    ""
-                                  )
-                                  -}
            -- if we satisfy numeric provisos recursively, we haven't proven it
            (VPred vp (PredWithPositions (IsIn cl _) poss _)) | isPreClass cl ->
                    return (SatResult [p] emptySBs nullSubst Unreduced)
@@ -479,110 +440,372 @@ sat dvs ps p =
       _ -> do
        let this_point :: TSSatElement
            this_point = (mkTSSatElement dvs ps p)
+           expanded_givens = concatMap bySuperE ps
        incrementSatStack this_point
-       return_val <- case lookfor bound_tyvars p (concatMap bySuperE ps) of
+       -- A given may improve the dependent positions of the predicate
+       -- and may defer numeric equalities.
+       return_val <- case lookfor bound_tyvars p expanded_givens of
          Just (b, (s, [])) -> do
-             satTrace ("sat in super: " ++ ppReadable (p, concatMap bySuperE ps)) $ return ()
-             let sb = mkSolvedBind b False -- Satisfied via superclass from source, not recursive
+             satTrace ("sat in super: " ++ ppReadable (p, expanded_givens)) $ return ()
+             when rec_on $ recLog EvLookfor
+             let sb = mkSolvedBind b False -- Satisfied via given, not recursive
              return (SatResult [] (fromSB sb) s Provisional)
          -- we might introduce a numeric equality here, so try instance reduction first
          m_equals -> do
-          -- if instance reduction fails, fall back to introducing an equality
-          let fail msg =
-                case m_equals of
-                  Just (b, (s, num_eqs)) -> do
-                    satTrace ("sat in super (num eq): " ++ ppReadable (p, concatMap bySuperE ps, num_eqs)) $ return ()
-                    let VPred _ p_pwp = p
-                    eq_ps <- concatMapM (eqToVPred (getPredAncestors p_pwp) (getVPredPositions p)) num_eqs
-                    let sb = mkSolvedBind b False -- From superclass, not recursive
-                    (r0, eq_commit) <- satMany (dvsSub s dvs) (apSub s ps) [] (fromSB sb) s eq_ps
-                    -- the equalities are numeric goals, and this result
-                    -- is never committable: decide them here
-                    SolveResult rs sbs s' <- solveNumericResiduals ps r0
-                    return (SatResult rs sbs s' (notCommittable eq_commit))
-                  Nothing -> satTrace msg $ return (SatResult [p] emptySBs nullSubst Unreduced)
-          ai <- getAllowIncoherent
-          x  <- reducePred ps dvs p
-          case x of
-            Nothing -> fail "sat unreduced"
-            Just (Reduction qs sb us Nothing mpkg) ->
-                satTrace ("sat calls satMany ") $ do
-                (result, ctx_commit) <- satMany (dvsSub us dvs) (apSub us ps) [] (fromSB sb) us qs -- qs should have us applied already
-                case result of
-                  SolveResult [] sbs s_final -> do
-                    recordPackageUse mpkg
-                    recordATFs s_final
-                    return (SatResult [] sbs s_final (notCommittable ctx_commit))
-                  SolveResult needed sbs s_final -> do
-                    -- A coherent match whose context is not yet satisfied:
-                    -- under ordered-clause fundep semantics no other
-                    -- instance can ever satisfy this predicate, so the
-                    -- choice is final and the caller may commit to it --
-                    -- unless an in-scope given (which is not an instance)
-                    -- could still discharge the predicate whole after
-                    -- refinement, or the residual itself embeds a choice
-                    -- that is not final ("ctx_commit").
-                    commitment <-
-                      if legacyDeferInstances || ctx_commit /= Committable
-                      then return (notCommittable ctx_commit)
-                      else do
-                        stack_eps <- getExplPreds
-                        let p_pred = apSub s_final (toPred p)
-                            givens = concatMap bySuperE (ps ++ stack_eps)
-                            -- Rigid variables of an in-scope given are fixed
-                            -- until generalization, so unify against
-                            -- bound_tyvars; metavariable-headed goals can
-                            -- still bind to rigid givens.  At a numeric or
-                            -- type-function position the guarded unifier
-                            -- answers with an equality instead of failing,
-                            -- so a given that can never equal the predicate
-                            -- (the unguarded unifier fails) is excluded first.
-                            unifiable (EPred _ gp) =
-                                predUnify [] p_pred gp &&
-                                predUnify bound_tyvars p_pred gp
-                        return (if any unifiable givens
-                                then Provisional else Committable)
-                    if commitment == Committable
-                      then do
-                        recordPackageUse mpkg
-                        return (SatResult needed sbs s_final commitment)
-                      else do
-                        -- The caller may put the predicate aside and
-                        -- drop this reduction, so its numeric goals
-                        -- are decided here first.
-                        SolveResult needed' sbs' _ <-
-                            solveNumericResiduals ps result
-                        when (null needed') $ do
-                            recordPackageUse mpkg
-                            recordATFs s_final
-                        return (SatResult needed' sbs' s_final commitment)
-            Just (Reduction qs sb us (Just (h@(IsIn c _))) mpkg) | fromMaybe ai (allowIncoherent c) ->
-              satTrace ("sat calls satMany (incoherent) ") $ do
-              (result0, _) <- satMany (dvsSub us dvs) (apSub us ps) [] (fromSB sb) us qs
-              -- An incoherent match is used only when its context is
-              -- fully discharged, so its numeric goals are decided
-              -- here, before the full-or-partial test.
-              result <- solveNumericResiduals ps result0
-              case result of
-                SolveResult ps@(_:_) sbs s_final -> return (SatResult ps sbs s_final Incoherent)
-                SolveResult [] sbs s_final -> do
-                  recordPackageUse mpkg
-                  -- No recordATFs here: an incoherent match is an
-                  -- information-dependent choice (context-, flag- and
-                  -- import-order-dependent), so its ATF projection must
-                  -- not be recorded where the .bo cache would deliver it
-                  -- to importing compiles as if it were canonical.
-                  let (vp_pred, inst_pred) = niceTypes (apSub s_final (toPred p, h))
-                  let pos = getPosition $ getVPredPositions p
-                  let VPred dictId _ = p
-                      di = DirectIncoherence (apSub s_final (toPred p)) (apSub s_final h) pos
-                      sbs' = addDirectIncoherence dictId di sbs
-                  when (allowIncoherent c /= Just True) $
-                    twarn (pos, WIncoherentMatch (pfpString vp_pred) (pfpString inst_pred))
-                  return (SatResult [] sbs' s_final Incoherent)
-            bad_match -> fail ("sat incoherent disallowed: " ++ ppReadable bad_match)
+          let byInstances :: TI (SatResult, Bool)
+              byInstances = do
+                      -- if instance reduction fails, fall back to introducing an equality
+                      let fail msg =
+                            case m_equals of
+                              Just (b, (s, num_eqs)) -> do
+                                satTrace ("sat in super (num eq): " ++ ppReadable (p, expanded_givens, num_eqs)) $ return ()
+                                recLog EvLookfor
+                                let VPred _ p_pwp = p
+                                eq_ps <- concatMapM (eqToVPred (getPredAncestors p_pwp) (getVPredPositions p)) num_eqs
+                                let sb = mkSolvedBind b False -- From superclass, not recursive
+                                (r0, eq_commit) <- satMany (dvsSub s dvs) (apSub s ps) [] (fromSB sb) s eq_ps
+                                -- the equalities are numeric goals, and this result
+                                -- is never committable: decide them here
+                                SolveResult rs sbs s' <- solveNumericResiduals ps r0
+                                return (SatResult rs sbs s' (notCommittable eq_commit), False)
+                              Nothing -> satTrace msg $ return (SatResult [p] emptySBs nullSubst Unreduced, False)
+                      ai <- getAllowIncoherent
+                      x  <- reducePred ps dvs p
+                      case x of
+                        Nothing -> fail "sat unreduced"
+                        Just (Reduction qs sb us Nothing mpkg) ->
+                            satTrace ("sat calls satMany ") $ do
+                            (result, ctx_commit) <- satMany (dvsSub us dvs) (apSub us ps) [] (fromSB sb) us qs -- qs should have us applied already
+                            case result of
+                              SolveResult [] sbs s_final -> do
+                                recordPackageUse mpkg
+                                recordATFs s_final
+                                return (SatResult [] sbs s_final (notCommittable ctx_commit),
+                                        ctx_commit /= Incoherent)
+                              SolveResult needed sbs s_final -> do
+                                recLog (EvPartial p_cl)
+                                commitment <-
+                                  if legacyDeferInstances || ctx_commit /= Committable
+                                  then return (notCommittable ctx_commit)
+                                  else do
+                                    stack_eps <- getExplPreds
+                                    let p_pred = apSub s_final (toPred p)
+                                        givens = expanded_givens ++ concatMap bySuperE stack_eps
+                                        unifiable (EPred _ gp) =
+                                            predUnify [] p_pred gp &&
+                                            predUnify bound_tyvars p_pred gp
+                                        prov = any unifiable givens
+                                    when prov $ recLog EvLookfor
+                                    return (if prov then Provisional else Committable)
+                                if commitment == Committable
+                                  then do
+                                    recordPackageUse mpkg
+                                    return (SatResult needed sbs s_final commitment, False)
+                                  else do
+                                    SolveResult needed' sbs' _ <-
+                                        solveNumericResiduals ps result
+                                    when (null needed') $ do
+                                        recordPackageUse mpkg
+                                        recordATFs s_final
+                                    return (SatResult needed' sbs' s_final commitment, False)
+                        Just (Reduction qs sb us (Just (h@(IsIn c _))) mpkg) | fromMaybe ai (allowIncoherent c) ->
+                          satTrace ("sat calls satMany (incoherent) ") $ do
+                          recLog EvTaintPerm
+                          (result0, _) <- satMany (dvsSub us dvs) (apSub us ps) [] (fromSB (markIncoherent sb)) us qs
+                          result <- solveNumericResiduals ps result0
+                          case result of
+                            SolveResult ps@(_:_) sbs s_final ->
+                              return (SatResult ps sbs s_final Incoherent, False)
+                            SolveResult [] sbs s_final -> do
+                              recordPackageUse mpkg
+                              let (vp_pred, inst_pred) = niceTypes (apSub s_final (toPred p, h))
+                              let pos = getPosition $ getVPredPositions p
+                              let VPred dictId _ = p
+                                  di = DirectIncoherence (apSub s_final (toPred p)) (apSub s_final h) pos
+                                  sbs' = addDirectIncoherence dictId di sbs
+                              when (allowIncoherent c /= Just True) $
+                                twarn (pos, WIncoherentMatch (pfpString vp_pred) (pfpString inst_pred))
+                              return (SatResult [] sbs' s_final Incoherent, False)
+                        bad_match -> fail ("sat incoherent disallowed: " ++ ppReadable bad_match)
+          mdp <- if legacyDeferInstances then return Nothing else getDictPool
+          case mdp of
+            Nothing -> fmap fst byInstances
+            Just dp ->
+              poolSat dp dvs expanded_givens p whole_stack bound_tyvars byInstances
        decrementSatStack
        return return_val
+
+-- ==============================
+-- Package-level coherent dictionary pool
+--
+-- Within one package compile, a coherent full solve of a predicate whose
+-- functional-dependency input columns are normal ground resolves to the
+-- same evidence and determined output types wherever it recurs, provided
+-- no in-scope given, explicit predicate, or outer stack entry takes part
+-- in the derivation.  DictPool (carried in TIMonad's TStatePersistent
+-- across top-level definitions by TypeCheck.tiDefns) records such
+-- derivations compositionally and answers later lookups:
+--
+--   * output unification variables are bound directly to the recorded
+--     normal ground output types;
+--   * the dictionary bindings of the derivation are made again in the
+--     exact recorded order, so later stages see the same code with and
+--     without the pool;
+--   * package-use and ground ATF-cache side effects of the derivation are
+--     replayed.
+
+poolSat :: DictPool -> DVS -> [EPred] -> VPred -> [EPred] -> [TyVar]
+        -> TI (SatResult, Bool)
+        -> TI SatResult
+poolSat dp dvs expanded_givens (VPred w pp@(PredWithPositions (IsIn c ts) _ _))
+        whole_stack bvs solveFor
+  | isPreClass c = countDP CNumericSkip 1 >> plain
+  | otherwise = do
+      ai <- getAllowIncoherent
+      case mkPoolKey (dpKeyTab dp) ai bvs dvs c ts of
+        Left why -> countDP why 1 >> plain
+        Right ki -> do
+          let ktOld = dpKeyTab dp
+              ktNew = kiTable ki
+              changed = keyTableChanged ktOld ktNew
+              dpWithKeys = if changed then dp { dpKeyTab = ktNew } else dp
+          when changed $ setDictPool dpWithKeys
+          countDP CLookup 1
+          case M.lookup (kiKey ki) (dpKeys dpWithKeys) of
+            Just (KNoRec n _) | n >= noRecTries -> do
+              countDP CSkipNoRec 1
+              plain
+            Just (KEntry e) | eRefused e >= refuseLimit -> do
+              countDP CSkipRefused 1
+              plain
+            Just (KEntry e) | eOutRank e /= outRank ki -> do
+              countDP CFallbackRank 1
+              plain
+            Just (KEntry e) -> do
+              g <- hitGuards dpWithKeys e ki whole_stack expanded_givens bvs
+              case g of
+                Left CFallbackContext -> do
+                  countDP CFallbackContext 1
+                  refused (kiKey ki) e
+                  plain
+                Left why -> countDP why 1 >> plain
+                Right (satSz, superSz, s_hit) ->
+                  replayHit dpWithKeys c e ki w pp satSz superSz s_hit
+            _ -> do
+              countDP CMissNoEntry 1
+              recordSolve c w ki solveFor
+  where
+    plain = fmap fst solveFor
+    refused key e = do
+      mdp' <- getDictPool
+      case mdp' of
+        Just dp' ->
+          setDictPool (dp' { dpKeys = M.insert key
+                                               (KEntry (e { eRefused = eRefused e + 1 }))
+                                               (dpKeys dp') })
+        Nothing -> return ()
+
+-- The conditions under which an entry answers a lookup (see
+-- DictPool.Entry), and the substitution that gives the output variables
+-- of the lookup their recorded types.
+hitGuards :: DictPool -> Entry -> KeyInfo -> [EPred] -> [EPred] -> [TyVar]
+          -> TI (Either Cnt (Int, Int, Subst))
+hitGuards dp e ki whole_stack expanded_givens bvs = do
+    (satSz, superSz) <- getSatStackSizes
+    flags <- getFlags
+    stack_eps <- getExplPreds
+    let lim = maxTIStackDepth flags
+        outVars = kiOutVars ki
+        clear eps = goalsClear (dpKeyTab dp) (dpEntries dp) e outVars
+                               [ pr | EPred _ pr <- eps ]
+    if not (satSz + eMaxSat e <= lim && superSz + eMaxSuper e <= lim)
+      then return (Left CFallbackDepth)
+      else if not (clear whole_stack && clear expanded_givens &&
+                   clear (concatMap bySuperE stack_eps))
+        then return (Left CFallbackContext)
+        else case mgu bvs (map TVar outVars) (eOutTypes e) of
+               Just (s_hit, []) -> return (Right (satSz, superSz, s_hit))
+               _                -> return (Left CFallbackUnify)
+
+materializeEntry :: IM.IntMap Entry -> Maybe Class -> Type -> Id -> Entry -> TI SolvedBinds
+materializeEntry entries rootCls rootTy rootId e = do
+    (env, revBuilt) <- foldM prepStep (M.empty, []) (eSteps e)
+    let sb_root0 = mkSolvedBind (rootId, rootTy, subst env (eRootExpr e)) False
+        sb_hit   = (addBindDeps (dictVars env (eRootDeps e)) sb_root0)
+                     { solvedClass = rootCls }
+        buildStep acc (Left (i', rb)) =
+          let sb0 = mkSolvedBind (i', rbType rb, subst env (rbExpr rb)) False
+              sb  = (addBindDeps (dictVars env (rbDeps rb)) sb0)
+                      { solvedClass = rbClass rb }
+          in  fromSB sb <++ acc
+        buildStep acc (Right childSbs) = childSbs <++ acc
+        innerSbs = foldl' buildStep (fromSB sb_hit) (reverse revBuilt)
+    return (wrapPoolSB (eId e) rootId rootTy rootCls innerSbs)
+  where
+    prepStep (env, revAcc) step =
+      case step of
+        RSBind rb -> do
+          i' <- newDict
+          return (M.insert (rbId rb) (CVar i') env, Left (i', rb) : revAcc)
+        RSSub origId childTy childCls childEid -> do
+          i' <- newDict
+          childEntry <-
+            case IM.lookup childEid entries of
+              Just ce -> return ce
+              Nothing -> internalError ("TCMisc.materializeEntry: missing entry " ++ show childEid)
+          childSbs <- materializeEntry entries childCls childTy i' childEntry
+          return (M.insert origId (CVar i') env, Right childSbs : revAcc)
+
+    subst env e0
+      | M.null env = e0
+      | otherwise  = goSub e0
+      where
+        goSub (CVar i)           = M.findWithDefault (CVar i) i env
+        goSub (CApply f args)    = CApply (goSub f) (map goSub args)
+        goSub (CTApply f ts)     = CTApply (goSub f) ts
+        goSub (CStructT ct flds) = CStructT ct [ (fi, goSub fe) | (fi, fe) <- flds ]
+        goSub ex@(CSelectT {})   = ex
+        goSub ex@(CLitT {})      = ex
+        goSub (CConT ti ci args) = CConT ti ci (map goSub args)
+        goSub ex                 = internalError ("TCMisc.materializeEntry.subst: " ++ ppReadable ex)
+
+    dictVars env is = [ j | i <- is, Just (CVar j) <- [M.lookup i env] ]
+
+replayHit :: DictPool -> Class -> Entry -> KeyInfo -> Id -> PredWithPositions
+          -> Int -> Int -> Subst -> TI SatResult
+replayHit dp c e ki w pp satSz superSz s_hit = do
+    bumpRecMaxima (satSz + eMaxSat e) (superSz + eMaxSuper e)
+    replayPoolEffects (ePkgs e) (eATFs e)
+    countDP CHit 1
+    when (not (null (kiOutVars ki))) $ countDP CHitVarOut 1
+    tracep traceDictPool
+           ("tc dict pool hit " ++ show (eId e) ++ " " ++ pfpString (name c)) $
+      return ()
+    rec_on <- recActive
+    when rec_on $
+      recLog (EvChildEntry (eId e) (eGoalClasses e) (ePkgs e) (eATFs e))
+    let pr_final = apSub s_hit (removePredPositions pp)
+        ty_final = predToType pr_final
+    sbs_hit <- materializeEntry (dpEntries dp) (Just c) ty_final w e
+    return (SatResult [] sbs_hit s_hit Provisional)
+
+recordSolve :: Class -> Id -> KeyInfo -> TI (SatResult, Bool) -> TI SatResult
+recordSolve c w ki solveFor = do
+    (sat0, super0) <- getSatStackSizes
+    openRecWindow
+    r <- fmap Right solveFor `handle` (\ es -> return (Left es))
+    (evs, msat, msuper) <- closeRecWindow
+    outer <- recActive
+    let (taint0, perm0) = foldr checkTaint (False, False) evs
+        checkTaint EvTaintPerm (_, _)     = (True, True)
+        checkTaint EvLookfor   (_, p)     = (True, p)
+        checkTaint (EvSub sub) (t, p)     = (t || smTaint sub, p || smTaintPerm sub)
+        checkTaint _           acc        = acc
+        fullRes = case r of
+                    Right (res, True) -> Just res
+                    _                 -> Nothing
+    mWrapped <-
+      if taint0 && (outer || isJust fullRes)
+        then do
+          when outer $ recLog (if perm0 then EvTaintPerm else EvLookfor)
+          countDP CRecOpen 1
+          when (isJust fullRes && perm0) $ markNoRec ki True CRecOpen
+          return Nothing
+        else do
+          mdp <- getDictPool
+          case mdp of
+            Just dp0 | outer || isJust fullRes -> do
+              let (sm, kt1) = summarize (dpKeyTab dp0) evs
+                  dp1 = dp0 { dpKeyTab = kt1 }
+              setDictPool dp1
+              let logSub = when outer $ recLog (EvSub sm)
+              if smTaint sm
+                then do
+                  countDP CRecOpen 1
+                  when (isJust fullRes && smTaintPerm sm) $ markNoRec ki True CRecOpen
+                  logSub
+                  return Nothing
+                else case fullRes of
+                  Nothing -> logSub >> return Nothing
+                  Just res ->
+                    case buildEntry dp1 c w ki (msat - sat0) (msuper - super0) sm res of
+                      Left why -> do
+                        countDP why 1
+                        when (why /= CRecUnbound) $
+                          markNoRec ki (why `elem` permanentCnts) why
+                        logSub
+                        return Nothing
+                      Right (e, wrappedSbs, dp2) -> do
+                        tracep traceDictPool
+                               ("tc dict pool rec " ++ show (eId e) ++ " " ++ pfpString (name c)) $
+                          return ()
+                        setDictPool (dp2 { dpKeys    = M.insert (kiKey ki) (KEntry e) (dpKeys dp2),
+                                           dpEntries = IM.insert (eId e) e (dpEntries dp2),
+                                           dpNextEntry = dpNextEntry dp2 + 1 })
+                        countDP CRecOk 1
+                        when outer $
+                          recLog (EvChildEntry (eId e) (eGoalClasses e) (ePkgs e) (eATFs e))
+                        return (Just wrappedSbs)
+            _ -> return Nothing
+    case r of
+      Left es -> countDP CRecError 1 >> rethrow es
+      Right (res, isFull) -> do
+        when (not isFull) $ do
+          countDP CRecNotFull 1
+          markNoRec ki False CRecNotFull
+        return $ case mWrapped of
+                   Just sbs' -> res { satBinds = sbs' }
+                   Nothing   -> res
+
+markNoRec :: KeyInfo -> Bool -> Cnt -> TI ()
+markNoRec ki perm why = do
+  mdp <- getDictPool
+  case mdp of
+    Just dp -> do
+      let n = if perm then noRecTries else 1
+          upd (Just (KNoRec a _)) = Just (KNoRec (a + n) why)
+          upd _                   = Just (KNoRec n why)
+      setDictPool (dp { dpKeys = M.alter upd (kiKey ki) (dpKeys dp) })
+    Nothing -> return ()
+
+-- The entry for a derivation that recordSolve found to be coherent, to
+-- leave nothing unsolved and to depend on nothing outside itself.
+buildEntry :: DictPool -> Class -> Id -> KeyInfo -> Int -> Int
+           -> Summary -> SatResult -> Either Cnt (Entry, SolvedBinds, DictPool)
+buildEntry dp0 rootCls rootId ki dsat dsuper sm (SatResult _ sbs s_final _) = do
+      (outTys, kt1) <- internOutputs (dpKeyTab dp0) (kiOutVars ki)
+      let sbsSub = apSub s_final sbs
+      (steps, rootTy, rootExpr, rootDeps, kt2) <-
+          extractClosure kt1 rootId sbsSub
+      let dp2 = dp0 { dpKeyTab = kt2 }
+          eid = dpNextEntry dp2
+          entry = Entry {
+              eId          = eid,
+              eSteps       = steps,
+              eRootExpr    = rootExpr,
+              eRootDeps    = rootDeps,
+              eOutTypes    = outTys,
+              eOutRank     = outRank ki,
+              eOwnGoals    = smOwnGoals sm,
+              eGoalClasses = smGoalClasses sm,
+              eChildren    = IS.toList (smChildren sm),
+              ePkgs        = smPkgs sm,
+              eATFs        = smATFs sm,
+              eMaxSat      = max 0 dsat,
+              eMaxSuper    = max 0 dsuper,
+              eRefused     = 0
+            }
+          wrappedSbs = wrapPoolSB eid rootId rootTy (Just rootCls) sbsSub
+      Right (entry, wrappedSbs, dp2)
+  where
+    internOutputs kt [] = Right ([], kt)
+    internOutputs kt (v : vs) = do
+      let t = expandSyn (apSub s_final (TVar v))
+      case internExpandedType t kt of
+        Nothing        -> Left CRecNonGround
+        Just (_, kt1)  -> do
+          (tsRest, kt2) <- internOutputs kt1 vs
+          Right (t : tsRest, kt2)
 
 makeERecursiveBitsErrorMessage :: [Position] -> [Type] -> Class -> EMsg
 -- a somewhat hacky function which tries to come up with the best
@@ -782,67 +1005,31 @@ satMany dvs es rs_accum sbs s ps =
 
 satMany' :: Commitment -> DVS -> [EPred] -> [VPred] -> SolvedBinds -> Subst -> [VPred] ->
     TI (SolveResult, Commitment)
--- rs_accum is an accumulating parameter of "needed" VPreds
--- if satisfying fails these are returned (for error messages and ctxReduce)
--- cm is an accumulating parameter: the Commitment of the reductions so far
-satMany' cm dvs es [] sbs s [] = return (SolveResult [] sbs s, cm)
-satMany' cm dvs es rs_accum sbs s [] = do
+satMany' cm _   _  [] sbs s [] = return (SolveResult [] sbs s, cm)
+satMany' cm _   _  rs_accum sbs s [] = do
   (final_rs, s', sbs') <- joinNeededCtxs rs_accum
-  -- the loop is done; numeric residuals are NOT solved here -- the
-  -- caller decides them (see the satisfy/satisfyStream contract
-  -- above)
   return (SolveResult final_rs (sbs' <++ sbs) (s' @@ s), cm)
 satMany' cm0 dvs es rs_accum sbs s (p:ps) = do
-    -- this path always keeps partial reductions; the Commitment from
-    -- "sat" is only recorded, for a caller that decides whether to
-    -- commit the result
     SatResult x_needed x_sbs x_subst x_commit <- sat dvs es p
     let x = (x_needed, x_sbs, x_subst)
-        -- A predicate that "sat" could not reduce embeds no choice: it
-        -- stays an open goal.  This is decided from "x_commit" alone:
-        -- looking into the residual predicates or into "x_sbs" would
-        -- force work on results that may yet be discarded.
         cm | x_commit == Incoherent = Incoherent
            | null x_needed || x_commit == Unreduced = cm0
            | otherwise = max cm0 x_commit
     rtrace ("satMany: sat="++ ppReadable (p,x)) $ return ()
     case x of
         (needed@(_:_), sbs', s') ->
-            -- If we are unable to satisfy "p", we add the "needed"
-            -- preds to the "rs_accum" argument, potentially heading toward
-            -- the "return Nothing" case above.
-            -- We also accum the bindings to get from "p" to "needed".
-            -- we keep growing the substitution because anything we
-            -- have learned we can commit to
-            --
-            -- We apply the substitution to the "needed" preds because we
-            -- encounted an example where they were unsubstituted and that
-            -- prevented satisfying -- is this apSub just covering for an
-            -- issue elsewhere (that should not have returned unsubst'd preds)?
-            --
-            -- Since we apply "s" to "needed", we also apply it to the not-yet-
-            -- processed preds "ps".
             rtrace ("satMany Right: " ++ ppReadable needed) $
             satMany' cm dvs es ((apSub s' needed) ++ rs_accum) (sbs' <++ sbs) (s' @@ s) (apSub s' ps)
         ([], sbs', s') ->
-            -- If p is satisfied, we "drop" it, but add its binding and
-            -- substitution.
             if isNullSubst s' then
-                -- Straight-up drop it
                 rtrace ("satMany Left True") $
                 satMany' cm dvs es rs_accum (sbs' <++ sbs) s ps
             else do
               let (changed_rs, unchanged_rs) = split_rs s' rs_accum
               if null changed_rs then
-                 -- no impact on accumulated predicates
                  rtrace ("satMany Left False True") $
                  satMany' cm dvs es rs_accum (sbs' <++ sbs) (s' @@ s) (apSub s' ps)
                else
-                -- Drop it, but try from the beginning again to see if any of
-                -- the accumulated rs's can now be
-                -- satisfied in the New State Of The World.  This might lead to
-                -- horrible running time in the worst case.
-                -- Re-sort via satMany since we have a fresh predicate list.
                 rtrace ("satMany Left False False") $ do
                 let rs' = (apSub s' changed_rs) ++ unchanged_rs
                 (rs'', s1, sbs1) <- joinNeededCtxs rs'
@@ -864,12 +1051,6 @@ reducePredsAggressive dvs es vps0 = do
 reducePredsAggressive' :: DVS -> [EPred] -> SolvedBinds -> Subst -> [VPred] ->
                           TI SolveResult
 reducePredsAggressive' dvs es sbs1 s1 vps1 = do
-  -- Note that we are calling satMany' here, which does not apply the sorting optimization.
-  -- There are some existing bugs where the order in which preds are reduced affects whether
-  -- instance resolution succeeds (see bsc-contrib/Libraries/GenC/GenCMsg/GenCMsg.bs),
-  -- so we conservatively preserve the original order.
-  -- Sorting or not sorting here does not seem to have a measurable effect on the overall
-  -- performance of type checking.
   (SolveResult vps2 sbs2 s2, _) <- maskAllowIncoherent $ satMany' Committable dvs es [] emptySBs s1 vps1
   checkJoinCtxs "reducePredsAggressive 2" vps1 s2 vps2
   let allPredTyCons = concat [ concatMap allTyCons ts | IsIn _ ts <- map toPred vps2 ]
@@ -882,15 +1063,6 @@ reducePredsAggressive' dvs es sbs1 s1 vps1 = do
     vps2' <- concatMapM (expTConPred . expandSynVPred) vps2
     reducePredsAggressive' dvs es (sbs2 <++ sbs1) s2 vps2'
    else do
-    -- satMany is inside a loop, so it doesn't consistently apply
-    -- its accumulated substitution to the reduced predicates.
-    -- Apply the substitution here to clean that up before returning
-    -- to the external caller.
-    --
-    -- The callers of aggressive reduction (CtxRed signature
-    -- simplification, tiImpls' proviso generation, the error
-    -- reporters) all need a final residual, so the numeric preds are
-    -- decided here.
     let vps2' = apSub s2 vps2
     (vps3, nsbs) <- batchSolveNumericPreds (apSub s2 es) vps2'
     return (SolveResult vps3 (nsbs <++ sbs2 <++ sbs1) s2)
@@ -1267,12 +1439,22 @@ byInst (VPred i p) (Inst e _ (ps :=> h) pkg) = do
         -- rtrace ("byInst: " ++ ppReadable (ps', e', t)) $ return ()
         let binding = (i, t, CApply e' (map CVar vs'))
             -- The binding's expression does not reference the deferred
-            -- numeric-equality dictionaries (eq_vs), but it is only
-            -- valid evidence if those equalities hold; record them as
+            -- numeric-equality dictionaries (eq_vs), nor the defining
+            -- predicates that expTConPred mints for associated type
+            -- functions in the subgoals' types (a subgoal Foo (SizeOf u)
+            -- becomes Foo sz plus a minted Bits u sz whose dictionary
+            -- appears in no expression) -- but it is only valid
+            -- evidence if those obligations hold; record them as
             -- semantic dependencies so anything walking a binding's
-            -- free variables (emission ordering, later reuse checks)
-            -- sees the obligation (see SolvedBinds.addBindDeps).
-            solvedBind = addBindDeps eq_vs (mkSolvedBind binding isSelfRec)
+            -- free variables (emission ordering, the solved-dictionary
+            -- pool's completeness walk) sees them and refuses to reuse
+            -- a dictionary whose obligations are still unresolved
+            -- (see SolvedBinds.addBindDeps).
+            subgoal_ids = S.fromList [ w | VPred w _ <- ps' ]
+            atf_vs = [ w | VPred w _ <- ps'',
+                           not (w `S.member` subgoal_ids) ]
+            solvedBind = addBindDeps (eq_vs ++ atf_vs)
+                                     (mkSolvedBind binding isSelfRec)
         return (Match (InstMatch ps'' solvedBind inst_subst fd_subst pkg))
 
 -- Create a new instance by replacing the type variables in the instance
@@ -1453,6 +1635,10 @@ normT t = do
      else do
         -- A type function can expand to a pred that is satisfied locally by an explicit pred.
         eps <- getExplPreds
+        -- Do not record an enclosing pool window across normT's nested satisfy:
+        -- it reads explicit givens, the proviso-SAT setting, and the global
+        -- substitution, and any warnings it emits would not be replayed.
+        recLog EvTaintPerm
         (ps', _) <- satisfy eps ps
         --unless (null ps') (internalError ("expandSynN " ++ ppReadable (t, ps')))
         if not (null ps') then
@@ -1974,12 +2160,13 @@ defaultClasses fixedVars givenPreds unsatisfiedPreds =
               let s = mkSubst [(i,t)]
                   ps' = apSub s ps
 
-              (answer0, _) <- satMany (Just fixedVars) givenPreds [] emptySBs s ps'
+              (answer0, _) <- withoutSolvedPool $
+                  satMany (Just fixedVars) givenPreds [] emptySBs s ps'
               -- a candidate is accepted only if nothing is left, so
               -- the numeric residuals are decided under this candidate
               -- first (only the substitution of an accepted candidate
               -- is kept)
-              answer <- solveNumericResiduals givenPreds answer0
+              answer <- withoutSolvedPool $ solveNumericResiduals givenPreds answer0
               return $ case answer of
               -- we reject this default if it does not work for some pred
               -- or if it results in a substitution of a bound variable
@@ -2171,12 +2358,11 @@ expandTCons (orig_qs :=> orig_t) =
 -- propagateFunDeps just uses satisfy (for full fundeps,
 -- propagation and matching are the same thing).
 
--- propagateFunDeps returns the supplied predicates updated with
--- any information learned by matching instances. It does not
--- drop any matched predicates because it doesn't bind dictionaries.
--- propagateFunDeps also returns the (possibly smaller) list of
--- unsatisfied predicates for use in fail-fast context reduction
--- (see updateContexts)
+-- propagateFunDeps returns two lists:
+--   1. the supplied predicates, updated with any information learned by
+--      matching instances, whose dictionaries the caller still has to bind;
+--   2. the (possibly smaller) list of unsatisfied predicates, for use in
+--      fail-fast context reduction (see updateContexts).
 propagateFunDeps :: [VPred] -> TI ([VPred], [VPred])
 propagateFunDeps ps0 =
   do
@@ -2191,7 +2377,7 @@ propagateFunDeps ps0 =
     flags <- getFlags
     setFlags (flags { useProvisoSAT = False })
 
-    (ps_unsat, _) <- satisfy eps ps
+    (ps_unsat, _) <- satisfyStream eps ps
 
     -- restore the flags
     setFlags flags

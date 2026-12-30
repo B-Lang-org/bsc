@@ -1,0 +1,14 @@
+package ReplayOrder where
+
+import Vector
+
+-- The derivation of ConcatTuple for a vector of two pairs does not make
+-- its dictionaries in the order in which it needs them.  A derivation
+-- that the package pool hands back keeps the order of the recorded one.
+-- The typechecked program is compared with and without the package pool.
+
+f1 :: Vector 2 (Bool, Int 8) -> (Bool, Int 8, Bool, Int 8)
+f1 v = concatTuple v
+
+f2 :: Vector 2 (Bool, Int 8) -> (Bool, Int 8, Bool, Int 8)
+f2 v = concatTuple v

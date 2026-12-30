@@ -1,0 +1,46 @@
+package CommittedDictRefinement where
+
+-- The instance of C for (T a) is the only one for that type, so the
+-- solver commits to it while "a" is still unknown.  When "a" becomes
+-- Bool, the context of that instance asks for C (T Bool) again: the
+-- dictionary is recursive.  It must not be bound as an ordinary
+-- dictionary that refers to itself.
+
+data T a = MkT a
+
+class C a where
+  cval :: a -> Integer
+
+class D a b | a -> b where
+  dval :: a -> b
+
+class F a b | a -> b where
+  fval :: a -> b
+
+class G a b | a -> b where
+  gval :: a -> b
+
+instance D Bool (T Bool) where
+  dval _ = MkT True
+
+instance F Integer Bool where
+  fval _ = True
+
+instance G Integer Integer where
+  gval x = x
+
+instance (D a b, C b) => C (T a) where
+  cval _ = 1
+
+-- The same contexts in two orders.
+h1 :: (G z y, F y x, C w) => (x -> w) -> z -> Integer
+h1 f z = 7
+
+h2 :: (F y x, C w, G z y) => (x -> w) -> z -> Integer
+h2 f z = 7
+
+top1 :: Integer
+top1 = h1 MkT (5 :: Integer)
+
+top2 :: Integer
+top2 = h2 MkT (5 :: Integer)

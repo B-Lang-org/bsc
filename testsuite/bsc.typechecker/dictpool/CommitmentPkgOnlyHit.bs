@@ -1,0 +1,23 @@
+package CommitmentPkgOnlyHit where
+
+import CommitmentPkgHelper
+
+-- The instance of the local class LocalWrap gets its method from
+-- HelperCls, a class of the imported package.  The second definition
+-- takes its LocalWrap (UInt 8) dictionary from the package dictionary
+-- pool, and the import must not be reported as unused (T0157).
+--
+-- This is a smoke test.  The instance and the first definition use the
+-- imported package as well, so the warning cannot appear here.
+
+class LocalWrap a where
+  localWrap :: a -> Bit 8
+
+instance (HelperCls a) => LocalWrap a where
+  localWrap x = helperVal x
+
+firstWrap :: UInt 8 -> Bit 8
+firstWrap x = localWrap x
+
+secondWrap :: UInt 8 -> Bit 8
+secondWrap x = localWrap x + 2

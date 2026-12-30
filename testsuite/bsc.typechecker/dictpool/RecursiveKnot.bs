@@ -1,0 +1,25 @@
+package RecursiveKnot where
+
+import CShow
+
+-- cshow of a recursive type: the derivation through Generic reaches
+-- CShow Tree again while the solver is still building the dictionary
+-- for CShow Tree.  Such a derivation is not recorded.  The derivations
+-- inside it that are complete on their own are recorded and used again.
+data Tree = Leaf Bool | Node Tree Tree
+
+f1 :: Tree -> Fmt
+f1 t = cshow t
+
+f2 :: Tree -> Fmt
+f2 t = cshow (Node t t)
+
+{-# synthesize sysRecursiveKnot #-}
+sysRecursiveKnot :: Module Empty
+sysRecursiveKnot =
+  module
+    rules
+      "show": when True ==> do
+        $display (f1 (Node (Leaf True) (Leaf False)))
+        $display (f2 (Leaf True))
+        $finish 0
