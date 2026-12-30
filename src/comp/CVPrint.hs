@@ -59,6 +59,7 @@ import ErrorUtil
 import Position(Position, noPosition)
 import Id
 import IdPrint
+import Undefined(UndefKind(UHole))
 import PreStrings (fsAcute)
 import PreIds(idPrimUnit, idPrimPair, idIsModule,
               idAction, idActionValue, idPrimSelectFn, id_read)
@@ -666,6 +667,7 @@ instance PVPrint CExpr where
         where tyc = fromJustOrErr "pvPrint CStructT" (leftCon ty)
     pvPrint d p (CSelectT _ i) = text "." <> pvpId d i
     pvPrint d p (CLitT _ l) = pvPrint d p l
+    pvPrint d p (CAnyT _ UHole _) = text "__"
     pvPrint d p (CAnyT pos uk t) = text "?"
     pvPrint d p (CmoduleVerilogT _ m ui c r ses fs sch ps) =
         pvPrint d p (CmoduleVerilog m ui c r ses fs sch ps)

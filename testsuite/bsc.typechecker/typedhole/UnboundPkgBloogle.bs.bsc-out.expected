@@ -1,0 +1,7 @@
+checking package dependencies
+compiling UnboundPkgBloogle.bs
+Error: "UnboundPkgBloogle.bs", line 1, column 34: (T0117)
+  The package `Vector' has not been imported.
+  bloogle found these exact name matches:
+    module Vector
+    Vector data Vector n a

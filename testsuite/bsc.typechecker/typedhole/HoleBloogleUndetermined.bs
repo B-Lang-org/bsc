@@ -1,0 +1,5 @@
+package HoleBloogleUndetermined(holeUndetermined) where
+
+holeUndetermined :: Bit 8
+holeUndetermined = let y = __
+                   in  5

@@ -1,0 +1,6 @@
+checking package dependencies
+compiling UnboundOpBloogle.bs
+Error: "UnboundOpBloogle.bs", line 5, column 6: (T0004)
+  Unbound variable `<->'
+  bloogle found these exact name matches:
+    Connectable (<->) :: (Connectable a b, IsModule m c) => (a -> b -> (m Empty))

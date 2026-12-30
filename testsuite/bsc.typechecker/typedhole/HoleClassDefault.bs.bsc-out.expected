@@ -1,0 +1,18 @@
+checking package dependencies
+compiling HoleClassDefault.bs
+Warning: "HoleClassDefault.bs", line 11, column 13: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Bit 8
+Warning: "HoleClassDefault.bs", line 17, column 11: (T0169)
+  Typed hole `__' has the inferred type:
+    a
+Warning: "HoleClassDefault.bs", line 23, column 13: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Bit 8
+Warning: "HoleClassDefault.bs", line 33, column 34: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Bool
+Warning: "HoleClassDefault.bs", line 33, column 45: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Bit 8
+All packages are up to date.

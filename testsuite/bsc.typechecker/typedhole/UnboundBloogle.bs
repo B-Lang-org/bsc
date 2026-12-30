@@ -1,0 +1,4 @@
+package UnboundBloogle(unboundBloogle) where
+
+unboundBloogle :: List (Bit 8) -> Bit 8
+unboundBloogle = head

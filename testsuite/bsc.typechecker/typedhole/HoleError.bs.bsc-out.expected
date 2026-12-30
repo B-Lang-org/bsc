@@ -1,0 +1,15 @@
+checking package dependencies
+compiling HoleError.bs
+Warning: "HoleError.bs", line 9, column 10: (T0169)
+  Typed hole `__' has the inferred type:
+    Prelude.Bit 8
+Error: "HoleError.bs", line 6, column 6: (T0020)
+  Type error at:
+    x
+
+  Expected type:
+    Prelude.Bool
+
+  Inferred type:
+    Prelude.Bit 8
+

@@ -1,0 +1,4 @@
+package UnboundTyConBloogle(y) where
+
+y :: Vector 3 (Bit 8)
+y = 0

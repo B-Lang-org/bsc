@@ -66,14 +66,16 @@ import IntegerUtil(integerFormat)
 import Position
 import PPrint
 import Classic(isClassic)
+import Bloogle(bloogleTypeMatches, bloogleNameMatches)
 import qualified Flags as F
 
 -- error handling
 import Data.List(genericLength)
+import qualified Data.Map as M
 import qualified Data.Set as S
 import System.IO(Handle, hClose, hPutStr, stderr)
 import System.Exit(exitWith, ExitCode(..))
-import Control.Monad(when)
+import Control.Monad(when, foldM)
 import Control.Monad.Except(ExceptT, runExceptT)
 import qualified Control.Exception as CE
 import Data.IORef
@@ -147,6 +149,13 @@ data ErrorState = ErrorState
           -- number of warnings that were suppressed
           suppressedCount :: Integer,
 
+          -- the bloogle database for diagnostic suggestions, if one
+          -- was supplied with -bloogle-db
+          bloogleDbPath :: Maybe String,
+          -- the result of each bloogle query made so far, so that a
+          -- query is run once however many messages need it
+          bloogleResults :: M.Map BloogleQuery [String],
+
           -- we also store state that needs handling on exit:
 
           -- set of open handles, that need to be flushed/closed on exit
@@ -195,7 +204,10 @@ setErrorHandleFlags ref flags = do
   let new_state = state {
                     promotionSet = toMsgSet (F.promoteWarnings flags),
                     demotionSet = toMsgSet (F.demoteErrors flags),
-                    suppressionSet = toMsgSet (F.suppressWarnings flags)
+                    suppressionSet = toMsgSet (F.suppressWarnings flags),
+                    bloogleDbPath = F.bloogleDb flags,
+                    -- results of another database are not kept
+                    bloogleResults = M.empty
                   }
   writeErrorState ref new_state
 
@@ -246,10 +258,12 @@ bsWarningsAndErrorsWithContext ref ctx ws ds es = do
   -- suppress warnings and demote demotable errors
   let (state1, warn_ws, err_ws) = handleWarnings state0 ctx ws'
       (state2, warn_ds, err_ds) = handleDemotableErrors state1 ctx ds
+  -- add bloogle suggestions (see -bloogle-db) to the messages that
+  -- will be shown; a suppressed message is not looked up
+  (state3, final_warns) <- bloogleAnnotate state2 (warn_ws ++ warn_ds)
+  (state4, final_errs) <- bloogleAnnotate state3 (err_ws ++ err_ds ++ es)
   -- write back the state first, because "doPreExitActions" may read it
-  writeErrorState ref state2
-  let final_warns = warn_ws ++ warn_ds
-      final_errs = err_ws ++ err_ds ++ es
+  writeErrorState ref state4
   -- issue warnings
   when (not (null final_warns)) $ do
       -- the show*List function will sort the messages
@@ -409,8 +423,11 @@ bsErrorNoExit :: ErrorHandle -> [EMsg] -> IO ()
 bsErrorNoExit ref es = bsErrorWithContextNoExit ref emptyContext es
 
 bsErrorWithContextNoExit :: ErrorHandle -> MsgContext -> [EMsg] -> IO ()
-bsErrorWithContextNoExit ref ctx es = do
-  -- nothing needs to be updated in the state
+bsErrorWithContextNoExit ref ctx es0 = do
+  -- only the kept bloogle results are updated in the state
+  state <- readErrorState ref
+  (state', es) <- bloogleAnnotate state es0
+  writeErrorState ref state'
   hPutStr stderr (showErrorListWithContext ctx es)
 
 exitFail :: ErrorHandle -> IO a
@@ -1234,6 +1251,10 @@ data ErrMsg =
         -- XXX these should contain the type of the constructor
         | EConMismatchNumArgs  String{-String-}      Integer Integer
         | EPartialConMismatchNumArgs  String String{-String-}Integer Integer Integer
+
+        -- a diagnostic decorated with the matches that bloogle found
+        -- (see -bloogle-db); keeps the wrapped message's tag
+        | EBloogleMatches ErrMsg [String]
         deriving (Eq,Show)
 
 instance PPrint ErrMsg where
@@ -3142,6 +3163,19 @@ getErrorText (WRedundantProviso def prov sups) =
               _ -> unwordsAnd (map ishow sups) ++
                    " supply all that the definition uses of it."))
 
+getErrorText (WTypedHole t _) =
+    (Type 169, empty,
+     s2par ("Typed hole " ++ quote "__" ++ " has the inferred type:") $$
+     nest 2 (text t))
+
+getErrorText (EBloogleMatches e ms) =
+    let (tag, ctx, d) = getErrorText e
+        -- a type search is approximate, a name search is exact
+        kind = case e of
+                 WTypedHole {} -> "approximate"
+                 _ -> "exact name"
+    in  (tag, ctx, d $$ bloogleMatchesDoc kind ms)
+
 -- Generation Errors
 
 getErrorText (EGenerate num s) =
@@ -4657,6 +4691,68 @@ missingEndKeywordSuggestion :: Maybe String -> String
 missingEndKeywordSuggestion Nothing = ""
 missingEndKeywordSuggestion (Just kw) =
     ".  Perhaps " ++ quote kw ++ " is missing?"
+
+-- bloogle results appended to a diagnostic (see -bloogle-db)
+bloogleMatchesDoc :: String -> [String] -> Doc
+bloogleMatchesDoc _ [] = empty
+bloogleMatchesDoc kind ms =
+    s2par ("bloogle found these " ++ kind ++ " matches:") $$
+    nest 2 (vcat (map text ms))
+
+-- a lookup in the bloogle database: a name as a message prints it, or
+-- a type in the syntax of the database
+data BloogleQuery = BloogleName String | BloogleType String
+    deriving (Eq, Ord)
+
+-- the lookup for a diagnostic, if it is one that gets suggestions:
+-- typed holes get the approximate matches of a type search, and
+-- unbound names of any kind get the exact matches of a name search.
+-- Unbound type variables, exports, and system tasks are not looked up,
+-- since a library search cannot supply those.
+bloogleQuery :: ErrMsg -> Maybe BloogleQuery
+bloogleQuery (WTypedHole _ mq)   = fmap BloogleType mq
+bloogleQuery (EUnboundVar v)     = Just (BloogleName v)
+bloogleQuery (EUnboundCon c _)   = Just (BloogleName c)
+bloogleQuery (EUnboundField f)   = Just (BloogleName f)
+bloogleQuery (EUnboundClCon c)   = Just (BloogleName c)
+bloogleQuery (EUnboundTyCon t)   = Just (BloogleName t)
+bloogleQuery (EUnboundPackage p) = Just (BloogleName p)
+bloogleQuery _ = Nothing
+
+-- cap on the number of bloogle queries run by one compiler process,
+-- which bounds the time that suggestions can add to a run with many
+-- different unbound names; later messages are shown without them
+bloogleMaxQueries :: Int
+bloogleMaxQueries = 32
+
+-- Decorate diagnostics that are about to be shown with bloogle
+-- suggestions, when a database was supplied with -bloogle-db.  Each
+-- query is run once; its result is kept in the state.
+bloogleAnnotate :: ErrorState -> [EMsg] -> IO (ErrorState, [EMsg])
+bloogleAnnotate state msgs =
+    case bloogleDbPath state of
+      Nothing -> return (state, msgs)
+      Just db -> do
+        let run (BloogleName n) = bloogleNameMatches db n
+            run (BloogleType t) = bloogleTypeMatches db t
+            annotate (results, acc) msg@(pos, emsg) =
+              case bloogleQuery emsg of
+                Nothing -> return (results, msg : acc)
+                Just q -> do
+                  (results', ms) <-
+                      case M.lookup q results of
+                        Just ms -> return (results, ms)
+                        Nothing
+                          | M.size results >= bloogleMaxQueries ->
+                              return (results, [])
+                          | otherwise -> do
+                              ms <- run q
+                              return (M.insert q ms results, ms)
+                  let emsg' = if null ms then emsg
+                              else EBloogleMatches emsg ms
+                  return (results', (pos, emsg') : acc)
+        (results, rev_msgs) <- foldM annotate (bloogleResults state, []) msgs
+        return (state { bloogleResults = results }, reverse rev_msgs)
 
 -- -----
 

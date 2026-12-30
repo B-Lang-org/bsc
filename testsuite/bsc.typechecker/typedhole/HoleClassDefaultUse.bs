@@ -1,0 +1,23 @@
+package HoleClassDefaultUse(v, w) where
+
+import HoleClassDefault
+
+-- Instances in another package take the defaults with the typed holes:
+-- the holes were reported where the classes were compiled, not here.
+
+data T = T
+
+instance C T where
+    cname _ = 3
+
+instance D T where
+    dtag _ = 3
+
+instance F T where
+    ftag _ = 3
+
+v :: Bit 8
+v = cval T
+
+w :: BoolAndBits
+w = fval T

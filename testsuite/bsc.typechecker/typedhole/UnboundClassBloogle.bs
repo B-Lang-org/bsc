@@ -1,0 +1,4 @@
+package UnboundClassBloogle(unboundClass) where
+
+unboundClass :: (Connectable a b) => a -> b -> Bool
+unboundClass _ _ = True

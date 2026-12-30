@@ -1,0 +1,20 @@
+checking package dependencies
+compiling UnboundRepeatBloogle.bs
+Error: "UnboundRepeatBloogle.bs", line 4, column 5: (T0004)
+  Unbound variable `head'
+  bloogle found these exact name matches:
+    List head :: ((List a) -> a)
+    ListN head :: (Add 1 m n) => ((ListN n a) -> a)
+    Vector head :: (Add 1 m n) => ((Vector n a) -> a)
+Error: "UnboundRepeatBloogle.bs", line 7, column 5: (T0004)
+  Unbound variable `head'
+  bloogle found these exact name matches:
+    List head :: ((List a) -> a)
+    ListN head :: (Add 1 m n) => ((ListN n a) -> a)
+    Vector head :: (Add 1 m n) => ((Vector n a) -> a)
+Error: "UnboundRepeatBloogle.bs", line 10, column 8: (T0004)
+  Unbound variable `head'
+  bloogle found these exact name matches:
+    List head :: ((List a) -> a)
+    ListN head :: (Add 1 m n) => ((ListN n a) -> a)
+    Vector head :: (Add 1 m n) => ((Vector n a) -> a)

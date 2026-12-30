@@ -6374,6 +6374,52 @@ endmodule
 \end{verbatim}
 % ----------------------------------------------------------------
 
+\subsection{Typed holes}
+
+\label{sec-exprs-typedhole}
+
+\index{typed hole}
+\index{\_\_@\texttt{\_\_} (typed hole)}
+An expression that is not yet written can be left as a \emph{typed
+hole}.  It is written as two underscores.  The compiler treats it as a
+don't-care expression (section \ref{sec-exprs-dontcare}) and reports
+the type that it has inferred for it in a warning (T0169).
+
+\gram{exprPrimary}{ \term{\_\_} }
+
+For example, this statement (on line 5 of its file)
+\begin{verbatim}
+   Reg#(Bit#(8)) r <- mkReg(__);
+\end{verbatim}
+is accepted with the warning
+\begin{verbatim}
+Warning: "Example.bsv", line 5, column 29: (T0169)
+  Typed hole `__' has the inferred type:
+    Bit#(8)
+\end{verbatim}
+
+The name \texttt{\_\_} is a typed hole only where no variable of that
+name is in scope.  It is also an ordinary identifier, and where a
+variable of that name is in scope the name refers to that variable.
+Unlike \texttt{?}, a typed hole needs no parentheses as the argument of
+a tagged union expression (\texttt{tagged Valid \_\_}).
+
+A typed hole in a default of a typeclass is reported once, where the
+typeclass is defined, with the type that it has there.  The instances
+that take the default get a don't-care value.
+
+The typed holes of a package are also reported when another definition
+of the package has a type error.  A typed hole whose type is not
+determined is reported with a generated type variable (such as
+\texttt{a\_\_}).  Where the context needs that type, for example to
+convert the value to bits, the compiler reports an error instead.
+
+The warning becomes an error with the flag
+\texttt{-promote-warnings T0169}, and it is suppressed with the flag
+\texttt{-suppress-warnings T0169}.
+
+% ----------------------------------------------------------------
+
 \subsection{Conditional expressions}
 
 \label{sec-cond-exprs}
