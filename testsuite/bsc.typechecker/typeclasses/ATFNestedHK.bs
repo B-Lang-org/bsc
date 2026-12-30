@@ -1,0 +1,32 @@
+package ATFNestedHK where
+
+-- An ATF whose result is a type constructor (the result of Slot has
+-- the kind * -> *) can be applied to one more argument than it has
+-- parameters.  Inside the argument of a second ATF, that application
+-- has to be reduced before the instances of the second class are
+-- matched: Sz has an instance for Maybe and a more general one.
+
+class HasSlot f s | f -> s where
+  type Slot f = s
+
+data BoxTag = BoxTag
+
+instance HasSlot BoxTag Maybe where {}
+
+class Sz a n | a -> n where
+  type SzOf a = n
+
+instance Sz (Maybe a) 4 where {}
+instance Sz a 2 where {}
+
+count :: Integer
+count = valueOf (SzOf (Slot BoxTag Integer))
+
+{-# verilog sysATFNestedHK #-}
+sysATFNestedHK :: Module Empty
+sysATFNestedHK = module
+  rules
+    "test": when True ==>
+      action
+        $display "%0d" count
+        $finish 0
