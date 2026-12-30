@@ -1,6 +1,7 @@
 {-# LANGUAGE PatternGuards #-}
 module TCMisc(
         splitF, satisfyFV, satisfy,
+        satisfyStream, satisfyFVStream, batchSolveNumericPreds,
         reducePred, Reduction(..),
         reducePredsAggressive, SolveResult(..), expTFun, expTConPred,
         findAssump, mkQualType, closeFD, niceTypes,
@@ -22,6 +23,7 @@ import qualified Data.Set as S
 import System.IO.Unsafe(unsafePerformIO)
 
 import Util
+import Eval(deepseq)
 import PFPrint
 import Position
 import CType
@@ -107,6 +109,19 @@ splitF fs ps = partition (all (`elem` fs) . tv) ps
 -- predicates which were solved.  (The dictionaries are defined in
 -- terms of existing dictionaries, such as the "es".)
 
+-- "satisfy" and "satisfyFV" are verdict-complete: numeric residuals
+-- are decided by the SAT solver, in one batch, before the residual
+-- list is returned, so a caller may treat the result as final -- an
+-- empty result means fully satisfied.  A caller that decides them
+-- itself at a later point (tiExpl''' does so once per definition,
+-- before defaulting) uses the "Stream" variants, which leave numeric
+-- residuals unsolved.
+-- The loops (sMany, satMany') do not call the solver.  It is called
+-- where a result is judged or dropped at once, so that no numeric goal
+-- is lost with it: in "sat" for a reduction that is not committable
+-- (see solveNumericResiduals), and in "defaultClasses" for each
+-- candidate.
+
 -- Whether a partial reduction may be kept: Committable means the
 -- instance choice is final -- a coherent match that no other
 -- instance and no in-scope given could ever satisfy -- so the caller
@@ -152,6 +167,9 @@ data SolveResult = SolveResult {
 satisfy :: [EPred] -> [VPred] -> TI ([VPred], SolvedBinds)
 satisfy es ps = satisfyX Nothing es ps
 
+satisfyStream :: [EPred] -> [VPred] -> TI ([VPred], SolvedBinds)
+satisfyStream es ps = satisfyXStream Nothing es ps
+
 -- This version also takes a list of the variables from the
 -- environment, which have been filtered for dependencies.  These
 -- TyVars are used only in "genInsts" (in "reducePred") for numeric
@@ -163,9 +181,23 @@ satisfyFV vs es ps =
         satTrace ("satisfyFV " ++ ppReadable ps) $
         satisfyX (Just vs) es ps
 
+satisfyFVStream :: [TyVar] -> [EPred] -> [VPred] -> TI ([VPred], SolvedBinds)
+satisfyFVStream vs es ps =
+        satTrace ("satisfyFVStream " ++ ppReadable ps) $
+        satisfyXStream (Just vs) es ps
+
 satisfyX :: DVS -> [EPred] -> [VPred] -> TI ([VPred], SolvedBinds)
 satisfyX _   es [] = return ([], emptySBs)
 satisfyX dvs es ps = do
+        (rs, sbs) <- satisfyXStream dvs es ps
+        -- decide the numeric residuals (see the contract above)
+        s <- getSubst
+        (rs', nsbs) <- batchSolveNumericPreds (apSub s es) rs
+        return (rs', nsbs <++ sbs)
+
+satisfyXStream :: DVS -> [EPred] -> [VPred] -> TI ([VPred], SolvedBinds)
+satisfyXStream _   es [] = return ([], emptySBs)
+satisfyXStream dvs es ps = do
         -- satTraceM ("satisfy enter: " ++ ppString (dvs, ps))
 -- it is not clear if applying the substitution here wins or not
         s0 <- getSubst
@@ -232,6 +264,9 @@ satisfy' dvs es ps = do
                     partition (\ (VPred i _) -> i `S.member` refined) rs'
             if null changed_rs then do
                 checkJoinCtxs "satisfy" rs s' rs'
+                -- the loop is done; numeric residuals are NOT solved
+                -- here -- the caller decides them (see the
+                -- satisfy/satisfyStream contract above)
                 return (SolveResult rs' (sbs' <++ sbs) (s' @@ s))
              else
                 sMany (dvsSub s' dvs) (apSub s' es) unchanged_rs (sbs' <++ sbs) (s' @@ s) changed_rs
@@ -459,7 +494,10 @@ sat dvs ps p =
                     let VPred _ p_pwp = p
                     eq_ps <- concatMapM (eqToVPred (getPredAncestors p_pwp) (getVPredPositions p)) num_eqs
                     let sb = mkSolvedBind b False -- From superclass, not recursive
-                    (SolveResult rs sbs s', eq_commit) <- satMany (dvsSub s dvs) (apSub s ps) [] (fromSB sb) s eq_ps
+                    (r0, eq_commit) <- satMany (dvsSub s dvs) (apSub s ps) [] (fromSB sb) s eq_ps
+                    -- the equalities are numeric goals, and this result
+                    -- is never committable: decide them here
+                    SolveResult rs sbs s' <- solveNumericResiduals ps r0
                     return (SatResult rs sbs s' (notCommittable eq_commit))
                   Nothing -> satTrace msg $ return (SatResult [p] emptySBs nullSubst Unreduced)
           ai <- getAllowIncoherent
@@ -494,11 +532,27 @@ sat dvs ps p =
                                 predUnify bound_tyvars p_pred gp
                         return (if any unifiable givens
                                 then Provisional else Committable)
-                    when (commitment == Committable) $ recordPackageUse mpkg
-                    return (SatResult needed sbs s_final commitment)
+                    if commitment == Committable
+                      then do
+                        recordPackageUse mpkg
+                        return (SatResult needed sbs s_final commitment)
+                      else do
+                        -- The caller may put the predicate aside and
+                        -- drop this reduction, so its numeric goals
+                        -- are decided here first.
+                        SolveResult needed' sbs' _ <-
+                            solveNumericResiduals ps result
+                        when (null needed') $ do
+                            recordPackageUse mpkg
+                            recordATFs s_final
+                        return (SatResult needed' sbs' s_final commitment)
             Just (Reduction qs sb us (Just (h@(IsIn c _))) mpkg) | fromMaybe ai (allowIncoherent c) ->
               satTrace ("sat calls satMany (incoherent) ") $ do
-              (result, _) <- satMany (dvsSub us dvs) (apSub us ps) [] (fromSB sb) us qs
+              (result0, _) <- satMany (dvsSub us dvs) (apSub us ps) [] (fromSB sb) us qs
+              -- An incoherent match is used only when its context is
+              -- fully discharged, so its numeric goals are decided
+              -- here, before the full-or-partial test.
+              result <- solveNumericResiduals ps result0
               case result of
                 SolveResult ps@(_:_) sbs s_final -> return (SatResult ps sbs s_final Incoherent)
                 SolveResult [] sbs s_final -> do
@@ -548,6 +602,135 @@ checkJoinCtxs tag rs s rs' = do
   when (isJust (joinCtxs bound_tyvars rs')) $
     internalError ("incomplete join (" ++ tag ++ "): " ++ ppReadable (rs, rs', s))
 
+-- Batched proviso SAT solving over a whole list of numeric residuals,
+-- instead of once per predicate per reduction attempt with a fresh
+-- solver each time.  It is not called from the loops: its callers are
+-- satisfyX, reducePredsAggressive', tiExpl''' (TCheck) and
+-- solveNumericResiduals.  One fresh solver session serves each batch
+-- (deliberately not kept between batches; see below), and each
+-- predicate is proven from the givens alone (see the XXX below for
+-- the scheme that also assumes the sibling residuals, which is not
+-- used).  The queries of a batch share the session and the converted
+-- terms; the givens are asserted again for each query (twice: the
+-- converter first checks that the givens and the predicate have a
+-- solution, then proves the predicate).
+-- The outcome for a ground predicate does not depend on the givens,
+-- so it is cached in the TI state and later batches do not ask again.
+-- "Refuted" there means "not proven": the solver interface does not
+-- tell a false predicate from one it cannot translate or decide.
+batchSolveNumericPreds :: [EPred] -> [VPred] -> TI ([VPred], SolvedBinds)
+batchSolveNumericPreds es rs = do
+    flags <- getFlags
+    let isNumVP (VPred _ (PredWithPositions (IsIn c _) _ _)) = isPreClass c
+        nps = filter isNumVP rs
+    if not (useProvisoSAT flags) || null nps
+      then return (rs, emptySBs)
+      else do
+        proven_cache <- getNumProven
+        refuted_cache <- getNumRefuted
+        -- Solve and cache the normalized form (synonyms and associated
+        -- type functions expanded), as the per-predicate code did: the
+        -- SAT converters model an unexpanded application as an opaque
+        -- uninterpreted term, losing its arithmetic meaning, and one
+        -- logical predicate would otherwise occupy several cache keys.
+        let normPred (IsIn c ts) = IsIn c <$> mapM normT ts
+        nnps <- mapM (\ vp -> do p <- normPred (toPred vp)
+                                 return (vp, p)) nps
+        -- A fully ground numeric predicate's truth is context-free, so
+        -- both cached outcomes are final: proven facts discharge without
+        -- the solver, refuted facts stay residual without re-asking.
+        let (hits, rest) =
+                partition (\ (_, p) -> p `S.member` proven_cache) nnps
+            (known_bad, misses) =
+                partition (\ (_, p) -> p `S.member` refuted_cache) rest
+            mkNumBind ((VPred w _), p) =
+                let t = predToType p
+                in  mkSolvedBind (w, t, mkNumInstBody t) False
+            givens = [ p | EPred _ p <- es ]
+            ground (_, p) = null (tv p)
+            -- discharged preds are removed in place: the survivors keep
+            -- their arrival order, which flows onward into retry order,
+            -- inferred contexts, and error messages
+            residualsWithout discharged =
+                let ds = S.fromList [ i | ((VPred i _), _) <- discharged ]
+                in  [ vp | vp@(VPred i _) <- rs, i `S.notMember` ds ]
+            -- Prove each pending pred from the definition's givens, as
+            -- the per-predicate code did.  Ground preds are closed
+            -- arithmetic: they are queried with no assumptions at all,
+            -- so their outcome is their truth -- cacheable in both
+            -- directions.
+            --
+            -- XXX Passing the sibling residuals as additional
+            -- assumptions (proving each pred from the givens plus the
+            -- residuals that survive to the context) would let jointly-
+            -- constrained sets discharge that individual queries
+            -- cannot; it is sound with a shrinking assumption set, but
+            -- empirically the extra assertions make later queries in
+            -- the batch answer wrongly (Bug782_Div regressions even
+            -- with a fresh session and a givens-only retry).  The root
+            -- cause is unidentified -- static review found the
+            -- per-query push/pop hygiene clean in both backends -- so
+            -- it needs a solver-layer investigation first.
+            loop st done [] = return (done, st)
+            loop st done (x@(_, p):pend) = do
+                let assums | ground x = []
+                           | otherwise = givens
+                (res, st') <- solvePred st assums p
+                let ok = isJust res
+                ok `seq` loop st' ((x, ok) : done) pend
+        if null misses
+          then return (residualsWithout hits,
+                       foldr ((<++) . fromSB . mkNumBind) emptySBs hits)
+          else do
+            satTraceM ("proviso SAT batch: " ++ show (length misses) ++
+                       " preds, " ++ show (length hits + length known_bad) ++
+                       " cache hits")
+            -- a fresh solver session per batch, living entirely within
+            -- this one atomic IO block (solvePred push/pops around
+            -- each query, so queries in the batch share converted
+            -- terms).  The session is deliberately NOT kept between
+            -- batches: the vendored Yices binding resets the whole
+            -- library whenever any context is created, so a session
+            -- may not outlive an evaluation window in which another
+            -- one could be created -- confining it to a single block
+            -- makes the one-live-context assumption hold by
+            -- construction.  Only the ground verdict caches persist
+            -- across batches, and they are solver-independent.
+            -- For the same reason the types that the block reads are
+            -- evaluated before it starts: an unevaluated type can hold
+            -- a nested type-check run (see expandSynN) with a batch,
+            -- and so a session, of its own.
+            let used_givens = if all ground misses then [] else givens
+                inputs = [ ts | IsIn _ ts <- map snd misses ++ used_givens ]
+            let (solved_results, _) = inputs `deepseq` unsafePerformIO (do
+                    st0 <- initSATPredState flags
+                    loop st0 [] misses)
+            let proven   = [ x | (x, True)  <- solved_results ]
+                unproven = [ x | (x, False) <- solved_results ]
+                new_proven  = [ p | x@(_, p) <- proven,   ground x ]
+                -- an unproven ground pred can never become provable
+                -- (its arithmetic is closed and it was queried with no
+                -- assumptions)
+                new_refuted = [ p | x@(_, p) <- unproven, ground x ]
+                sbs = foldr ((<++) . fromSB . mkNumBind) emptySBs
+                            (hits ++ proven)
+            when (not (null new_proven && null new_refuted)) $
+                addNumDecided new_proven new_refuted
+            return (residualsWithout (hits ++ proven), sbs)
+
+-- Decide the numeric goals of a reduction whose result is judged or
+-- dropped at once.  "sMany" puts a predicate aside when its reduction
+-- is partial and not committable, and the residual goals are dropped
+-- with it; a goal that only the solver can prove would then never
+-- reach a batch, and the predicate would stay unsolved.  The
+-- reduction's substitution is applied to the goals as well as to the
+-- givens ("satMany" does not consistently apply it).
+solveNumericResiduals :: [EPred] -> SolveResult -> TI SolveResult
+solveNumericResiduals es (SolveResult rs@(_:_) sbs s) = do
+    (rs', nsbs) <- batchSolveNumericPreds (apSub s es) (apSub s rs)
+    return (SolveResult rs' (nsbs <++ sbs) s)
+solveNumericResiduals _ r = return r
+
 joinNeededCtxs :: [VPred] -> TI ([VPred], Subst, SolvedBinds)
 joinNeededCtxs = joinNeededCtxs' nullSubst emptySBs
 
@@ -595,6 +778,9 @@ satMany' :: Commitment -> DVS -> [EPred] -> [VPred] -> SolvedBinds -> Subst -> [
 satMany' cm dvs es [] sbs s [] = return (SolveResult [] sbs s, cm)
 satMany' cm dvs es rs_accum sbs s [] = do
   (final_rs, s', sbs') <- joinNeededCtxs rs_accum
+  -- the loop is done; numeric residuals are NOT solved here -- the
+  -- caller decides them (see the satisfy/satisfyStream contract
+  -- above)
   return (SolveResult final_rs (sbs' <++ sbs) (s' @@ s), cm)
 satMany' cm0 dvs es rs_accum sbs s (p:ps) = do
     -- this path always keeps partial reductions; the Commitment from
@@ -690,7 +876,14 @@ reducePredsAggressive' dvs es sbs1 s1 vps1 = do
     -- its accumulated substitution to the reduced predicates.
     -- Apply the substitution here to clean that up before returning
     -- to the external caller.
-    return (SolveResult (apSub s2 vps2) (sbs2 <++ sbs1) s2)
+    --
+    -- The callers of aggressive reduction (CtxRed signature
+    -- simplification, tiImpls' proviso generation, the error
+    -- reporters) all need a final residual, so the numeric preds are
+    -- decided here.
+    let vps2' = apSub s2 vps2
+    (vps3, nsbs) <- batchSolveNumericPreds (apSub s2 es) vps2'
+    return (SolveResult vps3 (nsbs <++ sbs2 <++ sbs1) s2)
 
 -- note that the subst we return is safe to commit to as long as the
 -- instance match isn't incoherent (or if we are ok committing to an
@@ -713,7 +906,7 @@ instance PPrint Reduction where
         pPrint d p ((qs, sb, us), (minst, mpkg))
 
 reducePred :: [EPred] -> DVS -> VPred -> TI (Maybe Reduction)
-reducePred eps dvs (VPred w pp@(PredWithPositions pr@(IsIn c ts) pos anc)) = do
+reducePred _eps dvs (VPred w pp@(PredWithPositions pr@(IsIn c ts) pos anc)) = do
     pushSatStackContext
     bound_tyvars <- getBoundTVs
     allow_incoh <- getAllowIncoherent
@@ -834,27 +1027,12 @@ reducePred eps dvs (VPred w pp@(PredWithPositions pr@(IsIn c ts) pos anc)) = do
     r <- f False [] is'
     rpTrace ("reducePred " ++ ppReadable (dvs, pr', is', r)) $ return ()
     popSatStackContext
-    flags <- getFlags
-    if (useProvisoSAT flags) && (isNothing r) && (isPreClass c)
-      then do --traceM("attempting to solve numeric proviso")
-              let ps = [ p | (EPred _ p) <- eps ]
-              let res = unsafePerformIO $ do
-                          s <- initSATPredState flags
-                          (r, _) <- solvePred s ps pr'
-                          return r
-              case res of
-                Nothing -> do
-                    --traceM("   failed.")
-                    return Nothing
-                Just _ -> do
-                    -- XXX for now, no new info is learned, just sat
-                    --traceM("   success.")
-                    let t = predToType pr'
-                        r = mkNumInstBody t
-                        b = (w, t, r)
-                        sb = mkSolvedBind b False
-                    return $ Just (Reduction [] sb nullSubst Nothing Nothing)
-      else return r
+    -- Numeric predicates that instance reduction cannot discharge are
+    -- no longer sent to the proviso SAT solver here, one at a time
+    -- with a fresh solver per query; they flow to the end of the
+    -- enclosing satisfy loop, where batchSolveNumericPreds proves the
+    -- whole residual set in one solver session (see there).
+    return r
 
 predUnify :: [TyVar] -> Pred -> Pred -> Bool
 predUnify bound_tyvars (IsIn c1 ts1) (IsIn c2 ts2)
@@ -1042,7 +1220,13 @@ byInst (VPred i p) (Inst e _ (ps :=> h) pkg) = do
         ps'' <- concatMapM (expTConPred . expandSynVPred) ps'
         -- rtrace ("byInst: " ++ ppReadable (ps', e', t)) $ return ()
         let binding = (i, t, CApply e' (map CVar vs'))
-            solvedBind = mkSolvedBind binding isSelfRec
+            -- The binding's expression does not reference the deferred
+            -- numeric-equality dictionaries (eq_vs), but it is only
+            -- valid evidence if those equalities hold; record them as
+            -- semantic dependencies so anything walking a binding's
+            -- free variables (emission ordering, later reuse checks)
+            -- sees the obligation (see SolvedBinds.addBindDeps).
+            solvedBind = addBindDeps eq_vs (mkSolvedBind binding isSelfRec)
         return (Match (InstMatch ps'' solvedBind inst_subst fd_subst pkg))
 
 -- Create a new instance by replacing the type variables in the instance
@@ -1736,7 +1920,12 @@ defaultClasses fixedVars givenPreds unsatisfiedPreds =
               let s = mkSubst [(i,t)]
                   ps' = apSub s ps
 
-              (answer, _) <- satMany (Just fixedVars) givenPreds [] emptySBs s ps'
+              (answer0, _) <- satMany (Just fixedVars) givenPreds [] emptySBs s ps'
+              -- a candidate is accepted only if nothing is left, so
+              -- the numeric residuals are decided under this candidate
+              -- first (only the substitution of an accepted candidate
+              -- is kept)
+              answer <- solveNumericResiduals givenPreds answer0
               return $ case answer of
               -- we reject this default if it does not work for some pred
               -- or if it results in a substitution of a bound variable
