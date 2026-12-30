@@ -1,0 +1,2 @@
+LiteralTypeFunSig PreludeBSV Prelude
+{function LiteralTypeFunSig::fn {result Bit#(3)} {arguments Bit#(5)} {position {LiteralTypeFunSig.bsv 6 27}}}
