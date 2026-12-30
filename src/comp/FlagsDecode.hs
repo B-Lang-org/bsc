@@ -105,6 +105,7 @@ isCSrcFile s = hasDotSuf cSuffix s
 --   bsc [flags] -verilog -e topmodule        to link Verilog into a simulation model
 --   bsc [flags] -sim -g mod file.bsv         to compile to a Bluesim object
 --   bsc [flags] -sim -g mod -u file.bsv      to recursively compile to Bluesim objects
+--   bsc [flags] -sim -c mod                  to generate Bluesim C++ for a module
 --   bsc [flags] -sim -e topmodule            to link objects into a Bluesim binary
 --   bsc [flags] -systemc -e topmodule        to link objects into a SystemC model
 
@@ -122,6 +123,7 @@ usage prog =
             , ("[flags] -verilog -e topmodule", "to link Verilog into a simulation model")
             , ("[flags] -sim -g mod file." ++ bsvSrcSuffix, "to compile to a Bluesim object")
             , ("[flags] -sim -g mod -u file." ++ bsvSrcSuffix, "to recursively compile to Bluesim objects")
+            , ("[flags] -sim -c mod", "to generate Bluesim C++ for a module")
             , ("[flags] -sim -e topmodule", "to link objects into a Bluesim binary")
             , ("[flags] -systemc -e topmodule", "to link objects into a SystemC model")
             ]
@@ -147,6 +149,8 @@ data Decoded = DHelp Flags       -- Display the public help message
              | DVerLink Flags String [VFileName] [String] [String]
                -- entry, ABin files and C files to be generated and linked
              | DSimLink Flags String [String] [String]
+               -- modules to generate code for (-c) and ABin files
+             | DCodeGen Flags [String] [String]
 
 decodeArgs :: String -> [String] -> String -> ([WMsg], Decoded)
 decodeArgs prog args cdir =
@@ -164,9 +168,21 @@ decodeArgs prog args cdir =
                                (printFlagsHidden flags) ||
                                (printFlagsRaw flags))
                            then (warnings, DNoSrc flags)
+                           else
+                           -- -c mode needs no file names; the .ba files
+                           -- are found by module name on the search path
+                           if not (null (codegenNames flags))
+                           then (warnings, checkCodeGenFlags flags [])
                            else -- We allow the file names to be omitted if the
                                 -- backend and entry point are both specified
                                 case (entry flags) of
+                                  -- -elab-only applies to compiling source,
+                                  -- not linking (checkLinkFlags rejects it
+                                  -- when file names are given)
+                                  (Just e) | (elabOnly flags)
+                                    -> (warnings,
+                                        DError [(cmdPosition,
+                                                 EElabOnlyNotSrcCompile)])
                                   (Just e) | (backend flags == Just Verilog)
                                     -> (warnings, DVerLink flags e [] [] [])
                                   (Just e) | (backend flags == Just Bluesim)
@@ -201,6 +217,12 @@ decodeArgs prog args cdir =
                                                     ELinkFilesWithSrc name known_ext_names)]
                                               else DError [(cmdPosition,
                                                             EUnrecognizedCmdLineText (head names))])
+                             -- -c mode consumes only .ba files; this must
+                             -- come before the all-HDL case below, so that
+                             -- "-c mkFoo foo.v" errors rather than being
+                             -- treated as implicit-Verilog linking
+                             ([], names) | not (null (codegenNames flags)) ->
+                                 (warnings, checkCodeGenFlags flags names)
                              -- Backwards support for optional -verilog.
                              ([], names) | all isHDLSrcFile names ->
                                  -- generation flag not supported during linking
@@ -232,6 +254,10 @@ decodeArgs prog args cdir =
 -- check that the flags are OK for compiling Bluespec src file
 checkBSrcFlags :: Flags -> String -> Decoded
 checkBSrcFlags flags filename =
+    -- -c generates from .ba files, not from source
+    if not (null (codegenNames flags))
+    then DError [(cmdPosition, EGenWithSrcFile filename)]
+    else
     -- if generate is requested, require a backend
     if not (null (genName flags)) && (backend flags == Nothing)
     then DError [(cmdPosition, ENoBackendCodeGen (genName flags))]
@@ -243,6 +269,14 @@ checkBSrcFlags flags filename =
         -- The -remove-dollar flag only applies to the Verilog backend
         if (removeVerilogDollar flags && (backend flags /= Just Verilog))
         then DError [(cmdPosition, EDollarNoVerilog)]
+        else
+        -- -elab-only stops compilation at the .ba.  A Bluesim compile
+        -- stops there anyway, and without a backend no module is
+        -- generated at all, so the flag is accepted with any backend.
+        -- It turns the .ba on (see the flag); a later -no-elab would
+        -- leave nothing for the code generation to start from.
+        if (elabOnly flags && not (genABin flags))
+        then DError [(cmdPosition, EElabOnlyNoElab)]
         else
         -- If the user hasn't allowed Bluesim/Verilog to diverge,
         -- then don't-cares can only be 2-state values
@@ -279,6 +313,10 @@ checkLinkFlags flags names =
         if (removeVerilogDollar flags)
         then DError [(cmdPosition, EDollarLink)]
         else
+        -- -elab-only applies to compiling source, not linking
+        if (elabOnly flags)
+        then DError [(cmdPosition, EElabOnlyNotSrcCompile)]
+        else
         -- Verilog backend
         if (backend flags == Just Verilog)
         then -- An entry point must be specified
@@ -309,6 +347,62 @@ checkLinkFlags flags names =
         else DError [(cmdPosition, ENoBackendLinking)]
 
 
+-- check that the flags are OK for the .ba -> code generation mode (-c)
+checkCodeGenFlags :: Flags -> [String] -> Decoded
+checkCodeGenFlags flags names =
+    let (anames, bad_names) = partition isABinFile names
+        mods = codegenNames flags
+        errBadName name =
+            if not (elem '.' name)
+            then (cmdPosition, ENoSrcExt name)
+            else (cmdPosition, EUnknownSrcExt (takeSuf name))
+        bad_name_errs = map errBadName bad_names
+    in  -- check for flags after file names
+        checkNamesForFlag bad_names $
+        -- -c consumes only .ba files (C and HDL files belong to link mode)
+        if not (null bad_names)
+        then DError bad_name_errs
+        else
+        -- -g compiles and generates from source, not from .ba
+        if not (null (genName flags))
+        then DError [(cmdPosition, EGenNamesForLinking (genName flags))]
+        else
+        -- -e selects link mode, which is a separate step
+        case (entry flags) of
+          Just e -> DError [(cmdPosition, EGenWithEntry e)]
+          Nothing ->
+            -- SystemC generation has no per-module codegen mode
+            if (genSysC flags)
+            then DError [(cmdPosition, EGenWithSystemC)]
+            else
+            -- -elab-only suppresses exactly what -c generates
+            if (elabOnly flags)
+            then DError [(cmdPosition, EElabOnlyNotSrcCompile)]
+            else
+            case (backend flags) of
+              Nothing -> DError [(cmdPosition, ENoBackendCodeGen mods)]
+              Just Bluesim ->
+                  -- Only 2-state values are allowed for don't-cares
+                  if ( (unSpecTo flags == "X") || (unSpecTo flags == "Z") )
+                  then DError [(cmdPosition, EBluesimNoXZ (unSpecTo flags))]
+                  else
+                  -- The -remove-dollar flag only applies to Verilog
+                  if (removeVerilogDollar flags)
+                  then DError [(cmdPosition, EDollarNoVerilog)]
+                  else
+                  -- Everything is OK for Bluesim code generation
+                  DCodeGen flags mods anames
+              Just Verilog ->
+                  -- As for a compile from source: unless the backends are
+                  -- allowed to diverge, don't-cares are 2-state values
+                  if (not (optUndet flags) &&
+                      ( (unSpecTo flags == "X") || (unSpecTo flags == "Z") ))
+                  then DError [(cmdPosition, ENoOptUndetNoXZ (unSpecTo flags))]
+                  else
+                  -- Everything is OK for Verilog code generation
+                  DCodeGen flags mods anames
+
+
 -- and, if so, error that flags must go before source files
 checkNamesForFlag :: [String] -> Decoded -> Decoded
 checkNamesForFlag bad_names dflt_result =
@@ -335,8 +429,21 @@ updateFlags errh mod_pos args0 flags = do
         let args = concatMap words args0
         let (_, warnings, errs, flags', unknown) = decodeFlags args ([], [], [], flags)
         let updPos (_, m) = (mod_pos, m)
+        -- Bluetcl applies the options in BSC_OPTIONS and BLUETCL_OPTIONS
+        -- with this function too, at cmdPosition: those are not an
+        -- options attribute, and the check on -elab-only leaves them alone.
+        let isAttr = (mod_pos /= cmdPosition)
         when ((not . null) warnings) $ bsWarning errh (map updPos warnings)
         case (errs, unknown) of
+          -- The stage at which a compile stops is chosen on the command
+          -- line: the -u check and the build that runs BSC expect the
+          -- same files from every module.  So an options attribute can
+          -- neither set nor clear -elab-only, and cannot take the .ba
+          -- away from an -elab-only compile.
+          ([], []) | isAttr && (elabOnly flags' /= elabOnly flags)
+                   -> bsError errh [(mod_pos, EElabOnlyNotSrcCompile)]
+          ([], []) | isAttr && (elabOnly flags' && not (genABin flags'))
+                   -> bsError errh [(mod_pos, EElabOnlyNoElab)]
           ([], []) -> return flags'
           ([], s:_) -> bsError errh [(mod_pos, EUnknownFlag s)]
           (msgs, _) -> bsError errh (map updPos msgs)
@@ -540,6 +647,7 @@ defaultFlags bluespecdir = Flags {
         cppFlags = [],
         linkFlags = [],
         cdir = Nothing,
+        codegenNames = [],
         cpp = False,
         defines = [],
         demoteErrors = SomeMsgs [],
@@ -556,7 +664,6 @@ defaultFlags bluespecdir = Flags {
         fdir = Nothing,
         finalcleanup = 1,
         genABin = False,
-        genABinVerilog = False,
         genName = [],
         genSysC = False,
         -- The ifcPath value will be produced from the raw value,
@@ -1179,11 +1286,14 @@ externalFlags = [
 
         ("elab",
          (Toggle (\f x -> f {genABin=x}) (showIfTrue genABin),
-          "generate a .ba file after elaboration and scheduling", Visible)),
+          "generate a .ba file after elaboration and scheduling (on by default with -sim and -systemc; -no-elab suppresses)", Visible)),
 
-        ("elab-verilog",
-         (Toggle (\f x -> f {genABinVerilog=x}) (showIfTrue genABinVerilog),
-          "include generated Verilog in .ba files", Hidden)),
+        ("elab-only",
+         -- the .ba is the output of an -elab-only compile, so the flag
+         -- turns it on (-vsim selects Verilog without doing so)
+         (Toggle (\f x -> f {elabOnly=x, genABin = x || genABin f})
+                 (showIfTrue elabOnly),
+          "stop after elaboration: write .ba files but no Verilog files (-c or linking generates them later)", Visible)),
 
         ("expand-ATS-limit",
          (Arg "n"
@@ -1512,6 +1622,12 @@ externalFlags = [
         ("sched-dot",
          (Toggle (\f x -> f {schedDOT=x}) (showIfTrue schedDOT),
           "generate .dot files with schedule information", Visible)),
+
+        ("semantic-ports-comment",
+         (Toggle (\f x -> f {semanticPortsComment=x})
+                 (showIfTrue semanticPortsComment),
+          "derive the Verilog Ports comment from the APackage analysis",
+          Hidden)),
 
         ("show-compiles",
          (Toggle (\f x -> f {showUpds=x}) (showIfTrue showUpds),
@@ -1895,6 +2011,7 @@ showFlagsRaw flags =
           ("cLibPath", show (cLibPath flags)),
           ("cLibs", show (cLibs flags)),
           ("cdir", show (cdir flags)),
+          ("codegenNames", show (codegenNames flags)),
           ("cpp", show (cpp flags)),
           ("cppFlags", show (cppFlags flags)),
           ("cxxFlags", show (cxxFlags flags)),
@@ -1913,7 +2030,6 @@ showFlagsRaw flags =
           ("fdir", show (fdir flags)),
           ("finalcleanup", show (finalcleanup flags)),
           ("genABin", show (genABin flags)),
-          ("genABinVerilog", show (genABinVerilog flags)),
           ("genName", show (genName flags)),
           ("genSysC", show (genSysC flags)),
           ("ifLift", show (ifLift flags)),

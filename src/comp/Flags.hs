@@ -38,6 +38,7 @@ data Flags = Flags {
         cppFlags :: [String],
         linkFlags :: [String],
         cdir :: Maybe String,
+        codegenNames :: [String],
         cpp :: Bool,
         defines :: [String],
         demoteErrors :: MsgListFlag,
@@ -48,13 +49,13 @@ data Flags = Flags {
         dumps :: [(DumpFlag, Maybe FilePath)], -- dump to file or stdout
         eagerPackUnpack :: Bool,
         enablePoisonPills :: Bool,
+        elabOnly :: Bool,
         entry :: Maybe String,
         expandATSlimit :: Int,
         expandIf :: Bool,
         fdir :: Maybe String,
         finalcleanup :: Int,
         genABin :: Bool,
-        genABinVerilog :: Bool,
         genName :: [String],
         genSysC :: Bool,
         ifcPathRaw :: [String],
@@ -273,6 +274,7 @@ data DumpFlag
 
         -- Generate Verilog
         | DFforeignMap
+        | DFAPackageIOproperties
         | DFastate
         | DFrwire
         | DFcreg

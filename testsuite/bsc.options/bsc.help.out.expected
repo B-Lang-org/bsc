@@ -6,6 +6,7 @@ Usage:
   bsc [flags] -verilog -e topmodule        to link Verilog into a simulation model
   bsc [flags] -sim -g mod file.bsv         to compile to a Bluesim object
   bsc [flags] -sim -g mod -u file.bsv      to recursively compile to Bluesim objects
+  bsc [flags] -sim -c mod                  to generate Bluesim C++ for a module
   bsc [flags] -sim -e topmodule            to link objects into a Bluesim binary
   bsc [flags] -systemc -e topmodule        to link objects into a SystemC model
 
@@ -27,7 +28,8 @@ Compiler flags:
 -cpp                    preprocess the source with the C preprocessor
 -demote-errors list     treat a list of errors as warnings (``:'' sep list of tags)
 -e module               top-level module for simulation
--elab                   generate a .ba file after elaboration and scheduling
+-elab                   generate a .ba file after elaboration and scheduling (on by default with -sim and -systemc; -no-elab suppresses)
+-elab-only              stop after elaboration: write .ba files but no Verilog files (-c or linking generates them later)
 -fdir dir               working directory for relative file paths during elaboration
 -g module               generate code for ``module'' (requires -sim or -verilog)
 -help                   generate help message
