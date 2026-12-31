@@ -299,13 +299,18 @@ pFieldBlock = blockBrOf pFieldDef                -- use `;'
 --pFieldBlock = hBlock (sepBy pFieldDef cm)        -- use `,'
 
 blockOf :: Position -> CParser a -> CParser [a]
-blockOf tp p = startBlock tp ..+ hBlock (sepBy p dsm +.. osm)
+blockOf tp p = block tp (sepBy p dsm +.. osm)
 
 blockKwOf :: LexItem -> CParser a -> CParser [a]
 blockKwOf kw p = l kw `into` \ tp -> blockOf tp p
 
+-- A layout block has no open brace token (startBlock inserts none): a
+-- block that fails at its first token is not ahead of its alternatives
 block :: Position -> CParser a -> CParser a
-block tp p = startBlock tp ..+ hBlock p
+block tp p = startBlock tp `into` \ braces ->
+                if braces then hBlock p else orBrace ..+ p +.. rc
+  where -- for the list of expected tokens: an explicit `{' can start the block too
+        orBrace = failure (prLexItem L_lcurl) ||! succeed ()
 
 blockKw :: LexItem -> CParser a -> CParser a
 blockKw kw p = l kw `into` \ tp -> block tp p
@@ -936,7 +941,7 @@ l li =  token ( \ls->
         [] -> internalError "CParser.l: no succeeding token")
 
 getPos :: CParser Position
-getPos = token ( \ls->
+getPos = token0 ( \ls->
         case ls of
         Token p _ : _ -> Right (p, ls)
         [] -> internalError "CParser.getPos: no succeeding token")
@@ -953,10 +958,10 @@ lcp s f =
 
 startBlock :: Position -> CParser Bool
 startBlock tp@(Position _ _ trigCol _) =
-        token $ \ ts ->
+        token0 $ \ ts ->
         case ts of
         t@(Token p@(Position _ _ c _) li) : ts' | li /= L_lcurl && useLayout ->
-             Right (False, Token p L_lcurl_o : rest)
+             Right (False, rest)
                 where rest =
                         if trigCol < c then
                             t : col 0 c ts'
