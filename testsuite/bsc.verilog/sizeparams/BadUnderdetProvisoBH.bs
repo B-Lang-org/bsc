@@ -1,0 +1,14 @@
+package BadUnderdetProvisoBH where
+
+-- The proviso does not determine k.  The message gives the proviso in the
+-- syntax of the source file.
+
+interface UnderIfc w =
+    get :: Bit w
+
+{-# verilog mkBadUnderdetProvisoBH #-}
+mkBadUnderdetProvisoBH :: (Add (TExp k) 1 w) => Module (UnderIfc w)
+mkBadUnderdetProvisoBH =
+  module
+    interface
+      get = 0

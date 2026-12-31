@@ -1,0 +1,14 @@
+package BadUnsatProvisoBH where
+
+-- No value of w satisfies the proviso.  The message gives the proviso in the
+-- syntax of the source file.
+
+interface UnsatIfc w =
+    get :: Bit w
+
+{-# verilog mkBadUnsatProvisoBH #-}
+mkBadUnsatProvisoBH :: (Add w 1 w) => Module (UnsatIfc w)
+mkBadUnsatProvisoBH =
+  module
+    interface
+      get = 0

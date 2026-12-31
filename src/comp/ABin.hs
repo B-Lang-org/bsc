@@ -64,7 +64,11 @@ data ABinModInfo =
         abmi_pathinfo :: VPathInfo,
         abmi_flags       :: Flags,
         -- the generated Verilog
-        abmi_vprogram :: Maybe VProgram
+        abmi_vprogram :: Maybe VProgram,
+        -- the numeric provisos of a size-parameterized module, over its
+        -- size parameters (the elaborated module is valid only for values
+        -- of the parameters that satisfy them)
+        abmi_size_constraints :: [SizeConstraint]
     }
 
 data ABinForeignFuncInfo =
@@ -113,7 +117,7 @@ instance PPrint ABin where
 
 
 instance PPrint ABinModInfo where
-    pPrint d p (ABinModInfo path srcName apkg aschedinfo pps oqt mi pathinfo flags vprog) =
+    pPrint d p (ABinModInfo path srcName apkg aschedinfo pps oqt mi pathinfo flags vprog _) =
         text "path:" <+> text path $+$
         text "package:" <+> text srcName $+$
         pPrint d 0 apkg $+$
@@ -126,6 +130,7 @@ instance PPrint ABinModInfo where
         text "vprog:" <+> (if (isNothing vprog)
                            then text "Nothing"
                            else text "Just ...") -- no dump of contents
+        -- no dump of the size constraints
 
 
 instance PPrint ABinForeignFuncInfo where

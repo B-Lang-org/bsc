@@ -34,7 +34,7 @@ import qualified Data.ByteString as B
 -- .ba file tag -- change this whenever the .ba format changes
 -- See also GenBin.header
 header :: [Byte]
-header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-ba-20261221-1"
+header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-ba-20261228-1"
 
 headerBS :: B.ByteString
 headerBS = B.pack header
@@ -80,6 +80,7 @@ instance Bin ABin where
             toBin (abmi_pathinfo modinfo)
             toBin (abmi_flags modinfo)
             toBin (abmi_vprogram modinfo)
+            toBin (abmi_size_constraints modinfo)
   writeBytes (ABinModSchedErr modinfo version) =
          section "ABinModSchedErr" $
          do -- tag which kind of module
@@ -111,9 +112,11 @@ instance Bin ABin where
                            pathinfo <- fromBin
                            flags <- fromBin
                            vprog <- fromBin
+                           size_cs <- fromBin
                            let modinfo =
                                    ABinModInfo path srcName apkg asched pps
                                                oqt mi pathinfo flags vprog
+                                               size_cs
                            return (ABinMod modinfo version)
                    2 -> do path <- fromBin
                            srcName <- fromBin
@@ -127,6 +130,24 @@ instance Bin ABin where
                                                        aschederr pps oqt flags
                            return (ABinModSchedErr modinfo version)
                    n -> internalError ("GenABin.Bin(ABin): tag = " ++ show n)
+
+-- ----------
+-- Bin SizeConstraint
+
+instance Bin SizeConstraint where
+    writeBytes (SCProviso i ts) = do putI 0; toBin i; toBin ts
+    writeBytes (SCGe a b)       = do putI 1; toBin a; toBin b
+    writeBytes (SCGt a b)       = do putI 2; toBin a; toBin b
+    writeBytes (SCEq a b)       = do putI 3; toBin a; toBin b
+    writeBytes (SCNeq a b)      = do putI 4; toBin a; toBin b
+    readBytes = do tag <- getI
+                   case tag of
+                     0 -> do i <- fromBin; ts <- fromBin; return (SCProviso i ts)
+                     1 -> do a <- fromBin; b <- fromBin; return (SCGe a b)
+                     2 -> do a <- fromBin; b <- fromBin; return (SCGt a b)
+                     3 -> do a <- fromBin; b <- fromBin; return (SCEq a b)
+                     4 -> do a <- fromBin; b <- fromBin; return (SCNeq a b)
+                     n -> internalError ("GenABin.Bin(SizeConstraint): tag = " ++ show n)
 
 -- ----------
 -- Bin APackage

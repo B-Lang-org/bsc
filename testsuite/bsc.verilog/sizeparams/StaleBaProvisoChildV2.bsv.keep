@@ -1,0 +1,15 @@
+package StaleBaProvisoChild;
+
+interface StaleProvisoIfc#(numeric type w);
+   method Bit#(w) get;
+   method Bit#(8) tag;
+endinterface
+
+// With this proviso the comparison in tag is true for every allowed w
+(* synthesize *)
+module mkStaleProvisoChild(StaleProvisoIfc#(w)) provisos (Add#(4, k, w));
+   method Bit#(w) get = 0;
+   method Bit#(8) tag = (4 <= valueOf(w)) ? 8'hAA : 8'h55;
+endmodule
+
+endpackage

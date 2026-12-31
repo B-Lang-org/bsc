@@ -1,0 +1,14 @@
+package StaleBaProvisoChild;
+
+interface StaleProvisoIfc#(numeric type w);
+   method Bit#(w) get;
+   method Bit#(8) tag;
+endinterface
+
+(* synthesize *)
+module mkStaleProvisoChild(StaleProvisoIfc#(w)) provisos (Add#(1, k, w));
+   method Bit#(w) get = 0;
+   method Bit#(8) tag = (1 <= valueOf(w)) ? 8'hAA : 8'h55;
+endmodule
+
+endpackage

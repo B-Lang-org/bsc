@@ -1,0 +1,23 @@
+package NumericProvisosBH where
+
+interface ProvisoBHIfc n k ln =
+    dropLow  :: Bit n -> Bit k
+    logVal   :: Bit n -> Bit ln
+
+{-# verilog mkProvisoBH #-}
+mkProvisoBH :: (Add 2 k n, Log n ln) => Module (ProvisoBHIfc n k ln)
+mkProvisoBH =
+  module
+    interface
+      dropLow x = truncateLSB x
+      logVal  _ = fromInteger (valueOf ln)
+
+{-# verilog sysNumericProvisosBH #-}
+sysNumericProvisosBH :: Module Empty
+sysNumericProvisosBH =
+  module
+    dut :: ProvisoBHIfc 10 8 4 <- mkProvisoBH
+    rules
+      "go": when True ==> do
+        $display "bh=%h,%0d" (dut.dropLow 10'h2A3) (dut.logVal 0)
+        $finish 0

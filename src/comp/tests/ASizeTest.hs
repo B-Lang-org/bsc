@@ -12,15 +12,24 @@ import ASyntax(AType(..), pattern ATBitC, AExpr(..), AAbstractInput(..),
 import ASyntaxUtil(ATypeC(..), isZeroSizedAType, sizeToAExpr, aExprToSizeExprIn,
                    isExactPartSelectIn)
 import BinData(encode, decode)
+import Flags(Flags(..), SATFlag(..))
+import FlagsDecode(defaultFlags)
 import FStringCompat(mkFString)
 import GenABin()  -- the Bin instance of AAbstractInput
 import Id(Id, mkId)
 import IntLit(ilDec, ilHex, ilSizedHex)
 import ISyntax(fTVars)
 import ISyntaxSubst(tSubstBatch)
+import ISyntaxUtil(iTAdd, iTSub, iTMul, iTDiv, iTLog, iTExp)
 import IType(IType(..), IKind(..))
 import Position(noPosition)
 import PPrint(ppString)
+import PreIds(idAdd, idLog, idMul, idDiv, idNumEq)
+import Prim(PrimOp(..))
+import SizeSolver(SizeCheckResult(..),
+                  checkSizeProvisos, checkSizeComparison, checkSizeComparisonAnyVars,
+                  findDefaultSizeParams)
+import qualified STP
 
 mkVar :: String -> Id
 mkVar s = mkId noPosition (mkFString s)
@@ -196,5 +205,139 @@ main = do
     assertEq "substITypeSizes respects ITForAll shadowing"
              (substITypeSizes (M.singleton "w" 8) (ITForAll wId IKNum (ITVar wId)))
              (ITForAll wId IKNum (ITVar wId))
+
+    -- solveLinearVar & normNumIType
+    let kId = mkVar "k"
+        tW  = ITVar wId
+        tK  = ITVar kId
+    assertEq "solveLinearVar k + 4 == w"
+             (solveLinearVar kId (ITAp (ITAp iTAdd tK) (ITNum 4)) tW)
+             (Just (ITAp (ITAp iTSub tW) (ITNum 4)))
+    assertEq "solveLinearVar k + k == w"
+             (solveLinearVar kId (ITAp (ITAp iTAdd tK) tK) tW)
+             (Just (ITAp (ITAp iTDiv tW) (ITNum 2)))
+    assertEq "solveLinearVar unsat w + 1 == w"
+             (solveLinearVar wId (ITAp (ITAp iTAdd tW) (ITNum 1)) tW)
+             Nothing
+    assertEq "normNumIType (w + 1) - 1 == w"
+             (normNumIType (ITAp (ITAp iTSub (ITAp (ITAp iTAdd tW) (ITNum 1))) (ITNum 1)))
+             tW
+
+    -- SizeSolver exact evaluator and SMT queries under both Yices and STP
+    assertEq "evalITypeExact ceiling TDiv 7/2"
+             (evalITypeExact M.empty (ITAp (ITAp iTDiv (ITNum 7)) (ITNum 2)))
+             (Just 4)
+    assertEq "evalITypeExact ceiling TLog 8"
+             (evalITypeExact M.empty (ITAp iTLog (ITNum 8)))
+             (Just 3)
+    assertEq "evalITypeExact ceiling TLog 9"
+             (evalITypeExact M.empty (ITAp iTLog (ITNum 9)))
+             (Just 4)
+    assertEq "evalITypeExact TLog 0 invalid"
+             (evalITypeExact M.empty (ITAp iTLog (ITNum 0)))
+             Nothing
+    assertEq "evalITypeExact TSub underflow invalid"
+             (evalITypeExact M.empty (ITAp (ITAp iTSub (ITNum 3)) (ITNum 5)))
+             Nothing
+
+    -- solveLinearVar keeps the terms in the order of the equation, whatever
+    -- the order in which the names were made (zz_late is made first here)
+    let lateId  = mkVar "zz_late"
+        earlyId = mkVar "aa_early"
+        tLate   = ITVar lateId
+        tEarly  = ITVar earlyId
+        tAdd a b = ITAp (ITAp iTAdd a) b
+        tSub a b = ITAp (ITAp iTSub a) b
+        tMul a b = ITAp (ITAp iTMul a) b
+        tExp a   = ITAp iTExp a
+    assertEq "solveLinearVar term order 1"
+             (solveLinearVar kId (tAdd tK (ITNum 1)) (tAdd tEarly (tAdd tLate (ITNum 1))))
+             (Just (tAdd tEarly tLate))
+    assertEq "solveLinearVar term order 2"
+             (solveLinearVar kId (tAdd tK (ITNum 1)) (tAdd tLate (tAdd tEarly (ITNum 1))))
+             (Just (tAdd tLate tEarly))
+    assertEq "solveLinearVarNoDiv k + k == w"
+             (solveLinearVarNoDiv kId (tAdd tK tK) tW)
+             Nothing
+    assertEq "solveLinearVarNoDiv early + k == late"
+             (solveLinearVarNoDiv kId (tAdd tEarly tK) tLate)
+             (Just (tSub tLate tEarly))
+    assertEq "eqASize under TLog"
+             (eqASize (ASize (ITAp iTLog tW))
+                      (ASize (ITAp iTLog (tSub (tAdd tW (ITNum 4)) (ITNum 4)))))
+             True
+
+    let ge1 t = SCGe t (ITNum 1)
+        two30 = 1073741824
+        runSolverSuite lbl flgs = do
+          rUnsat <- checkSizeProvisos flgs [SCProviso idAdd [tW, ITNum 1, tW]]
+          assertEq (lbl ++ " Add(w,1,w) unsat") rUnsat SCUnsat
+          rSat <- checkSizeProvisos flgs [SCProviso idAdd [ITNum 4, tSub tW (ITNum 4), tW]]
+          assertEq (lbl ++ " Add(4,w-4,w) sat") rSat SCSat
+          cPos <- checkSizeComparison flgs [SCGe (tSub tW (ITNum 4)) (ITNum 1)]
+                                      PrimIntegerEQ (tSub tW (ITNum 4)) (ITNum 0)
+          assertEq (lbl ++ " w-4>=1 |- w-4==0 is False") cPos (Just False)
+          cUnk <- checkSizeComparison flgs [SCGe (tSub tW (ITNum 4)) (ITNum 0)]
+                                      PrimIntegerEQ (tSub tW (ITNum 4)) (ITNum 0)
+          assertEq (lbl ++ " w-4>=0 |- w-4==0 is Nothing") cUnk Nothing
+
+          -- values that do not fit 32 bits
+          rBig <- checkSizeProvisos flgs [SCProviso idAdd [ITNum two30, tSub tW (ITNum two30), tW],
+                                          SCProviso idAdd [ITNum 8, tSub tW (ITNum 8), tW]]
+          assertEq (lbl ++ " w >= 2^30 and w >= 8 sat") rBig SCSat
+          rExp <- checkSizeProvisos flgs [SCGe tW (ITNum 32), SCProviso idLog [tExp tW, tW]]
+          assertEq (lbl ++ " w >= 32, Log(2^w, w) sat") rExp SCSat
+          rSq <- checkSizeProvisos flgs [SCGe tW (ITNum 65536), ge1 (tMul tW tW)]
+          assertEq (lbl ++ " w >= 65536, w*w >= 1 sat") rSq SCSat
+          cFree <- checkSizeComparison flgs [SCProviso idMul [ITNum two30, tW, tMul (ITNum two30) tW]]
+                                       PrimIntegerLT tW (ITNum 4)
+          assertEq (lbl ++ " Mul(2^30,w,p) |- w < 4 is Nothing") cFree Nothing
+          cExp <- checkSizeComparison flgs [SCGe tW (ITNum 32)] PrimIntegerEQ (tExp tW) (ITNum 3)
+          assertEq (lbl ++ " w >= 32 |- 2^w == 3 is False") cExp (Just False)
+          cExpBig <- checkSizeComparison flgs [SCGe tW (ITNum 40)] PrimIntegerLT (ITNum 4294967296) (tExp tW)
+          assertEq (lbl ++ " w >= 40 |- 2^32 < 2^w is True") cExpBig (Just True)
+          cMul <- checkSizeComparison flgs [ge1 tW] PrimIntegerLE
+                                      (tMul (tMul tW (ITNum 65536)) (ITNum 65536)) (ITNum 65536)
+          assertEq (lbl ++ " w >= 1 |- w*2^32 <= 2^16 is False") cMul (Just False)
+          cLog <- checkSizeComparison flgs [ge1 tW] PrimIntegerLE (ITAp iTLog (tExp tW)) (ITNum 31)
+          assertEq (lbl ++ " w >= 1 |- Log(2^w) <= 31 is Nothing") cLog Nothing
+          -- a difference that can be below zero has no value there
+          cSubFree <- checkSizeComparison flgs [ge1 tW] PrimIntegerLT (tSub tW (ITNum 4)) (ITNum 0)
+          assertEq (lbl ++ " w >= 1 |- w-4 < 0 is Nothing") cSubFree Nothing
+          cSubOK <- checkSizeComparison flgs [SCGe tW (ITNum 4)] PrimIntegerLT (tSub tW (ITNum 4)) (ITNum 0)
+          assertEq (lbl ++ " w >= 4 |- w-4 < 0 is False") cSubOK (Just False)
+          -- a divisor that the provisos allow to be zero
+          cDivFree <- checkSizeComparisonAnyVars flgs [SCProviso idMul [tW, tK, tLate]]
+                                                 PrimIntegerLE (ITNum 1) tW
+          assertEq (lbl ++ " Mul(w,k,p) |- 1 <= w is Nothing") cDivFree Nothing
+          cDivPos <- checkSizeComparisonAnyVars flgs [SCProviso idMul [tW, tK, tLate],
+                                                      SCProviso idAdd [ITNum 1, tEarly, tW]]
+                                                PrimIntegerLE (ITNum 1) tW
+          assertEq (lbl ++ " Mul(w,k,p), Add(1,a,w) |- 1 <= w is True") cDivPos (Just True)
+
+          dLog <- findDefaultSizeParams flgs [wId] [SCProviso idLog [tW, ITAp iTLog tW], ge1 (ITAp iTLog tW)]
+          assertEq (lbl ++ " Log default witness w=2") dLog (Just (M.singleton wId 2))
+          dLarge <- findDefaultSizeParams flgs [wId] [SCGe tW (ITNum 5000), ge1 (tSub tW (ITNum 5000))]
+          assertEq (lbl ++ " SMT binary-search witness w=5001") dLarge (Just (M.singleton wId 5001))
+          dMul <- findDefaultSizeParams flgs [wId] [SCProviso idMul [ITNum 3, ITAp (ITAp iTDiv tW) (ITNum 3), tW],
+                                                    SCGe tW (ITNum 5000), ge1 tW]
+          assertEq (lbl ++ " SMT divisibility witness w=5001") dMul (Just (M.singleton wId 5001))
+          dHuge <- findDefaultSizeParams flgs [wId] [ge1 (tSub tW (ITNum 3000000000))]
+          assertEq (lbl ++ " witness above 2^31") dHuge (Just (M.singleton wId 3000000001))
+          dZero <- findDefaultSizeParams flgs [wId] [SCProviso idAdd [tW, ITNum 0, ITNum 0]]
+          assertEq (lbl ++ " forced zero witness") dZero (Just (M.singleton wId 0))
+          let div0 = [SCProviso idDiv [ITNum 8, tW, ITNum 1], SCProviso idNumEq [tW, ITNum 0]]
+          rDiv0 <- checkSizeProvisos flgs div0
+          assertEq (lbl ++ " Div by 0 unsat") rDiv0 SCUnsat
+          dDiv0 <- findDefaultSizeParams flgs [wId] div0
+          assertEq (lbl ++ " Div by 0 has no witness") dDiv0 Nothing
+
+    runSolverSuite "Yices" ((defaultFlags "") { satBackend = SAT_Yices })
+    -- A build with STP_STUB=1 has no STP library: its stub answers every query
+    -- with the same value.
+    hasSTP <- STP.checkVersion
+    if hasSTP
+      then runSolverSuite "STP" ((defaultFlags "") { satBackend = SAT_STP })
+      else putStrLn "SKIP: STP (the library is a stub)"
 
     putStrLn "ALL ASIZE TESTS PASSED"
