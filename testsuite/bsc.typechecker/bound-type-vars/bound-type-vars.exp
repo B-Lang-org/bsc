@@ -69,3 +69,20 @@ compile_fail_error BoundToBound.bs T0020 1 {-check-subst-bound}
 compile_fail_error BVC.bs T0159 2 {-check-subst-bound}
 erase Control1.bo
 compile_pass Control1.bs {-check-subst-bound}
+
+# --------------------
+
+# Test that the type variable of a struct field default does not take the
+# name of a type variable that is bound where the struct is built
+# (here the type variable of an instance method)
+
+test_c_veri FieldDefaultInInstanceMethod
+
+# The same when the user has written the bound type variable with the
+# spelling of a compiler name: for the type variable of a field default,
+# and for the type variable of an instance method under such an instance head
+
+test_c_veri FieldDefaultUnderCompilerName
+test_c_veri InstanceMethodUnderCompilerName
+
+# --------------------

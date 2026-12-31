@@ -1,0 +1,26 @@
+package FieldDefaultUnderCompilerName where
+
+-- A struct field with a type variable of its own and a default.
+struct S =
+    g :: Bool
+    f :: c -> c
+    f = \ x -> x
+
+-- The struct is built under a type variable that the user has written with
+-- the spelling of a compiler name.
+use :: _a1000 -> Bool -> _a1000
+use v sel = let s :: S
+                s = S { g = sel }
+            in  if s.f sel then s.f v else v
+
+{-# verilog sysFieldDefaultUnderCompilerName #-}
+sysFieldDefaultUnderCompilerName :: Module Empty
+sysFieldDefaultUnderCompilerName = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            let r :: Bit 8
+                r = use 5 True
+            $display "%0d" r
+            done := True
+            $finish 0

@@ -1,0 +1,11 @@
+package TyAppFixedStructAliasNeg where
+
+struct PairBox a b =
+    fstB :: a
+    sndB :: b
+
+type FixedPair = PairBox Bool (Bit 8)
+
+-- Zero-parameter struct alias has 0 visible type parameters
+bad :: FixedPair
+bad = FixedPair @Bool { fstB = True; sndB = 8'h0 }

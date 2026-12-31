@@ -1,0 +1,27 @@
+package TyAppLetGenOrder where
+
+-- Under -let-gen a local definition without a signature takes its type
+-- arguments in the order of its inferred type: the variables of the type
+-- itself first, then the variables that only the provisos mention.
+
+-- a -> b -> Bit n with (Bits b n): the first variable is not in the proviso
+viaBase :: Bit 8
+viaBase =
+    let local x y = const (pack y) x
+    in  local @Bool @(UInt 8) @8 True 42
+
+-- a -> b -> a with (Bits b n): n is only in the proviso
+viaProviso :: Bool
+viaProviso =
+    let chk x y = if pack y == 0 then x else x
+    in  chk @Bool @(UInt 8) @8 True 0
+
+{-# verilog sysTyAppLetGenOrder #-}
+sysTyAppLetGenOrder :: Module Empty
+sysTyAppLetGenOrder = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            $display "%0d %b" viaBase viaProviso
+            done := True
+            $finish 0

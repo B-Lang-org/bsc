@@ -736,6 +736,7 @@ instance Bin IdProp where
                                   = do putI 35 ; toBin poss
     writeBytes IdPParserGenerated = putI 36
     writeBytes IdPIncoherent      = putI 37
+    writeBytes (IdPProvisoRank n) = do putI 38 ; toBin n
     readBytes = do
         i <- getI
         case i of
@@ -768,6 +769,7 @@ instance Bin IdProp where
           35 -> do poss <- fromBin; return (IdPInlinedPositions poss)
           36 -> return IdPParserGenerated
           37 -> return IdPIncoherent
+          38 -> do n <- fromBin; return (IdPProvisoRank n)
           n  -> internalError $ "BinData.Bin(IdProp).readBytes: " ++ show n
 
 

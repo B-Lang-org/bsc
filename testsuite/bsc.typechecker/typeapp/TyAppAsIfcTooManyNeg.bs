@@ -1,0 +1,4 @@
+package TyAppAsIfcTooManyNeg where
+
+f :: Reg Bool -> Reg Bool
+f r = asIfc @(Reg Bool) @Bool r

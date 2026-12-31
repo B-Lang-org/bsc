@@ -1,0 +1,43 @@
+package TyAppOwnVarNames where
+
+-- The type variables of a field's own and of a method's own get names of
+-- the compiler where they are checked.  A hidden one (a proviso wildcard)
+-- must not take a name that is bound there, also when the user has written
+-- a type variable with the spelling of a compiler name.
+
+struct S =
+    g :: Bool
+    f :: (Bits c _, Bits d _) => c -> d -> Bool
+    f = \ x y -> pack x == 0 && pack y == 0
+
+-- the default of field "f" is expanded under type variables _a1000 and _a1001
+use :: (Bits _a1000 sa, Bits _a1001 sb) => _a1000 -> _a1001 -> Bool -> Bool
+use v w sel = let s :: S
+                  s = S { g = sel }
+              in  s.f sel v && s.f w sel
+
+-- the same under a size variable with that spelling
+useN :: Bit _a1000 -> Bool -> Bool
+useN v sel = let s :: S
+                 s = S { g = sel }
+             in  s.f sel v && s.f v sel
+
+class C a where
+    m :: (Bits b _, Bits c _) => a -> b -> c -> Bool
+
+-- the method is checked under type variables _a1000 and _a1001 of the
+-- instance head
+instance C (_a1000, _a1001) where
+    m _ y z = pack y == 0 && pack z == 0
+
+{-# verilog sysTyAppOwnVarNames #-}
+sysTyAppOwnVarNames :: Module Empty
+sysTyAppOwnVarNames = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            $display "%b %b %b" (use (0 :: Bit 8) (0 :: Bit 3) False)
+                                (useN (0 :: Bit 8) False)
+                                (m (True, False) (0 :: Bit 8) (0 :: Bit 2))
+            done := True
+            $finish 0

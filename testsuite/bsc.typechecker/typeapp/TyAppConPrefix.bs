@@ -1,0 +1,12 @@
+package TyAppConPrefix where
+
+data P a b = MkP a b
+
+x :: Maybe Bool
+x = Just @Bool True
+
+y :: P Bool (Bit 8)
+y = MkP @Bool @(Bit 8) True 3
+
+z :: P Bool (Bit 8)
+z = (MkP @Bool) True 3

@@ -103,7 +103,9 @@ module Id(
         addIdDisplayName,
         getIdInlinedPositions,
         addIdInlinedPositions,
-        removeIdInlinedPositions
+        removeIdInlinedPositions,
+        getIdProvisoRank,
+        setIdProvisoRank
          ) where
 
 import Data.Char(isDigit, digitToInt)
@@ -163,6 +165,9 @@ data IdProp = IdPCanFire
               -- were introduced from bracket syntax
               | IdPParserGenerated
               | IdPIncoherent           -- Used to track incoherent instance matches
+              -- on a type variable of a declared signature: its place among
+              -- the provisos as they were written (see getIdProvisoRank)
+              | IdPProvisoRank Integer
         deriving (Eq, Ord, Show, Generic.Data, Generic.Typeable)
 
 -- #############################################################################
@@ -940,3 +945,21 @@ addToBase prefix a =
                  then fsBase
                  else concatFString [fsPrefix, fsDot, fsBase]
   in setIdBase a fsBase'
+
+-- #############################################################################
+-- #
+-- #############################################################################
+
+-- Context reduction returns the provisos of a signature in the order in
+-- which the solver leaves them.  The order in which the type variables of
+-- the provisos take visible type arguments is the written one, so context
+-- reduction records it here before the written provisos are gone.
+
+getIdProvisoRank :: Id -> Maybe Integer
+getIdProvisoRank i = listToMaybe [ n | IdPProvisoRank n <- getIdProps i ]
+
+setIdProvisoRank :: Integer -> Id -> Id
+setIdProvisoRank n i =
+    let isRank (IdPProvisoRank _) = True
+        isRank _ = False
+    in  setIdProps i (IdPProvisoRank n : filter (not . isRank) (getIdProps i))

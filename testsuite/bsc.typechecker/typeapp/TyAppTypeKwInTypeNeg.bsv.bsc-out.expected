@@ -1,0 +1,6 @@
+checking package dependencies
+Error: "TyAppTypeKwInTypeNeg.bsv", line 4, column 7: (P0005)
+  Unexpected `#'; expected `{' or identifier starting with lowercase
+Error: "TyAppTypeKwInTypeNeg.bsv", line 4, column 9: (P0005)
+  Unexpected keyword `type' (written only in the type arguments of an
+  expression, as in `f#(type T)'); expected type parameters

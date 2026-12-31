@@ -1,0 +1,51 @@
+package TyAppDefaultScoping where
+
+-- Without `@`, a nested local signature inside a default field clause sees the
+-- enclosing struct header type variable `a` (`tag` is monomorphic in `a`).
+struct HeaderBox a =
+    hbMake :: a -> (a, Bool)
+    hbMake x =
+        let tag :: a -> (a, Bool)
+            tag v = (v, True)
+        in  tag x
+
+-- Nested local polymorphic binders (`b` in `idLocal`) disjoint from the struct
+-- header must NOT be captured by either the struct argument (`PolyLocal b`) or
+-- a caller's in-scope rigid type variable `b` (`useFromCaller :: b -> ...`).
+struct PolyLocal a =
+    plPair :: a -> (Bool, UInt 8)
+    plPair _ =
+        let idLocal :: b -> b
+            idLocal y = y
+        in  (idLocal True, idLocal 5)
+
+struct PlainLocal =
+    plainPair :: (Bool, UInt 8)
+    plainPair =
+        let idLocal :: b -> b
+            idLocal y = y
+        in  (idLocal True, idLocal 9)
+
+useAtSameName :: b -> PolyLocal b
+useAtSameName _ = PolyLocal {}
+
+useFromCaller :: b -> (PolyLocal Bool, PlainLocal)
+useFromCaller _ = (PolyLocal {}, PlainLocal {})
+
+{-# verilog sysTyAppDefaultScoping #-}
+sysTyAppDefaultScoping :: Module Empty
+sysTyAppDefaultScoping = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            let hb :: HeaderBox (UInt 8) = HeaderBox {}
+                (v1, ok1) = hb.hbMake 42
+                plSame = useAtSameName (8'd7 :: UInt 8)
+                (ok2, v2) = plSame.plPair 7
+                (plBool, plain) = useFromCaller (16'h1234 :: Bit 16)
+                (ok3, v3) = plBool.plPair False
+                (ok4, v4) = plain.plainPair
+            $display "v1=%0d v2=%0d v3=%0d v4=%0d ok=%0d"
+                     v1 v2 v3 v4 (pack (ok1 && ok2 && ok3 && ok4))
+            done := True
+            $finish 0

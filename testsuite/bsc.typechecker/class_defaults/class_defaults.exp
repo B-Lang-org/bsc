@@ -110,4 +110,8 @@ find_regexp sysDuplicateConstr_Qual.v {1no}
 compile_pass ImportedInfixInDefault.bs
 test_veri_only ImportedInfixInDefaultImported
 
+# The same for the default of a struct field and of an interface method:
+# the operators of these clauses were not converted at all
+test_c_veri StructDefaultOperator
+
 # ----------

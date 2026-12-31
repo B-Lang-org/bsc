@@ -21,7 +21,7 @@ import Prelude hiding ((<>))
 import Data.List(find)
 import Data.Maybe(isNothing, isJust)
 import qualified Data.Map as M
-import Eval(NFData(..), rnf8)
+import Eval(NFData(..), rnf9)
 import PPrint
 import Id
 import Pred(Class(..), Qual(..))
@@ -71,14 +71,16 @@ data ConInfo
                     ci_visible :: Bool,
                     ci_assump :: Assump,    -- type
                     ci_taginfo :: ConTagInfo, -- constructor number and tag metadata
-                    ci_pkg :: Maybe Id -- package from which this constructor came
+                    ci_pkg :: Maybe Id, -- package from which this constructor came
+                    ci_vta_perm :: Maybe [Int] -- visible binder indices into ci_assump for where-form constructors
                   }
         deriving (Show, Eq)
 
 -- test whether two ConInfo are identical except for the visibility
 conInfoEq :: ConInfo -> ConInfo -> Bool
 conInfoEq ci1 ci2 =
-    (ci1 { ci_visible = False, ci_pkg = Nothing }) == (ci2 { ci_visible = False, ci_pkg = Nothing })
+    (ci1 { ci_visible = False, ci_pkg = Nothing, ci_vta_perm = Nothing }) ==
+    (ci2 { ci_visible = False, ci_pkg = Nothing, ci_vta_perm = Nothing })
 
 -- merge two coninfo lists, overriding hidden entries with visible entries
 conInfoMerge :: [ConInfo] -> [ConInfo] -> [ConInfo]
@@ -93,7 +95,7 @@ instance NFData ConInfo where
     rnf x = seq x ()
 
 instance PPrint ConInfo where
-    pPrint d p (ConInfo i vis a cti pkg) = pparen (p>0) $ text "ConInfo" <+> pPrint d 1 i <> pVis vis <+> pPrint d 1 a <+> pPrint d 1 cti <+> pPrint d 1 pkg
+    pPrint d p (ConInfo i vis a cti pkg _) = pparen (p>0) $ text "ConInfo" <+> pPrint d 1 i <> pVis vis <+> pPrint d 1 a <+> pPrint d 1 cti <+> pPrint d 1 pkg
         where pVis False = text " (invisible)"
               pVis True = text " (visible)"
 
@@ -118,7 +120,8 @@ data FieldInfo
                      fi_pragmas :: [IfcPragma],
                      fi_default :: [CClause],
                      fi_orig_type :: Maybe CType, -- original field type for wrapped fields
-                     fi_pkg :: Maybe Id -- package from which this field came
+                     fi_pkg :: Maybe Id, -- package from which this field came
+                     fi_tyvars :: [Id]   -- quantified source TyVar Ids in TGen order
                     }
         deriving (Show)
 
@@ -144,7 +147,7 @@ fieldInfoMerge new_fis old_fis = foldr mergeFn old_fis new_fis
               else (h : mergeFn fi rest)
 
 instance PPrint FieldInfo where
-    pPrint d p (FieldInfo i _ n a ps def_cs mot pkg) =
+    pPrint d p (FieldInfo i _ n a ps def_cs mot pkg _) =
         pparen (p>0) $
           text "FieldInfo" <+>
           pPrint d 1 i <+>
@@ -160,7 +163,7 @@ instance PPrint FieldInfo where
           text " pkg:" <> pPrint d 0 pkg
 
 instance NFData FieldInfo where
-    rnf (FieldInfo a b c d e f g h) = rnf8 a b c d e f g h
+    rnf (FieldInfo a b c d e f g h j) = rnf9 a b c d e f g h j
 
 -- The symbol table is composed of several other tables
 data SymTab =

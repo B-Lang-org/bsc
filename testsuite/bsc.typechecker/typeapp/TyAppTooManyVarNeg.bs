@@ -1,0 +1,5 @@
+package TyAppTooManyVarNeg where
+
+-- Prelude.id takes 1 visible type argument; supplying 2 fails with T0179.
+bad :: Bool
+bad = id @Bool @Bool True

@@ -1,0 +1,17 @@
+package TyAppConcPolyVis where
+
+-- Control: the two payloads have the same visibility.
+struct SVis =
+    gv :: (Bits b k) => b -> Bool
+
+struct SVis2 =
+    gw :: (Bits b k) => b -> Bool
+
+fieldPayload :: Meta m1 (Meta m2 (Meta m3 p)) -> p
+fieldPayload (Meta (Meta (Meta x))) = x
+
+useVV :: Bool -> SVis -> SVis2 -> UInt 8 -> Bool
+useVV sel sv sw x =
+    let p = if sel then fieldPayload (from sv) else fieldPayload (from sw)
+    in  case p of
+          ConcPoly g -> g @(UInt 8) @8 x

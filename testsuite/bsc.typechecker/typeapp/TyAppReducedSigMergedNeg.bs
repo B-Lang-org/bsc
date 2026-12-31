@@ -1,0 +1,8 @@
+package TyAppReducedSigMergedNeg where
+
+-- n and m are made equal by the proviso and take one type argument
+fnMerged :: (Add n 0 m) => Bit n -> Bool -> Bit m
+fnMerged x _ = x
+
+u :: Bit 4
+u = fnMerged @4 @4 0 True

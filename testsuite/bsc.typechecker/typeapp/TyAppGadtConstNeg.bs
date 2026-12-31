@@ -1,0 +1,9 @@
+package TyAppGadtConstNeg where
+
+-- `Const :: Bit 8 -> Expr (Bit 8)` has zero user type variables;
+-- synthetic header variable `a` must not be exposed to VTA (T0179).
+data Expr a where
+    Const :: Bit 8 -> Expr (Bit 8)
+
+badConst :: Expr (Bit 8)
+badConst = Const @(Bit 8) 8'd5

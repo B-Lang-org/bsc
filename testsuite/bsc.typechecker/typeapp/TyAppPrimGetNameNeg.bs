@@ -1,0 +1,5 @@
+package TyAppPrimGetNameNeg where
+
+-- primGetName takes the name of its argument: no type argument applies
+f :: Bool -> String
+f x = primGetNameString (primGetName @Bool x)

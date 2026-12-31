@@ -1,0 +1,5 @@
+package TyAppBadHeadLamNeg where
+
+-- Applying @Bool to a lambda expression fails with T0180.
+bad :: Bool
+bad = (\x -> x) @Bool True

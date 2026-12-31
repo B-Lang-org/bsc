@@ -11,13 +11,13 @@ IPackage DummyInDo
   --idefs 
 DummyInDo.x :: Prelude.ActionValue (Prelude.PrimPair Prelude.Bool Prelude.Bool)
 DummyInDo.x =
-  let _tcdict1009 :: Prelude.Monad Prelude.ActionValue
-      _tcdict1009 = Prelude.Prelude.Monad~Prelude.ActionValue=
-      -- IdProp: _tcdict1009[IdP_bad_name,IdPDict]
+  let _tcdict1006 :: Prelude.Monad Prelude.ActionValue
+      _tcdict1006 = Prelude.Prelude.Monad~Prelude.ActionValue=
+      -- IdProp: _tcdict1006[IdP_bad_name,IdPDict]
   in  Prelude.return=
-	·Prelude.ActionValue
 	·(Prelude.PrimPair Prelude.Bool Prelude.Bool)
-	_tcdict1009
+	·Prelude.ActionValue
+	_tcdict1006
 	(Prelude.PrimPair
 	   ·Prelude.Bool
 	   ·Prelude.Bool
@@ -26,10 +26,10 @@ DummyInDo.x =
 next def..........................................................
 DummyInDo.dummyInDo :: Prelude.ActionValue (Prelude.Bit 12)
 DummyInDo.dummyInDo =
-  let _tcdict1024 :: Prelude.Monad Prelude.ActionValue
-      _tcdict1024 = Prelude.Prelude.Monad~Prelude.ActionValue=
-      -- IdProp: _tcdict1024[IdP_bad_name,IdPDict]
-  in  .Prelude.bind ·Prelude.ActionValue _tcdict1024
+  let _tcdict1021 :: Prelude.Monad Prelude.ActionValue
+      _tcdict1021 = Prelude.Prelude.Monad~Prelude.ActionValue=
+      -- IdProp: _tcdict1021[IdP_bad_name,IdPDict]
+  in  .Prelude.bind ·Prelude.ActionValue _tcdict1021
 	·(Prelude.PrimPair Prelude.Bool Prelude.Bool)
 	·(Prelude.Bit 12)
 	DummyInDo.x=
@@ -37,9 +37,9 @@ DummyInDo.dummyInDo =
 	 let a :: Prelude.Bool
 	     a = .Prelude.snd ·Prelude.Bool ·Prelude.Bool _tctemp1004
 	 in  Prelude.return=
-	       ·Prelude.ActionValue
 	       ·(Prelude.Bit 12)
-	       _tcdict1024
+	       ·Prelude.ActionValue
+	       _tcdict1021
 	       (PrimBuildUndefined ·(Prelude.Bit 12) _ 1))
 next def..........................................................
 

@@ -1,0 +1,9 @@
+package TyAppTooManyConNeg where
+
+data AnyBits where
+    MkAnyBits :: (Bits x _) => x -> AnyBits
+
+-- Anonymous `_` in `(Bits x _)` is compiler-synthesized, so `MkAnyBits`
+-- accepts at most 1 visible type argument (`x`) (T0179).
+bad :: AnyBits
+bad = MkAnyBits @(UInt 8) @8 12

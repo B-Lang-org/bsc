@@ -1,0 +1,14 @@
+t3 5 10 19
+r3 8 2 3
+r4 2 8 3
+r1 3 5
+pcm 5 10
+psf 5 10
+af 5 10
+w2 5 10
+lsf 5 10
+lim 5 10
+lcm 5 10
+let 5 10
+letseq 5 10
+con 1

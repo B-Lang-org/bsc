@@ -1,0 +1,5 @@
+package TyAppUnboundVarNeg where
+
+-- Unbound type variable `notInScope` in @notInScope reports T0008.
+bad :: Bool
+bad = id @notInScope True

@@ -1,0 +1,21 @@
+package TyAppQualImportLib(P(..), E(..), G(..), readP, readE, readG) where
+
+-- a constructor with two arguments
+data P a b = MkP a b
+
+-- a constructor with a type variable of its own
+data E where
+    MkE :: (Bits a sa) => a -> Bool -> E
+
+-- a constructor with a result type of its own
+data G a where
+    GSwap :: x -> y -> G y
+
+readP :: P Bool (Bit 8) -> Bit 8
+readP (MkP b v) = if b then v + 1 else v
+
+readE :: E -> Bool
+readE (MkE x b) = if pack x == 0 then b else not b
+
+readG :: G (Bit 8) -> Bit 8
+readG (GSwap _ v) = v + 2

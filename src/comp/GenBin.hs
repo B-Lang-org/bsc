@@ -26,7 +26,7 @@ doTrace = elem "-trace-genbin" progArgs
 -- .bo file tag -- change this whenever the .bo format changes
 -- See also GenABin.header
 header :: [Byte]
-header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-bo-20261220-3"
+header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-bo-20261220-5"
 
 headerBS :: B.ByteString
 headerBS = B.pack header
@@ -191,12 +191,13 @@ instance Bin CInternalSummand where
 -- Bin COriginalSummand
 
 instance Bin COriginalSummand where
-    writeBytes (COriginalSummand is ts fns mn mct) =
+    writeBytes (COriginalSummand is ts fns mn mct mvta) =
         section "COriginalSummand" $
-        do toBin is; toBin ts; toBin fns; toBin mn; toBin mct
+        do toBin is; toBin ts; toBin fns; toBin mn; toBin mct; toBin mvta
     readBytes = do when doTrace $ traceM("read COriginalSummand")
-                   is <- fromBin; ts <- fromBin; fns <- fromBin; mn <- fromBin; mct <- fromBin
-                   return (COriginalSummand is ts fns mn mct)
+                   is <- fromBin; ts <- fromBin; fns <- fromBin; mn <- fromBin
+                   mct <- fromBin; mvta <- fromBin
+                   return (COriginalSummand is ts fns mn mct mvta)
 
 -- ----------
 -- Bin CField
@@ -360,6 +361,7 @@ instance Bin CExpr where
       putI 42; toBin pos; toBin e_vec; toBin e_h;
       toBin e_l; toBin e_rhs
     writeBytes (CConOutT i1 i2) = do putI 43; toBin i1; toBin i2
+    writeBytes (CTyApp e ts) = do putI 44; toBin e; toBin ts
     readBytes =
         do tag <- getI
            case tag of
@@ -428,6 +430,7 @@ instance Bin CExpr where
                       e_l <- fromBin; e_rhs <- fromBin
                       return (CSubUpdate pos e_vec (e_h, e_l) e_rhs)
              43 -> do i1 <- fromBin; i2 <- fromBin; return (CConOutT i1 i2)
+             44 -> do e <- fromBin; ts <- fromBin; return (CTyApp e ts)
              n -> internalError $ "GenBin.Bin(CExpr).readBytes: " ++ show n
 
 instance Bin CAssocDepFun where

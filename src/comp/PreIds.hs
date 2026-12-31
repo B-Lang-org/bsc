@@ -303,8 +303,8 @@ idAddRules pos = prelude_id pos fsAddRules
 idMkRegU pos = prelude_id pos fsMkRegU
 idTheResult pos = addIdProp (mkId pos fsTheResult) IdPRenaming
 idF pos = mkId pos fsF
-idM pos = mkId pos fsM
-idC pos = mkId pos fsC
+idM pos = setInternal (mkId pos fsM)
+idC pos = setInternal (mkId pos fsC)
 idPrimSelectFn, idPrimUpdateFn, idPrimWriteFn, idPrimUpdateRangeFn :: Position -> Id
 idPrimSelectFn pos = mkId pos fsPrimSelectFn
 idPrimUpdateFn pos = mkId pos fsPrimUpdateFn

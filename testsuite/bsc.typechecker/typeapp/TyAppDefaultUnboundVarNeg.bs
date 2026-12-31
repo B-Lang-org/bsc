@@ -1,0 +1,10 @@
+package TyAppDefaultUnboundVarNeg where
+
+-- no signature of the declaration binds n
+struct S =
+    v :: Bool
+    size :: Integer
+    size = primValueOf @n 0
+
+leak :: Bit n -> Integer
+leak _ = (S { v = True }).size

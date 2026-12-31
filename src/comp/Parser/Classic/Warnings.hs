@@ -160,6 +160,7 @@ classicWarnExpr (CBinOp l i r) = do
   ws2 <- classicWarnExpr r
   return $ ws1 ++ ws2
 classicWarnExpr (CHasType e _) = classicWarnExpr e
+classicWarnExpr (CTyApp e _) = classicWarnExpr e
 classicWarnExpr (Cif _ c t e) = concatMapM classicWarnExpr [c,t,e]
 classicWarnExpr (CSub _ x a) = do
   ws1 <- classicWarnExpr x

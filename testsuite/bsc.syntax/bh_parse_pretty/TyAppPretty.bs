@@ -1,0 +1,17 @@
+package TyAppPretty where
+
+import Vector
+
+struct Box a =
+    val :: a
+    apply :: b -> (a, b)
+
+check :: Box Bool -> (Bool, UInt 8)
+check b =
+    let x  = pack @(UInt 8) 42
+        b2 = Box @Bool { val = b.val; apply = \y -> tuple2 b.val y }
+        t1 = Just @Bool True
+        t2 = Nothing @Bool
+        v  = replicate @_ @2 True
+        ok = (t1 == t2) || head v
+    in  (b2.apply @(UInt 8)) (if ok then unpack @_ x else 0)

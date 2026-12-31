@@ -1,0 +1,6 @@
+checking package dependencies
+compiling TyAppBadHeadApplyNeg.bs
+Error: "TyAppBadHeadApplyNeg.bs", line 8, column 7: (T0180)
+  Visible type application cannot be applied to `wrap id'; expected a
+  variable, constructor, struct, or field/method selection with a known type
+  scheme.

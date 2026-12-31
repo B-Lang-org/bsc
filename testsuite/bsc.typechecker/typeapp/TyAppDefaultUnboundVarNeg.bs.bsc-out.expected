@@ -1,0 +1,4 @@
+checking package dependencies
+compiling TyAppDefaultUnboundVarNeg.bs
+Error: "TyAppDefaultUnboundVarNeg.bs", line 7, column 24: (T0008)
+  Unbound type variable `n'

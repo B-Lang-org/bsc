@@ -93,6 +93,7 @@ instance Types CExpr where
     apSub s e@(CLit _) = e
     apSub s (CBinOp e1 o e2) = CBinOp (apSub s e1) o (apSub s e2)
     apSub s (CHasType e t) = CHasType (apSub s e) (apSub s t)
+    apSub s (CTyApp e ts) = CTyApp (apSub s e) (apSub s ts)
     apSub s (Cif pos e1 e2 e3) = Cif pos (apSub s e1) (apSub s e2) (apSub s e3)
     apSub s (CSub pos e1 e2) = CSub pos (apSub s e1) (apSub s e2)
     apSub s (CSub2 e1 e2 e3) = CSub2 (apSub s e1) (apSub s e2) (apSub s e3)
@@ -139,6 +140,7 @@ instance Types CExpr where
     tv e@(CLit _) = []
     tv (CBinOp e1 o e2) = tv (e1, e2)
     tv (CHasType e t) = tv (e, t)
+    tv (CTyApp e ts) = tv (e, ts)
     tv (Cif pos e1 e2 e3) = tv (e1, e2, e3)
     tv (CSub pos e1 e2) = tv (e1, e2)
     tv (CSub2 e1 e2 e3) = tv (e1, e2, e3)

@@ -1,0 +1,16 @@
+package TyAppImport where
+
+import TyAppCtxRedExport
+
+{-# verilog sysTyAppImport #-}
+sysTyAppImport :: Module Empty
+sysTyAppImport = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            -- Visible parameters of convWithSynth are (a, b, n) from the base
+            -- type; CtxRed `_v*` and `_wild#` binders remain hidden.
+            let (bitsY, outX) = convWithSynth @(UInt 8) @(UInt 4) @4 51 9
+            $display "y=%0d x=%0d" bitsY outX
+            done := True
+            $finish 0

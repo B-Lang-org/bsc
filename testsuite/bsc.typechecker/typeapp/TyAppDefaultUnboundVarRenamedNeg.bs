@@ -1,0 +1,11 @@
+package TyAppDefaultUnboundVarRenamedNeg where
+
+-- as TyAppDefaultUnboundVarNeg, with no type variable n where the struct is
+-- built
+struct S =
+    v :: Bool
+    size :: Integer
+    size = primValueOf @n 0
+
+noLeak :: Bit m -> Integer
+noLeak _ = (S { v = True }).size

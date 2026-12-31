@@ -149,6 +149,7 @@ getFVE (CBinOp l i r) =
     -- XXX should we be adding the operator?
     addV i (getFVE l `unionFVS` getFVE r)
 getFVE (CHasType e t) = getFVE e
+getFVE (CTyApp e _) = getFVE e
 getFVE (Cif pos c t e) = getFVE c `unionFVS` getFVE t `unionFVS` getFVE e
 getFVE (CSub pos e1 e2) = getFVE e1 `unionFVS` getFVE e2
 getFVE (CSub2 e1 e2 e3) = getFVE e1 `unionFVS` getFVE e2 `unionFVS` getFVE e3
@@ -272,6 +273,7 @@ getFTCE (CTaskApplyT e t es) =
 getFTCE (CLit _) = S.empty
 getFTCE (CBinOp l i r) = getFTCE l `S.union` getFTCE r
 getFTCE (CHasType e t) = getFTCE e `S.union` getFQTyCons t
+getFTCE (CTyApp e ts) = S.unions (getFTCE e : map getFTyCons ts)
 getFTCE (Cif pos c t e) = getFTCE c `S.union` getFTCE t `S.union` getFTCE e
 getFTCE (CSub pos e1 e2) = getFTCE e1 `S.union` getFTCE e2
 getFTCE (CSub2 e1 e2 e3) = getFTCE e1 `S.union` getFTCE e2 `S.union` getFTCE e3

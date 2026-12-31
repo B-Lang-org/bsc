@@ -1,0 +1,47 @@
+package TyAppConStruct where
+
+-- Enclosing data header order ensures both Left and Right take @a @b.
+data Choice a b = ChooseL a | ChooseR b | ChooseNamed { cnL :: a; cnR :: b }
+  deriving (Eq, Bits)
+
+struct PairBox a b =
+    fstB :: a
+    sndB :: b
+  deriving (Eq, Bits)
+
+-- Existential constructor with anonymous _ proviso wildcard:
+-- visible arity is 1 (`x`), while `_` is inferred automatically.
+data AnyByte where
+    MkAnyByte :: (Bits x _, Eq x, Literal x) => x -> AnyByte
+
+evalByte :: AnyByte -> Bool
+evalByte (MkAnyByte x) = x == 77
+
+-- Non-ground refining GADT constructor: `where` constructor signature binds
+-- only `b` visibly (`a` is constrained by `TypeEq a (Maybe b)` and `_` in
+-- `Bits b _` is compiler-synthesized).
+data NonGround a where
+    MkNG :: (Bits b _, Eq b) => b -> NonGround (Maybe b)
+
+evalNG :: NonGround (Maybe (UInt 8)) -> Bool
+evalNG (MkNG y) = y == 42
+
+{-# verilog sysTyAppConStruct #-}
+sysTyAppConStruct :: Module Empty
+sysTyAppConStruct = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            let c1 = ChooseR @Bool @(UInt 8) 9
+                mkL = ChooseL @Bool @(UInt 8)
+                c2 = mkL True
+                c3 = ChooseNamed @Bool @(UInt 8) { cnL = True; cnR = 12 }
+                pb = PairBox @Bool @(UInt 8) { fstB = False; sndB = 15 }
+                ab = MkAnyByte @(UInt 8) 77
+                ng = MkNG @(UInt 8) 42
+                vR = case c1 of { ChooseR u -> u; _ -> 0 }
+                vL = case c2 of { ChooseL b -> pack b; _ -> 0 }
+                vN = case c3 of { ChooseNamed { cnR = u } -> u; _ -> 0 }
+            $display "r=%0d l=%0d n=%0d pb=%0d ab=%0d ng=%0d" vR vL vN pb.sndB (pack (evalByte ab)) (pack (evalNG ng))
+            done := True
+            $finish 0

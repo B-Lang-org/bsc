@@ -1,0 +1,19 @@
+package TyAppQualImport where
+
+-- Constructors that are in scope only under their qualified names take
+-- type arguments.
+import qualified TyAppQualImportLib
+
+{-# verilog sysTyAppQualImport #-}
+sysTyAppQualImport :: Module Empty
+sysTyAppQualImport = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            let p = TyAppQualImportLib.MkP @Bool @(Bit 8) True 3
+                e = TyAppQualImportLib.MkE @(Bit 4) @4 5 True
+                g = TyAppQualImportLib.GSwap @Bool @(Bit 8) True 9
+            $display "%0d %b %0d" (TyAppQualImportLib.readP p)
+                     (TyAppQualImportLib.readE e) (TyAppQualImportLib.readG g)
+            done := True
+            $finish 0

@@ -1,0 +1,10 @@
+package TyAppDefaultTypeNameShadowNeg where
+
+import TyAppDefaultTypeNameLib
+
+-- A type of this package with the name of the type that the imported default
+-- uses and its package does not export.  The default must not pick it up.
+type Width = 7
+
+x :: Integer
+x = (W { v = True }).w

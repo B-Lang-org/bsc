@@ -1,0 +1,10 @@
+package TyAppBoundFieldTooManyNeg where
+
+struct PolyRec r =
+    prTag :: r
+    prRun :: (Bits a _) => a -> Bool
+
+-- Receiver `r` is skipped and `_` is compiler-synthesized, so `f` has only 1
+-- visible type parameter (`a`).
+bad :: PolyRec Bool -> UInt 8 -> Bool
+bad (PolyRec { prRun = f }) x = f @(UInt 8) @8 x

@@ -1,0 +1,27 @@
+package StructDefaultOperator where
+
+-- An infix operator in the default of a struct field and of an
+-- interface method.
+struct S =
+    f :: Bit 8
+    g :: Bit 8
+    g = 1 + 2 * 3
+
+interface I =
+    val :: Bit 8
+    val = 10 - 4
+    key :: Bit 8
+
+{-# verilog sysStructDefaultOperator #-}
+sysStructDefaultOperator :: Module Empty
+sysStructDefaultOperator = module
+    done :: Reg Bool <- mkReg False
+    let s = S { f = 3 }
+        i :: I
+        i = interface I
+                key = 1
+    rules
+        "run": when not done ==> action
+            $display "%0d %0d %0d" s.g i.val (s.f + i.key)
+            done := True
+            $finish 0

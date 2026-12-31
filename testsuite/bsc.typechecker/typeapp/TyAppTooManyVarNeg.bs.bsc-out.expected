@@ -1,0 +1,5 @@
+checking package dependencies
+compiling TyAppTooManyVarNeg.bs
+Error: "TyAppTooManyVarNeg.bs", line 5, column 6: (T0179)
+  Cannot apply `id' to 2 type arguments; its type scheme accepts at most 1
+  visible type argument.

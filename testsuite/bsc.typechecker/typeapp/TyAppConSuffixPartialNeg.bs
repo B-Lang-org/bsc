@@ -1,0 +1,6 @@
+package TyAppConSuffixPartialNeg where
+
+data P a b = MkP a b
+
+x :: P Bool (Bit 8)
+x = (MkP @Bool True 3) @(Bit 8)

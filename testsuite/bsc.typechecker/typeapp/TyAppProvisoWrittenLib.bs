@@ -1,0 +1,31 @@
+package TyAppProvisoWrittenLib(t3, r3, r4, w2, PC(..), PS(..)) where
+
+import Vector
+
+-- Type variables that only provisos mention take visible type arguments in
+-- the order in which the provisos are written.
+
+-- three provisos, each with one variable that only provisos mention
+t3 :: (Add n 1 n1, Add m 2 m2, Add k 3 k3) =>
+      Bit n -> Bit m -> Bit k -> (Integer, Integer, Integer)
+t3 _ _ _ = (valueOf n1, valueOf m2, valueOf k3)
+
+-- context reduction splits the first proviso into (Bits a sa, Mul 4 sa sv)
+r3 :: (Bits (Vector 4 a) sv, Bits a sa, Bits b sb) => a -> b -> (Integer, Integer, Integer)
+r3 _ _ = (valueOf sv, valueOf sa, valueOf sb)
+
+-- the split proviso second
+r4 :: (Bits a sa, Bits (Vector 4 a) sv, Bits b sb) => a -> b -> (Integer, Integer, Integer)
+r4 _ _ = (valueOf sa, valueOf sv, valueOf sb)
+
+w2 :: (Add n 1 n1, Add m 2 m2) => Bit n -> Bit m -> (Integer, Integer)
+w2 _ _ = (valueOf n1, valueOf m2)
+
+class PC a where
+    pcm :: (Add n 1 n1, Add m 2 m2) => a -> Bit n -> Bit m -> (Integer, Integer)
+
+instance PC Bool where
+    pcm _ x y = w2 x y
+
+struct PS =
+    psf :: (Add n 1 n1, Add m 2 m2) => Bit n -> Bit m -> (Integer, Integer)
