@@ -692,6 +692,8 @@ defaultFlags bluespecdir = Flags {
         showSchedule = False,
         showStats = False,
         showUpds = True,
+        simFullSubtree = False,
+        simLinkTopOnly = False,
         simplifyCSyntax = False,
         strictMethodSched = True,
         suppressWarnings = SomeMsgs [],
@@ -1608,6 +1610,10 @@ externalFlags = [
          (Arg "dir" (\f s -> Left (f {cdir = Just s})) (Just (FRTMaybeString cdir)),
           "output directory for Bluesim intermediate files", Visible)),
 
+        ("sim-link-top-only",
+         (Toggle (\f x -> f {simLinkTopOnly=x}) (showIfTrue simLinkTopOnly),
+          "write only the top module and model Bluesim files during linking", Hidden)),
+
         ("sat-stp",
          (NoArg (\f -> Left $ f { satBackend = SAT_STP })
                 (showIfEq satBackend SAT_STP),
@@ -1677,6 +1683,10 @@ externalFlags = [
         ("tcl-show-hidden",
          (Toggle (\f x -> f {tclShowHidden=x}) (showIfTrue tclShowHidden),
           "show hidden levels of instance hierarchy in bluetcl", Hidden)),
+
+        ("trace-sim-full-subtree",
+         (Toggle (\f x -> f {simFullSubtree=x}) (showIfTrue simFullSubtree),
+          "build the full descendant subtree under -sim -c -keep-fires", Hidden)),
 
         ("u",
          (Toggle (\f x -> f {updCheck=x}) (showIfTrue updCheck),
@@ -1999,6 +2009,8 @@ showFlagsRaw flags =
           ("showStats", show (showStats flags)),
           ("showUpds", show (showUpds flags)),
           ("showVersion", show (showVersion flags)),
+          ("simFullSubtree", show (simFullSubtree flags)),
+          ("simLinkTopOnly", show (simLinkTopOnly flags)),
           ("simplifyCSyntax", show (simplifyCSyntax flags)),
           ("strictMethodSched", show (strictMethodSched flags)),
           ("suppressWarnings", show (suppressWarnings flags)),

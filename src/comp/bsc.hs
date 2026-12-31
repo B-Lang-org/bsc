@@ -1299,9 +1299,10 @@ genModuleC errh flags dumpnames time0 toplevel abis =
 
        -- extract file dependency structure and determine if any
        -- existing bluesim packages can reuse existing object files
-       -- (in -c mode, all files are always regenerated)
+       -- (in -c mode and under -sim-link-top-only, the files asked for
+       -- are always regenerated)
        start flags DFsimDepend
-       reusable <- if (blockCodegen flags)
+       reusable <- if (blockCodegen flags || simLinkTopOnly flags)
                    then return []
                    else analyzeBluesimDependencies flags sim_system prefix
        time <- dump errh flags time DFsimDepend dumpnames reusable
@@ -1489,7 +1490,7 @@ simLink errh flags toplevel afilenames cfilenames = do
     start flags DFbluesimcompile
     let jobs = parallelSimLink flags
     (gen_ofiles, compiled_user_ofiles) <-
-        if (blockCodegen flags)
+        if (blockCodegen flags || simLinkTopOnly flags)
         then do
           -- The user's build system compiles the generated files.  An
           -- object left by an earlier run was not compiled from them,
@@ -1523,7 +1524,8 @@ simLink errh flags toplevel afilenames cfilenames = do
     -- if generating a SystemC model or only generating code,
     -- there is nothing to link; otherwise link a Bluesim executable
     start flags DFbluesimlink
-    when (not (genSysC flags) && not (blockCodegen flags)) $
+    when (not (genSysC flags) && not (blockCodegen flags) &&
+          not (simLinkTopOnly flags)) $
       cxxLink errh flags toplevel ofiles creation_time
     t <- dump errh flags t DFbluesimlink dumpnames toplevel
 
