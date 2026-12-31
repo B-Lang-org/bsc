@@ -8,6 +8,8 @@ module AExpr2Yices(
        decideRulePairs,
        rulePairVerdict,
        YTerm,
+       traceWitness,
+       traceExprCounts,
 
        checkBiImplication,
        isConstExpr,
@@ -17,7 +19,8 @@ module AExpr2Yices(
 
 import Control.Monad(foldM, when)
 import Control.Monad.State(StateT, runStateT, liftIO,
-                           gets, get, put, modify)
+                           gets, get, put, modify, modify')
+import Data.IORef(IORef, newIORef, readIORef, writeIORef)
 import qualified Data.IntMap.Strict as IM
 import qualified Data.IntSet as IS
 import qualified Data.Map as M
@@ -63,7 +66,9 @@ initYState str flags doHardFail ds avis rs = do
   when traceTest $ putStrLn $ "Using yices version: " ++ ver
   --
   ctx <- Y.mkContext
+  models <- newIORef (ModelCache [] 0 0 exprSkipFirst)
   return (YState { context = ctx,
+                   stateName = str,
                    exprContext = Nothing,
                    --flags = flags,
                    hardFail = doHardFail,
@@ -78,6 +83,10 @@ initYState str flags doHardFail ds avis rs = do
                    notSatPairs = noResults,
                    proofMap = M.empty,
                    satMap = M.empty,
+                   exprModels = models,
+                   exprChecks = 0,
+                   exprModelSats = 0,
+                   exprModelEvals = 0,
 
                    anyId = 0,
                    unknownId = 0,
@@ -137,9 +146,10 @@ checkDisjointExprM e1 e2 = withTraceTest $ do
         sat_res <- case mcond of
           Just c | Just r <- M.lookup c sat_memo -> return r
           _ -> do
-            ectx <- getExprContext
-            res0 <- liftIO $ Y.ctxStatusAssuming ectx [ye1, ye2]
-            res <- if isDecided res0 then return res0 else checkPushPop ye1 ye2
+            res0 <- checkAssuming [ye1, ye2]
+            res <- if isDecided res0 then return res0 else do
+                     countExprCheck
+                     checkPushPop ye1 ye2
             case mcond of
               Just c | isDecided res ->
                 modify (\s -> s { satMap = M.insert c res (satMap s) })
@@ -168,6 +178,128 @@ checkDisjointExprM e1 e2 = withTraceTest $ do
   return $ case (cvtStatus sat_res) of
               Just b -> Just (not b)
               Nothing -> Nothing
+
+-- Satisfiability of expression-query conjuncts: Satisfiable if a kept model
+-- makes every conjunct true, else checked as assumptions in exprContext.
+-- A kept model can only show that the conjuncts hold together, so a query
+-- that no model answers costs its lookup on top of the solver check;
+-- lookupModel bounds that cost.
+checkAssuming :: [Y.Expr] -> YM Y.Status
+checkAssuming es = do
+  ref <- gets exprModels
+  (res, evals) <- liftIO $ lookupModel ref es
+  let found = res == Found
+  modify' (\s -> s { exprModelEvals = exprModelEvals s + evals,
+                     exprModelSats = exprModelSats s +
+                                     (if found then 1 else 0) })
+  if found then return Y.Satisfiable else do
+    ectx <- getExprContext
+    countExprCheck
+    r <- liftIO $ Y.ctxStatusAssuming ectx es
+    -- A query that passed without a lookup adds no model: the models kept
+    -- when the back-off began stay until a lookup is made again.
+    when (r == Y.Satisfiable && res /= Skipped) $
+      liftIO $ Y.getModelMaybe ectx >>= mapM_ (keepModel ref)
+    return r
+
+-- The kept models of a session, most recently used first, and the state of
+-- the lookup back-off: the lookups in a row that evaluated a formula and
+-- found no model, the queries still to pass without a lookup, and how many
+-- queries the next such run will skip.
+data ModelCache = ModelCache [KeptModel] !Int !Int !Int
+
+-- A model with the value of each formula evaluated in it so far.  The value
+-- of a formula in a model never changes, so it is computed once.
+data KeptModel = KeptModel !Y.Model !(M.Map Y.Expr Bool)
+
+-- What a lookup did: found a model, found none, or was not made (back-off).
+data Lookup = Found | NotFound | Skipped
+  deriving (Eq)
+
+-- Whether a kept model makes every formula true, and the number of
+-- evaluations made to find out.  The model found moves to the front.
+--
+-- An evaluation works through the whole formula, so lookups that fail are
+-- kept cheap in two ways.  The values already computed in a model are
+-- remembered.  And after exprMissRun lookups in a row that had to evaluate
+-- and found no model, the next queries get no lookup: exprSkipFirst of them
+-- at first, twice as many after each further such run, at most exprSkipMax.
+-- The first model found ends the back-off.
+lookupModel :: IORef ModelCache -> [Y.Expr] -> IO (Lookup, Int)
+lookupModel ref es = do
+  ModelCache ms misses skip window <- readIORef ref
+  if skip > 0
+    then do putModels ref (ModelCache ms misses (skip - 1) window)
+            return (Skipped, 0)
+    else do
+      (found, ms', n) <- search [] 0 ms
+      putModels ref $
+        if found then ModelCache ms' 0 0 exprSkipFirst
+        else if n == 0 then ModelCache ms' misses 0 window
+        else if misses + 1 < exprMissRun
+             then ModelCache ms' (misses + 1) 0 window
+             else ModelCache ms' 0 window (min exprSkipMax (2 * window))
+      return (if found then Found else NotFound, n)
+  where
+    search seen n [] = return (False, revOnto seen [], n)
+    search seen n (KeptModel m vs : rest) = do
+      (ok, vs', n') <- allTrue m vs n es
+      let km = KeptModel m vs'
+      if ok then return (True, km : revOnto seen rest, n')
+            else search (km : seen) n' rest
+
+    allTrue _ vs n [] = return (True, vs, n)
+    allTrue m vs n (e:es') =
+      case M.lookup e vs of
+        Just True -> allTrue m vs n es'
+        Just False -> return (False, vs, n)
+        Nothing -> do
+          r <- Y.formulasTrueInModel m [e]
+          let v = r == Just True
+              vs' = M.insert e v vs
+              n' = n + 1
+          n' `seq` if v then allTrue m vs' n' es' else return (False, vs', n')
+
+    revOnto [] ys = ys
+    revOnto (x:xs) ys = revOnto xs (x:ys)
+
+-- Puts a new model in front.  The least recently used model beyond
+-- exprModelCount leaves the cache and is freed, after the cache is stored,
+-- so that the cache never holds a freed model.
+keepModel :: IORef ModelCache -> Y.Model -> IO ()
+keepModel ref m = do
+  ModelCache ms misses skip window <- readIORef ref
+  let (keep, old) = splitAt (exprModelCount - 1) ms
+  putModels ref (ModelCache (KeptModel m M.empty : keep) misses skip window)
+  mapM_ (\ (KeptModel o _) -> Y.freeModel o) old
+
+-- Stores the cache with its list of models fully evaluated, so that no
+-- chain of suspended list operations grows from query to query.
+putModels :: IORef ModelCache -> ModelCache -> IO ()
+putModels ref c@(ModelCache ms _ _ _) = foldr seq () ms `seq` writeIORef ref c
+
+-- The number of kept models.  Each lookup evaluates a formula in at most
+-- this many models.
+exprModelCount :: Int
+exprModelCount = 8
+
+exprMissRun, exprSkipFirst, exprSkipMax :: Int
+exprMissRun = 4
+exprSkipFirst = 4
+exprSkipMax = 1024
+
+countExprCheck :: YM ()
+countExprCheck = modify' (\s -> s { exprChecks = exprChecks s + 1 })
+
+traceExprCounts :: String -> YState -> YState -> IO ()
+traceExprCounts site s0 s1 =
+  when traceWitness $
+    traceM (site ++ " " ++ stateName s1 ++ ": expression checks " ++
+            show (exprChecks s1 - exprChecks s0) ++
+            ", decided by a kept model " ++
+            show (exprModelSats s1 - exprModelSats s0) ++
+            ", evaluations in kept models " ++
+            show (exprModelEvals s1 - exprModelEvals s0))
 
 -- The satisfiability of two converted conditions, in the main context.
 checkPushPop :: Y.Expr -> Y.Expr -> YM Y.Status
@@ -556,6 +688,7 @@ data YState =
                -- must hold no assertions outside push/pop, or exprContext
                -- answers differ (see getExprContext)
                context       :: Y.Context,
+               stateName     :: String,
                -- for expression queries (checkDisjointExprM), made on first
                -- use, and the number of checks since it was last emptied
                exprContext   :: Maybe (Y.Context, Int),
@@ -584,6 +717,19 @@ data YState =
                -- the context has no assertions outside push/pop, so the
                -- satisfiability of a condition does not change.
                satMap        :: M.Map AExpr Y.Status,
+               -- the kept models of satisfiable expression queries
+               -- (checkAssuming).  One cache for the session, shared by
+               -- every copy of this state: a model is freed when it leaves
+               -- the cache, so no copy of the state can reach a freed
+               -- model.  The models still kept at the end are freed with
+               -- the session's terms, by the reset in the next Y.mkContext.
+               exprModels    :: IORef ModelCache,
+               -- counted for -trace-smt-witness (traceExprCounts): solver
+               -- checks of expression queries, queries decided by a kept
+               -- model, and evaluations of a formula in a kept model
+               exprChecks    :: !Int,
+               exprModelSats :: !Int,
+               exprModelEvals :: !Int,
 
                anyId         :: Integer,
                unknownId     :: Integer,
