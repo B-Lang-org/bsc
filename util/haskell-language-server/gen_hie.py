@@ -14,6 +14,7 @@ dirs = [
     "./Parser",
     "./Parser/BSV",
     "./Parser/Classic",
+    "./tests",
     "../Parsec",
     "../vendor/stp/include_hs",
     "../vendor/yices/include_hs",

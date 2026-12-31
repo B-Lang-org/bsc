@@ -7,7 +7,7 @@ import Id(getIdBaseString, getIdString, isRdyId, dropReadyPrefixId)
 import Pragma(isAlwaysRdy, isEnWhenRdy)
 import FileNameUtil(mkCxxName, mkHName)
 import ASyntax(AAbstractInput(..), AIFace(..),
-               AExpr(..), AClock(..), AType(..),
+               AExpr(..), AClock(..), AType(..), aTBool,
                aIfaceArgs, aIfaceResType, aif_name, aIfaceProps)
 import ASyntaxUtil
 import VModInfo(vName_to_id, VPathInfo(..))
@@ -95,7 +95,7 @@ wrapSystemC flags sim_system = do
         obj_ref o m = (var o) `cArrow` m
         obj_call o m args = (obj_ref o m) `cCall` args
         cvt_wide t x =
-            let n = aSize t
+            let n = aSizeC "SystemCWrapper.cvt_wide" t
                 sc_type = if (n == 1)
                           then boolType
                           else classType "sc_bv" `templatedT` [ numType n ]
@@ -114,7 +114,7 @@ wrapSystemC flags sim_system = do
                 arg = cvt_wide t $ obj_call "_model_inst" meth []
             in obj_call nm "write" [ arg ]
         sample_port (t,i) =
-            let n = aSize t
+            let n = aSizeC "SystemCWrapper.sample_port" t
                 nm = getIdBaseString i
                 sc_type = if (n == 1)
                           then boolType
@@ -137,10 +137,10 @@ wrapSystemC flags sim_system = do
         -- module ports
         method_info = mapMaybe (getPortInfo pps) (sp_interface top_pkg)
         mk_port_map_entry (mid, (en, ins, ri, act, _)) =
-            let en_list  = maybe [] (\vn -> [(ATBit 1,vName_to_id vn,True,False)]) en
+            let en_list  = maybe [] (\vn -> [(aTBool,vName_to_id vn,True,False)]) en
                 in_list  = [ (t,i,True,False) | (t,i,_) <- ins ]
                 ret_list = maybe [] (\(t,vn) -> [(t,vName_to_id vn,False,act)]) ri
-                ports = filter (\(t,_,_,_) -> aSize t > 0)
+                ports = filter (\(t,_,_,_) -> aSizeC "SystemCWrapper.ports" t > 0)
                                (en_list ++ in_list ++ ret_list)
                 always_rdy = (isRdyId mid) && (isAlwaysRdy pps mid)
             in if ((null ports) || always_rdy) then Nothing else Just (mid, ports)
@@ -152,7 +152,7 @@ wrapSystemC flags sim_system = do
               rdy_map     = M.fromList [ (dropReadyPrefixId mid, ps) | (mid,ps) <- rs ]
           in M.unionWith (++) non_rdy_map rdy_map
         mk_port_decl (ty,i,is_input,_) =
-            let n = aSize ty
+            let n = aSizeC "SystemCWrapper.mk_port_decl" ty
                 t = if (n == 1)
                     then boolType
                     else classType "sc_bv" `templatedT` [numType n]

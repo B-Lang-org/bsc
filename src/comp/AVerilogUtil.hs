@@ -465,7 +465,7 @@ vDefMpd vco (ADef i t (APrim _ _ PrimPriMux [e]) _) _ = internalError("vDefMpd 1
 vDefMpd vco  def@(ADef i t (APrim _ _ PrimPriMux es) _) _ =
     if (not (vco_readableMux vco)) then
         [ VMDecl $ VVDecl VDWire (vSize t) [VVar (vId i)],
-          muxInst vco True (aSize t) (vPrimInstId "priorityMux_" i) (VEVar (vId i) : map (vExpr vco) es) ]
+          muxInst vco True (aSizeC "AVerilogUtil.vDefMpd" t) (vPrimInstId "priorityMux_" i) (VEVar (vId i) : map (vExpr vco) es) ]
     else
         [ VMDecl $ VVDecl VDReg (vSize t) [VVar vi],
           VMStmt { vi_translate_off = False,
@@ -492,7 +492,7 @@ vDefMpd vco  def@(ADef i t (APrim _ _ PrimPriMux es) _) _ =
 vDefMpd vco def@(ADef i t (APrim _ _ PrimMux es) _) _ =
     if (not (vco_readableMux vco)) then
         [ VMDecl $ VVDecl VDWire (vSize t) [VVar (vId i)],
-          muxInst vco False (aSize t) (vPrimInstId "mux_" i) (VEVar (vId i) : map (vExpr vco) es) ]
+          muxInst vco False (aSizeC "AVerilogUtil.vDefMpd" t) (vPrimInstId "mux_" i) (VEVar (vId i) : map (vExpr vco) es) ]
     else
         [ VMDecl $ VVDecl VDReg (vSize t) [VVar vi],
           VMStmt { vi_translate_off = False,
@@ -580,7 +580,7 @@ vDefMpd vco defin@(ADef i t (APrim _ _ PrimCase es@(x:defarm:ces_t)) _) _ =
         ev = if (null sensitivityList)
              then (internalError("AVerilogUtil:: null sensitivity list for case" ++ ppReadable defin))
              else foldr1 VEEOr (map (VEE . VEVar) sensitivityList)
-        n = aSize x
+        n = aSizeC "AVerilogUtil.vDefMpd" x
         fullcase = (2^n * 2) == (length ces_t)
         def = if fullcase then [] else [VDefault (VAssign (VLId vi) (vExpr vco defarm))]
 
@@ -667,7 +667,7 @@ splitByTupleWidth :: [AType] -> [(String, Integer)]
                   -> [(AType, [(String, Integer)])]
 splitByTupleWidth []       _   = []
 splitByTupleWidth (t':ts')  pts =
-    let (grp, rest) = takeWidth (aSize t') pts
+    let (grp, rest) = takeWidth (aSizeC "AVerilogUtil.splitByTupleWidth" t') pts
     in  (t', grp) : splitByTupleWidth ts' rest
   where takeWidth 0 ps      = ([], ps)
         takeWidth _ []      = ([], [])
@@ -740,24 +740,24 @@ vExpr vco (APrim _ _ PrimRange [_,_,e]) = vExpr vco e
 vExpr vco (APrim _ t PrimZeroExt [e]) =
             VEConcat [VEWConst
                         (mkVId "0")
-                        (aSize t - aSize e)
+                        (aSizeC "AVerilogUtil.vExpr" t - aSizeC "AVerilogUtil.vExpr" e)
                         10
                         0,
                     vExpr vco e]
-vExpr vco (APrim _ t PrimSignExt [e]) | aSize e == 1 && aSize t > 0 = VERepeat (VEConst (aSize t)) (vExpr vco e)
+vExpr vco (APrim _ t PrimSignExt [e]) | aSize e == SizeConst 1 && aSizeC "AVerilogUtil.vExpr" t > 0 = VERepeat (VEConst (aSizeC "AVerilogUtil.vExpr" t)) (vExpr vco e)
 -- Replicate the sign bit.
 vExpr vco e0@(APrim _ t PrimSignExt [e]) = VEConcat [vERepeat fill (VESelect1 vexp (VEConst (j-1))), vexp]
     where fill = if (j >= i) then
                    internalError("AVerilogUtil.broken SignExtend: " ++ ppReadable e0)
                  else i-j
           vexp = vExpr vco e
-          i = aSize t
-          j = aSize e
+          i = aSizeC "AVerilogUtil.vExpr" t
+          j = aSizeC "AVerilogUtil.vExpr" e
           vERepeat 1 x = x
           vERepeat n x = VERepeat (VEConst n) x
 vExpr vco (APrim aid t p [e1, e2]) | isSignedCmp p = VEOp (idToVId aid) (flip_t (vExpr vco e1)) (unsOp p) (flip_t (vExpr vco e2))
   where flip_t e = vXor e (VEWConst (mkVId (show ((2 :: Integer)^(s-1)))) s 16 (2^(s-1)))
-        s = aSize (aType e1)
+        s = aSizeC "AVerilogUtil.vExpr" (aType e1)
 vExpr vco (APrim aid _ p [e]) = VEUnOp (idToVId aid) (toVOp p) (vExpr vco e)
 vExpr vco (APrim aid _ p [e1,e2]) | p == PrimSL || p == PrimSRL = VEOp (idToVId aid) (vExpr vco e1) (toVOp p) (vExprC vco e2)
 vExpr vco (APrim aid _ p [e1,e2]) = VEOp (idToVId aid) (vExpr vco e1) (toVOp p) (vExpr vco e2)
@@ -769,7 +769,7 @@ vExpr vco (APrim aid t p es) = VEOp (idToVId aid) (vExpr vco (APrim aid t p (ini
 vExpr vco (AFunCall _ _ n isC es) =
   let name = vCommentTaskName vco (if isC then vNameToTask (vco_use_dpi vco) n else n)
   in VEFctCall (mkVId name) (map (vExpr vco) es)
-vExpr vco (ASInt idt (ATBit w) (IntLit _ b i))  = VEWConst (idToVId idt) w b i
+vExpr vco (ASInt idt (ATBitC w) (IntLit _ b i))  = VEWConst (idToVId idt) w b i
 vExpr vco (ASReal _ _ r)                        = VEReal r
 vExpr vco (ASStr _ _ s)                         = VEString s
 -- The only ATuple nodes are built during I->A conversion from tuples of port values.
@@ -780,7 +780,7 @@ vExpr vco (ASDef (ATTuple ts) i) =
 vExpr vco (ASDef _ i)                           = VEVar (vId i)
 vExpr vco (ASPort _ i)                          = VEVar (vId i)
 vExpr vco (ASParam _ i)                         = VEVar (vId i)
-vExpr vco (ASAny (ATBit w) _)                   = VEUnknown w (vco_unspec vco)
+vExpr vco (ASAny (ATBitC w) _)                   = VEUnknown w (vco_unspec vco)
 
 -- See above: a reassembled ATuple is always element-selected or split into
 -- per-element wires, so a whole ATuple never reaches vExpr -- this is an
@@ -1143,14 +1143,14 @@ isNotZeroSized :: AType -> Bool
 isNotZeroSized = isNonZeroSizedAType
 
 vSize :: AType -> Maybe VRange
-vSize (ATBit 1) = Nothing
-vSize (ATBit n) = Just (VEConst (n-1), VEConst 0)
-vSize (ATAbstract i [1]) | i==idInout_ = Nothing
-vSize (ATAbstract i [n]) | i==idInout_ = Just (VEConst (n-1), VEConst 0)
-vSize t@(ATString (Just _)) = Just (VEConst ((aSize t)-1::Integer), VEConst 0)
+vSize (ATBitC 1) = Nothing
+vSize (ATBitC n) = Just (VEConst (n-1), VEConst 0)
+vSize (ATAbstract i [SizeConst 1]) | i==idInout_ = Nothing
+vSize (ATAbstract i [SizeConst n]) | i==idInout_ = Just (VEConst (n-1), VEConst 0)
+vSize t@(ATString (Just _)) = Just (VEConst ((aSizeC "AVerilogUtil.vSize" t)-1::Integer), VEConst 0)
 vSize (ATString Nothing)  = Just (VEConst (dummy_string_size - 1::Integer), VEConst 0)
 -- A tuple is represented as a bit-concat of its elements.
-vSize t@(ATTuple _) = Just (VEConst (aSize t - 1), VEConst 0)
+vSize t@(ATTuple _) = Just (VEConst (aSizeC "AVerilogUtil.vSize" t - 1), VEConst 0)
 vSize t = internalError("Attempt to get size of non-Bit type: " ++ ppReadable t)
 
 -- Looks at VRange to determine if Verilog expression is 0 size [-1:0]  yuck.

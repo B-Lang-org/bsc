@@ -67,6 +67,9 @@ test_c_veri_bsv_multi BDPIWideResult mkBDPIWideResult { four_copies.ba wide.c }
 copy poly.c.keep poly.c
 test_c_veri_bsv_multi BDPIBitN mkBDPIBitN { poly_add.ba poly.c }
 
+# an argument of zero bits
+test_c_veri_bsv_multi BDPIBit0Arg mkBDPIBit0Arg { poly_size.ba poly.c }
+
 # ---------------
 # ActionValue outputs through logic to system tasks
 # (tests that the intermediate assigns are inlined in Verilog codegen)

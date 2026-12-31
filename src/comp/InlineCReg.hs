@@ -93,7 +93,7 @@ aInlineCReg pkg@(ASPackage { aspkg_state_instances = vs,
                       (ASInt _ _ (IntLit _ _ n) : _) -> n
                       as -> internalError ("aInlineCReg: " ++ ppReadable as)
 
-                dataTy = ATBit width
+                dataTy = ATBitC width
 
                 makePorts n =
                     [cregReadResId i n,
@@ -108,7 +108,7 @@ aInlineCReg pkg@(ASPackage { aspkg_state_instances = vs,
                         en_def = if (en_id `S.member` defset) then
                                      []
                                  else
-                                     [ADef en_id (ATBit 1) aFalse []]
+                                     [ADef en_id (ATBitC 1) aFalse []]
                         -- XXX is it unnecessary paranoia to check the data separately?
                         arg_def = if (arg_id `S.member` defset) then
                                       []
@@ -137,7 +137,7 @@ aInlineCReg pkg@(ASPackage { aspkg_state_instances = vs,
                 new_reg_ports = [(regReadResId i, dataTy)]
 
                 new_reg_defs =
-                    [ADef (regWriteEnId i) (ATBit 1) aTrue [],
+                    [ADef (regWriteEnId i) (ATBitC 1) aTrue [],
                      ADef (regWriteArgId i) dataTy (makeReadResExpr ports) []]
             in
                 (i,

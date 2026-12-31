@@ -96,6 +96,9 @@ jobs:
         run: ccache --show-stats
       - name: Smoketest
         run: "make check-smoke"
+      # The build tree from the Build step is still present here
+      - name: Compiler unit tests
+        run: "make -C src/comp test-asize"
       # if this step fails, it may mean you need to update
       # util/haskell-language-server/gen_hie.py to
       # reflect the locations of any new haskell sources

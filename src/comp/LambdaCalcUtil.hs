@@ -847,7 +847,7 @@ addToUTMDefMap i d = do
 
 mkATBool, mkATBit1 :: AType
 mkATBool = ATAbstract idBool []
-mkATBit1 = ATBit 1
+mkATBit1 = ATBitC 1
 
 mkATrue, mkAFalse :: AExpr
 mkATrue = aTrue { ae_type = mkATBool }
@@ -1013,7 +1013,7 @@ updateAActionTypes a = internalError ("updateAActionTypes: " ++ ppReadable a)
 updateAExprTypes :: Maybe AType -> AExpr -> UTM AExpr
 updateAExprTypes (Just exp_ty) (ASInt i t@(ATBit width) lit)
     | exp_ty == mkATBool = do
-  when (width /= 1) $
+  when (width /= SizeConst 1) $
       internalError ("updateAExprTypes: invalid Bool width: " ++ ppReadable width)
   -- XXX return a new type of literal, ASBool?
   return (ASInt i exp_ty lit)
@@ -1155,7 +1155,7 @@ updateAPrimTypes mty PrimArrayDynSelect i t [arr, idx] = do
   -- XXX the size of the array in "arr_mty" is not used
   let arr_mty = case mty of
                   Nothing -> Nothing
-                  Just t -> Just (ATArray 0 t)
+                  Just t -> Just (ATArray (SizeConst 0) t)
   new_arr <- updateAExprTypes arr_mty arr
   let new_t = case (ae_type new_arr) of
              ATArray _ t -> t
