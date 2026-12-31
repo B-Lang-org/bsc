@@ -1,12 +1,48 @@
 # Scheduling of modules with many rules.
 #
-# The scheduler's rule-pair work (conflict maps, the derived
-# sequencing/urgency graphs, the Esposito blocker scan, and the
-# arbitrary-choice warning scans) is enumerated from the rules that
+# The scheduler's rule-pair work (conflict maps, disjointness testing,
+# the derived sequencing/urgency graphs, the Esposito blocker scan, and
+# the arbitrary-choice warning scans) is enumerated from the rules that
 # actually interact -- via shared state instances, conflict edges, and
 # foreign-function use -- rather than over all pairs of rules.
 
 if {$vtest == 1} {
+
+# A query must still get the relation of two rules whose disjointness
+# no scheduling step reads (the rules share no state instance): with
+# -show-rule-rel, the predicates of every pair of rules are tested.
+compile_verilog_pass DisjointRules.bsv mkDisjointRules \
+    "-show-rule-rel RL_r_zero RL_r_one"
+find_n_strings DisjointRules.bsv.bsc-vcomp-out "predicates are disjoint" 1
+
+# The schedule and the generated Verilog must not depend on which rule
+# pairs are tested for disjointness: only the pairs whose verdict a
+# scheduling step reads (-no-elab), or also the pairs that a .ba file
+# stores (-elab).  DisjointRules has pairs whose verdict is read; in
+# GuardedRules no verdict is read.  The flag has to follow -verilog,
+# where the compile procedures cannot put it, so bsc is run directly.
+# The line which reports the .ba file is filtered out.  (The .bo files
+# are erased so that -u recompiles.)
+foreach {src mod} {DisjointRules.bsv mkDisjointRules
+                   GuardedRules.bsv mkGuardedRules} {
+    foreach elab {-elab -no-elab} {
+        erase_many *.bo
+        incr_stat "compile_verilog_schedule_pass"
+        if [gen_basic_output "-no-show-timestamps -no-show-version -u -resource-simple -show-schedule -dschedule -dresources -dvschedinfo -verilog $elab -g $mod $src" $src.bsc-sched-out] then {
+            pass "module `$mod' in `$src' compiles to Verilog with $elab"
+        } else {
+            fail "module `$mod' in `$src' should compile to Verilog with $elab"
+        }
+        compare_file_filter_ids $src.bsc-sched-out {} \
+            {-e "/^Elaborated .*module file created/d"}
+        if {$elab == "-elab"} {
+            move $mod.v $mod-elab.v
+        } else {
+            compare_file $mod.v $mod-elab.v
+        }
+    }
+}
+erase_many *.bo
 
 # Lock the computed schedule (blocker lists, urgency choices, and the
 # arbitrary-choice warnings) for a dense conflict clique, where every
@@ -75,8 +111,14 @@ erase_many *.bo
 #
 # -KILLschedule stops compilation after scheduling so the (identical,
 # and large) allocation of the downstream backend phases does not
-# dilute the margins.  So that the cost does not depend on whether the
-# backend flag implies -elab, -no-elab is given after -verilog.
+# dilute the margins.  The compile is without -elab, and -no-elab is
+# given after -verilog, which keeps the guard on this path also where
+# the backend flag implies -elab: a .ba file stores the disjoint rules
+# among those that share an instance, so with -elab those pairs are
+# tested for disjointness as well (see disjointReadPairs in
+# ASchedule.hs).  The cap guards the indexed scans as a whole, and
+# cannot tell which rule pairs are tested for disjointness: the tests
+# in ../disjoint_read_pairs count them on small modules.
 #
 # bsc is run directly, because the compile procedures put their options
 # before -verilog; compile_verilog_pass would also run the
