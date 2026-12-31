@@ -18,7 +18,7 @@ import Id(Id, mkId)
 import IntLit(ilDec, ilHex, ilSizedHex)
 import ISyntax(fTVars)
 import ISyntaxSubst(tSubstBatch)
-import IType(IType(..))
+import IType(IType(..), IKind(..))
 import Position(noPosition)
 import PPrint(ppString)
 
@@ -175,5 +175,26 @@ main = do
     assertEq "isExactPartSelectIn mismatch"
              (isExactPartSelectIn sp (ATBit w) (sizeToAExpr w) (sizeToAExpr (SizeConst 0)))
              False
+
+    -- substASizeByName / substITypeSizes
+    let nameEnv = M.fromList [("w", 8), ("n", 4)]
+    assertEq "substASizeByName concrete eval"
+             (substASizeByName nameEnv symExpr)
+             (SizeConst 20)
+    assertEq "substASizeByName TSub underflow stays unreduced"
+             (isConcreteSize (substASizeByName (M.singleton "w" 0) (aSizeSub w (SizeConst 1))))
+             False
+    assertEq "substASizeByName TExp>=64 stays unreduced"
+             (isConcreteSize (substASizeByName (M.singleton "w" 64) (aSizeExp2 w)))
+             False
+    assertEq "substASizeByName TExp 63 evaluates"
+             (substASizeByName (M.singleton "w" 63) (aSizeExp2 w))
+             (SizeConst (2 ^ (63 :: Integer)))
+    assertEq "substASizeByName TExp<63 evaluates"
+             (substASizeByName (M.singleton "w" 5) (aSizeExp2 w))
+             (SizeConst 32)
+    assertEq "substITypeSizes respects ITForAll shadowing"
+             (substITypeSizes (M.singleton "w" 8) (ITForAll wId IKNum (ITVar wId)))
+             (ITForAll wId IKNum (ITVar wId))
 
     putStrLn "ALL ASIZE TESTS PASSED"

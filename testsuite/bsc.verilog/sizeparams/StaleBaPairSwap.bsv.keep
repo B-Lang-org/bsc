@@ -1,0 +1,14 @@
+package StaleBaPair;
+
+interface StalePairIfc#(numeric type a, numeric type b);
+   method Bit#(a) first;
+   method Bit#(b) second;
+endinterface
+
+(* synthesize *)
+module mkStalePair(StalePairIfc#(m, n));
+   method first = '1;
+   method second = '1;
+endmodule
+
+endpackage

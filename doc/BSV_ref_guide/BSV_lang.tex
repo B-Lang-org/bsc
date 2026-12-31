@@ -3230,8 +3230,8 @@ has a numeric type variable, as in
 the generated Verilog module has a parameter with the name of the
 variable, declared as \texttt{parameter [63 : 0] size\_t = 1;}, and
 the widths of its ports and signals are expressions over that
-parameter.  Such a module cannot have provisos, and it can only be
-generated for Verilog.  The module is elaborated once, for all sizes,
+parameter.  Such a module cannot have provisos.  The module is
+elaborated once, for all sizes,
 so a condition on a size that elaboration relies on becomes a
 requirement of the module: each signal whose width depends on a size
 parameter must be at least 1 bit wide, a bit selection at a constant
@@ -3242,6 +3242,17 @@ instantiation that does not meet them is reported with the error
 G0130.  They are not checked when the module is instantiated from
 hand-written Verilog.  An integer literal whose width is a size
 parameter means its value modulo $2^w$.
+
+Bluesim has no parameterized modules.  For Bluesim the module is
+compiled once, and the link makes one copy of it for each set of sizes
+with which the design instantiates it.  The copy is named after the
+module and the sizes: \texttt{mkGCD\_s\_32} for \texttt{mkGCD} with
+\texttt{size\_t} equal to 32.  A design cannot have another module or
+generated file with the name of a copy (error G0131), and a module
+with size parameters cannot be the top module of a simulation (error
+G0129).  The link checks each copy at its sizes.  A size at which the
+module cannot be built, such as one that makes a port zero bits wide
+or a divisor zero, is reported with the error G0130.
 
 In order for a module to be synthesizable with a type variable that
 is not numeric, the associated interface must be fully specified (i.e

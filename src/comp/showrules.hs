@@ -23,7 +23,7 @@ import ABin(ABinModInfo(..))
 import AScheduleInfo(SchedNode(..))
 import SimCCBlock(SimCCBlock(..), primBlocks)
 import SimPrimitiveModules(isPrimitiveModule, isFIFO)
-import SimExpand(simExpandSched)
+import SimExpand(simExpandSched, instantiateTemplates)
 import SimDomainInfo(DomainInfo(..))
 import SimPackage(SimSchedule(..), DefMap)
 import Wires(writeClockDomain)
@@ -304,10 +304,22 @@ hmain argv = do
               ba_path = optBAPath opts
           let prim_names = map sb_name primBlocks
           when (verbose) $ putStrLn "Reading design data from .ba files..."
-          (_, hier_map, inst_map, _, _, _, abemis_by_name)
+          (_, hier_map0, inst_map0, _, file_map, _, abemis_by_name)
               <- convExceptTToIO errh $
                  getABIHierarchy errh verbose ba_path Nothing prim_names top_mod []
-          abmis_by_name <- convExceptTToIO errh $ assertNoSchedErr abemis_by_name
+          abmis_by_name0 <- convExceptTToIO errh $ assertNoSchedErr abemis_by_name
+
+          -- Size-parameterized modules are specialized as in the Bluesim link, so
+          -- that every condition of a rule has a value.  The sizes of a top module
+          -- that is itself parameterized are not known here.
+          let top_has_sizes = or [ not (null (apkg_size_params (abmi_apkg abmi)))
+                                 | (name, (abmi, _)) <- abmis_by_name0, name == top_mod ]
+          (abmis_by_name, hier_map, inst_map)
+              <- if top_has_sizes
+                 then return (abmis_by_name0, hier_map0, inst_map0)
+                 else do (ms, hm, im, _, _) <- instantiateTemplates errh top_mod hier_map0 inst_map0
+                                                                    file_map abmis_by_name0
+                         return (ms, hm, im)
 
           -- analyze design in preparation for VCD interpretation
           when (verbose) $ putStrLn "Analyzing design structure..."

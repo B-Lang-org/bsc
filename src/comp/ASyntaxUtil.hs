@@ -12,6 +12,9 @@ import IntLit
 import SCC(tsort)
 import Util(separate, makePairs)
 import qualified Data.List as L
+import Data.Bits(shiftR)
+import Data.Functor.Const(Const(..))
+import Data.Functor.Identity(Identity(..))
 import Data.List(nub, genericIndex, genericDrop)
 import Data.Maybe(mapMaybe, fromMaybe, isNothing)
 import Id(Id)
@@ -41,6 +44,22 @@ aCaseMuxToIf e = e
 aAllOnesBase :: AId -> Integer -> ASize -> AExpr
 aAllOnesBase aid base (SizeConst w) = ASInt aid (ATBitC w) (IntLit Nothing base (2 ^ w - 1))
 aAllOnesBase aid base sz            = ASInt aid (ATBit sz) (IntLit Nothing base (-1))
+
+isCanonicalBitLit :: Integer -> Integer -> Bool
+isCanonicalBitLit w v
+  | w < 0 || v < 0 = False
+  | v == 0         = True
+  | w == 0         = False
+  | otherwise      = w > toInteger (maxBound :: Int) || shiftR v (fromInteger w) == 0
+
+maskToWidth :: Integer -> Integer -> Integer
+maskToWidth w v
+  | w <= 0                = 0
+  | isCanonicalBitLit w v = v
+  | otherwise             = v `mod` (2 ^ w)
+
+mkSizedLit :: AId -> Integer -> Integer -> AExpr
+mkSizedLit aid w v = ASInt aid (ATBit (SizeConst w)) (ilSizedDec w (maskToWidth w v))
 
 -- IsLiteral is a class to check if A or AX expressions are integer or string literals or not
 -- _ is counted as a literal for convenience
@@ -432,6 +451,116 @@ argInputPorts (ATuple _ es) = es
 argInputPorts e = case aType e of
   ATTuple ts -> [ ATupleSel t e idx | (idx, t) <- zip [1..] ts ]
   _          -> [e]
+
+-- ---------------
+
+class ATypes a where
+    traverseATypes :: Applicative f => (AType -> f AType) -> a -> f a
+    mapATypes :: (AType -> AType) -> a -> a
+    mapATypes f = runIdentity . traverseATypes (Identity . f)
+    findATypes :: (AType -> [b]) -> a -> [b]
+    findATypes f = getConst . traverseATypes (Const . f)
+
+instance ATypes AType where traverseATypes = id
+instance ATypes a => ATypes [a] where traverseATypes = traverse . traverseATypes
+instance ATypes a => ATypes (Maybe a) where traverseATypes = traverse . traverseATypes
+
+instance ATypes AAbstractInput where
+    traverseATypes f (AAI_Port (i, t)) = (\t' -> AAI_Port (i, t')) <$> f t
+    traverseATypes _ ai                = pure ai
+
+instance ATypes ADef where
+    traverseATypes f (ADef i t e p) = (\t' -> ADef i t' e p) <$> f t
+
+instance ATypes AAction where
+    traverseATypes f a@(ATaskAction { ataskact_value_type = t }) =
+        (\t' -> a { ataskact_value_type = t' }) <$> f t
+    traverseATypes _ a = pure a
+
+instance ATypes AAssumption where
+    traverseATypes f (AAssumption p acts) = AAssumption p <$> traverseATypes f acts
+
+instance ATypes ARule where
+    traverseATypes f r =
+        (\as ps -> r { arule_actions = as, arule_assumps = ps })
+        <$> traverseATypes f (arule_actions r) <*> traverseATypes f (arule_assumps r)
+
+instance ATypes AIFace where
+    traverseATypes f ifc =
+        let trIns = traverse (traverse (\(i, t) -> (,) i <$> f t))
+        in  case ifc of
+              AIDef {} -> (\ins v ps -> ifc { aif_inputs = ins, aif_value = v, aif_assumps = ps })
+                          <$> trIns (aif_inputs ifc)
+                          <*> traverseATypes f (aif_value ifc)
+                          <*> traverseATypes f (aif_assumps ifc)
+              AIAction {} -> (\ins b -> ifc { aif_inputs = ins, aif_body = b })
+                             <$> trIns (aif_inputs ifc)
+                             <*> traverseATypes f (aif_body ifc)
+              AIActionValue {} -> (\ins b v -> ifc { aif_inputs = ins, aif_body = b, aif_value = v })
+                                  <$> trIns (aif_inputs ifc)
+                                  <*> traverseATypes f (aif_body ifc)
+                                  <*> traverseATypes f (aif_value ifc)
+              _ -> pure ifc
+
+instance ATypes AVInst where
+    traverseATypes f avi =
+        let trMT (ins, men, outs) =
+                (,,) <$> traverse (traverse f) ins <*> traverse f men <*> traverse f outs
+        in  (\t mts -> avi { avi_type = t, avi_meth_types = mts })
+            <$> f (avi_type avi) <*> traverse trMT (avi_meth_types avi)
+
+instance ATypes APackage where
+    traverseATypes f p =
+        (\is sis lds rs ifcs ->
+           p { apkg_inputs = is, apkg_state_instances = sis, apkg_local_defs = lds,
+               apkg_rules = rs, apkg_interface = ifcs })
+        <$> traverseATypes f (apkg_inputs p)
+        <*> traverseATypes f (apkg_state_instances p)
+        <*> traverseATypes f (apkg_local_defs p)
+        <*> traverseATypes f (apkg_rules p)
+        <*> traverseATypes f (apkg_interface p)
+
+substATypeSizes :: M.Map String Integer -> AType -> AType
+substATypeSizes env = go
+  where
+    sub = substASizeByName env
+    go (ATBit sz)         = ATBit (sub sz)
+    go (ATString msz)     = ATString (fmap sub msz)
+    go ATReal             = ATReal
+    go (ATArray len ety)  = ATArray (sub len) (go ety)
+    go (ATTuple tys)      = ATTuple (map go tys)
+    go (ATAbstract i szs) = ATAbstract i (map sub szs)
+
+aExprSubExprs :: AExpr -> [AExpr]
+aExprSubExprs (APrim _ _ _ es)            = es
+aExprSubExprs (AMethCall _ _ _ es)        = es
+aExprSubExprs (ATuple _ es)               = es
+aExprSubExprs (ATupleSel _ e _)           = [e]
+aExprSubExprs (ANoInlineFunCall _ _ _ es) = es
+aExprSubExprs (AFunCall _ _ _ _ es)       = es
+aExprSubExprs (ASAny _ (Just v))          = [v]
+aExprSubExprs (ASClock _ (AClock o g))    = [o, g]
+aExprSubExprs (ASReset _ (AReset w))      = [w]
+aExprSubExprs (ASInout _ (AInout w))      = [w]
+aExprSubExprs _                           = []
+
+traverseAExprChildren :: Applicative f => (AExpr -> f AExpr) -> AExpr -> f AExpr
+traverseAExprChildren f = go
+  where
+    go (APrim i t o es)             = APrim i t o <$> traverse f es
+    go (AMethCall t i m es)         = AMethCall t i m <$> traverse f es
+    go (ATuple t es)                = ATuple t <$> traverse f es
+    go (ATupleSel t e idx)          = (\e' -> ATupleSel t e' idx) <$> f e
+    go (ANoInlineFunCall t i fn es) = ANoInlineFunCall t i fn <$> traverse f es
+    go (AFunCall t i fn isC es)     = AFunCall t i fn isC <$> traverse f es
+    go (ASAny t mv)                 = ASAny t <$> traverse f mv
+    go (ASClock t (AClock o g))     = (\o' g' -> ASClock t (AClock o' g')) <$> f o <*> f g
+    go (ASReset t (AReset w))       = (ASReset t . AReset) <$> f w
+    go (ASInout t (AInout w))       = (ASInout t . AInout) <$> f w
+    go e                            = pure e
+
+mapAExprChildren :: (AExpr -> AExpr) -> AExpr -> AExpr
+mapAExprChildren f = runIdentity . traverseAExprChildren (Identity . f)
 
 -- ---------------
 

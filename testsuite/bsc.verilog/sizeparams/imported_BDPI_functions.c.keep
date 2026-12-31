@@ -1,0 +1,1 @@
+unsigned int spec_bdpi_addone(unsigned int x) { return x + 1; }

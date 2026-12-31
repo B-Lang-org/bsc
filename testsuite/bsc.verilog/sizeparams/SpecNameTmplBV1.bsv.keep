@@ -1,0 +1,11 @@
+package SpecNameTmplB;
+
+import SpecNameTmplA::*;
+
+// a size-parameterized module with the name of that specialization
+(* synthesize *)
+module mkNameTmpl_s_8(NameTmplIfc#(k));
+   method val = 2;
+endmodule
+
+endpackage

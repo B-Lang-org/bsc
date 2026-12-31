@@ -1,20 +1,20 @@
 #
-# Tests for unconstrained KNum size-parameterized Verilog synthesis
+# Tests for unconstrained KNum size-parameterized Verilog & Bluesim synthesis
 #
 
 # ----------
-# End-to-end Verilog compilation and simulation
+# End-to-end Verilog and Bluesim compilation and simulation
 
 # 1. Core combinational ops, signed/unsigned comparisons, shifts, literals,
 #    valueOf, and Bits-derived structs/Maybe/Tuple across w = 1..128
-test_veri_only_bsv_modules BasicOpsBSV {mkBasicOps}
+test_c_veri_bsv_modules BasicOpsBSV {mkBasicOps}
 if { $vtest == 1 } {
     find_regexp mkBasicOps.v {parameter \[63 : 0\] w = 1;}
 }
 
 # 2. State primitives (RegN/RegUN/RegA, FIFO1/FIFO2, RWire, BypassWire, CReg)
 #    tested with default register inlining and with -no-inline-reg
-test_veri_only_bsv_modules StatePrimsBSV {mkStatePrims}
+test_c_veri_bsv_modules StatePrimsBSV {mkStatePrims}
 if { $vtest == 1 } {
     find_regexp mkStatePrims.v {parameter \[63 : 0\] w = 1;}
 }
@@ -26,7 +26,7 @@ if { $vtest == 1 } {
 }
 
 # 3. Multi-parameter and nested parameterized module hierarchy + value parameter
-test_veri_only_bsv_modules MultiParamHierBSV {mkLeaf mkMid}
+test_c_veri_bsv_modules MultiParamHierBSV {mkLeaf mkMid}
 if { $vtest == 1 } {
     find_regexp mkLeaf.v {parameter \[63 : 0\] n = 1;}
     find_regexp mkLeaf.v {parameter \[63 : 0\] m = 1;}
@@ -34,7 +34,8 @@ if { $vtest == 1 } {
     find_regexp mkMid.v {mkLeaf #\(\.n\(w\), \.m\(w \+ 1\)}
 }
 
-# 4. Symbolic-width Inout ports and interface fields
+# 4. Symbolic-width Inout ports and interface fields (Verilog only; Bluesim
+#    does not support Inout)
 compile_verilog_pass ParamInoutBSV.bsv
 if { $vtest == 1 } {
     find_regexp mkParamInout.v {parameter \[63 : 0\] w = 1;}
@@ -44,20 +45,232 @@ if { $vtest == 1 } {
 }
 
 # 5. Classic Bluespec Haskell (BH) syntax
-test_veri_only_multi ParamBH sysParamBH {mkParamBH}
+test_c_veri_multi ParamBH sysParamBH {mkParamBH}
 if { $vtest == 1 } {
     find_regexp mkParamBH.v {parameter \[63 : 0\] n = 1;}
 }
 
 # 6. Symbolic-width rule guards under both Yices and STP SAT backends
-test_veri_only_bsv_modules_options SatGuardsBSV {mkSatGuard} "-sat-yices"
-test_veri_only_bsv_modules_options SatGuardsBSV {mkSatGuard} "-sat-stp"
+test_c_veri_bsv_modules_options SatGuardsBSV {mkSatGuard} "-sat-yices"
+test_c_veri_bsv_modules_options SatGuardsBSV {mkSatGuard} "-sat-stp"
+
+# 7. Zero-valued size parameter when all hardware widths remain >= 1
+test_c_veri_bsv_modules ZeroWidthAllowedBSV {mkZeroOk}
+
+# 8. Bluesim -unspecified-to 0/1/A persistence from -sim compile to -e link
+if { $ctest == 1 } {
+    foreach {mode link_mode} {0 A 1 A A 0} {
+        erase UnspecBluesimBSV.bo
+        erase mkUnspecSym.ba
+        erase sysUnspecBluesimBSV.ba
+        erase mkUnspecSym_s_8.o
+        erase mkUnspecSym_s_70.o
+        erase sysUnspecBluesimBSV.o
+        compile_object_pass UnspecBluesimBSV.bsv "" "-unspecified-to $mode"
+        link_objects_pass {sysUnspecBluesimBSV.ba mkUnspecSym.ba} sysUnspecBluesimBSV "-unspecified-to $link_mode"
+        sim_output sysUnspecBluesimBSV
+        compare_file sysUnspecBluesimBSV.out sysUnspecBluesimBSV.${mode}.out.expected
+    }
+}
+
+# 9. A module and a specialization with the same name, linked in turn in
+#    one -simdir: each link regenerates the files that the other one wrote
+if { $ctest == 1 } {
+    set sdir "simdir_stale_obj"
+    file delete -force [file join [absolute $srcdir] $subdir $sdir]
+    mkdir $sdir
+    compile_object_pass StaleObjTmpl.bsv "" "-simdir $sdir"
+    compile_object_pass StaleObjReal.bsv "" "-simdir $sdir"
+    link_objects_pass {sysStaleObjReal.ba mkStaleObj_s_8.ba} sysStaleObjReal "-simdir $sdir"
+    sim_output sysStaleObjReal
+    compare_file sysStaleObjReal.out StaleObjReal.out.expected
+    link_objects_pass {sysStaleObjTmpl.ba mkStaleObj.ba} sysStaleObjTmpl "-simdir $sdir"
+    sim_output sysStaleObjTmpl
+    compare_file sysStaleObjTmpl.out StaleObjTmpl.out.expected
+    link_objects_pass {sysStaleObjReal.ba mkStaleObj_s_8.ba} sysStaleObjReal "-simdir $sdir"
+    sim_output sysStaleObjReal
+    compare_file sysStaleObjReal.out StaleObjReal.out.expected
+    file delete -force [file join [absolute $srcdir] $subdir $sdir]
+}
+
+# 10. A size-parameterized module whose name is the name of a specialization
+#     of another module: after only that module changes, a relink in the same
+#     directory must regenerate its specialization
+if { $ctest == 1 } {
+    compile_object_pass SpecNameTmplA.bsv
+    foreach v {V1 V2} {
+        erase SpecNameTmplB.bo
+        erase mkNameTmpl_s_8.ba
+        copy SpecNameTmplB${v}.bsv.keep SpecNameTmplB.bsv
+        compile_object_pass SpecNameTmplB.bsv
+        if { $v == "V1" } {
+            compile_object_pass SpecNameTmplTop.bsv
+        }
+        link_objects_pass {sysSpecNameTmplTop.ba mkNameTmpl.ba mkNameTmpl_s_8.ba} sysSpecNameTmplTop
+        sim_output sysSpecNameTmplTop
+        compare_file sysSpecNameTmplTop.out sysSpecNameTmplTop.${v}.out.expected
+    }
+    erase SpecNameTmplB.bsv
+}
+
+# 11. A user object file with the base name of a generated header survives
+#     the link that writes the header
+if { $ctest == 1 } {
+    compile_object_pass SpecBdpiObjBSV.bsv
+    copy imported_BDPI_functions.c.keep imported_BDPI_functions.c
+    link_objects_pass {sysSpecBdpiObjBSV.ba} sysSpecBdpiObjBSV {imported_BDPI_functions.c}
+    link_objects_pass {sysSpecBdpiObjBSV.ba} sysSpecBdpiObjBSV {imported_BDPI_functions.o}
+    sim_output sysSpecBdpiObjBSV
+    compare_file sysSpecBdpiObjBSV.out
+}
+
+# 12. The result of a system task that is used only at some sizes
+test_c_veri_bsv_modules SpecTaskResultBSV {mkTaskResult}
+
+# 13. An action and a mux arm that the size switches off.  Their divisor is
+#     zero at the size where they cannot run (SpecDeadDivBSV).  A slice that
+#     is out of range there is a size requirement of the module, which the
+#     instantiation does not meet (SpecDeadActionBSV)
+test_c_veri_bsv_modules SpecDeadDivBSV {mkDeadDiv}
+compile_object_fail_error SpecDeadActionBSV.bsv G0130
+
+# 14. A Bit#(0) method argument beside arguments of symbolic width
+test_c_veri_bsv_modules SpecZeroArgBSV {mkZeroArg}
+
+# 15. An exponent of 63 in a size, and a size argument of 2^63
+test_c_veri_bsv_modules SpecExp63BSV {mkExp63 mkExp63Leaf mkExp63Mid}
+
+# 16. A negative constant shifted right by more than the width
+test_c_veri_bsv_modules SpecSignedShiftBSV {mkSignedShift}
+
+# 17. Two instances with the same size and different ordinary parameters
+#     share one specialization, and a second link with nothing changed
+#     reuses the objects of both specializations
+test_c_veri_bsv_modules SpecShareBSV {mkShare}
+if { $ctest == 1 } {
+    files_exist {mkShare_s_8.h mkShare_s_12.h}
+    link_objects_pass {sysSpecShareBSV.ba mkShare.ba} sysSpecShareBSV
+    find_n_strings [make_bsc_ccomp_output_name sysSpecShareBSV] "Bluesim object reused: mkShare_s_" 2
+}
+
+# 18. A dynamic bit select with an index at or above the width gives the
+#     value that Bluesim gives for a module of fixed size (Bluesim only: the
+#     Verilog result is x)
+test_c_only_bsv_modules SpecBitSelBSV {mkBitSel}
+
+# 19. A clock and a reset argument, clock domain crossings and a gated clock
+test_c_veri_bsv_modules SpecClockBSV {mkClockSpec}
+
+# 20. After a link whose C++ compile failed, the next link does not reuse the
+#     objects of the link before it
+if { $ctest == 1 } {
+    compile_object_pass SpecRebuildBSV.bsv
+    link_objects_pass {sysSpecRebuildBSV.ba mkRebuild.ba} sysSpecRebuildBSV
+    link_objects_fail {sysSpecRebuildBSV.ba mkRebuild.ba} sysSpecRebuildBSV "-keep-fires -Xc++ -fno-such-option"
+    link_objects_pass {sysSpecRebuildBSV.ba mkRebuild.ba} sysSpecRebuildBSV "-keep-fires"
+    sim_output sysSpecRebuildBSV "-V SpecRebuildBSV.vcd"
+    find_regexp SpecRebuildBSV.vcd {WILL_FIRE_RL_tick}
+}
+
+# 21. showrules on the dump of a design with a specialized module
+if { $ctest == 1 && [file exists "$showrules"] } {
+    compile_object_pass SpecShowRulesBSV.bsv
+    link_objects_pass {sysSpecShowRulesBSV.ba mkShowRules.ba} sysSpecShowRulesBSV
+    sim_output sysSpecShowRulesBSV "-V SpecShowRulesBSV.vcd"
+    showrules sysSpecShowRulesBSV SpecShowRulesBSV.vcd SpecShowRulesBSV_rules.vcd
+    find_n_strings [make_showrules_output_name SpecShowRulesBSV.vcd] "Unable to determine" 0
+}
+
+# 22. A negative literal of symbolic width in a named signal: the name is
+#     also a name in the C++ of the specialized module
+test_c_veri_bsv_modules NegNameBSV {mkNegName}
 
 # ----------
 # Negative tests (clean user-facing errors, no internal errors)
 
-# Bluesim (-sim) is not supported yet on size-parameterized modules
-compile_object_fail_error BadBluesimBSV.bsv G0129
+# Top-level Bluesim simulation of a size-parameterized module is rejected at link time
+compile_object_pass BadBluesimBSV.bsv
+link_objects_fail_error {mkBadBluesim.ba} mkBadBluesim G0129
+
+# Bluesim specialization name clash (<mod>_s_<params> vs user module) in both
+# instantiation orders
+compile_object_pass SpecNameClashBSV.bsv
+link_objects_fail_error {sysClashA.ba mkLeafClash.ba mkLeafClash_s_8.ba} sysClashA G0131
+link_objects_fail_error {sysClashB.ba mkLeafClash_s_8.ba mkLeafClash.ba} sysClashB G0131
+
+# An instantiation that makes a port zero bits wide is rejected when the
+# instantiating module is compiled
+compile_object_fail_error BadZeroSpecBSV.bsv G0130
+
+# Bluesim stale-.ba missing/extra size parameter detection
+if { $ctest == 1 } {
+    copy StaleBaChildV1.bsv.keep StaleBaChild.bsv
+    compile_object_pass StaleBaChild.bsv
+    compile_object_pass StaleBaParent.bsv
+    foreach variant {Missing Extra} {
+        erase StaleBaChild.bo
+        erase mkStaleChild.ba
+        copy StaleBaChild${variant}.bsv.keep StaleBaChild.bsv
+        compile_object_pass StaleBaChild.bsv
+        link_objects_fail_error {sysStaleBaParent.ba mkStaleChild.ba} sysStaleBaParent G0130
+    }
+    erase StaleBaChild.bsv
+}
+
+# Bluesim stale-.ba detection of size parameters in another order
+if { $ctest == 1 } {
+    copy StaleBaPairV1.bsv.keep StaleBaPair.bsv
+    compile_object_pass StaleBaPair.bsv
+    compile_object_pass StaleBaPairTop.bsv
+    erase StaleBaPair.bo
+    erase mkStalePair.ba
+    copy StaleBaPairSwap.bsv.keep StaleBaPair.bsv
+    compile_object_pass StaleBaPair.bsv
+    link_objects_fail_error {sysStaleBaPairTop.ba mkStalePair.ba} sysStaleBaPairTop G0130
+    erase StaleBaPair.bsv
+}
+
+# Bluesim stale-.ba detection of a size that the recompiled module cannot
+# have: a port of width zero, a slice beyond the width, a logarithm of zero
+# and a numeric type that has no value
+if { $ctest == 1 } {
+    copy StaleBaReqV1.bsv.keep StaleBaReq.bsv
+    compile_object_pass StaleBaReq.bsv
+    compile_object_pass StaleBaReqTop.bsv
+    link_objects_pass {sysStaleBaReqTop.ba mkStaleReq.ba mkStaleReqLeaf.ba} sysStaleBaReqTop
+    foreach variant {Zero Slice Log Sub} {
+        erase StaleBaReq.bo
+        erase mkStaleReq.ba
+        erase mkStaleReqLeaf.ba
+        copy StaleBaReq${variant}.bsv.keep StaleBaReq.bsv
+        compile_object_pass StaleBaReq.bsv
+        link_objects_fail_error {sysStaleBaReqTop.ba mkStaleReq.ba mkStaleReqLeaf.ba} sysStaleBaReqTop G0130
+    }
+    erase StaleBaReq.bsv
+}
+
+# A specialization with the name of the schedule files of the top module
+compile_object_pass SpecModelNameBSV.bsv
+link_objects_fail_error {sysSpecModel_s_8.ba model_sysSpecModel.ba} sysSpecModel_s_8 G0131
+
+# A split method result with a zero-width port at one size
+compile_object_fail_error BadSplitZeroBH.bs G0130
+
+# A logarithm of zero and a size quotient with the divisor zero are size
+# requirements, which the instantiation does not meet
+foreach variant {LOG_ZERO SIZE_DIV_ZERO} {
+    compile_object_fail_error BadSpecValueBSV.bsv G0130 1 "" "-D $variant"
+}
+# A data quotient with a divisor that the size makes zero is found at the link
+compile_object_pass BadSpecValueBSV.bsv "" "-D DATA_DIV_ZERO"
+link_objects_fail_error {sysBadSpecValueBSV.ba mkBadSpecValue.ba} sysBadSpecValueBSV G0130
+
+# A size argument whose subtraction is below zero has no value
+compile_object_fail_error BadSizeSubBSV.bsv G0146
+
+# A width that Bluesim cannot hold
+compile_object_pass BadWideSpecBSV.bsv
+link_objects_fail_error {sysBadWideSpecBSV.ba mkWideSpec.ba} sysBadWideSpecBSV G0130
 
 # Numeric provisos are not supported yet
 compile_verilog_fail_error BadProvisoBSV.bsv T0043
@@ -83,15 +296,15 @@ compile_verilog_fail_error BadDynArrayBSV.bsv G0129
 # ----------
 # Size requirements of a module, checked at each instantiation
 
-# 7. Instances that satisfy the requirements: w = 0 where no signal has the
-#    width w, two case-arm literals that coincide at width 1, a shift count
-#    of symbolic width, a requirement that comes from a child, a negative
-#    literal and selects at constant indices
-test_veri_only_bsv_modules SizeReqsBSV {mkReqInc mkReqPick mkReqShift mkReqPtr mkReqMid mkReqSel}
+# 23. Instances that satisfy the requirements: w = 0 where no signal has the
+#     width w, two case-arm literals that coincide at width 1, a shift count
+#     of symbolic width, a requirement that comes from a child, a negative
+#     literal and selects at constant indices
+test_c_veri_bsv_modules SizeReqsBSV {mkReqInc mkReqPick mkReqShift mkReqPtr mkReqMid mkReqSel}
 
-# 8. A size-parameterized module from another package, read from its .bo
-compile_verilog_pass SizeReqLeaf.bsv
-test_veri_only_bsv_modules SizeReqImportBSV {mkLeafReq}
+# 24. A size-parameterized module from another package, read from its .bo
+compile_verilog_pass SizeReqLeaf.bsv "" "-elab"
+test_c_veri_bsv_modules SizeReqImportBSV {mkLeafReq}
 compile_verilog_fail_error BadSizeReqImportBSV.bsv G0130
 
 # An instantiation at a size that the module cannot have: a port of width
@@ -143,11 +356,13 @@ if { $vtest == 1 } {
 # ----------
 # Other constructs at a symbolic width
 
-# 9. Multiply, divide, modulo and shifts by a count of symbolic width
+# 25. Multiply, divide, modulo and shifts by a count of symbolic width
+#     (Verilog only: in Bluesim the signed right shift of a 70-bit value
+#     has bits above its width, with or without size parameters)
 test_veri_only_bsv_modules MulDivBSV {mkMulDiv}
 
-# 10. Split method ports whose fields have symbolic widths
-test_veri_only_multi SplitPortsParamBH sysSplitPortsParamBH {mkSplitParam}
+# 26. Split method ports whose fields have symbolic widths
+test_c_veri_multi SplitPortsParamBH sysSplitPortsParamBH {mkSplitParam}
 if { $vtest == 1 } {
     find_regexp mkSplitParam.v {input  \[n - 1 : 0\] put_1_lo;}
     find_regexp mkSplitParam.v {input  \[n : 0\] put_1_hi;}

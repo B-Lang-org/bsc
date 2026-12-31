@@ -1005,6 +1005,7 @@ data ErrMsg =
         | ETypeArgNoValue String String  -- primitive, type
         | ESizePolyUnsupported String [String] String
         | ESizeParamMismatch String String String
+        | ESizeSpecNameClash String String String
         | WMethodNeverReady String
         | WNoScheduleDump String [String]
 
@@ -4022,6 +4023,15 @@ getErrorText (ESizeParamMismatch mod_name summary detail) =
      s2par ("Instantiation of module " ++ quote mod_name ++
             " has invalid size parameter arguments: " ++ summary ++ ".") $+$
      (if null detail then empty else text "" $+$ nest 2 (s2par detail)))
+
+getErrorText (ESizeSpecNameClash spec_name tmpl_name existing_desc) =
+    (Generate 131, empty,
+     s2par ("Bluesim specialization name " ++ quote spec_name ++
+            " (for size-parameterized module " ++ quote tmpl_name ++
+            ") clashes with " ++ existing_desc ++ ".") $+$
+     text "" $+$
+     s2par ("Rename either module to avoid the generated " ++
+            "`<module>_s_<params>' specialization name."))
 
 
 ---------------------------------------------------------------------------

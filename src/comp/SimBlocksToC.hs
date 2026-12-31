@@ -199,7 +199,7 @@ convertModuleBlock flags sb_map ff_map clk_map wdef_mod_map reused top_blk write
         class_defs = lit_defs ++ str_defs ++ method_defs
     if (name `elem` reused)
     then return [] -- don't generate any files for reused blocks
-    else mkCxxAndH flags sb_map name uses_foreign_fn is_top
+    else mkCxxAndH flags sb_map name uses_foreign_fn is_top (sb_spec_of sb)
                    ( include_ids
                    , [class_decl]
                    , class_defs
@@ -530,7 +530,7 @@ convertSchedules flags creation_time top_id def_clk def_rst sb_map ff_map
 
         fname = "model_" ++ (modName top_blk)
 
-    mkCxxAndH flags sb_map fname uses_foreign False
+    mkCxxAndH flags sb_map fname uses_foreign False Nothing
               ( ids
               , (model_includes ++ class_decl ++ new_fn_decl)
               , (kernel_includes ++
@@ -612,9 +612,10 @@ mkBacking sb =
 -- Create one .cxx and one .h file, given a list of
 -- referenced blocks, class declarations and method definitions.
 mkCxxAndH :: Flags -> SBMap -> String -> Bool -> Bool ->
+             Maybe (String, [(String, Integer)]) ->
              ([SBId],[CCFragment],[CCFragment]) ->
              (String -> String -> IO String) -> IO [String]
-mkCxxAndH flags sb_map name include_foreign is_top (ids,decls,meths) writeFileC = do
+mkCxxAndH flags sb_map name include_foreign is_top mspec (ids,decls,meths) writeFileC = do
   let c_file_name = mkCxxName Nothing "" name
       h_file_name = mkHName Nothing "" name
       c_includes  = [ cpp_include "bluesim_primitives.h"
@@ -632,7 +633,7 @@ mkCxxAndH flags sb_map name include_foreign is_top (ids,decls,meths) writeFileC 
       c_fragments = c_includes ++ foreign_includes ++ [blankLines 1] ++ meths
       h_fragments = h_includes ++ [blankLines 1] ++ decls
       c_file_contents = ppReadable $ program c_fragments
-      code_gen_option_comment = literal_comment [codeGenOptionDescr flags is_top]
+      code_gen_option_comment = literal_comment [codeGenOptionDescr flags is_top mspec]
       h_file_contents = ppReadable $ program [ code_gen_option_comment
                                              , protect_header name h_fragments
                                              ]

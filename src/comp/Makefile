@@ -369,6 +369,16 @@ test-asize: $(SOURCES) tests/ASizeTest.hs
 	$(BUILDDIR)/asizetest
 	$(POSTBUILDCOMMAND)
 
+.PHONY: test-ccsyntax
+# The target is not named after its source file, so say which file to build.
+test-ccsyntax: GHCMAKEFLAGS = --make tests/CCSyntaxTest.hs -j$(GHCJOBS)
+test-ccsyntax: $(SOURCES) tests/CCSyntaxTest.hs
+	$(PREBUILDCOMMAND)
+	$(BUILDCOMMAND) -main-is Main_ccsyntaxtest -o $(BUILDDIR)/ccsyntaxtest \
+		$(BUILDFLAGS) $(RTSFLAGS)
+	$(BUILDDIR)/ccsyntaxtest
+	$(POSTBUILDCOMMAND)
+
 # bluetcl is built in two steps:
 # 1. Build BlueTcl module using -c to emit .hi/.o files, and also the
 #    BlueTcl_stub.h reqired by bluetcl_Main.hsc in the next action
