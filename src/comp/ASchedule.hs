@@ -1541,6 +1541,15 @@ aSchedule_step3 errh flags prefix pps amod ( scConflictMap0
           cfConflictMapFinal scConflictMapFinal
           ifcRuleNamesSet sched_id_order userARulesMap
 
+  -- clock domains of both user rules and interface methods
+  let ifcDomains (AIDef { aif_name = m, aif_props = wp }) =
+          [ (m, wpClockDomain wp) ]
+      ifcDomains ifc =
+          [ (arule_id r, wpClockDomain (arule_wprops r))
+            | r <- aIfaceRules ifc ]
+      all_domain_map =
+          M.union rule_domain_map (M.fromList (concatMap ifcDomains ifs))
+
   -- the second list is edges which only result from foreign function
   -- execution order.  since these could be as simple as using $display
   -- in two rules, they are not used to constrain schedinfo (the user
@@ -1552,7 +1561,7 @@ aSchedule_step3 errh flags prefix pps amod ( scConflictMap0
       convEM errh $
       warnAndRecordArbitraryEarliness flags nm final_reverse_earliness_order
           cf_or_disjoint ruleUseMap cfConflictMapFinal scConflictMapFinal
-          sched_id_order userARulesMap
+          sched_id_order userARulesMap all_domain_map
 
   -- ====================
   -- We also need to add arbitrary execution order edges for CF and ME rules
@@ -1844,11 +1853,13 @@ warnAndRecordArbitraryEarliness ::
                  Flags -> AId -> [ARuleId] ->
                  RuleDisjointTest -> RuleUsesMap ->
                  ConflictMap -> ConflictMap -> SchedOrdMap -> M.Map AId ARule ->
+                 M.Map ARuleId (Maybe ClockDomain) ->
                  ErrorMonad ([(CSNode,CSNode,CSEdge)],
                              [(CSNode,CSNode,CSEdge)])
 warnAndRecordArbitraryEarliness
                  flags moduleId reverse_earliness rule_disjoint rmap
-                 cmap_cf cmap_sc sched_id_order user_arules_map =
+                 cmap_cf cmap_sc sched_id_order user_arules_map
+                 all_domain_map =
     let
         -- find conflicting methods in r1 and r2 which are problematic
         -- if ordered abitrarily.
@@ -1915,9 +1926,10 @@ warnAndRecordArbitraryEarliness
                then Nothing
                else Just (getPosition moduleId, emsg)
 
-        -- find the clock domain for a rule
-        domain rid = do r <- M.lookup rid user_arules_map
-                        wpClockDomain (arule_wprops r)
+        -- find the clock domain for a rule or interface method
+        domain rid = M.findWithDefault Nothing rid all_domain_map
+
+        is_user_rule rid = rid `M.member` user_arules_map
 
         -- in the absence of having added foreign func edges to the
         -- cfConflict graph to begin with, we check for orders now
@@ -1936,7 +1948,10 @@ warnAndRecordArbitraryEarliness
             -- XXX funcs need to order with others?)
             && rumRuleUsesFF rmap r1
             && rumRuleUsesFF rmap r2
-            -- and the rules are in the same clock domain
+            -- and both are rules or both are methods
+            -- (no order is recorded between a method and a rule)
+            && ((is_user_rule r1) == (is_user_rule r2))
+            -- and they are in the same clock domain
             && ((domain r1) == (domain r2))
 
         has_shadowing r1 r2 =
