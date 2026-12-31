@@ -1,2 +1,6 @@
 compile_fail EForeignNotBit.bs
 compare_file EForeignNotBit.bs.bsc-out
+
+# An action result of a function that is bound to a module (one error for
+# each of the two declarations with a port list)
+compile_fail_error EForeignNotBitModuleAction.bs T0012 2

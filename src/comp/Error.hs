@@ -728,6 +728,8 @@ data ErrMsg =
 
         | EForeignNotBit String String
         | EPartialTypeApp String Integer Integer -- synonym (# expected) (# given)
+        | EForeignPortCount String Integer Integer Integer -- function, (# arguments) (# input names) (# output names)
+        | EForeignPortRepeated String [String] -- function, port names
         | ENotStructId String
         | ENotStructUpd String
         | ENotStruct String String
@@ -3014,6 +3016,25 @@ getErrorText (WTransitiveIncoherentMatch pred root_pred root_inst) =
      s2par ("Proviso " ++ pred ++ " is satisfied by a dictionary that transitively " ++
             "depends on an incoherent match of " ++ root_pred ++
             " against instance " ++ root_inst))
+
+getErrorText (EForeignPortCount i nargs nins nouts) =
+    (Type 182, empty,
+     s2par ("Foreign function " ++ ishow i ++ " is bound to a module with " ++
+            count nins "input port name" ++ " and " ++
+            count nouts "output port name" ++ ", but its type has " ++
+            count nargs "argument" ++ " and one result. The port list" ++
+            " must name one input port for each argument and one output" ++
+            " port for the result."))
+  where count n s = itos n ++ " " ++ s ++ (if n == 1 then "" else "s")
+
+getErrorText (EForeignPortRepeated i ps) =
+    (Type 183, empty,
+     s2par ("Foreign function " ++ ishow i ++ " is bound to a module, and" ++
+            " its port list names the " ++ ports ++ " more than once. Each" ++
+            " argument and the result must have a port of its own."))
+  where ports = case ps of
+                  [p] -> "port " ++ quote p
+                  _ -> "ports " ++ unwordsAnd (map quote ps)
 
 -- Generation Errors
 

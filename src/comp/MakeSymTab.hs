@@ -692,9 +692,12 @@ chkTopDef r mi src_pkg isDep (Cforeign i qt on ops ni) = do
         -- We accept functions whose arguments are bits/string and whose
         -- return result is either bits/string or is a
         -- primitive action/actionvalue
+        -- (a function bound to a module, with a port list, is instantiated
+        -- as a combinational module, so it cannot return an action)
         isGoodResult :: CType -> Bool
         isGoodResult t = (isTypeBit t) || (isTypeString t) ||
-                         (isTypeActionValue_ t) || (isTypePrimAction t)
+                         (isNothing ops &&
+                          ((isTypeActionValue_ t) || (isTypePrimAction t)))
 
         isGoodArg :: CType -> Bool
         isGoodArg t = (isTypeBit t) || (isTypeString t)
@@ -702,6 +705,25 @@ chkTopDef r mi src_pkg isDep (Cforeign i qt on ops ni) = do
         isGoodType :: CType -> Bool
         isGoodType t = let (args, res) = getArrows t
                        in  (all isGoodArg args) && (isGoodResult res)
+
+    -- A function that is bound to a module connects each argument to the
+    -- input port in the same position and its result to the output port,
+    -- so the port list must name exactly these.  They are the ports of one
+    -- module instance, so no name can be used twice.
+    case ops of
+      Just (ips, outs)
+        | not ni,
+          let (args, res) = getArrows (expandSyn t),
+          all isGoodArg args && isGoodResult res,
+          length ips /= length args || length outs /= 1 ->
+            throwError (getPosition i,
+                        EForeignPortCount (pfpString i)
+                            (toInteger (length args))
+                            (toInteger (length ips)) (toInteger (length outs)))
+        | repeated@(_:_) <- [ p | (p:_:_) <- group (sort (ips ++ outs)) ] ->
+            throwError (getPosition i,
+                        EForeignPortRepeated (pfpString i) repeated)
+      _ -> return ()
 
     let i' = qual mi i
     -- This check is skipped for noinline-created foreign functions, since their type is
