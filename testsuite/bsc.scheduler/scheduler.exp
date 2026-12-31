@@ -73,3 +73,32 @@ compare_file_filter_ids SplitIfMeth.bsv.bsc-sched-out
 # Introduction of synthesis boundary can affect conflict scheduling
 test_c_veri_bsv_multi_options_separately Boundary sysBoundary {mkBoundary_Sub}
 
+# Test map_unionWithM key preservation, value order, and effect order
+if { [llength [info procs bluehs_run_pass]] > 0 } {
+    bluehs_run_pass MapUnionWithM.hs
+} else {
+    set here [absolute $srcdir]
+    set testdir [file join $here $subdir]
+    set compdir [file normalize [file join $testdir ../../src/comp]]
+    set runghc [auto_execok runghc]
+    if { [file exists "$compdir/Util.hs"] && [file exists "$compdir/BuildVersion.hs"] && $runghc ne "" } {
+        cd $testdir
+        set output "MapUnionWithM.hs.runghc-out"
+        set cmd [list $runghc "-i$compdir" "-i$compdir/Libs" "-i$compdir/GHC/posix" "-i$compdir/../Parsec" MapUnionWithM.hs >& $output]
+        set status [exec_with_log "runghc" $cmd 2]
+        if { $status != 0 && [file exists $output] } {
+            set fd [open $output r]
+            verbose -log [read $fd] 1
+            close $fd
+        }
+        cd $here
+        if { $status == 0 } {
+            pass "runghc MapUnionWithM.hs"
+        } else {
+            fail "runghc MapUnionWithM.hs (exit status $status)"
+        }
+    } else {
+        untested "MapUnionWithM.hs (bluehs/runghc unavailable)"
+    }
+}
+
