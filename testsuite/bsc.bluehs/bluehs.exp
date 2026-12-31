@@ -11,5 +11,6 @@ if { ! [file exists "$bluehs"] } {
 # IExpand.iExpandStrings, on the definitions of Strings
 compile_pass Strings.bs
 bluehs_run_compare_pass IExpandStrings.hs
+bluehs_run_compare_pass ATFFuel.hs
 
 }

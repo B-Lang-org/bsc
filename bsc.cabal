@@ -136,6 +136,7 @@ library
     AState
     ASyntax
     ASyntaxUtil
+    ATFRules
     ATaskSplice
     AUses
     AVeriQuirks

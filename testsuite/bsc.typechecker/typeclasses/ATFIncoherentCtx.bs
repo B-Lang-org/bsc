@@ -1,0 +1,109 @@
+package ATFIncoherentCtx where
+
+-- Ground ATF reduction with incoherent classes and ground instance
+-- contexts:
+-- 1. Route is an incoherent class with an ATF (RouteWidth).  Its
+--    specific Maybe Bool instance determines tag = UInt 4; at
+--    tag = Bool, resolution falls through to the Maybe a instance,
+--    both directly and inside Wrap's instance context.
+-- 2. Choose is an incoherent class checked at ground arguments inside
+--    Checked's instance context alongside a no-fundep class (Guard).
+--    Unprovable specific instances below are probed by ATFGroundCtx.hs.
+
+data Box a = Box a
+
+class Guard a where {}
+instance Guard Bool where {}
+instance (Guard a) => Guard (Maybe a) where {}
+
+class incoherent Choose a b | a -> b where
+  choose :: a -> b
+
+instance Choose (Maybe Bool) (UInt 4) where
+  choose _ = 0
+
+instance Choose (Maybe a) Bool where
+  choose _ = True
+
+class incoherent Route a tag r | a -> tag r where
+  type RouteWidth a tag = r
+  route :: a -> tag -> Bit r
+
+instance (Add 1 2 4) => Route (UInt 4) (UInt 4) 4 where
+  route _ _ = 4'h5
+
+instance Route (Maybe Bool) (UInt 4) 8 where
+  route _ _ = 8'hAA
+
+instance Route (Maybe a) tag 16 where
+  route _ _ = 16'hBEEF
+
+class incoherent Wrap a r | a -> r where
+  type WrapWidth a = r
+  wrap :: a -> Bit r
+
+instance (Route a Bool r) => Wrap (Box a) r where
+  wrap (Box x) = route x True
+
+class incoherent Checked a r | a -> r where
+  type CheckedWidth a = r
+  checked :: a -> Bit r
+
+instance (Choose a Bool, Guard a) => Checked (Box a) 12 where
+  checked (Box x) = if choose x then 12'hABC else 12'h000
+
+-- Instances whose ground contexts fail (probed by ATFGroundCtx.hs):
+class incoherent BadIncoh a r | a -> r where
+  type BadIncohWidth a = r
+
+instance (Add 1 2 4) => BadIncoh (Maybe a) 8 where {}
+instance BadIncoh a 16 where {}
+
+class BadGuard a r | a -> r where
+  type BadGuardWidth a = r
+
+instance (Guard a) => BadGuard (Maybe a) 8 where {}
+
+class BadBits a r | a -> r where
+  type BadBitsWidth a = r
+
+instance (Bits a 4) => BadBits (Maybe a) 8 where {}
+
+class BadDiv a r | a -> r where
+  type BadDivWidth a = r
+
+instance (Div 4 2 3) => BadDiv a 8 where {}
+
+data RoutedBox a tag = RoutedBox (Bit (RouteWidth a tag))
+data WrappedBox a    = WrappedBox (Bit (WrapWidth a))
+data CheckedBox a    = CheckedBox (Bit (CheckedWidth a))
+
+mkRouted :: (Route a tag r) => (a, tag) -> RoutedBox a tag
+mkRouted (x, t) = RoutedBox (route x t)
+
+mkWrapped :: (Wrap a r) => a -> WrappedBox a
+mkWrapped x = WrappedBox (wrap x)
+
+useWrapped :: (Wrap a r) => a -> Bit r
+useWrapped x = case mkWrapped x of
+                 WrappedBox b -> b
+
+mkChecked :: (Checked a r) => a -> CheckedBox a
+mkChecked x = CheckedBox (checked x)
+
+useChecked :: (Checked a r) => a -> Bit r
+useChecked x = case mkChecked x of
+                 CheckedBox b -> b
+
+{-# verilog sysATFIncoherentCtx #-}
+sysATFIncoherentCtx :: Module Empty
+sysATFIncoherentCtx = module
+  rules
+    "t": when True ==>
+      action
+        let r8 :: Bit 8 = case mkRouted (Just True, 0 :: UInt 4) of RoutedBox b -> b
+        let r16 :: Bit 16 = case mkRouted (Just True, True) of RoutedBox b -> b
+        let w16 = useWrapped (Box (Just True))
+        let c12 = useChecked (Box (Just True))
+        $display "%h %h %h %h" r8 r16 w16 c12
+        $finish 0

@@ -1,0 +1,92 @@
+package ATFSharedContext where
+
+-- Each instance asks for both smaller instances.  Elaboration of useTag
+-- must share the two answers at every level of the nest.  The companion
+-- conversion test applies DepthOf to the same ground type.
+
+class Depth a n | a -> n where
+  type DepthOf a = n
+
+class Width a n | a -> n where
+  type WidthOf a = n
+
+instance Depth Bool 0 where {}
+instance Width Bool 1 where {}
+
+instance (Depth a n, Width a m, Add n 1 r) => Depth (Box a) r where {}
+instance (Depth a n, Width a m) => Width (Box a) m where {}
+
+data Box a = Box a
+
+-- Pass both superclasses together so checking the fixture itself is linear.
+class (Depth a n, Width a m) => Evidence a n m | a -> n m where {}
+
+instance Evidence Bool 0 1 where {}
+instance (Evidence a n m, Add n 1 r) => Evidence (Box a) r m where {}
+
+-- T<n> is Box applied n times to Bool.
+type T0 = Bool
+type T1 = Box T0
+type T2 = Box T1
+type T3 = Box T2
+type T4 = Box T3
+type T5 = Box T4
+type T6 = Box T5
+type T7 = Box T6
+type T8 = Box T7
+type T9 = Box T8
+type T10 = Box T9
+type T11 = Box T10
+type T12 = Box T11
+type T13 = Box T12
+type T14 = Box T13
+type T15 = Box T14
+type T16 = Box T15
+type T17 = Box T16
+type T18 = Box T17
+type T19 = Box T18
+type T20 = Box T19
+type T21 = Box T20
+type T22 = Box T21
+type T23 = Box T22
+type T24 = Box T23
+type T25 = Box T24
+type T26 = Box T25
+type T27 = Box T26
+type T28 = Box T27
+type T29 = Box T28
+type T30 = Box T29
+type T31 = Box T30
+type T32 = Box T31
+type T33 = Box T32
+type T34 = Box T33
+type T35 = Box T34
+type T36 = Box T35
+type T37 = Box T36
+type T38 = Box T37
+type T39 = Box T38
+type T40 = Box T39
+
+data Proxy a = Proxy
+
+data Tag a = Tag (Bit (DepthOf a))
+
+mkTag :: (Depth a n) => Proxy a -> Tag a
+mkTag _ = Tag 0
+
+useTag :: (Evidence a n m) => Proxy a -> (Bool, Bit n)
+useTag p = case mkTag p of
+             Tag b -> (b == 0, b)
+
+px :: Proxy T40
+px = Proxy
+
+{-# verilog sysATFSharedContext #-}
+sysATFSharedContext :: Module Empty
+sysATFSharedContext = module
+  let (c, v) = useTag px
+  rules
+    "t": when True ==>
+      action
+        $display "%b %b" (pack c) v
+        $finish 0
