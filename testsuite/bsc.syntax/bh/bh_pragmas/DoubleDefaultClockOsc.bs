@@ -1,0 +1,12 @@
+package DoubleDefaultClockOsc where
+
+-- Error: the oscillator port of the default clock is given two names
+
+{-# synthesize mkDoubleDefaultClockOsc {
+     default_clock_osc = "XCLK",
+     default_clock_osc = "YCLK" } #-}
+mkDoubleDefaultClockOsc :: (IsModule m mType) => m Empty
+mkDoubleDefaultClockOsc = module
+  r :: Reg Bool <- mkReg False
+  rules
+    "flip": when True ==> r := not r

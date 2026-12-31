@@ -2,14 +2,15 @@ module PragmaCheck ( checkModuleArgPragmas,
                      checkModulePortNames,
                      ArgInfo(..),
                      extractVTPairs,
-                     renamePProps
+                     renamePProps,
+                     applyDefaultArgAttrs
                    ) where
 
 import qualified Data.Map as M
 
 import Control.Monad(msum)
 import Data.List(groupBy, sort, partition, nub, intersect)
-import Data.Maybe(listToMaybe, mapMaybe, catMaybes, fromMaybe)
+import Data.Maybe(listToMaybe, mapMaybe, catMaybes, fromMaybe, isJust, isNothing)
 
 import Util(thd, fst3, headOrErr)
 
@@ -95,6 +96,63 @@ renamePProps vtis pps =
 
 
 -- ==============================
+-- Apply attributes for the default clock/reset to designated arguments
+
+-- When an argument is designated as the module's default clock or reset
+-- (with the "default_clock"/"default_reset" attributes), the attributes
+-- which refer to the default clock or reset by name -- naming its ports
+-- (default_clock_osc, default_clock_gate, default_reset_port), gating it
+-- (default_gate_inhigh, default_gate_unused, gate_input_clocks) or
+-- relating it to other clocks (clock_family, clock_ancestors) -- apply
+-- to the designated argument: the argument's name is used inside the
+-- module and the specified names are used for the ports on the boundary.
+-- The same holds for the clocked_by and reset_by attributes of other
+-- arguments, which can name the default clock or reset as their value.
+-- This function rewrites such references to refer to the designated
+-- argument directly, so that the existing handling of argument
+-- attributes applies downstream.
+-- (References with an empty port name are not renames -- an empty name
+-- for the default clock/reset is how no_default_clock/no_default_reset
+-- are represented -- so those are left alone.)
+applyDefaultArgAttrs :: [PProp] -> [PProp]
+applyDefaultArgAttrs pps =
+    let m_clk_arg = getDefaultClockArg pps
+        m_rst_arg = getDefaultResetArg pps
+
+        substId def_id (Just arg) i | (i == def_id) = arg
+        substId _ _ i = i
+        substClk = substId idDefaultClock m_clk_arg
+        substRst = substId idDefaultReset m_rst_arg
+
+        substPair subst p@(_, "") = p
+        substPair subst (i, s) = (subst i, s)
+
+        -- the value of clocked_by/reset_by is the name of a clock/reset
+        substName def_id (Just arg) (i, s)
+            | (s == getIdBaseString def_id) = (i, getIdBaseString arg)
+        substName _ _ p = p
+        substClkName = substName idDefaultClock m_clk_arg
+        substRstName = substName idDefaultReset m_rst_arg
+
+        fixPProp (PPclock_osc ps)   = PPclock_osc (map (substPair substClk) ps)
+        fixPProp (PPclock_gate ps)  = PPclock_gate (map (substPair substClk) ps)
+        fixPProp (PPgate_inhigh is) = PPgate_inhigh (map substClk is)
+        fixPProp (PPgate_unused is) = PPgate_unused (map substClk is)
+        fixPProp (PPgate_input_clocks is) =
+            PPgate_input_clocks (map substClk is)
+        fixPProp (PPclock_family is)     = PPclock_family (map substClk is)
+        fixPProp (PPclock_ancestors iss) =
+            PPclock_ancestors (map (map substClk) iss)
+        fixPProp (PPreset_port ps)  = PPreset_port (map (substPair substRst) ps)
+        fixPProp (PParg_clocked_by ps) = PParg_clocked_by (map substClkName ps)
+        fixPProp (PParg_reset_by ps)   = PParg_reset_by (map substRstName ps)
+        fixPProp p = p
+    in  if (isNothing m_clk_arg) && (isNothing m_rst_arg)
+        then pps
+        else map fixPProp pps
+
+
+-- ==============================
 -- Initial sanity check of module pragmas relating to module arguments
 
 modifies :: Id -> PProp -> Bool
@@ -110,6 +168,8 @@ modifies n (PParg_reset_by ps)
 modifies n (PPgate_inhigh is) = n `elem` is
 modifies n (PPgate_unused is) = n `elem` is
 modifies n (PPparam is)       = n `elem` is
+modifies n (PPdefault_clock_arg i) = n == i
+modifies n (PPdefault_reset_arg i) = n == i
 modifies _ _                  = False
 
 isParam :: PProp -> Bool
@@ -122,11 +182,13 @@ isOscOrGate (PPclock_osc _)   = True
 isOscOrGate (PPclock_gate _)  = True
 isOscOrGate (PPgate_inhigh _) = True
 isOscOrGate (PPgate_unused _) = True
+isOscOrGate (PPdefault_clock_arg _) = True
 isOscOrGate _                 = False
 
 isReset :: PProp -> Bool
 isReset (PPreset_port _)     = True
 isReset (PParg_clocked_by _) = True
+isReset (PPdefault_reset_arg _) = True
 isReset _                    = False
 
 isArg :: PProp -> Bool
@@ -276,10 +338,20 @@ checkModuleArgPragmas pos pps_orig pps vtis =
                 default_clock_osc =
                     listToMaybe $ catMaybes $
                       [ lookup idDefaultClock xs | PPclock_osc xs <- ps ]
+                -- the names given for the default clock's port (as written,
+                -- before they are applied to a designated argument)
+                osc_names = [ s | PPclock_osc xs <- pps_orig, (i, s) <- xs,
+                                  i == idDefaultClock, not (null s) ]
             in  case (clk_prefixes, clk_prefix, default_clock_osc) of
                     (s:_: _, _, _) ->
                         Just (pos, EMultipleAttribute $ getModulePragmaName $ PPCLK s)
-                    (_, Just "", Nothing) ->
+                    -- only one name can be given (it can be repeated)
+                    _ | (s:ss) <- osc_names, any (/= s) ss ->
+                        Just (pos, EMultipleAttribute "default_clock_osc")
+                    -- an empty prefix is OK if there is no default clock port
+                    -- (because an argument is designated as the default clock)
+                    (_, Just "", Nothing)
+                        | isNothing (getDefaultClockArg pps) ->
                         Just (pos, EEmptyPrefixNoPortName
                                        (getIdBaseString idDefaultClock))
                     _ -> Nothing
@@ -291,10 +363,18 @@ checkModuleArgPragmas pos pps_orig pps vtis =
                 default_clock_gate =
                     listToMaybe $ catMaybes $
                       [ lookup idDefaultClock xs | PPclock_gate xs <- ps ]
+                -- the names given for the default clock's gate port (as
+                -- written, before they are applied to a designated argument)
+                gate_names = [ s | PPclock_gate xs <- pps_orig, (i, s) <- xs,
+                                   i == idDefaultClock, not (null s) ]
             in  case (gate_prefixes, gate_prefix, default_clock_gate) of
                     (s:_:_, _, _) ->
                         Just (pos, EMultipleAttribute $ getModulePragmaName $ PPGATE s)
-                    (_, Just "", Nothing) ->
+                    -- only one name can be given (it can be repeated)
+                    _ | (s:ss) <- gate_names, any (/= s) ss ->
+                        Just (pos, EMultipleAttribute "default_clock_gate")
+                    (_, Just "", Nothing)
+                        | isNothing (getDefaultClockArg pps) ->
                         Just (pos, EEmptyPrefixNoPortName
                                        (getIdBaseString idDefaultClock))
                     _ -> Nothing
@@ -308,7 +388,8 @@ checkModuleArgPragmas pos pps_orig pps vtis =
                       [ lookup idDefaultReset xs | PPreset_port xs <- ps ]
             in  case (rst_prefixes, rst_prefix, default_reset_port) of
                     (s:_:_, _, _) -> Just (pos, EMultipleAttribute $ getModulePragmaName $ PPRSTN s)
-                    (_, Just "", Nothing) ->
+                    (_, Just "", Nothing)
+                        | isNothing (getDefaultResetArg pps) ->
                         Just (pos, EEmptyPrefixNoPortName
                                        (getIdBaseString idDefaultReset))
                     _ -> Nothing
@@ -348,7 +429,15 @@ checkModuleArgPragmas pos pps_orig pps vtis =
 
         -- XXX don't allow reference to vector clocks yet
         clks_nonvec = filter (not . isVector . thd) clks
-        clk_names = ["no_clock"] ++ map (getIdBaseString . fst3) clks_nonvec
+        -- a designated default clock can be named as "default_clock" or
+        -- by its own name (even when it is an element of a Vector)
+        designated_clk_names =
+            case (getDefaultClockArg pps) of
+              Just i  -> [getIdBaseString idDefaultClock, getIdBaseString i]
+              Nothing -> []
+        clk_names = ["no_clock"] ++ designated_clk_names ++
+                    [ n | n <- map (getIdBaseString . fst3) clks_nonvec,
+                          n `notElem` designated_clk_names ]
         emsg6     = msum $ map (checkArgClockedBy clk_names)
                                -- only need to check resets and ports
                                (rst_info ++ port_info)
@@ -358,16 +447,177 @@ checkModuleArgPragmas pos pps_orig pps vtis =
 
         -- XXX don't allow reference to vector resets yet
         rsts_nonvec = filter (not . isVector . thd) rsts
-        rst_names = ["no_reset"] ++ map (getIdBaseString . fst3) rsts_nonvec
+        -- likewise for a designated default reset
+        designated_rst_names =
+            case (getDefaultResetArg pps) of
+              Just i  -> [getIdBaseString idDefaultReset, getIdBaseString i]
+              Nothing -> []
+        rst_names = ["no_reset"] ++ designated_rst_names ++
+                    [ n | n <- map (getIdBaseString . fst3) rsts_nonvec,
+                          n `notElem` designated_rst_names ]
         emsg7    = msum $ map (checkArgResetBy rst_names)
                                -- only need to check ports
                                port_info
 
     -- ---------------
+    -- it is an error to designate more than one argument as the default
+    -- clock or reset
+
+        emsg8 =
+            let def_clk_args = [ i | PPdefault_clock_arg i <- pps ]
+                def_rst_args = [ i | PPdefault_reset_arg i <- pps ]
+                -- (as written, before they are applied to a designated
+                -- argument)
+                def_rst_renames = [ i | PPreset_port ps <- pps_orig,
+                                        (i, s) <- ps,
+                                        i == idDefaultReset, s /= "" ]
+            in  case (def_clk_args, def_rst_args, def_rst_renames) of
+                  (_:_:_, _, _) -> Just (pos, EMultipleAttribute "default_clock")
+                  (_, _:_:_, _) -> Just (pos, EMultipleAttribute "default_reset")
+                  (_, _, _:_:_) -> Just (pos, EMultipleAttribute "default_reset_port")
+                  _ -> Nothing
+
+    -- ---------------
+    -- it is an error if the value of a "default_clock" or "default_reset"
+    -- attribute names a whole Vector argument (an element can be
+    -- designated, but not the vector)
+
+        emsg10 =
+            let vec_args = [ getIdBaseString v
+                           | (v, _, Vector {}) <- vtis ]
+                bad_clk = [ i | PPdefault_clock_arg i <- pps,
+                                getIdBaseString i `elem` vec_args ]
+                bad_rst = [ i | PPdefault_reset_arg i <- pps,
+                                getIdBaseString i `elem` vec_args ]
+            in  case (bad_clk, bad_rst) of
+                  ((i:_), _) ->
+                      Just (getPosition i,
+                            EAttributeOnWrongArgType "default_clock"
+                                (getIdBaseString i) "a Vector")
+                  (_, (i:_)) ->
+                      Just (getPosition i,
+                            EAttributeOnWrongArgType "default_reset"
+                                (getIdBaseString i) "a Vector")
+                  _ -> Nothing
+
+    -- ---------------
+    -- it is an error if the value of a "default_reset" attribute does not
+    -- name an argument; this is reported with a dedicated message (rather
+    -- than by the generic check of emsg5), because in earlier releases
+    -- this attribute provided a port name for the implicit default reset,
+    -- and users migrating such code should be pointed at the
+    -- "default_reset_port" attribute
+
+        emsg11 =
+            let all_args = [ getIdBaseString v | (v, _, _) <- vtis ] ++
+                           [ getIdBaseString v'
+                           | (_, _, ai@(Vector {})) <- vtis,
+                             (v', _) <- extractVTPairs ai ]
+                bad = [ i | PPdefault_reset_arg i <- pps,
+                            getIdBaseString i `notElem` all_args ]
+            in  case bad of
+                  (i:_) -> Just (getPosition i,
+                                 EDefaultResetNoSuchArg (getIdBaseString i))
+                  [] -> Nothing
+
+    -- ---------------
+    -- it is an error if the value of a "default_clock" or "default_reset"
+    -- attribute names an argument of the wrong type, or if the value of
+    -- a "default_clock" attribute does not name an argument; this applies
+    -- the checks of emsg4/emsg5 to just the designating attributes, since
+    -- those checks report the first attribute which refers to the
+    -- argument and that can be an attribute for the default (such as
+    -- default_clock_osc) which has been applied to the argument
+
+        emsg12 =
+            let isDesignation (PPdefault_clock_arg _) = True
+                isDesignation (PPdefault_reset_arg _) = True
+                isDesignation _                       = False
+                designations (arg, ps) = (arg, filter isDesignation ps)
+                chkType ok reason = checkArgType ok reason . designations
+            in  msum $ concat $
+                [ map (chkType isOscOrGate "a Clock")     clk_info
+                , map (chkType isReset "a Reset")         rst_info
+                , map (chkType isArg   "a port argument") port_info
+                , map (chkType isParam "a parameter, not a module port")
+                      param_info
+                , map (checkArgName all_args pos) (filter isDesignation pps)
+                ]
+
+    -- ---------------
+    -- it is an error to name a port of a designated argument both with
+    -- the attribute for the default (default_clock_osc, default_clock_gate
+    -- or default_reset_port) and with an attribute on the argument itself
+    -- (osc, gate or reset), since neither name should silently win
+
+        emsg13 =
+            let chk Nothing _ _ _ _ _ = Nothing
+                chk (Just arg) def_id sel attr def_attr kind =
+                    let -- names from the attribute for the default
+                        dflt_names = [ s | pp <- pps_orig, (i, s) <- sel pp,
+                                           i == def_id, not (null s) ]
+                        -- all the names which now apply to the argument
+                        arg_names = [ s | pp <- pps, (i, s) <- sel pp,
+                                          i == arg ]
+                        reason = "the designated default " ++ kind ++
+                                 ", whose port is already named by the " ++
+                                 def_attr ++ " attribute"
+                    in  if (not (null dflt_names)) &&
+                           (length arg_names > length dflt_names)
+                        then Just (getPosition arg,
+                                   EAttributeOnWrongArgType
+                                       attr (getIdBaseString arg) reason)
+                        else Nothing
+                oscs (PPclock_osc ps)   = ps
+                oscs _                  = []
+                gates (PPclock_gate ps) = ps
+                gates _                 = []
+                ports (PPreset_port ps) = ps
+                ports _                 = []
+                m_clk = getDefaultClockArg pps
+                m_rst = getDefaultResetArg pps
+            in  msum [ chk m_clk idDefaultClock oscs "osc"
+                           "default_clock_osc" "clock"
+                     , chk m_clk idDefaultClock gates "gate"
+                           "default_clock_gate" "clock"
+                     , chk m_rst idDefaultReset ports "reset"
+                           "default_reset_port" "reset"
+                     ]
+
+    -- An empty port name removes the default. Check the original names
+    -- before a designation redirects them to a module argument.
+        default_conflict =
+            let oscs = [ s | PPclock_osc ps <- pps_orig, (i,s) <- ps,
+                             i == idDefaultClock ]
+                resets = [ s | PPreset_port ps <- pps_orig, (i,s) <- ps,
+                               i == idDefaultReset ]
+                conflicts names absent attrs =
+                    [ (pos, EConflictingDefaultAttrs absent attr)
+                    | any null names, (attr, True) <- attrs ]
+                clock_attrs =
+                    [ ("default_clock", isJust (getDefaultClockArg pps_orig))
+                    , ("default_clock_osc", any (not . null) oscs)
+                    , ("default_clock_gate", any ((== idDefaultClock) . fst)
+                                              [ p | PPclock_gate ps <- pps_orig, p <- ps ])
+                    , ("default_gate_inhigh", any (== idDefaultClock)
+                                              [ i | PPgate_inhigh is <- pps_orig, i <- is ])
+                    , ("default_gate_unused", any (== idDefaultClock)
+                                              [ i | PPgate_unused is <- pps_orig, i <- is ]) ]
+                reset_attrs =
+                    [ ("default_reset", isJust (getDefaultResetArg pps_orig))
+                    , ("default_reset_port", any (not . null) resets) ]
+            in  listToMaybe (conflicts oscs "no_default_clock" clock_attrs ++
+                             conflicts resets "no_default_reset" reset_attrs)
+
+    -- ---------------
     -- report any errors or warnings
 
-    in  case (msum [ emsg0, emsg1, emsg2, emsg3
-                   , emsg4, emsg5, emsg6, emsg7 ]) of
+    -- (emsg8 and emsg10 through emsg13 are checked before emsg4/emsg5 so
+    -- that problems with a designation are reported as such, not as
+    -- generic problems with whichever attribute refers to the argument)
+    in  case (msum [ default_conflict
+                   , emsg0, emsg1, emsg2, emsg3, emsg8, emsg10, emsg11
+                   , emsg12, emsg13, emsg4, emsg5, emsg6, emsg7 ]) of
           (Just e) -> EMError [e]
           Nothing  -> EMResult ()
 

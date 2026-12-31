@@ -38,3 +38,59 @@ find_n_strings DoubleResetPrefix.bs.bsc-out reset_prefix 1
 compile_verilog_pass Synthesize.bs
 # We compare the Verilog output to make sure it is generated.
 compare_verilog mkSynthesize.v
+
+# Support for the default_clock and default_reset properties, which
+# designate module arguments as the default clock and reset
+# (Github issue #985)
+test_c_veri_bs_modules DefaultClockArgs {}
+# the designated arguments are used by the module (as its defaults), so
+# they are not reported as unused definitions
+if { $vtest == 1 } {
+# Ignore the generator's final blank line.
+compare_file_filter_ids mkDefaultClockArgsSub.v {} \
+    {-e "/Bluespec Compiler/d" -e {$ { /^$/d; }}}
+string_does_not_occur DefaultClockArgs.bs.bsc-vcomp-out {(P0223)}
+}
+
+compile_fail_error DefaultClockUnknownArg.bs P0182
+find_n_strings DefaultClockUnknownArg.bs.bsc-out default_clock 1
+
+# a default_reset value which does not name an argument is an error whose
+# message points at default_reset_port, which names the port of the
+# default reset (implicit or designated)
+compile_fail_error DefaultResetLegacy.bs P0225
+find_n_strings DefaultResetLegacy.bs.bsc-out default_reset_port 1
+
+compile_verilog_pass DefaultResetPort.bs
+if { $vtest == 1 } {
+string_occurs mkDefaultResetPortImplicit.v {input  XRST;}
+string_does_not_occur mkDefaultResetPortImplicit.v {RST_N}
+string_occurs mkDefaultResetPortArg.v {input  YRST;}
+string_does_not_occur mkDefaultResetPortArg.v {RST_N}
+}
+
+compile_fail_error DefaultClockWrongType.bs P0181
+find_n_strings DefaultClockWrongType.bs.bsc-out default_clock 1
+
+# the ports of the default clock (implicit or designated) can be named
+compile_verilog_pass DefaultClockPorts.bs
+if { $vtest == 1 } {
+string_occurs mkDefaultClockPortsImplicit.v {input  XCLK;}
+string_occurs mkDefaultClockPortsImplicit.v {input  XGATE;}
+string_does_not_occur mkDefaultClockPortsImplicit.v {input  CLK;}
+string_occurs mkDefaultClockPortsArg.v {input  YCLK;}
+string_occurs mkDefaultClockPortsArg.v {input  YGATE;}
+string_does_not_occur mkDefaultClockPortsArg.v {CLK_clk}
+}
+
+# a port of the default clock cannot be given two names
+compile_fail_error DoubleDefaultClockOsc.bs P0156
+find_n_strings DoubleDefaultClockOsc.bs.bsc-out {`default_clock_osc'} 1
+compile_fail_error DoubleDefaultClockGate.bs P0156
+find_n_strings DoubleDefaultClockGate.bs.bsc-out {`default_clock_gate'} 1
+
+compile_fail_error DoubleDefaultReset.bs P0156
+find_n_strings DoubleDefaultReset.bs.bsc-out default_reset 1
+
+compile_fail_error DoubleDefaultResetPort.bs P0156
+find_n_strings DoubleDefaultResetPort.bs.bsc-out {`default_reset_port'} 1
