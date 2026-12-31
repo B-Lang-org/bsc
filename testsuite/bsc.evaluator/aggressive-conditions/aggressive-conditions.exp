@@ -23,6 +23,18 @@ if { $vtest == 1 } {
 compare_file sysIfGuardedCond.sched sysIfGuardedCond.noagg.sched.expected
 }
 
+# The same for the implicit condition of the index of an array selection
+compile_verilog_pass SelGuardedIdx.bsv {} {-aggressive-conditions -show-schedule}
+if { $vtest == 1 } {
+compare_file sysSelGuardedIdx.sched
+}
+erase SelGuardedIdx.bo
+erase sysSelGuardedIdx.sched
+compile_verilog_pass SelGuardedIdx.bsv {} {-no-aggressive-conditions -show-schedule}
+if { $vtest == 1 } {
+compare_file sysSelGuardedIdx.sched sysSelGuardedIdx.noagg.sched.expected
+}
+
 # -----
 
 # Test that conditions arising from array selection are not lifted

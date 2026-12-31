@@ -2201,14 +2201,16 @@ evalPTerm m op =
                return ((ew:ews_acc), m_acc')
        (rev_ews, m1) <- foldM foldFn ([], m) es
        let (es', wss) = unzip (reverse rev_ews)
+       (P pidx idx', ws_idx) <- walkNF idx
+       ((pidx', ws_idx'), m2) <- evalPred' m1 pidx
        agg <- isAggressive
-       let conservative_res = (foldr ieAnd iTrue es', wsJoinMany wss)
-       ((res_e, res_ws), res_m) <-
+       -- As for the condition of PIf, the implicit condition of the index
+       -- must hold whichever element is selected
+       let conservative_res = (ieAnd pidx' (foldr ieAnd iTrue es'),
+                               wsJoinMany (ws_idx' : wss))
+       (res_e, res_ws) <-
          if agg
          then do
-           (P pidx idx', ws_idx) <- walkNF idx
-           ((pidx', ws_idx'), m2) <- evalPred' m1 pidx
-           -- XXX assert that pidx' is True?
            -- The array selection should return True if out of bounds
            let aggressive_res =
                    (ieAnd pidx' $ ieCase itBit1 idx_sz idx' es' iTrue,
@@ -2218,17 +2220,16 @@ evalPTerm m op =
            -- an actionvalue)
            canLift_idx <- canLiftCond idx'
            canLift_pidx <- canLiftCond pidx'
-           let res = if (canLift_idx && canLift_pidx)
-                     then aggressive_res
-                     else conservative_res
-           return (res, m2)
+           return $ if (canLift_idx && canLift_pidx)
+                    then aggressive_res
+                    else conservative_res
          else
-           return (conservative_res, m1)
+           return conservative_res
        -- memoize the result
        -- creating a heap ref (if necessary) to avoid duplication
        res_r <- addHeapPred "aggr3" res_e
        let res = (res_r, res_ws)
-           res_m' = M.insert op res res_m
+           res_m' = M.insert op res m2
        return (res, res_m')
 
 -----------------------------------------------------------------------------
