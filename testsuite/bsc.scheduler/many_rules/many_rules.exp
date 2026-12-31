@@ -1,0 +1,132 @@
+# Scheduling of modules with many rules.
+#
+# The scheduler's rule-pair work (conflict maps, the derived
+# sequencing/urgency graphs, the Esposito blocker scan, and the
+# arbitrary-choice warning scans) is enumerated from the rules that
+# actually interact -- via shared state instances, conflict edges, and
+# foreign-function use -- rather than over all pairs of rules.
+
+if {$vtest == 1} {
+
+# Lock the computed schedule (blocker lists, urgency choices, and the
+# arbitrary-choice warnings) for a dense conflict clique, where every
+# rule pair genuinely interacts.
+compile_verilog_schedule_pass DenseRules.bsv mkDenseRules
+compare_file_filter_ids DenseRules.bsv.bsc-sched-out
+
+# Lock the schedule when rule predicates share support (bits of one
+# module parameter) without the rules sharing any state instance.
+compile_verilog_schedule_pass GuardedRules.bsv mkGuardedRules
+compare_file_filter_ids GuardedRules.bsv.bsc-sched-out
+
+# Lock the schedule for a grid of locally connected cells: local,
+# constant-degree interaction.
+compile_verilog_schedule_pass GridRules.bsv mkGridRules
+compare_file_filter_ids GridRules.bsv.bsc-sched-out
+
+# The same three schedules must be reproduced with the transposed
+# pair enumeration disabled (the all-pairs debug path,
+# -no-sched-transposed), locking the equivalence of the two paths.
+# (The .bo files are erased so that -u recompiles.)
+erase_many *.bo
+compile_verilog_schedule_pass DenseRules.bsv mkDenseRules "-no-sched-transposed"
+compare_file_filter_ids DenseRules.bsv.bsc-sched-out
+compile_verilog_schedule_pass GuardedRules.bsv mkGuardedRules "-no-sched-transposed"
+compare_file_filter_ids GuardedRules.bsv.bsc-sched-out
+compile_verilog_schedule_pass GridRules.bsv mkGridRules "-no-sched-transposed"
+compare_file_filter_ids GridRules.bsv.bsc-sched-out
+
+# Lock the schedule and the compiler's messages for rules related by
+# scheduling attributes, a conflict cycle, system tasks, an interface
+# method and a rule between a submodule's methods.  A rule name in an
+# attribute is another occurrence of the name, with its own position;
+# the messages report a rule at its definition.  The output must be the
+# same on both paths, and with or without a .ba file (-elab and
+# -no-elab).  These flags have to follow -verilog, where the compile
+# procedures cannot put them, so bsc is run directly.
+# The lines which report a .ba file are filtered out.  (The .bo files
+# are erased so that -u recompiles.)
+foreach opts {"-elab" "-no-elab" "-no-elab -no-sched-transposed"} {
+    erase_many *.bo
+    incr_stat "compile_verilog_schedule_pass"
+    if [gen_basic_output "-no-show-timestamps -no-show-version -u -resource-simple -show-schedule -dschedule -dresources -dvschedinfo -verilog $opts -g mkAttrRules AttrRules.bsv" AttrRules.bsv.bsc-sched-out] then {
+        pass "module `mkAttrRules' in `AttrRules.bsv' compiles to Verilog with $opts"
+    } else {
+        fail "module `mkAttrRules' in `AttrRules.bsv' should compile to Verilog with $opts"
+    }
+    compare_file_filter_ids AttrRules.bsv.bsc-sched-out {} \
+        {-e "/^Elaborated .*module file created/d"}
+}
+erase_many *.bo
+
+# Scale guard: 8192 non-interacting rules, compiled under a cap on
+# CUMULATIVE heap allocation -- the total bytes ever allocated over
+# the run, almost all immediately garbage-collected, NOT resident
+# memory (peak residency here is ~0.6 GB either way, so a residency
+# cap cannot distinguish the two behaviors; lifetime allocation can,
+# and unlike wall-clock time it is deterministic).  With pair
+# enumeration driven by the shared-instance indexes, the front end
+# plus scheduler allocate less than 70 GB over the run; with all-pairs
+# enumeration (the behavior this guards against) ~170 GB, and the cap
+# aborts the compile.  Measured with GHC 9.14; the margins on both
+# sides of the cap absorb GHC-version drift.  Fewer rules would narrow
+# them, because the all-pairs term has to outgrow the linear front-end
+# work before the two behaviors separate.
+#
+# -KILLschedule stops compilation after scheduling so the (identical,
+# and large) allocation of the downstream backend phases does not
+# dilute the margins.  So that the cost does not depend on whether the
+# backend flag implies -elab, -no-elab is given after -verilog.
+#
+# bsc is run directly, because the compile procedures put their options
+# before -verilog; compile_verilog_pass would also run the
+# DO_INTERNAL_CHECKS dumpbo check on SparseRules.bo, and a -KILL compile
+# exits inside module generation, before the .bo is written.
+
+# Run bsc with the arguments $bsc_args under an allocation cap of $cap
+# megabytes, with its output in the file $output.  The cap is removed
+# again even if the procedure raises a Tcl error, so that it cannot
+# apply to the later tests of the same runtest.
+proc bsc_under_alloc_cap { cap bsc_args output } {
+    global env
+    set env(BSC_ALLOC_LIMIT_MB) $cap
+    set err [catch {gen_basic_output $bsc_args $output} ok]
+    unset env(BSC_ALLOC_LIMIT_MB)
+    return [expr {$err == 0 && $ok}]
+}
+
+set vflags "-no-show-timestamps -no-show-version -u -verilog -no-elab"
+
+incr_stat "compile_verilog_pass"
+if [bsc_under_alloc_cap 91000 \
+        "$vflags -g mkSparseRules -KILLschedule SparseRules.bsv" \
+        SparseRules.bsv.bsc-vcomp-out] then {
+    pass "module `mkSparseRules' in `SparseRules.bsv' schedules under the allocation cap"
+} else {
+    fail "module `mkSparseRules' in `SparseRules.bsv' should schedule under the allocation cap"
+}
+
+# The cap itself must work, or the guard above passes without guarding:
+# a compile which allocates more than its cap fails with the cap's message.
+incr_stat "compile_verilog_fail"
+if [bsc_under_alloc_cap 1 "$vflags -g mkGridRules GridRules.bsv" \
+        GridRules.bsv.bsc-vcomp-out] then {
+    fail "module `mkGridRules' in `GridRules.bsv' shouldn't compile under a 1 MB allocation cap"
+} else {
+    pass "module `mkGridRules' in `GridRules.bsv' doesn't compile under a 1 MB allocation cap"
+}
+find_n_strings GridRules.bsv.bsc-vcomp-out \
+    "total allocation limit exceeded (BSC_ALLOC_LIMIT_MB)" 1
+
+# A cap which is not a positive integer is an error, instead of no cap.
+incr_stat "compile_verilog_fail"
+if [bsc_under_alloc_cap 91000MB "$vflags -g mkGridRules GridRules.bsv" \
+        GridRules.bsv.bsc-vcomp-out] then {
+    fail "module `mkGridRules' in `GridRules.bsv' shouldn't compile with a malformed allocation cap"
+} else {
+    pass "module `mkGridRules' in `GridRules.bsv' doesn't compile with a malformed allocation cap"
+}
+find_n_strings GridRules.bsv.bsc-vcomp-out \
+    "BSC_ALLOC_LIMIT_MB must be a positive integer" 1
+
+}

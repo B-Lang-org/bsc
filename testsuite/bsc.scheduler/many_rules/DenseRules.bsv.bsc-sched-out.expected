@@ -1,0 +1,251 @@
+checking package dependencies
+compiling DenseRules.bsv
+code generation for mkDenseRules starts
+Warning: "DenseRules.bsv", line 7, column 8: (G0010)
+  Rule "bump" was treated as more urgent than "bump_1". Conflicts:
+    "bump" cannot fire before "bump_1":
+      calls to shared_r.write vs. shared_r.read
+    "bump_1" cannot fire before "bump":
+      calls to shared_r.write vs. shared_r.read
+Warning: "DenseRules.bsv", line 7, column 8: (G0010)
+  Rule "bump_1" was treated as more urgent than "bump_2". Conflicts:
+    "bump_1" cannot fire before "bump_2":
+      calls to shared_r.write vs. shared_r.read
+    "bump_2" cannot fire before "bump_1":
+      calls to shared_r.write vs. shared_r.read
+Warning: "DenseRules.bsv", line 7, column 8: (G0010)
+  Rule "bump_2" was treated as more urgent than "bump_3". Conflicts:
+    "bump_2" cannot fire before "bump_3":
+      calls to shared_r.write vs. shared_r.read
+    "bump_3" cannot fire before "bump_2":
+      calls to shared_r.write vs. shared_r.read
+Warning: "DenseRules.bsv", line 7, column 8: (G0010)
+  Rule "bump_3" was treated as more urgent than "bump_4". Conflicts:
+    "bump_3" cannot fire before "bump_4":
+      calls to shared_r.write vs. shared_r.read
+    "bump_4" cannot fire before "bump_3":
+      calls to shared_r.write vs. shared_r.read
+Warning: "DenseRules.bsv", line 7, column 8: (G0010)
+  Rule "bump_4" was treated as more urgent than "bump_5". Conflicts:
+    "bump_4" cannot fire before "bump_5":
+      calls to shared_r.write vs. shared_r.read
+    "bump_5" cannot fire before "bump_4":
+      calls to shared_r.write vs. shared_r.read
+Warning: "DenseRules.bsv", line 7, column 8: (G0010)
+  Rule "bump_5" was treated as more urgent than "bump_6". Conflicts:
+    "bump_5" cannot fire before "bump_6":
+      calls to shared_r.write vs. shared_r.read
+    "bump_6" cannot fire before "bump_5":
+      calls to shared_r.write vs. shared_r.read
+Warning: "DenseRules.bsv", line 7, column 8: (G0010)
+  Rule "bump_6" was treated as more urgent than "bump_7". Conflicts:
+    "bump_6" cannot fire before "bump_7":
+      calls to shared_r.write vs. shared_r.read
+    "bump_7" cannot fire before "bump_6":
+      calls to shared_r.write vs. shared_r.read
+Warning: "DenseRules.bsv", line 7, column 8: (G0010)
+  Rule "bump_7" was treated as more urgent than "bump_8". Conflicts:
+    "bump_7" cannot fire before "bump_8":
+      calls to shared_r.write vs. shared_r.read
+    "bump_8" cannot fire before "bump_7":
+      calls to shared_r.write vs. shared_r.read
+Warning: "DenseRules.bsv", line 7, column 8: (G0010)
+  Rule "bump_8" was treated as more urgent than "bump_9". Conflicts:
+    "bump_8" cannot fire before "bump_9":
+      calls to shared_r.write vs. shared_r.read
+    "bump_9" cannot fire before "bump_8":
+      calls to shared_r.write vs. shared_r.read
+Warning: "DenseRules.bsv", line 7, column 8: (G0010)
+  Rule "bump_9" was treated as more urgent than "bump_10". Conflicts:
+    "bump_9" cannot fire before "bump_10":
+      calls to shared_r.write vs. shared_r.read
+    "bump_10" cannot fire before "bump_9":
+      calls to shared_r.write vs. shared_r.read
+Warning: "DenseRules.bsv", line 7, column 8: (G0010)
+  Rule "bump_10" was treated as more urgent than "bump_11". Conflicts:
+    "bump_10" cannot fire before "bump_11":
+      calls to shared_r.write vs. shared_r.read
+    "bump_11" cannot fire before "bump_10":
+      calls to shared_r.write vs. shared_r.read
+=== schedule (DenseRules mkDenseRules):
+parallel: [esposito: [RL_bump -> [],
+		      RL_bump_1 -> [RL_bump],
+		      RL_bump_2 -> [RL_bump_1, RL_bump],
+		      RL_bump_3 -> [RL_bump_2, RL_bump_1, RL_bump],
+		      RL_bump_4 -> [RL_bump_3, RL_bump_2, RL_bump_1, RL_bump],
+		      RL_bump_5 -> [RL_bump_4, RL_bump_3, RL_bump_2, RL_bump_1, RL_bump],
+		      RL_bump_6 -> [RL_bump_5, RL_bump_4, RL_bump_3, RL_bump_2, RL_bump_1, RL_bump],
+		      RL_bump_7 -> [RL_bump_6, RL_bump_5, RL_bump_4, RL_bump_3, RL_bump_2, RL_bump_1, RL_bump],
+		      RL_bump_8 -> [RL_bump_7,
+				    RL_bump_6,
+				    RL_bump_5,
+				    RL_bump_4,
+				    RL_bump_3,
+				    RL_bump_2,
+				    RL_bump_1,
+				    RL_bump],
+		      RL_bump_9 -> [RL_bump_8,
+				    RL_bump_7,
+				    RL_bump_6,
+				    RL_bump_5,
+				    RL_bump_4,
+				    RL_bump_3,
+				    RL_bump_2,
+				    RL_bump_1,
+				    RL_bump],
+		      RL_bump_10 -> [RL_bump_9,
+				     RL_bump_8,
+				     RL_bump_7,
+				     RL_bump_6,
+				     RL_bump_5,
+				     RL_bump_4,
+				     RL_bump_3,
+				     RL_bump_2,
+				     RL_bump_1,
+				     RL_bump],
+		      RL_bump_11 -> [RL_bump_10,
+				     RL_bump_9,
+				     RL_bump_8,
+				     RL_bump_7,
+				     RL_bump_6,
+				     RL_bump_5,
+				     RL_bump_4,
+				     RL_bump_3,
+				     RL_bump_2,
+				     RL_bump_1,
+				     RL_bump]]]
+order: [RL_bump,
+	RL_bump_1,
+	RL_bump_2,
+	RL_bump_3,
+	RL_bump_4,
+	RL_bump_5,
+	RL_bump_6,
+	RL_bump_7,
+	RL_bump_8,
+	RL_bump_9,
+	RL_bump_10,
+	RL_bump_11]
+
+-----
+
+=== resources (DenseRules mkDenseRules):
+[(cnt.read, [(cnt.read, 1)]),
+ (shared_r.read, [(shared_r.read, 1)]),
+ (shared_r.write,
+  [(shared_r.write shared_r_PLUS_1___d4, 1),
+   (shared_r.write shared_r_PLUS_2___d6, 1),
+   (shared_r.write shared_r_PLUS_3___d8, 1),
+   (shared_r.write shared_r_PLUS_4___d10, 1),
+   (shared_r.write shared_r_PLUS_5___d12, 1),
+   (shared_r.write shared_r_PLUS_6___d14, 1),
+   (shared_r.write shared_r_PLUS_7___d16, 1),
+   (shared_r.write shared_r_PLUS_8___d18, 1),
+   (shared_r.write shared_r_PLUS_9___d20, 1),
+   (shared_r.write shared_r_PLUS_10___d22, 1),
+   (shared_r.write shared_r_PLUS_11___d24, 1),
+   (shared_r.write shared_r_PLUS_12___d26, 1)])]
+
+-----
+
+=== vschedinfo (DenseRules mkDenseRules):
+SchedInfo [] [] [] []
+
+-----
+
+Schedule dump file created: mkDenseRules.sched
+=== Generated schedule for mkDenseRules ===
+
+Rule schedule
+-------------
+Rule: bump
+Predicate: cnt == 32'd0
+Blocking rules: (none)
+
+Rule: bump_1
+Predicate: cnt < 32'd2
+Blocking rules: bump
+
+Rule: bump_2
+Predicate: cnt < 32'd3
+Blocking rules: bump_1, bump
+
+Rule: bump_3
+Predicate: cnt < 32'd4
+Blocking rules: bump_2, bump_1, bump
+
+Rule: bump_4
+Predicate: cnt < 32'd5
+Blocking rules: bump_3, bump_2, bump_1, bump
+
+Rule: bump_5
+Predicate: cnt < 32'd6
+Blocking rules: bump_4, bump_3, bump_2, bump_1, bump
+
+Rule: bump_6
+Predicate: cnt < 32'd7
+Blocking rules: bump_5, bump_4, bump_3, bump_2, bump_1, bump
+
+Rule: bump_7
+Predicate: cnt < 32'd8
+Blocking rules: bump_6, bump_5, bump_4, bump_3, bump_2, bump_1, bump
+
+Rule: bump_8
+Predicate: cnt < 32'd9
+Blocking rules: bump_7, bump_6, bump_5, bump_4, bump_3, bump_2, bump_1, bump
+
+Rule: bump_9
+Predicate: cnt < 32'd10
+Blocking rules: bump_8,
+		bump_7,
+		bump_6,
+		bump_5,
+		bump_4,
+		bump_3,
+		bump_2,
+		bump_1,
+		bump
+
+Rule: bump_10
+Predicate: cnt < 32'd11
+Blocking rules: bump_9,
+		bump_8,
+		bump_7,
+		bump_6,
+		bump_5,
+		bump_4,
+		bump_3,
+		bump_2,
+		bump_1,
+		bump
+
+Rule: bump_11
+Predicate: cnt < 32'd12
+Blocking rules: bump_10,
+		bump_9,
+		bump_8,
+		bump_7,
+		bump_6,
+		bump_5,
+		bump_4,
+		bump_3,
+		bump_2,
+		bump_1,
+		bump
+
+Logical execution order: bump,
+			 bump_1,
+			 bump_2,
+			 bump_3,
+			 bump_4,
+			 bump_5,
+			 bump_6,
+			 bump_7,
+			 bump_8,
+			 bump_9,
+			 bump_10,
+			 bump_11
+
+============================================
+Verilog file created: mkDenseRules.v
+All packages are up to date.
