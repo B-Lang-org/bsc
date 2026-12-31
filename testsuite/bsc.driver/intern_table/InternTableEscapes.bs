@@ -1,0 +1,12 @@
+package InternTableEscapes where
+
+-- strings whose characters the table writes as escapes: control
+-- characters, the quote, the backslash, characters outside ASCII and
+-- outside the BMP, and a lone surrogate (intern_table.exp)
+data (WrapStr :: $ -> *) s = WrapStr
+
+a :: WrapStr "m\x7f\x01\t\"\\\xe9\x1F600\x0e"
+a = WrapStr
+
+b :: WrapStr "q\xD800z"
+b = WrapStr
