@@ -1,0 +1,29 @@
+package FieldDefaultInInstanceMethod where
+
+-- A struct field with a type variable of its own and a default.
+struct S =
+    g :: Bool
+    f :: c -> c
+    f = \ x -> x
+
+class C a where
+    m :: a -> b -> b
+
+-- The method has a type variable of its own, and the struct is built in
+-- its body, so the default of field "f" is expanded there.
+instance C Bool where
+    m sel y = let s :: S
+                  s = S { g = sel }
+              in  if s.f sel then s.f y else y
+
+{-# verilog sysFieldDefaultInInstanceMethod #-}
+sysFieldDefaultInInstanceMethod :: Module Empty
+sysFieldDefaultInInstanceMethod = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            let r :: Bit 8
+                r = m True 5
+            $display "%0d" r
+            done := True
+            $finish 0

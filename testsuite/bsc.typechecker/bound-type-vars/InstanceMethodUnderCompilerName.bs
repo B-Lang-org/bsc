@@ -1,0 +1,22 @@
+package InstanceMethodUnderCompilerName where
+
+class C a where
+    m :: a -> b -> b
+
+-- The method has a type variable of its own, and the instance head has a
+-- type variable that the user has written with the spelling of a compiler
+-- name.
+instance C (Maybe _a1000) where
+    m _ y = y
+
+{-# verilog sysInstanceMethodUnderCompilerName #-}
+sysInstanceMethodUnderCompilerName :: Module Empty
+sysInstanceMethodUnderCompilerName = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            let r :: Bit 8
+                r = m (Just True) 5
+            $display "%0d" r
+            done := True
+            $finish 0
