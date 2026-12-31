@@ -64,9 +64,18 @@ splitFmtsF imod@(IModule { imod_local_defs  = ds,
                       imod_state_insts = state_vars' }
 
 ssplitFmt :: IExpr a -> F a (IExpr a)
-ssplitFmt e =
-    do expr' <- fsplitFmt e
-       splitFmt expr'
+ssplitFmt e
+  | canSplit e = do expr' <- fsplitFmt e
+                    splitFmt expr'
+  | otherwise = return e
+
+-- fsplitFmt and splitFmt only rewrite foreign function calls and Fmt
+-- concatenations, but they rebuild the whole expression several times.
+canSplit :: IExpr a -> Bool
+canSplit (IAps f _ es) = canSplit f || any canSplit es
+canSplit (ICon _ (ICForeign {})) = True
+canSplit (ICon _ (ICPrim _ PrimFmtConcat)) = True
+canSplit _ = False
 
 --------------------------------------------------------------------------------
 -- Special handling for $fdisplay, $fwrite etc.
@@ -608,6 +617,8 @@ getInnerType t = t
 -- #############################################################################
 
 iInlineFmts :: IModule a -> IModule a
+iInlineFmts imod
+  | not (any (\ (IDef _ t _ _) -> t == itFmt) (imod_local_defs imod)) = imod
 iInlineFmts imod =
     let tst _ = True
         imod'  = iInlineFmtsPhase1 imod
