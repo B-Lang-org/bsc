@@ -1,0 +1,88 @@
+#
+# Tests for the writer of the Bluesim C++ files
+#
+
+# -------------------------
+# Under a small limit on the Haskell stack, code generation must still end:
+# with the files written, or with the run-time system's message for a stack
+# overflow and exit status 2.  A writer that evaluates the text of a file
+# while it holds the lock of the file's handle does neither: the overflow
+# is held back until the lock is released, and bsc runs on, using more and
+# more memory.  The limit at which the text of a file no longer fits depends
+# on the compiler that built bsc, so a range of limits is tried, from one
+# too small for the file to one that is ample.  The limit on CPU time ends a
+# run that would not end; the first such run ends the test.
+
+proc gen_module_ends { module limits } {
+    global bsc
+    global srcdir
+    global subdir
+    global ctest
+
+    if {$ctest != 1} { return }
+
+    bsc_initialize
+    incr_stat "gen_module_ends"
+
+    set here [absolute $srcdir]
+    cd [file join $here $subdir]
+
+    set bad ""
+    foreach limit $limits {
+        set output [make_bsc_ccomp_output_name "$module.$limit"]
+        set cmd "$bsc -no-show-timestamps -no-show-version -sim -c $module -simdir simfiles +RTS -K$limit -RTS"
+        verbose -log "Executing (gen_module_ends): $cmd >& $output" 2
+        set status [catch "exec sh -c {ulimit -t 10; exec $cmd} >& $output"]
+        set status [get_exec_status $status]
+        if { $status == 0 } { continue }
+        if { $status == 2 && [file exists $output] } {
+            set f [open $output r]
+            set text [read $f]
+            close $f
+            if { [string first "Stack space overflow" $text] != -1 } { continue }
+        }
+        set bad "$limit (status $status)"
+        break
+    }
+    cd $here
+
+    if { $bad == "" } {
+        pass "`$module' code generation ends at each stack limit"
+    } else {
+        fail "`$module' code generation should end at stack limit $bad"
+    }
+}
+
+if { $ctest == 1 } {
+
+compile_object_pass ManyDisplays.bsv mkManyDisplays
+
+mkdir simfiles
+
+set limits {}
+for {set k 100} {$k <= 600} {incr k 50} { lappend limits "${k}k" }
+gen_module_ends mkManyDisplays $limits
+
+# With the default limit the files are written
+gen_modules_pass {mkManyDisplays} {-simdir simfiles}
+files_exist { simfiles/mkManyDisplays.cxx simfiles/mkManyDisplays.h }
+
+}
+
+# -------------------------
+# The Builder printer writes the bytes of the String printer.
+# BuilderPretty.hs is a program against the bsc library, run by bluehs
+# where the testsuite has it.
+
+if { [llength [info procs bluehs_run_compare_pass]] == 0 } {
+    note "bluehs is NOT available"
+} else {
+    # Needed to initialize $bluehs when checking locally
+    bsc_initialize
+
+    if { ! [file exists "$bluehs"] } {
+        note "bluehs is NOT available"
+    } else {
+        bluehs_run_compare_pass BuilderPretty.hs
+    }
+}

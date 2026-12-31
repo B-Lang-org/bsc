@@ -1,0 +1,8 @@
+fixed documents: 88 equal, 0 different
+generated documents: 1451 equal, 0 different, 49 at a negative column
+generated documents, each mode: 1171 equal, 0 different, 29 at a negative column
+readable values: 24 equal, 0 different
+negative column: "(a\nb)\n"
+negative column: "a\nb\n"
+negative column: "x\n\ty\n"
+bytes compared: 446899, checksum e92ade101551d443
