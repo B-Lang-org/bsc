@@ -3556,7 +3556,7 @@ getModPortInfo apkg pps tifc = do
     -- construct port info for a module argument
     let
         getModArg (AAI_Port (i,t), Param v) =
-            [getPortsModArgParam i t v]
+            getPortsModArgParam i t v
         getModArg (AAI_Port (i,t), Port v mclk mrst) =
             getPortsModArgPort ptmap i t v mclk mrst
         getModArg (AAI_Clock {}, ClockArg i) =
@@ -3623,7 +3623,7 @@ getSubmodPortInfo mtifc avi = do
     let
         getModArg t (Param v) =
             let i = vName_to_id v
-            in  [getPortsModArgParam i t v]
+            in  getPortsModArgParam i t v
         getModArg t (Port v mclk mrst) =
             let i = vPort_to_id v
             in  getPortsModArgPort ptmap i t v mclk mrst
@@ -3836,8 +3836,11 @@ isSizeZero (ATAbstract c [sz]) | (c `qualEq` idInout_) = (sz == 0)
 isSizeZero _          = False
 
 
-getPortsModArgParam :: Id -> AType -> VName -> PortArgInfo
-getPortsModArgParam i t vn = (PAParam i t (getVNameString vn))
+getPortsModArgParam :: Id -> AType -> VName -> [PortArgInfo]
+getPortsModArgParam i t vn =
+    if (isSizeZero t)
+    then []
+    else [PAParam i t (getVNameString vn)]
 
 getPortsModArgPort ::
     M.Map VName IType ->
