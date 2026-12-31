@@ -374,9 +374,20 @@ getDefUses defs = foldl addDef M.empty defs
     addDef :: M.Map AId (S.Set AId) -> ADef -> M.Map AId (S.Set AId)
     addDef m0 def@(ADef def_id _ def_e _) = foldl (addUses) m0 used
       where
-        used = aVars def_e
+        -- a projection of a literal tuple uses only the selected element
+        used = aVars (projTupleSel def_e)
         addUses :: M.Map AId (S.Set AId) -> AId -> M.Map AId (S.Set AId)
         addUses m use_id = M.insertWith S.union use_id (S.singleton def_id) m
+
+
+-- Reduce the selection of an element from a literal tuple to the element
+projTupleSel :: AExpr -> AExpr
+projTupleSel (ATupleSel t e idx) =
+    case projTupleSel e of
+      -- (idx counts from 1)
+      ATuple _ es | (e':_) <- drop (fromInteger (idx - 1)) es -> projTupleSel e'
+      e' -> ATupleSel t e' idx
+projTupleSel e = e
 
 
 okUse :: AId -> AExpr -> Bool
@@ -385,6 +396,11 @@ okUse i (APrim _ _ PrimExtract [e, _, _]) = okUse i e
 okUse i (APrim _ _ _ es)                  = and (map (noUse i) es)
 okUse i (ANoInlineFunCall _ _ _ es)       = and (map (noUse i) es)
 okUse i (AFunCall _ _ _ _ es)             = and (map (noUse i) es)
+okUse i (ATuple _ es)                     = and (map (okUse i) es)
+okUse i e@(ATupleSel {})                  =
+  case projTupleSel e of
+    ATupleSel _ e' _ -> okUse i e'
+    e'               -> okUse i e'
 okUse i (ASInt _ _ _)                     = True
 okUse i (ASStr _ _ _)                     = True
 okUse i (ASPort _ _)                      = True
@@ -396,6 +412,11 @@ okUse i e                                 = internalError ("getIOProps.okUse " +
 
 noUse :: AId -> AExpr -> Bool
 noUse i (APrim _ _ _ es)     = and (map (noUse i) es)
+noUse i (ATuple _ es)        = and (map (noUse i) es)
+noUse i e@(ATupleSel {})     =
+  case projTupleSel e of
+    ATupleSel _ e' _ -> noUse i e'
+    e'               -> noUse i e'
 noUse i (ANoInlineFunCall _ _ _ es) = and (map (noUse i) es)
 noUse i (AFunCall _ _ _ _ es) = and (map (noUse i) es)
 noUse i (AMethCall _ _ _ es) = and (map (noUse i) es)

@@ -233,6 +233,13 @@ find_regexp mkAVSubmodInPath.v {
 }
 find_regexp_fail mkAVSubmodInPath.v {upd_1_p2 ->}
 find_regexp_fail mkAVSubmodInPath.v {-> upd_p2}
+find_regexp mkAVSubmodInPath.v {// upd_1_p1 +I +1$}
+find_regexp mkAVSubmodInPath.v {// upd_1_p2 +I +1 reg$}
+
+# The input put_x reaches only a register, through one field of the split
+# argument of a submodule method, so the port table marks it "reg".
+compile_verilog_pass SplitPortProps.bsv
+find_regexp mkSplitPortPropsMid.v {// put_x +I +8 reg$}
 
 # An ActionValue method whose split input port indexes a single-ported
 # combinational submodule read, with a rule using the same read port (so the
