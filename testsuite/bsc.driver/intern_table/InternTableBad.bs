@@ -1,0 +1,6 @@
+package InternTableBad where
+
+-- does not typecheck: bsc fails, and must leave a table of an earlier
+-- bsc alone (intern_table.exp)
+x :: Bool
+x = 3 + "a"

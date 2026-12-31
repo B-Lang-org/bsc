@@ -1,0 +1,9 @@
+package InternTableSurPair where
+
+-- a string that holds a high and then a low surrogate: JSON would read
+-- the two escapes back as one character, so the table is refused
+-- (intern_table.exp)
+data (WrapStr :: $ -> *) s = WrapStr
+
+a :: WrapStr "\xD800\xDC00"
+a = WrapStr
