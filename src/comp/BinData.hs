@@ -974,6 +974,7 @@ instance Bin VArgInfo where
     writeBytes (ClockArg a) = do putI 2; toBin a
     writeBytes (ResetArg a) = do putI 3; toBin a
     writeBytes (InoutArg a b c) = do putI 4; toBin a; toBin b; toBin c
+    writeBytes (SizeParam a)    = do putI 5; toBin a
     readBytes = do
         i <- getI
         case i of
@@ -983,6 +984,7 @@ instance Bin VArgInfo where
           3 -> do a <- fromBin; return (ResetArg a)
           4 -> do a <- fromBin; b <- fromBin; c <- fromBin;
                   return (InoutArg a b c)
+          5 -> do a <- fromBin; return (SizeParam a)
           n -> internalError $ "BinData.Bin(VArgInfo).readBytes: " ++ show n
 
 instance Bin VName where
@@ -1128,6 +1130,7 @@ instance Bin DefProp where
     writeBytes (DefP_Method i) = do putI 1 ; toBin i
     writeBytes (DefP_Instance i) = do putI 2 ; toBin i
     writeBytes DefP_NoCSE = putI 3
+    writeBytes DefP_LocalParam = putI 4
     readBytes = do
       select <- getI
       case select of
@@ -1135,6 +1138,7 @@ instance Bin DefProp where
         1 -> do i <- fromBin ; return $ DefP_Method i
         2 -> do i <- fromBin ; return $ DefP_Instance i
         3 -> return DefP_NoCSE
+        4 -> return DefP_LocalParam
         n -> internalError $ "BinData.Bin(DefProp).readBytes: " ++ show n
 
 -- ------------

@@ -17,6 +17,7 @@ import PreIds
 import ISyntax
 import ISyntaxSubst(tSubst)
 import ISyntaxUtil
+import ASize(ASize(..), eqASize)
 import Changed(changedOrId)
 import IExpandUtils
 import SymTab(SymTab, mustFindClass, findSClass, getAllTypes, TypeInfo(..))
@@ -126,6 +127,8 @@ eqTypeNum flags symt r@(E _ _ ecRaw _) t1 t2
         ti_result = tiResult (runTI flags False symt satisfyEq)
         result = case ti_result of
                    Right ([],_) -> True
+                   _ | kCheck r t1 == Just IKNum && kCheck r t2 == Just IKNum ->
+                       eqASize (ASize t1) (ASize t2)
                    _ -> False
     in  trace_icheck ("eqTypeNum: " ++ ppReadable t1 ++ " =?= " ++ ppReadable t2
                       ++ " preds=" ++ ppReadable (S.toList s)

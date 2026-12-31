@@ -1,0 +1,160 @@
+#
+# Tests for unconstrained KNum size-parameterized Verilog synthesis
+#
+
+# ----------
+# End-to-end Verilog compilation and simulation
+
+# 1. Core combinational ops, signed/unsigned comparisons, shifts, literals,
+#    valueOf, and Bits-derived structs/Maybe/Tuple across w = 1..128
+test_veri_only_bsv_modules BasicOpsBSV {mkBasicOps}
+if { $vtest == 1 } {
+    find_regexp mkBasicOps.v {parameter \[63 : 0\] w = 1;}
+}
+
+# 2. State primitives (RegN/RegUN/RegA, FIFO1/FIFO2, RWire, BypassWire, CReg)
+#    tested with default register inlining and with -no-inline-reg
+test_veri_only_bsv_modules StatePrimsBSV {mkStatePrims}
+if { $vtest == 1 } {
+    find_regexp mkStatePrims.v {parameter \[63 : 0\] w = 1;}
+}
+compile_verilog_pass StatePrimsBSV.bsv "" "-no-inline-reg"
+if { $vtest == 1 } {
+    link_verilog_pass {mkStatePrims.v sysStatePrimsBSV.v} sysStatePrimsBSV
+    sim_verilog sysStatePrimsBSV
+    compare_file sysStatePrimsBSV.v.out sysStatePrimsBSV.out.expected
+}
+
+# 3. Multi-parameter and nested parameterized module hierarchy + value parameter
+test_veri_only_bsv_modules MultiParamHierBSV {mkLeaf mkMid}
+if { $vtest == 1 } {
+    find_regexp mkLeaf.v {parameter \[63 : 0\] n = 1;}
+    find_regexp mkLeaf.v {parameter \[63 : 0\] m = 1;}
+    find_regexp mkLeaf.v {parameter \[n - 1 : 0\] bias = \{n\{1'b0\}\};}
+    find_regexp mkMid.v {mkLeaf #\(\.n\(w\), \.m\(w \+ 1\)}
+}
+
+# 4. Symbolic-width Inout ports and interface fields
+compile_verilog_pass ParamInoutBSV.bsv
+if { $vtest == 1 } {
+    find_regexp mkParamInout.v {parameter \[63 : 0\] w = 1;}
+    find_regexp mkParamInout.v {inout  \[w - 1 : 0\] x;}
+    find_regexp sysParamInoutBSV.v {mkParamInout #\(\.w\(1\)\)}
+    find_regexp sysParamInoutBSV.v {mkParamInout #\(\.w\(8\)\)}
+}
+
+# 5. Classic Bluespec Haskell (BH) syntax
+test_veri_only_multi ParamBH sysParamBH {mkParamBH}
+if { $vtest == 1 } {
+    find_regexp mkParamBH.v {parameter \[63 : 0\] n = 1;}
+}
+
+# 6. Symbolic-width rule guards under both Yices and STP SAT backends
+test_veri_only_bsv_modules_options SatGuardsBSV {mkSatGuard} "-sat-yices"
+test_veri_only_bsv_modules_options SatGuardsBSV {mkSatGuard} "-sat-stp"
+
+# ----------
+# Negative tests (clean user-facing errors, no internal errors)
+
+# Bluesim (-sim) is not supported yet on size-parameterized modules
+compile_object_fail_error BadBluesimBSV.bsv G0129
+
+# Numeric provisos are not supported yet
+compile_verilog_fail_error BadProvisoBSV.bsv T0043
+
+# Type-kind (a :: *) polymorphism is not supported
+compile_verilog_fail_error BadPolyTypeBSV.bsv T0043
+
+# bit_blast is not supported on size-parameterized modules
+compile_verilog_fail_error BadBitBlastBSV.bsv G0129
+
+# -synthesize backend pass is not supported on size-parameterized modules
+compile_verilog_fail_error BadBluesimBSV.bsv G0129 1 "" "-synthesize"
+
+# Size parameter name clashing with method/port name
+compile_verilog_fail_error BadPortClashBSV.bsv G0107
+
+# Symbolic-length Vector of subinterfaces is not supported
+compile_verilog_fail_error BadSymVecIfcBSV.bsv T0043
+
+# Dynamic array select/update with symbolic-width index is not supported yet
+compile_verilog_fail_error BadDynArrayBSV.bsv G0129
+
+# ----------
+# Size requirements of a module, checked at each instantiation
+
+# 7. Instances that satisfy the requirements: w = 0 where no signal has the
+#    width w, two case-arm literals that coincide at width 1, a shift count
+#    of symbolic width, a requirement that comes from a child, a negative
+#    literal and selects at constant indices
+test_veri_only_bsv_modules SizeReqsBSV {mkReqInc mkReqPick mkReqShift mkReqPtr mkReqMid mkReqSel}
+
+# 8. A size-parameterized module from another package, read from its .bo
+compile_verilog_pass SizeReqLeaf.bsv
+test_veri_only_bsv_modules SizeReqImportBSV {mkLeafReq}
+compile_verilog_fail_error BadSizeReqImportBSV.bsv G0130
+
+# An instantiation at a size that the module cannot have: a port of width
+# 0, a width of TLog#(1), a comparison that was decided for a positive size,
+# a requirement that comes from a child, a constant select beyond the source
+# or wider than the result, and a power of two beyond 64 bits
+foreach variant {ZERO_PORT ZERO_LOG ASSUMED_POS PARENT SELECT RESULT EXP} {
+    compile_verilog_fail_error BadSizeReqBSV.bsv G0130 1 "" "-D $variant"
+}
+# An Integer subtraction that is negative for some sizes
+compile_verilog_fail_error BadSizeReqBSV.bsv G0013 1 "" "-D SUB"
+
+# A state instance with the name of the size parameter
+compile_verilog_fail_error BadParamInstClashBSV.bsv G0027
+compile_verilog_fail_error BadParamInstClashBSV.bsv G0027 1 "" "-no-inline-reg"
+
+# A numeric type without a variable that has no value
+compile_verilog_fail_error BadNoValueTypeBSV.bsv G0146
+compile_verilog_fail_error BadNoValueTypeBSV.bsv G0146 1 "" "-D LOG0"
+compile_verilog_fail_error BadNoValueTypeBSV.bsv G0146 1 "" "-D REG"
+
+# Verilog-95 output is not supported on size-parameterized modules
+compile_verilog_fail_error BadBluesimBSV.bsv G0129 1 "" "-v95"
+
+# -opt-mux-expand leaves a mux with a symbolic size unexpanded
+compile_verilog_pass SatGuardsBSV.bsv "" "-opt-mux-expand"
+
+# A numeric type parameter that no port or interface width depends on
+compile_verilog_fail_error BadPhantomParamBSV.bsv T0043
+compile_verilog_fail_error BadPhantomIfcBSV.bsv T0008
+
+# Two interface types whose names and arguments give the same text when
+# they are joined with underscores
+compile_verilog_pass IfcNameClashBSV.bsv
+
+# A size with a bit-vector type as the parameter of an imported module
+compile_verilog_pass ParamBVIBSV.bsv
+if { $vtest == 1 } {
+    find_regexp mkParamBVI.v {\.P\(w\[7:0\]\)}
+}
+
+# Bluetcl: ports and size parameters of size-parameterized modules
+compile_verilog_pass ParamInoutBSV.bsv "" "-elab"
+compile_verilog_pass MultiParamHierBSV.bsv "" "-elab"
+if { $vtest == 1 } {
+    bluetcl_run_compare_pass ports.tcl
+}
+
+# ----------
+# Other constructs at a symbolic width
+
+# 9. Multiply, divide, modulo and shifts by a count of symbolic width
+test_veri_only_bsv_modules MulDivBSV {mkMulDiv}
+
+# 10. Split method ports whose fields have symbolic widths
+test_veri_only_multi SplitPortsParamBH sysSplitPortsParamBH {mkSplitParam}
+if { $vtest == 1 } {
+    find_regexp mkSplitParam.v {input  \[n - 1 : 0\] put_1_lo;}
+    find_regexp mkSplitParam.v {input  \[n : 0\] put_1_hi;}
+    find_regexp mkSplitParam.v {output \[n - 1 : 0\] get_lo;}
+}
+
+# The dumps for the logic back ends are not supported on size-parameterized
+# modules
+compile_verilog_fail_error BadBluesimBSV.bsv G0129 1 "" "-ddumpLambdaCalculus"
+compile_verilog_fail_error BadBluesimBSV.bsv G0129 1 "" "-ddumpSAL"

@@ -1,0 +1,9 @@
+package BitWidthNoValue where
+
+-- a register whose width has no value
+{-# verilog sysBitWidthNoValue #-}
+sysBitWidthNoValue :: Module Empty
+sysBitWidthNoValue = module
+    r :: Reg (Bit (TSub 3 5)) <- mkReg 0
+    rules
+        "r": when True ==> r := r + 1

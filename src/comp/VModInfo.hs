@@ -4,7 +4,7 @@ module VModInfo(VModInfo, mkVModInfo,
                 vName, vClk, vRst, vArgs, vFields, vSched, vPath,
                 VName(..), VPort, VSchedInfo, VMethodConflictInfo,
                 VPathInfo(..), VeriPortProp(..),
-                VArgInfo(..), isParam, isPort, isClock, isReset, isInout,
+                VArgInfo(..), isParam, isSizeParam, isPort, isClock, isReset, isInout,
                 VFieldInfo(..), vfMethodArgPorts,
                 VClockInfo(..), InputClockInf, OutputClockInf,
                 VOscPort, VInputGatePort, VOutputGatePort,
@@ -175,7 +175,8 @@ instance NFData VPathInfo where
 -- describes what an argument to a Verilog module is
 -- note that because of Param vs. Port, vNParam is no longer required
 -- XXX Port could contain field for the default value?
-data VArgInfo = Param VName    -- named module parameter
+data VArgInfo = Param VName      -- named value module parameter
+              | SizeParam VName  -- named numeric type (size) module parameter
               -- named module port, with associated clock and reset
               | Port VPort (Maybe Id) (Maybe Id)
               | ClockArg Id    -- named clock
@@ -185,8 +186,13 @@ data VArgInfo = Param VName    -- named module parameter
               deriving (Show, Ord, Eq, Generic.Data, Generic.Typeable)
 
 isParam :: VArgInfo -> Bool
-isParam (Param {}) = True
-isParam _ = False
+isParam (Param {})     = True
+isParam (SizeParam {}) = True
+isParam _              = False
+
+isSizeParam :: VArgInfo -> Bool
+isSizeParam (SizeParam {}) = True
+isSizeParam _              = False
 
 isPort :: VArgInfo -> Bool
 isPort (Port {}) = True
@@ -205,10 +211,11 @@ isInout (InoutArg {}) = True
 isInout _ = False
 
 getVArgInfoName :: VArgInfo -> Id
-getVArgInfoName (Param vn)    = vName_to_id vn
-getVArgInfoName (Port vp _ _) = vName_to_id (fst vp)
-getVArgInfoName (ClockArg i)  = i
-getVArgInfoName (ResetArg i)  = i
+getVArgInfoName (Param vn)        = vName_to_id vn
+getVArgInfoName (SizeParam vn)    = vName_to_id vn
+getVArgInfoName (Port vp _ _)     = vName_to_id (fst vp)
+getVArgInfoName (ClockArg i)      = i
+getVArgInfoName (ResetArg i)      = i
 getVArgInfoName (InoutArg vn _ _) = vName_to_id vn
 
 getVArgPortClock :: VArgInfo -> Maybe Id
@@ -230,6 +237,7 @@ getVArgInoutReset _ = internalError ("getVArgInoutReset: not an inout")
 
 instance NFData VArgInfo where
     rnf (Param x) = rnf x
+    rnf (SizeParam x) = rnf x
     rnf (Port x1 x2 x3) = rnf3 x1 x2 x3
     rnf (ClockArg x) = rnf x
     rnf (ResetArg x) = rnf x
@@ -237,6 +245,7 @@ instance NFData VArgInfo where
 
 instance PPrint VArgInfo where
     pPrint d p (Param x) = text "param " <> pPrint d 0 x <> text ";"
+    pPrint d p (SizeParam x) = text "sizeparam " <> pPrint d 0 x <> text ";"
     pPrint d p (Port x mclk mrst) =
         text "port " <> pPrint d 0 x <+>
         ppMClk d mclk <+> ppMRst d mrst <>

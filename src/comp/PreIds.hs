@@ -359,10 +359,11 @@ idAttributes = prelude_id_no fsAttributes
 idSetStateAttribAt :: Position -> Id
 idSetStateAttribAt pos = prelude_id pos fsSetStateAttrib
 
-idType, idTypeOf, idSavePortType, idPrintType :: Id
+idType, idTypeOf, idSavePortType, idChkSizeReq, idPrintType :: Id
 idType = prelude_id_no fsType
 idTypeOf = prelude_id_no fsTypeOf
 idSavePortType = prelude_id_no fsSavePortType
+idChkSizeReq = prelude_id_no fsChkSizeReq
 idPrintType = prelude_id_no fsPrintType
 
 -- | Abstract type for implicit conditions

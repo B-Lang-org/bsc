@@ -120,8 +120,8 @@ type MethPortBlob = [(AExpr, Maybe [ARuleId])]
 -- The ASPackage output has the following fields:
 --   mi       = unchanged
 --   fmod     = unchanged
---   param_inputs = the module parameters =
---       size parameters (size_ps) plus module arg params (from "args")
+--   size_params  = unchanged (the numeric size parameters, size_ps)
+--   param_inputs = the module arg params (from "args")
 --   schedule = unchanged (from the ScheduleInfo)
 --   exps = exported wires (the outputs of the ifc) =
 --       aState finds the AIDefs in "ifc" and removes the RDYs if alwaysReady.
@@ -247,12 +247,8 @@ aState' flags pps schedule_info apkg = do
         (param_args, port_args, inout_args) =
             getAPackageParamsPortsAndInouts apkg
 
-        -- aspkg input parameters (other than size parameters)
-        param_inputs =
-            -- XXX size parameters are bit-32?
-            [ (p, aTNat) | p <- size_ps ] ++
-            -- module arguments declared as parameters
-            param_args
+        -- aspkg input value parameters (size parameters live in aspkg_size_params)
+        param_inputs = param_args
 
         -- input wires (drop zero-width ports, which emit no hardware
         -- port and must not collide with non-zero port names)
@@ -558,7 +554,7 @@ aState' flags pps schedule_info apkg = do
     -- create the signal Id info for the ASPackage
     let signal_info =
             ASPSignalInfo {
-                aspsi_inputs = map fst (param_args ++ port_args ++ inout_args),
+                aspsi_inputs = size_ps ++ map fst (param_args ++ port_args ++ inout_args),
 
                 aspsi_output_clks  = map mkSIClockTuple clk_blob,
                 aspsi_output_rsts  = rstn_exps,
@@ -593,6 +589,7 @@ aState' flags pps schedule_info apkg = do
 
     let res =  ASPackage { aspkg_name            = mi,
                            aspkg_is_wrapped      = fmod,
+                           aspkg_size_params     = size_ps,
                            aspkg_parameters      = param_inputs,
                            aspkg_outputs         = outputIds,
                            aspkg_inputs          = inputIds,
@@ -631,7 +628,8 @@ aState' flags pps schedule_info apkg = do
 
     let port_ids = map fst outputIds ++
                    map fst inputIds ++
-                   map fst param_inputs
+                   map fst param_inputs ++
+                   size_ps
         --orig_def_ids = map adef_objid ds
         state_inst_ids = map avi_vname vs
 

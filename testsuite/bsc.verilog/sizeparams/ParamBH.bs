@@ -1,0 +1,41 @@
+package ParamBH(ParamBHIfc(..), mkParamBH, sysParamBH) where
+
+interface ParamBHIfc n =
+    put :: Bit n -> Action
+    get :: (Bit n, Bool)
+    wid :: Bit 32
+
+{-# verilog mkParamBH #-}
+mkParamBH :: Module (ParamBHIfc n)
+mkParamBH =
+  module
+    r :: Reg (Bit n) <- mkReg 0
+    v :: Reg Bool    <- mkReg False
+    interface
+      put x = action
+        r := x + 1
+        v := True
+      get = (r, v)
+      wid = fromInteger (valueOf n)
+
+{-# verilog sysParamBH #-}
+sysParamBH :: Module Empty
+sysParamBH =
+  module
+    u1  :: ParamBHIfc 1  <- mkParamBH
+    u8  :: ParamBHIfc 8  <- mkParamBH
+    u16 :: ParamBHIfc 16 <- mkParamBH
+    step :: Reg (Bit 2)  <- mkReg 0
+    rules
+      "step0": when step == 0 ==> action
+        u1.put 0
+        u8.put 8'h2A
+        u16.put 16'h1234
+        step := 1
+      "step1": when step == 1 ==> action
+        let ok = u1.get  == (1, True)       && u1.wid  == 1
+              && u8.get  == (8'h2B, True)   && u8.wid  == 8
+              && u16.get == (16'h1235, True) && u16.wid == 16
+        $display "ParamBH: %s" (if ok then "PASS" else "FAIL")
+        step := 2
+      "done": when step == 2 ==> $finish 0

@@ -1158,6 +1158,7 @@ tclModule ["methodconditions", modname] = do
            doProp (DefP_Method i) = [ tagStr "method" (getIdBaseString i) ]
            doProp (DefP_Instance i) = [ tagStr "instance" (getIdBaseString i) ]
            doProp DefP_NoCSE = []
+           doProp DefP_LocalParam = []
            convert :: ADef -> HTclObj
            convert (ADef i _t e ps) =
                 TLst $ [ TStr (getIdBaseString i)
@@ -3512,7 +3513,7 @@ data PortArgInfo =
   | PAPort Id AType (String, IType) (Maybe Id) (Maybe Id)
   | PAClock Id (Maybe ((String, IType), Maybe (String, IType)))
   | PAReset Id (Maybe (String, IType)) (Maybe Id)
-  | PAInout Id Integer (String, IType) (Maybe Id) (Maybe Id)
+  | PAInout Id ASize (String, IType) (Maybe Id) (Maybe Id)
 
 
 getModPortInfo :: APackage -> [PProp] -> Type ->
@@ -3564,12 +3565,16 @@ getModPortInfo apkg pps tifc = do
         getModArg (AAI_Reset {}, ResetArg i) =
             [getPortsModArgReset in_rstinfo i]
         getModArg (AAI_Inout i sz, InoutArg vn mclk mrst) =
-            getPortsModArgInout ptmap i (aSizeConcrete "bluetcl.getModArg" sz) vn mclk mrst
+            getPortsModArgInout ptmap i sz vn mclk mrst
         getModArg a = internalError ("getModArg: unexpected arg combo: " ++
                                      ppReadable a)
 
+    -- the numeric size parameters are not among the inputs of the package
+    let size_params = [ PAParam i aTSize (getIdBaseString i)
+                      | i <- apkg_size_params apkg ]
+
     return
-        (concatMap getModArg inps,
+        (size_params ++ concatMap getModArg inps,
          concatMap getIfcHier ifc_hier)
 
 
@@ -3624,6 +3629,9 @@ getSubmodPortInfo mtifc avi = do
         getModArg t (Param v) =
             let i = vName_to_id v
             in  [getPortsModArgParam i t v]
+        getModArg t (SizeParam v) =
+            let i = vName_to_id v
+            in  [getPortsModArgParam i t v]
         getModArg t (Port v mclk mrst) =
             let i = vPort_to_id v
             in  getPortsModArgPort ptmap i t v mclk mrst
@@ -3634,7 +3642,7 @@ getSubmodPortInfo mtifc avi = do
         getModArg t (InoutArg vn mclk mrst) =
             let sz = case t of
                        (ATAbstract c [n])
-                           | c `qualEq` idInout_ -> aSizeConcrete "bluetcl.getModArg" n
+                           | c `qualEq` idInout_ -> n
                        _ -> internalError ("getModArg: " ++
                                            "bad Inout type: " ++
                                            ppReadable t)
@@ -3864,9 +3872,9 @@ getPortsModArgReset in_rstinfo i =
 
 getPortsModArgInout ::
     M.Map VName IType ->
-    Id -> Integer -> VName -> Maybe Id -> Maybe Id -> [PortArgInfo]
+    Id -> ASize -> VName -> Maybe Id -> Maybe Id -> [PortArgInfo]
 getPortsModArgInout ptmap i sz vn mclk mrst =
-    if (sz == 0)
+    if (sz == SizeConst 0)
     then []
     else [PAInout i sz (getVNameType ptmap vn) mclk mrst]
 
@@ -4027,13 +4035,14 @@ dispMPortWithType s mport =
 
 -- display AType
 dispSize :: AType -> [HTclObj]
-dispSize (ATBitC sz) = [tagInt "size" (fromInteger sz)]
-dispSize (ATBit sz)  = [tagStr "size" (ppString sz)]
-dispSize _           = []
+dispSize (ATBit sz) = [dispNSize sz]
+dispSize _          = []
 
--- display a numeric size
-dispNSize :: Integer -> HTclObj
-dispNSize sz = tagInt "size" (fromInteger sz)
+-- display a numeric size; one that depends on a size parameter of the
+-- module is shown as a numeric type
+dispNSize :: ASize -> HTclObj
+dispNSize (SizeConst sz) = tagInt "size" (fromInteger sz)
+dispNSize sz = tagStr "size" (pfpString (iToCT (aSizeToIType sz)))
 
 
 -- display module arguments

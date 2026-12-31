@@ -111,6 +111,7 @@ data PrimOp =
 
         | PrimError
         | PrimGenerateError
+        | PrimChkSizeReq
         | PrimMessage
         | PrimWarning
         | PrimPoisonedDef
@@ -380,6 +381,7 @@ toPrim i = tp (getIdBaseString i)                -- XXXXX
         tp "primError" = PrimError
         tp "primPoisonedDef" = PrimPoisonedDef
         tp "primGenerateError" = PrimGenerateError
+        tp "primChkSizeReq" = PrimChkSizeReq
         tp "primMessage" = PrimMessage
         tp "primWarning" = PrimWarning
         tp "primDynamicError" = PrimDynamicError
@@ -706,6 +708,7 @@ instance NFData PrimOp where
     rnf PrimRange = ()
     rnf PrimError = ()
     rnf PrimGenerateError = ()
+    rnf PrimChkSizeReq = ()
     rnf PrimMessage = ()
     rnf PrimWarning = ()
     rnf PrimPoisonedDef = ()

@@ -34,7 +34,9 @@ evalAExprToInteger valfn exprfn methfn (ASDef _ i) =
 evalAExprToInteger valfn exprfn methfn e@(APrim _ _ op args) =
     let (errs,vs) = separate $ map (evalAExprToInteger valfn exprfn methfn) args
     in if (null errs)
-       then evalPrim op (getOpSizes op e) vs
+       then case getOpSizes op e of
+              Just ss -> evalPrim op ss vs
+              Nothing -> Left $ "evalAExprToInteger: symbolic size in " ++ (ppReadable e)
        else Left $ unlines errs
 evalAExprToInteger valfn exprfn methfn e@(AMethCall t oid mid []) =
     let alts = [ ASDef t i | i <- methfn (oid,mid) ]
@@ -65,32 +67,39 @@ evalPrim op ss vs = use asInteger (primResult op ss (map I vs)) op
 
 -- See Prim.hs::evalIntPrimToBool
 boolOps :: [PrimOp]
-boolOps = [ PrimEQ, PrimULE, PrimULT, PrimSLE, PrimSLT
+boolOps = [ PrimEQ, PrimEQ3, PrimULE, PrimULT, PrimSLE, PrimSLT
           , PrimBNot, PrimBAnd, PrimBOr
           , PrimIntegerEQ, PrimIntegerLE, PrimIntegerLT
           ]
 
 -- An unused size, which will generate an error if it is ever actually used
 unused :: Integer
-unused = internalError "size parameter used unexpectedly"
+unused = internalError "APrims: size parameter used unexpectedly"
 
--- Get the list of size parameters needed to evaluate a primitive.
--- These must match the patterns in Prim.hs
-getOpSizes :: PrimOp -> AExpr -> [Integer]
-getOpSizes PrimMul     e = [unused, unused, sz e]
-getOpSizes PrimQuot    e = [sz e, unused]
-getOpSizes PrimRem     e = [unused, sz e]
-getOpSizes PrimSL      e = [sz e, unused]
-getOpSizes PrimSRL     e = [sz e, unused]
-getOpSizes PrimSRA     e = [sz e, unused]
-getOpSizes PrimZeroExt _ = [unused, unused, unused]
-getOpSizes PrimSignExt e = [unused, sz ((ae_args e)!!0), sz e]
-getOpSizes PrimTrunc   e = [unused, sz e, unused]
-getOpSizes PrimExtract e = [sz ((ae_args e)!!0), unused, sz e]
-getOpSizes PrimConcat  e = [sz ((ae_args e)!!0), sz ((ae_args e)!!1), sz e]
-getOpSizes PrimSelect  e = internalError $ "APrims: PrimSelect should not occur"
-getOpSizes _           e = [sz e]  -- by default just give the result size
+-- Get the list of concrete size parameters needed to evaluate a primitive.
+-- These must match the patterns in Prim.hs. Returns Nothing if any required
+-- width is symbolic or the argument count does not match.
+getOpSizes :: PrimOp -> AExpr -> Maybe [Integer]
+getOpSizes PrimMul     e = (\s -> [unused, unused, s]) <$> sz e
+getOpSizes PrimQuot    e = (\s -> [s, unused]) <$> sz e
+getOpSizes PrimRem     e = (\s -> [unused, s]) <$> sz e
+getOpSizes PrimSL      e = (\s -> [s, unused]) <$> sz e
+getOpSizes PrimSRL     e = (\s -> [s, unused]) <$> sz e
+getOpSizes PrimSRA     e = (\s -> [s, unused]) <$> sz e
+getOpSizes PrimZeroExt _ = Just [unused, unused, unused]
+getOpSizes PrimSignExt (APrim _ ty _ [a]) =
+    (\s1 s2 -> [unused, s1, s2]) <$> sz a <*> sz ty
+getOpSizes PrimTrunc   e = (\s -> [unused, s, unused]) <$> sz e
+getOpSizes PrimExtract (APrim _ ty _ [a, _, _]) =
+    (\s1 s2 -> [s1, unused, s2]) <$> sz a <*> sz ty
+getOpSizes PrimConcat  (APrim _ ty _ [a, b]) =
+    (\s1 s2 s3 -> [s1, s2, s3]) <$> sz a <*> sz b <*> sz ty
+getOpSizes PrimSelect  _ = internalError "APrims: PrimSelect should not occur"
+getOpSizes op (APrim _ _ _ (a:_))
+    | op `elem` [PrimEQ, PrimEQ3, PrimULE, PrimULT, PrimSLE, PrimSLT] =
+        (:[]) <$> sz a
+getOpSizes _           e = (:[]) <$> sz e
 
-sz :: AExpr -> Integer
-sz = aSizeC "APrims.getOpSizes"
+sz :: ATypeC a => a -> Maybe Integer
+sz = concreteSize . aSize
 

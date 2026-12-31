@@ -3140,8 +3140,10 @@ characteristics:
   module type that can be defined with \te{ModuleCollect} (see
   {\LibRefGuide});
 
-\item Its interface must be fully specified; there can be no
-polymorphic types in the interface;
+\item Its interface must be fully specified, except for numeric types
+that are sizes: there can be no polymorphic value types in the
+interface, and a numeric type variable becomes a size parameter of the
+generated Verilog module (see below);
 
 \item Its interface is a type whose methods and subinterfaces are all
 convertible to wires (see Section \ref{sec-modargument}).
@@ -3214,10 +3216,9 @@ section
 
 Based on the specific type parameter given to the \texttt{ArithIO}
 interface, the code required to implement \texttt{mkGCD} will differ.
-Since the {\bsc} compiler does not create "parameterized" Verilog, in
-order for a module to be synthesizable, the associated interface must
-be fully specified (i.e not polymorphic).  If the \texttt{mkGCD}
-module is annotated for code generation \emph{as is}
+The {\bsc} compiler creates "parameterized" Verilog only for sizes.
+If the interface of a module that is annotated for code generation
+has a numeric type variable, as in
 
 \begin{verbatim}
    (* synthesize *)
@@ -3226,7 +3227,27 @@ module is annotated for code generation \emph{as is}
    endmodule
 \end{verbatim}
 
-and we then run the compiler, we get the following error message.
+the generated Verilog module has a parameter with the name of the
+variable, declared as \texttt{parameter [63 : 0] size\_t = 1;}, and
+the widths of its ports and signals are expressions over that
+parameter.  Such a module cannot have provisos, and it can only be
+generated for Verilog.  The module is elaborated once, for all sizes,
+so a condition on a size that elaboration relies on becomes a
+requirement of the module: each signal whose width depends on a size
+parameter must be at least 1 bit wide, a bit selection at a constant
+index must be within the vector, and a numeric type function such as
+\texttt{TSub} or \texttt{TLog} must have a value.  The requirements are
+checked for each instantiation of the module in a {\BSV} design, and an
+instantiation that does not meet them is reported with the error
+G0130.  They are not checked when the module is instantiated from
+hand-written Verilog.  An integer literal whose width is a size
+parameter means its value modulo $2^w$.
+
+In order for a module to be synthesizable with a type variable that
+is not numeric, the associated interface must be fully specified (i.e
+not polymorphic).  If the interface of \texttt{mkGCD} were
+\texttt{ArithIO\#(a\_type)} and we then ran the compiler, we would
+get the following error message.
 
 \begin{verbatim}
    Error: "GCD.bsv", line 7, column 8: (T0043)

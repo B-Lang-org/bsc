@@ -54,6 +54,7 @@ module ASyntax(
         aRuleName,
         aRulePred,
         aTNat,
+        aTSize,
         aTAction,
         aTClock,
         aTReset,
@@ -90,6 +91,7 @@ module ASyntax(
         dropScheduleIds,
         dropSchedulerIds,
         aNat,
+        aSizeNat,
         AForeignCall(..),
         AForeignBlock,
         PPrintExpand(..),
@@ -255,10 +257,9 @@ data ASPackage = ASPackage {
          aspkg_name :: AId,
         -- module wrapped around a pure function with pragma no-inline
         aspkg_is_wrapped :: Bool,
-        -- parameters (names in Verilog)
-        -- (i.e. module args generated as params, size parameters)
-        -- XXX there are no size parameters because we don't support
-        -- XXX synthesis of size-polymorphic modules
+        -- numeric type (size) parameters (names in Verilog)
+        aspkg_size_params :: [AId],
+        -- parameters (names in Verilog: size parameters followed by value parameters)
         aspkg_parameters :: [AInput],
         -- package outputs (output clocks/resets, method results/RDY)
         aspkg_outputs :: [AOutput],
@@ -288,8 +289,8 @@ data ASPackage = ASPackage {
         deriving (Eq, Show)
 
 instance NFData ASPackage where
-    rnf (ASPackage n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14) =
-        rnf14 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14
+    rnf (ASPackage n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15) =
+        rnf15 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15
 
 data ASPSignalInfo = ASPSignalInfo {
         -- input params, ports, clocks, and resets are all in one list
@@ -479,10 +480,11 @@ instance HasPosition AType where
 pattern ATBitC :: Integer -> AType
 pattern ATBitC n = ATBit (SizeConst n)
 
-aTZero, aTBool, aTNat :: AType
+aTZero, aTBool, aTNat, aTSize :: AType
 aTZero = ATBitC 0
 aTBool = ATBitC 1
 aTNat = ATBitC 32
+aTSize = ATBitC 64
 
 aTAction, aTClock, aTReset :: AType
 aTAction = ATAbstract idPrimAction []
@@ -1328,6 +1330,9 @@ aXSBool b = aSBool b
 aNat :: Integer -> AExpr
 aNat i = ASInt defaultAId aTNat (ilDec i)
 
+aSizeNat :: Integer -> AExpr
+aSizeNat i = ASInt defaultAId aTSize (ilDec i)
+
 
 aTrue :: AExpr
 aTrue = aSBool True
@@ -1418,7 +1423,7 @@ ppVTI :: PDetail -> (VModInfo, [AExpr], [(AId, Integer)]) -> Doc
 ppVTI d (vi, es, ns) = sep [pPrint d 0 (vName vi), pPrint d 0 vi, pPrint d 0 es, pPrint d 0 ns]
 
 instance PPrint ASPackage where
-    pPrint d p pack@(ASPackage mi fmod ps exps is ios ss sos ds iods fs ws ids cmap) =
+    pPrint d p pack@(ASPackage mi fmod _sps ps exps is ios ss sos ds iods fs ws ids cmap) =
         (text "ASPackage" <+> ppId d mi <> if fmod then text " -- function" else text "") $+$
         text "-- ASPackage parameters" $+$
         (text "" <+> sep (map (pPrint d 0) ps) <> text ";") $+$

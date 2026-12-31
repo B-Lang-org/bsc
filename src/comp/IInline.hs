@@ -62,6 +62,7 @@ iInlineS True imod@(IModule { imod_local_defs = ds,
         simple (ICon _ (ICMethArg { })) = True
         simple (ICon _ (ICModPort { })) = True
         simple (ICon _ (ICModParam { })) = True
+        simple (ICon _ (ICSize { })) = True
         simple (ICon _ (ICStateVar { })) = True
         simple (ICon _ (ICValue { })) = True
         simple (ICon _ (ICInt { })) = True
