@@ -1,0 +1,61 @@
+#!/bin/sh
+
+#
+#  This file is part of the Yices SMT Solver.
+#  Copyright (C) 2017 SRI International.
+#
+#  Yices is free software: you can redistribute it and/or modify
+#  it under the terms of the GNU General Public License as published by
+#  the Free Software Foundation, either version 3 of the License, or
+#  (at your option) any later version.
+#
+#  Yices is distributed in the hope that it will be useful,
+#  but WITHOUT ANY WARRANTY; without even the implied warranty of
+#  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#  GNU General Public License for more details.
+#
+#  You should have received a copy of the GNU General Public License
+#  along with Yices.  If not, see <http://www.gnu.org/licenses/>.
+#
+# Adapted from yices2 utils/make_source_version at f705557b on 2026-12-16
+# to use the source commit date and replace the output atomically.
+
+set -eu
+export LC_ALL=C TZ=UTC0
+
+if [ "$#" -ne 5 ]; then
+    echo "Usage: $0 <template> <result> <version> <mode> <arch>" >&2
+    exit 2
+fi
+template=$1
+result=$2
+version=$3
+mode=$4
+arch=$5
+
+# An export nested in another checkout must not inherit its revision.
+date=unknown
+rev=unknown
+if [ -e .git ] && git_vars=$(git rev-parse --local-env-vars 2>/dev/null); then
+    unset $git_vars
+    stamp=$(git --git-dir=.git --work-tree=. --no-replace-objects log -1 \
+        --no-show-signature --no-notes --no-color --date=short \
+        --format='%cd %H' HEAD 2>/dev/null) || stamp=
+    if expr "$stamp" : '[0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\} [0-9a-f]\{40\}$' >/dev/null; then
+        date=${stamp% *}
+        rev=${stamp#* }
+    fi
+fi
+
+tmp=$(mktemp "$result.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+sed -e "s/YICES_VERSION/$version/g" -e "s/YICES_COMPILATION_DATE/$date/g" \
+    -e "s/REVISION/$rev/g" -e "s/YICES_ARCH/$arch/g" -e "s/YICES_BUILD_MODE/$mode/g" \
+    "$template" > "$tmp"
+
+# An unchanged stamp must not trigger recompilation.
+test -s "$tmp"
+if ! cmp -s "$tmp" "$result"; then
+    mv -f "$tmp" "$result"
+fi
