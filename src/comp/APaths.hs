@@ -107,7 +107,7 @@ import ErrorMonad(ErrorMonad(..), convErrorMonadToIO)
 import PFPrint
 import Flags(Flags)
 import ASyntax
-import ASyntaxUtil(argInputPorts, isNonZeroSizedAType)
+import ASyntaxUtil(argInputPorts, genKindExprs, isNonZeroSizedAType, tsortADefs)
 import Error(internalError, EMsg, ErrMsg(..), ErrorHandle)
 import VModInfo(vPath, vFields, vArgs,
                 VPathInfo(..), VName(..), VFieldInfo(..),
@@ -118,7 +118,7 @@ import VModInfo(vPath, vFields, vArgs,
 import Pragma
 import Control.Monad(when)
 import Data.Maybe(isJust, isNothing, fromJust)
-import Data.List(partition, genericIndex, genericLength)
+import Data.List(partition, genericIndex, genericLength, foldl')
 import Id(unQualId, getIdBaseString)
 import Eval
 import Position(getPosition)
@@ -127,7 +127,7 @@ import qualified Data.Set as S
 
 import GraphWrapper
 
-import Util(itos, snd3, concatUnzip, concatUnzip3)
+import Util(itos, snd3, concatUnzip, concatUnzip3, stableOrdNub)
 import Debug.Trace(traceM)
 import IOUtil(progArgs)
 
@@ -1376,6 +1376,21 @@ findEdges env (ASReset _ _) = ([],[],[]) -- XXX recurse into the rst?
 findEdges env (ASInout _ _) = ([],[],[])
 -- output osc, gate, and reset
 findEdges env (AMGate _ i c) = ([PNStateClkGate i c], [], [])
+findEdges env (AGenFor _ gv _ kind body lds) =
+    let (initNs, initEs, initMs) = concatUnzip3 (map (findEdges env) (genKindExprs kind))
+        env0 = M.insert gv [] $ case kind of
+                 AGKFold { agk_acc_var = av } -> M.insert av initNs env
+                 AGKPack {}                   -> env
+        -- A loop-local definition is not a node of the graph: its entry is
+        -- the list of the nodes that it depends on.  The list is kept free
+        -- of repeats, or a chain of definitions that each use the one
+        -- before twice would double it at every link.
+        step (eMap, revEs, revMs) (ADef li _ le _) =
+            let (lNs, lEs, lMs) = findEdges eMap le
+            in  (M.insert li (stableOrdNub lNs) eMap, lEs : revEs, lMs : revMs)
+        (env1, revEss, revMss) = foldl' step (env0, [initEs], [initMs]) (tsortADefs lds)
+        (bNs, bEs, bMs) = findEdges env1 body
+    in  (stableOrdNub (initNs ++ bNs), concat (reverse (bEs : revEss)), concat (reverse (bMs : revMss)))
 
 -- ====================================
 

@@ -13,8 +13,9 @@ import Id
 import Position
 import ISyntax
 import ASyntax
-import ASyntaxUtil(clog2FunName)
+import ASyntaxUtil(clog2FunName, genKindExprs, aSubst)
 import VModInfo
+import BackendNamingConventions(isRegVName)
 import Prim
 
 -- ==========
@@ -94,11 +95,24 @@ checkParams (inst, svar) =
         -- check a single param
         checkParam :: (Integer, VArgInfo, IExpr a) -> [EMsg]
         checkParam (n, varginfo, expr) | isParam varginfo =
-            if (not (isConstIExpr expr))
-            then let port_name = getIdString (getVArgInfoName varginfo)
-                     inst_name = getIdString inst
-                 in  [(pos, EModParameterDynamic inst_name port_name)]
-            else []
+            let port_name = getIdString (getVArgInfoName varginfo)
+                inst_name = getIdString inst
+                -- The reset value of a register is a port of the register in
+                -- the generated Verilog, so a net can drive it.  A parameter
+                -- of any other instance takes a constant expression only,
+                -- and the value of a generate loop is a net.
+                isRegInit = isRegVName (vName (isv_vmi svar)) && port_name == "init"
+            in  if (not (isConstIExpr expr))
+                then [(pos, EModParameterDynamic inst_name port_name)]
+                else if hasGenLoopIExpr expr && not isRegInit
+                then [(pos, ESizePolyUnsupported
+                              ("A value that is computed by a loop over a symbolic-length Vector" ++
+                               " as the parameter " ++ port_name ++
+                               " of the instance " ++ inst_name)
+                              []
+                              ("Compute the value from the size parameters without a Vector," ++
+                               " or pass it through a port of the instance."))]
+                else []
         checkParam _ = []
     in
         concatMap checkParam triples
@@ -143,6 +157,13 @@ isConstIExpr (IAps f _ es) =
 isConstIExpr _ = False
 
 
+-- whether an expression contains a generate loop (PrimGenPack, PrimGenFold)
+hasGenLoopIExpr :: IExpr a -> Bool
+hasGenLoopIExpr (IAps (ICon _ (ICPrim _ p)) _ _)
+    | p == PrimGenPack || p == PrimGenFold = True
+hasGenLoopIExpr (IAps f _ es) = hasGenLoopIExpr f || any hasGenLoopIExpr es
+hasGenLoopIExpr _ = False
+
 isConstIExprFunc :: IExpr a -> Bool
 -- XXX this should check for only prims which can be turned into
 -- XXX acceptable Verilog primitives, and return False for others
@@ -182,6 +203,10 @@ isConstAExpr ps (APrim { aprim_prim = op, ae_args = es }) =
     (isConstOp op && all (isConstAExpr ps) es)
 isConstAExpr ps (AFunCall _ _ fn False es) | fn == clog2FunName =
     all (isConstAExpr ps) es
+isConstAExpr ps (AGenFor _ _ _ kind body lds) =
+    let ldMap = M.fromList [ (i, aSubst ldMap e) | ADef i _ e _ <- lds ]
+    in  all (isConstAExpr ps) (genKindExprs kind) &&
+        isConstAExpr ps (aSubst ldMap body)
 isConstAExpr _ _ = False
 
 

@@ -484,6 +484,7 @@ isSimple c (ASClock { })        = internalError("AExpand.isSimple ASClock unexpe
 isSimple c (ASReset { })        = internalError("AExpand.isSimple ASReset unexpected")
 isSimple c (ASInout { })        = internalError("AExpand.isSimple ASInout unexpected")
 isSimple c (AMGate { })         = True
+isSimple _ (AGenFor { })        = False
 
 
 -- ==============================
@@ -567,6 +568,7 @@ getExprSize (ASClock {} )            = ([],   1,1)
 getExprSize (ASReset {} )            = ([],   1,1)
 getExprSize (ASInout {} )            = ([],   1,1)
 getExprSize (AMGate t i c)           = ([c],  1,1) -- XXX ? c is not unique to the gate?
+getExprSize (AGenFor {})             = ([],   1,1)
 
 
 -- ==============================
@@ -623,6 +625,8 @@ inlineable (APrim _ _ PrimQuot _) = False
 inlineable (APrim _ _ PrimRem _) = False
 -- never inline an an array selection (it will need to become a case-stmt)
 inlineable (APrim _ _ PrimArrayDynSelect _) = False
+-- never inline a generate-for block
+inlineable (AGenFor {}) = False
 -- anything else:
 inlineable _ = True
 

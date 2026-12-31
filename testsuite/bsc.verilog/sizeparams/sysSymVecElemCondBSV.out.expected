@@ -1,0 +1,16 @@
+c=0 cur1=01 cur3=010101
+c=1 cur1=01 cur3=010101
+c=2 cur1=01 cur3=010101
+c=3 n=1 shifted=10
+c=3 n=3 shifted=010120
+c=3 cur1=01 cur3=010101
+c=3 n=1 consed=0510
+c=3 n=3 consed=01030520
+c=3 n=1 upd0=10
+c=3 n=3 upd0=010320
+c=3 n=1 sumWithFirst=10
+c=3 n=1 step
+c=3 n=3 sumWithFirst=28
+c=3 n=3 step
+c=4 cur1=10 cur3=010120
+c=5 cur1=10 cur3=010120

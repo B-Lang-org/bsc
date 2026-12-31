@@ -2695,11 +2695,19 @@ extractMethodArgEdges scConflictMap0 ds ifs =
       port_usemap = M.fromList (map findDefPortUses ds)
 
       findExprPortUses e =
-          let accumFn (ASPort _ i) pmap = S.insert i pmap
+          let -- definitions local to a generate loop are not in the
+              -- module-level map; exprFold visits their expressions
+              collectLocals (AGenFor { agf_local_defs = lds }) s =
+                  foldr (S.insert . adef_objid) s lds
+              collectLocals _ s = s
+              loop_locals = exprFold collectLocals S.empty e
+              accumFn (ASPort _ i) pmap = S.insert i pmap
               accumFn (ASDef _ i) pmap =
                   -- recursive construction
                   case (M.lookup i port_usemap) of
-                    Nothing -> internalError ("port_usemap: " ++ ppReadable i)
+                    Nothing | i `S.member` loop_locals -> pmap
+                            | otherwise ->
+                                internalError ("port_usemap: " ++ ppReadable i)
                     Just m -> S.union m pmap
               accumFn _ pmap = pmap
           in  exprFold accumFn S.empty e

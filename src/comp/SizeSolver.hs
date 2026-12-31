@@ -15,12 +15,14 @@ import qualified Data.Map.Strict as M
 
 import ASize(ASize(..), SizeConstraint(..), isConcreteSize, ceilLog2,
              checkAllExact)
-import ASyntax(APackage(..), AAbstractInput(..))
-import ASyntaxUtil(findAExprs, findATypes, exprFold, aType, aTypeSizes)
+import ASyntax(APackage(..), AAbstractInput(..), AExpr(..), AGenKind(..), ADef(..))
+import ASyntaxUtil(findAExprs, findATypes, genKindExprs, aType, aTypeSizes)
+import IntLit(IntLit(..))
 import ErrorUtil(internalError)
 import Flags(Flags, SATFlag(..), satBackend)
 import Id(Id, getIdBaseString)
 import ISyntaxUtil(iTAdd, iTMul, iTDiv, iTLog, iTMax, iTMin)
+import ISyntax(fTVars)
 import IType(IType(..))
 import PPrint(ppReadable)
 import PreIds(idAdd, idMul, idDiv, idLog, idMax, idMin, idNumEq,
@@ -595,9 +597,33 @@ sizeComparison varWidth flags assumps op t1 t2 =
 -- input here.)
 collectPosHardwareWidths :: APackage -> [ASize]
 collectPosHardwareWidths apkg =
-    stableOrdNub (filter (not . isConcreteSize) widths)
+    stableOrdNub [ sz | sz <- widths, not (isConcreteSize sz), all (`elem` paramSet) (fTVars (aSizeToIType sz)) ]
   where
-    exprSizes = exprFold (\e acc -> aTypeSizes (aType e) ++ acc) []
+    paramSet = apkg_size_params apkg
+    isConcatZeroPad (ASInt _ _ (IntLit { ilValue = 0 })) = True
+    isConcatZeroPad _ = False
+    exprSizes e@(APrim _ _ PrimConcat args) =
+        aTypeSizes (aType e) ++ concatMap exprSizes (filter (not . isConcatZeroPad) args)
+    exprSizes e@(APrim _ _ _ args) =
+        aTypeSizes (aType e) ++ concatMap exprSizes args
+    exprSizes e@(AMethCall _ _ _ args) =
+        aTypeSizes (aType e) ++ concatMap exprSizes args
+    exprSizes e@(ATuple _ elems) =
+        aTypeSizes (aType e) ++ concatMap exprSizes elems
+    exprSizes e@(ATupleSel _ inner _) =
+        aTypeSizes (aType e) ++ exprSizes inner
+    exprSizes e@(ANoInlineFunCall _ _ _ args) =
+        aTypeSizes (aType e) ++ concatMap exprSizes args
+    exprSizes e@(AFunCall _ _ _ _ args) =
+        aTypeSizes (aType e) ++ concatMap exprSizes args
+    exprSizes e@(AGenFor _ _ _ kind body lds) =
+        aTypeSizes (aType e) ++
+        (case kind of
+           AGKPack ew -> [ew]
+           AGKFold { agk_acc_w = aw } -> [aw]) ++
+        [ sz | ADef _ dt _ _ <- lds, sz <- aTypeSizes dt ] ++
+        concatMap exprSizes (genKindExprs kind ++ [body] ++ map adef_expr lds)
+    exprSizes e = aTypeSizes (aType e)
     widths = concatMap aTypeSizes (findATypes (:[]) apkg) ++
              [ sz | AAI_Inout _ sz <- apkg_inputs apkg ] ++
              concatMap exprSizes (findAExprs (:[]) apkg)

@@ -87,6 +87,7 @@ signalNameFromAExpr' (expr@AFunCall { ae_funname = fun_name }) =
     connectWith "_" (map signalNameFromAExpr' (ae_args expr))
 signalNameFromAExpr' (expr@ATaskValue { ae_funname = fun_name }) =
     "TASK_" ++ fun_name
+signalNameFromAExpr' (AGenFor {}) = "GEN"
 signalNameFromAExpr' (expr@ASPort { }) =
     dropGeneratedSuffixes (ppString (ae_objid expr))
 signalNameFromAExpr' (expr@ASParam { }) =

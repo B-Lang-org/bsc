@@ -59,6 +59,7 @@ module IExpandUtils(
         getSizeParams, setSizeParams, getSizeReqs, addSizeReq,
         getSizeConstraints, setSizeConstraints,
         lookupSizeCmp, addSizeCmp,
+        getGenLoopFacts, setGenLoopFacts,
         getSymCmpIfs, setSymCmpIfs,
         getSymCmpVisits, setSymCmpVisits,
         getSymIntCells, setSymIntCells,
@@ -631,6 +632,10 @@ data GState = GState {
         -- under g_size_constraints (Nothing: not decided)
         g_size_cmp_cache :: M.Map (PrimOp, IType, IType) (Maybe Bool),
 
+        -- facts about the index of each generate loop that is being
+        -- elaborated (innermost first); they hold only inside that loop
+        g_gen_loop_facts :: [(Id, [SizeConstraint])],
+
         -- recursion-depth and total-visit guards for symbolic Integer cmp ifs
         g_sym_cmp_ifs :: M.Map Position (Int, HExpr),
         g_sym_cmp_visits :: M.Map Position Int,
@@ -701,6 +706,7 @@ initGState errh flags symt alldefs atf_cache defId is_noinlined_func pps =
                       g_size_reqs = [],
                       g_size_constraints = [],
                       g_size_cmp_cache = M.empty,
+                      g_gen_loop_facts = [],
                       g_sym_cmp_ifs = M.empty,
                       g_sym_cmp_visits = M.empty,
                       g_sym_int_cells = M.empty
@@ -735,6 +741,12 @@ lookupSizeCmp k = gets (M.lookup k . g_size_cmp_cache)
 addSizeCmp :: (PrimOp, IType, IType) -> Maybe Bool -> G ()
 addSizeCmp k res =
     modify (\s -> s { g_size_cmp_cache = M.insert k res (g_size_cmp_cache s) })
+
+getGenLoopFacts :: G [(Id, [SizeConstraint])]
+getGenLoopFacts = gets g_gen_loop_facts
+
+setGenLoopFacts :: [(Id, [SizeConstraint])] -> G ()
+setGenLoopFacts fs = modify (\s -> s { g_gen_loop_facts = fs })
 
 getSymCmpIfs :: G (M.Map Position (Int, HExpr))
 getSymCmpIfs = gets g_sym_cmp_ifs
