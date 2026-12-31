@@ -1,0 +1,19 @@
+$comment fixture of the correlator self-test; not from a simulator $end
+$timescale 1 ns $end
+$scope module main $end
+$scope module top $end
+$var wire 1 ! x $end
+$var wire 8 " both [7:0] $end
+$var wire 8 # spaced [7:0] $end
+$var wire 8 $ attached[7:0] $end
+$var wire 4 % narrow [3:0] $end
+$var wire 1 & attached[3] $end
+$scope module child $end
+$var wire 16 ' x [15:0] $end
+$upscope $end
+$scope module unrelated $end
+$var wire 1 ( x $end
+$upscope $end
+$upscope $end
+$upscope $end
+$enddefinitions $end
