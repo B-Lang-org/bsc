@@ -49,6 +49,17 @@ compile_object_pass ModuleParam.bsv sysModuleParam
 link_objects_fail_error sysModuleParam.ba sysModuleParam G0099
 }
 
+# A link with another -unspecified-to setting does not reuse the objects of
+# the link before it
+if {$ctest == 1} {
+compile_object_pass UnspecRelink.bsv "" "-opt-undetermined-vals"
+foreach v {0 1 0} {
+    link_objects_pass {} sysUnspecRelink "-opt-undetermined-vals -unspecified-to $v"
+    sim_output sysUnspecRelink
+    compare_file sysUnspecRelink.out sysUnspecRelink.$v.out.expected
+}
+}
+
 # Test sparse RegFileLoad support for very large RegFiles
 test_c_only_bsv SparseRF
 

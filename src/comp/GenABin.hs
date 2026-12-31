@@ -546,10 +546,12 @@ instance Bin MsgListFlag where
         n -> internalError $ "GenABin.Bin(MsgListFlag).readBytes: " ++ show n
 
 -- should automatically verify no typos at compile-time XXX
+-- The fields blockCodegen and codegenNames (the "_" below) are not stored:
+-- they are set only in -c mode, which reads .ba files and never writes them
 instance Bin Flags where
     writeBytes (Flags
-                a_000 a_001 a_002 a_003 a_004 a_005 a_006 a_007 a_008 a_009
-                a_010 a_011 a_012 a_013 a_014 a_015 a_016 a_017 a_018 a_019
+                a_000 a_001 a_002 a_003 a_004 _ a_005 a_006 a_007 a_008 a_009
+                a_010 a_011 a_012 a_013 a_014 _ a_015 a_016 a_017 a_018 a_019
                 a_020 a_021 a_022 a_023 a_024 a_025 a_026 a_027 a_028 a_029
                 a_030 a_031 a_032 a_033 a_034 a_035 a_036 a_037 a_038 a_039
                 a_040 a_041 a_042 a_043 a_044 a_045 a_046 a_047 a_048 a_049
@@ -633,8 +635,8 @@ instance Bin Flags where
           (a_120, a_121, a_122, a_123, a_124, a_125, a_126, a_127,
            a_128, a_129, a_130, a_131, a_132, a_133) <- rd_chunk8
           return (Flags
-                a_000 a_001 a_002 a_003 a_004 a_005 a_006 a_007 a_008 a_009
-                a_010 a_011 a_012 a_013 a_014 a_015 a_016 a_017 a_018 a_019
+                a_000 a_001 a_002 a_003 a_004 False a_005 a_006 a_007 a_008 a_009
+                a_010 a_011 a_012 a_013 a_014 [] a_015 a_016 a_017 a_018 a_019
                 a_020 a_021 a_022 a_023 a_024 a_025 a_026 a_027 a_028 a_029
                 a_030 a_031 a_032 a_033 a_034 a_035 a_036 a_037 a_038 a_039
                 a_040 a_041 a_042 a_043 a_044 a_045 a_046 a_047 a_048 a_049

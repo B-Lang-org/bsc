@@ -7,9 +7,11 @@ import Data.List(nub, (\\), find, genericLength, sortBy, groupBy)
 import Data.List.Split(wordsBy)
 import Data.Maybe(catMaybes, isJust, fromJust)
 import Data.Function(on)
+import Control.Monad(filterM, liftM)
 import Control.Monad.State(runState)
 import System.Time -- XXX: in old-time package
 import qualified Data.Map as M
+import qualified Data.Set as S
 
 import ErrorUtil(internalError)
 import Flags
@@ -40,16 +42,18 @@ simBlocksToC :: Flags -> TimeInfo -> SBId ->
                 SBMap -> ForeignFuncMap ->
                 [String] -> [SimCCBlock] -> [SimCCSched] ->
                 [SimCCClockGroup] -> SimCCGateInfo ->
-                (String -> String -> IO String) -> IO [String]
+                (String -> String -> IO Bool) ->
+                (String -> String -> IO String) -> IO ([String], [String])
 simBlocksToC flags time top_block def_clk def_rst
-             sb_map ff_map reused mod_blocks scheds
-             clk_groups gate_info writeFileC = do
+             sb_map ff_map reusable mod_blocks scheds
+             clk_groups gate_info sameAsFileC writeFileC = do
     let sub_ids = [ i | sb <- M.elems sb_map, (i, _, _) <- sb_state sb ]
         top_mod_id = find (not . isPrimBlock) ((M.keys sb_map) \\ sub_ids)
         -- Build up a structure to map a module block id and the signal name
         -- within that block to the clock domain on which that signal is written.
         -- Since the Ids can be both in the port and def namespace, they are encoded as a pair
         -- "Bool,Id").
+        -- (Emitted clock domain is from M.ba; see DEVELOP.md re -c mode.)
         matchesInst i1 = \(i2,_) -> q1' == getIdQual i2
           where q1  = getIdQualString i1
                 q1' = mkFString $ if q1 == "top" then "" else drop 4 q1
@@ -93,11 +97,44 @@ simBlocksToC flags time top_block def_clk def_rst
                   (inst, mod) <- mkInstanceMap sb_map top_block,
                   let wide_defs = M.findWithDefault [] mod wdef_mod_map ]
 
-    let cvtModBlock = convertModuleBlock flags sb_map ff_map clk_map wdef_mod_map reused top_block
-    module_names <- concatMapM (cvtModBlock writeFileC) mod_blocks
-    schedule_names <- convertSchedules flags time top_block def_clk def_rst sb_map ff_map
-                                       wdef_inst_map scheds clk_groups gate_info writeFileC
-    return $ module_names ++ schedule_names
+    let cvtModBlock :: (String -> String -> IO a) -> SimCCBlock -> IO [a]
+        cvtModBlock = convertModuleBlock flags sb_map ff_map clk_map wdef_mod_map top_block
+
+    -- In -c mode only the named root's files are written (the cc -c contract:
+    -- one module in, that module's outputs out).  Submodules get their files
+    -- from their own -c invocations.
+    let gen_blocks = if blockCodegen flags
+                     then filter ((== top_block) . sb_id) mod_blocks
+                     else mod_blocks
+
+    -- The modules in "reusable" were chosen from the times and generation
+    -- options of their files.  The code generated for a module can also
+    -- depend on the design around it (on how the clocks of its instances
+    -- are connected, for one), so reuse a module only if its files are
+    -- the ones generated now, for it and for all the modules below it.
+    let reusable_set = S.fromList reusable
+    same_blocks <- filterM (\sb -> liftM and (cvtModBlock sameAsFileC sb))
+                           [ sb | sb <- gen_blocks
+                                , sb_name sb `S.member` reusable_set ]
+    let same_set = S.fromList (map sb_id same_blocks)
+        -- (lazily defined in terms of itself; the hierarchy has no cycles)
+        reuse_map = M.fromList [ (sb_id sb, canReuse sb) | sb <- mod_blocks ]
+        canReuse sb = (sb_id sb `S.member` same_set) &&
+                      and [ M.findWithDefault True sub_id reuse_map
+                          | (sub_id, _, _) <- sb_state sb ]
+        isReused sb = M.findWithDefault False (sb_id sb) reuse_map
+        reused = [ sb_name sb | sb <- gen_blocks, isReused sb ]
+
+    module_names <- concatMapM (cvtModBlock writeFileC)
+                               (filter (not . isReused) gen_blocks)
+    -- In -c mode the root is a reusable block, not a runnable top: it
+    -- has no schedule of its own and no "model_" wrapper (whatever instantiates
+    -- it supplies the schedule), matching submodule form.
+    schedule_names <- if blockCodegen flags
+                      then return []
+                      else convertSchedules flags time top_block def_clk def_rst sb_map ff_map
+                                            wdef_inst_map scheds clk_groups gate_info writeFileC
+    return (reused, module_names ++ schedule_names)
 
 lookupInstance :: SBMap -> Maybe SBId -> String -> Maybe SBId
 lookupInstance _ Nothing _ = Nothing
@@ -130,39 +167,42 @@ mkInstanceMap sb_map i =
                   in  [("",i)] ++ concatMap mkSubs (sb_state sb)
   in  mapFst (addInstQual "top") (mkMap i)
 
--- Test if a SimCCBlock or SimCCFn calls a foreign function
+-- Test if a SimCCFn calls a foreign function
 fnCallsForeignFn :: SimCCFn -> Bool
-fnCallsForeignFn fn = (any makesForeignCall (sf_body fn))
-  where makesForeignCall (SFSDef _ _ Nothing)      = False
-        makesForeignCall (SFSDef _ _ (Just expr))  =
-          not (null (exprForeignCalls expr))
-        makesForeignCall (SFSAssign _ _ expr)    =
-          not (null (exprForeignCalls expr))
-        makesForeignCall (SFSAction act)         =
-          not (null (actionForeignCalls act))
-        makesForeignCall (SFSAssignAction _ _ act _) =
-          not (null (actionForeignCalls act))
-        makesForeignCall (SFSRuleExec _)         = False
-        makesForeignCall (SFSCond expr ts fs)    =
-          (not (null (exprForeignCalls expr))) ||
-          (any makesForeignCall (ts ++ fs))
-        makesForeignCall (SFSMethodCall _ _ args)  =
-          not (null (concatMap exprForeignCalls args))
-        makesForeignCall (SFSFunctionCall _ _ args) =
-          not (null (concatMap exprForeignCalls args))
-        makesForeignCall (SFSResets stmts)       =
-          (any makesForeignCall stmts)
-        makesForeignCall (SFSReturn Nothing)     = False
-        makesForeignCall (SFSReturn (Just expr)) =
-          not (null (exprForeignCalls expr))
-        makesForeignCall (SFSOutputReset _ expr) =
-          not (null (exprForeignCalls expr))
+fnCallsForeignFn fn = not (null (fnForeignFnNames fn))
 
-blockCallsForeignFn :: SimCCBlock -> Bool
-blockCallsForeignFn block =
-    (any fnCallsForeignFn (get_rule_fns block))   ||
-    (any fnCallsForeignFn (get_method_fns block)) ||
-    (any fnCallsForeignFn (sb_resets block))
+-- The names of the foreign functions a SimCCFn's body calls --
+-- the ForeignFuncMap keys its translation unit needs declared
+fnForeignFnNames :: SimCCFn -> [String]
+fnForeignFnNames fn = concatMap stmtNames (sf_body fn)
+  where callName (AFunCall { ae_funname = f }) = [f]
+        callName _ = []
+        actName (Left (AFCall { afcall_fun = f })) = [f]
+        actName (Left (ATaskAction { ataskact_fun = f })) = [f]
+        actName (Left _) = []
+        actName (Right e) = callName e
+        exprNames e = concatMap callName (exprForeignCalls e)
+        actionNames a = concatMap actName (actionForeignCalls a)
+        stmtNames (SFSDef _ _ Nothing)      = []
+        stmtNames (SFSDef _ _ (Just expr))  = exprNames expr
+        stmtNames (SFSAssign _ _ expr)      = exprNames expr
+        stmtNames (SFSAction act)           = actionNames act
+        stmtNames (SFSAssignAction _ _ act _) = actionNames act
+        stmtNames (SFSRuleExec _)           = []
+        stmtNames (SFSCond expr ts fs)      =
+          exprNames expr ++ concatMap stmtNames (ts ++ fs)
+        stmtNames (SFSMethodCall _ _ args)  = concatMap exprNames args
+        stmtNames (SFSFunctionCall _ _ args) = concatMap exprNames args
+        stmtNames (SFSResets stmts)         = concatMap stmtNames stmts
+        stmtNames (SFSReturn Nothing)       = []
+        stmtNames (SFSReturn (Just expr))   = exprNames expr
+        stmtNames (SFSOutputReset _ expr)   = exprNames expr
+
+blockForeignFnNames :: SimCCBlock -> S.Set String
+blockForeignFnNames block =
+    S.fromList (concatMap fnForeignFnNames
+                  (get_rule_fns block ++ get_method_fns block ++
+                   sb_resets block))
 
 modName :: SimCCBlock -> String
 modName sb = fst (sb_naming_fn sb [])
@@ -173,16 +213,26 @@ schedCallsForeignFn sched = fnCallsForeignFn (sched_fn sched)
 -- Convert the block for a module into .cxx and .h files
 convertModuleBlock :: Flags -> SBMap -> ForeignFuncMap ->
                        M.Map SBId (M.Map (Bool,AId) ClockDomain) ->
-                       M.Map SBId [AId] -> [String] -> SBId ->
-                       (String -> String -> IO String)-> SimCCBlock ->
-                       IO [String]
-convertModuleBlock flags sb_map ff_map clk_map wdef_mod_map reused top_blk writeFileC sb = do
+                       M.Map SBId [AId] -> SBId ->
+                       (String -> String -> IO a)-> SimCCBlock ->
+                       IO [a]
+convertModuleBlock flags sb_map ff_map clk_map wdef_mod_map top_blk writeFileC sb = do
     let name = sb_name sb
         dom_map = M.findWithDefault M.empty (sb_id sb) clk_map
         wide_defs = M.findWithDefault [] (sb_id sb) wdef_mod_map
         wdef_inst_map = M.fromList [("", wide_defs)]
-        uses_foreign_fn = blockCallsForeignFn sb
-        is_top = (sb_id sb) == top_blk
+        -- declarations for exactly the foreign functions this module
+        -- calls, inlined so the generated file depends on this module
+        -- alone (the whole-design imported_BDPI_functions.h header is
+        -- deprecated and no longer included)
+        mod_ff_names = blockForeignFnNames sb
+        mod_ff_map = M.filterWithKey
+                       (\f _ -> f `S.member` mod_ff_names) ff_map
+        foreign_decls = mkImportDeclarationList mod_ff_map
+        -- "top" here means generated in top form (the form the -e link's
+        -- schedule and model_ expect); in -c mode the root is generated
+        -- in block form, so its descriptor must say so
+        is_top = (sb_id sb) == top_blk && not (blockCodegen flags)
 
         -- list of subblocks that need to be included
         include_ids = nub (map (\(id,_,_)->id) (sb_state sb))
@@ -197,14 +247,12 @@ convertModuleBlock flags sb_map ff_map clk_map wdef_mod_map reused top_blk write
         lit_defs = mkLiteralDecls (nub (literals state))
         str_defs = mkStringDecls (M.toList (str_map state))
         class_defs = lit_defs ++ str_defs ++ method_defs
-    if (name `elem` reused)
-    then return [] -- don't generate any files for reused blocks
-    else mkCxxAndH flags sb_map name uses_foreign_fn is_top
-                   ( include_ids
-                   , [class_decl]
-                   , class_defs
-                   )
-                   writeFileC
+    mkCxxAndH flags sb_map name foreign_decls is_top
+              ( include_ids
+              , [class_decl]
+              , class_defs
+              )
+              writeFileC
 
 -- Convert the schedule and reset functions into .cxx and .h files
 convertSchedules :: Flags -> TimeInfo -> SBId ->
@@ -303,7 +351,13 @@ convertSchedules flags creation_time top_id def_clk def_rst sb_map ff_map
         str_lits = mkStringDecls (M.toList (str_map state))
 
         -- include files needed for kernel callbacks, etc.
-        uses_foreign = any schedCallsForeignFn scheds
+        -- the model file is only generated on the -e path; inline
+        -- the whole-design declarations there too, so no generated
+        -- file includes the deprecated imported_BDPI_functions.h
+        model_foreign_decls =
+            if any schedCallsForeignFn scheds
+            then mkImportDeclarationList ff_map
+            else []
         kernel_includes =
                   [ cpp_system_include "cstdlib"
                   , cpp_system_include "time.h"
@@ -530,7 +584,7 @@ convertSchedules flags creation_time top_id def_clk def_rst sb_map ff_map
 
         fname = "model_" ++ (modName top_blk)
 
-    mkCxxAndH flags sb_map fname uses_foreign False
+    mkCxxAndH flags sb_map fname model_foreign_decls False
               ( ids
               , (model_includes ++ class_decl ++ new_fn_decl)
               , (kernel_includes ++
@@ -609,17 +663,15 @@ mkBacking sb =
 
 -- Create one .cxx and one .h file, given a list of
 -- referenced blocks, class declarations and method definitions.
-mkCxxAndH :: Flags -> SBMap -> String -> Bool -> Bool ->
+mkCxxAndH :: Flags -> SBMap -> String -> [CCFragment] -> Bool ->
              ([SBId],[CCFragment],[CCFragment]) ->
-             (String -> String -> IO String) -> IO [String]
-mkCxxAndH flags sb_map name include_foreign is_top (ids,decls,meths) writeFileC = do
+             (String -> String -> IO a) -> IO [a]
+mkCxxAndH flags sb_map name foreign_decls is_top (ids,decls,meths) writeFileC = do
   let c_file_name = mkCxxName Nothing "" name
       h_file_name = mkHName Nothing "" name
       c_includes  = [ cpp_include "bluesim_primitives.h"
                     , cpp_include h_file_name ]
-      foreign_includes = if include_foreign
-                         then [cpp_include "imported_BDPI_functions.h"]
-                         else []
+      foreign_includes = foreign_decls
       state_files = (catMaybes (nub (map (idToHFile sb_map) ids)))
       h_includes  = [ cpp_include "bluesim_types.h"
                     , cpp_include "bs_module.h"
