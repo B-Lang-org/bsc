@@ -26,11 +26,12 @@ interface IfcP#(numeric type w);
    method Bool pos;
 endinterface
 
-// the comparison is decided as if w >= 1
+// the static-only module conditional is decided as if w >= 1
 (* synthesize *)
 module mkAssume(IfcP#(w));
+   Reg#(Bool) r <- (valueOf(w) > 0) ? mkReg(True) : mkReg(False);
    method f(x) = ~x;
-   method pos = (valueOf(w) > 0);
+   method pos = r;
 endmodule
 
 // the requirement of the child is a requirement of the parent

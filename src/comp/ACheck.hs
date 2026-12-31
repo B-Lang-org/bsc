@@ -60,22 +60,33 @@ chkAVInst defMap hasSizeParams aa =
   let
       -- Verify a parameter expression is constant, resolving DefP_LocalParam
       -- helpers (and, for inlined register init values in size-parameterized
-      -- modules, wire helpers) cycle-safely against defMap.
-      isConstViaDefs allowWireDef vis e = case e of
-          ASDef _ i
-            | S.member i vis -> False
-            | Just (ADef _ _ rhs props) <- M.lookup i defMap
-            , defPropsIsLocalParam props || allowWireDef ->
-                isConstViaDefs allowWireDef (S.insert i vis) rhs
-            | otherwise -> not allowWireDef && isConstAExpr [] e
-          APrim _ _ op es -> isConstOp op && all (isConstViaDefs allowWireDef vis) es
-          AFunCall _ _ fn False es | fn == clog2FunName -> all (isConstViaDefs allowWireDef vis) es
-          _ -> isConstAExpr [] e
+      -- modules, wire helpers) cycle-safely against defMap.  The answer for
+      -- a definition is kept, since many paths can lead to one definition.
+      isConstViaDefs allowWireDef e0 = fst (go S.empty M.empty e0)
+        where
+          go vis memo e = case e of
+              ASDef _ i
+                | Just b <- M.lookup i memo -> (b, memo)
+                | S.member i vis -> (False, memo)
+                | Just (ADef _ _ rhs props) <- M.lookup i defMap
+                , defPropsIsLocalParam props || allowWireDef ->
+                    let (b, memo') = go (S.insert i vis) memo rhs
+                    in  (b, M.insert i b memo')
+                | otherwise -> (not allowWireDef && isConstAExpr [] e, memo)
+              APrim _ _ op es
+                | isConstOp op -> goAll vis memo es
+                | otherwise    -> (False, memo)
+              AFunCall _ _ fn False es | fn == clog2FunName -> goAll vis memo es
+              _ -> (isConstAExpr [] e, memo)
+          goAll _ memo [] = (True, memo)
+          goAll vis memo (x:xs) =
+              let (b, memo') = go vis memo x
+              in  if b then goAll vis memo' xs else (False, memo')
 
       chkParam (ai, e) =
           let t = chkAExpr e
               allowWireDef = isRegInst aa && hasSizeParams && ai == Param (VName "init")
-          in  isConstViaDefs allowWireDef S.empty e && (isBit t || isString t || isReal t)
+          in  isConstViaDefs allowWireDef e && (isBit t || isString t || isReal t)
       paramArgs = [ p | p@(ai, _) <- zip (vArgs (avi_vmi aa)) (avi_iargs aa), isParam ai ]
   in
     (tracePP "chkAVInst Params" aa $ all chkParam paramArgs) &&

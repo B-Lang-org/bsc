@@ -1,0 +1,13 @@
+wide0 halfMin=-4611686018427387906 mixed=1 wrapCmp=1 pow8=00000000000000000001 logBig=63
+wide2 halfMin=-4611686018427387905 mixed=1 wrapCmp=1 pow8=00000000000000000001 logBig=64
+wide401 halfMin=-4611686018427387706 mixed=1 wrapCmp=1 pow8=002386f26fc100000000 logBig=64
+pow logPow=1 3 63 powCmp=0 0 1
+sel8 T log=2 loop=3 pow=3 mix=9 nest=16 quot=12
+sel3 T log=2 loop=3 pow=3 mix=4 nest=4 quot=33
+sel8 F log=3 loop=5 pow=9 mix=5 nest=8 quot=14
+sel3 F log=3 loop=5 pow=9 mix=5 nest=5 quot=14
+implicit cancelSub=7 first read at cycle 4
+loop8 sum=10 count=8 dbl=0000020000000000 par=00ff sq=5
+loop3 sum=3 count=3 dbl=0000010000000000 par=ff00 sq=5
+loop300 sum=11325 count=300 dbl=0000640000000000 par=00ff sq=5
+chain -6 5

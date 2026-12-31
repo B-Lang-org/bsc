@@ -1,0 +1,35 @@
+-- Classic BH co-simulation test for symbolic Integer div/mod/min/max/abs
+-- and runtime Integer comparisons on synthesized size parameters.
+package SymNumericOpsBH(Ifc(..), mkSymNumBH, sysSymNumericOpsBH) where
+
+interface Ifc k =
+    getCmp :: Bit k
+    getDiv :: Int 16
+    getMod :: Int 16
+    getAbs :: UInt 16
+    getMax :: UInt 16
+
+{-# verilog mkSymNumBH #-}
+mkSymNumBH :: (Add 1 _a k) => Module (Ifc k)
+mkSymNumBH =
+  module
+    let vk :: Integer = valueOf k
+    interface
+      getCmp = if (vk > 8) then 1 else 0
+      getDiv = fromInteger (div (vk - 11) 3)
+      getMod = fromInteger (mod (vk - 11) 3)
+      getAbs = fromInteger (abs (vk - 10))
+      getMax = fromInteger (max vk 8)
+
+{-# verilog sysSymNumericOpsBH #-}
+sysSymNumericOpsBH :: Module Empty
+sysSymNumericOpsBH =
+  module
+    a :: Ifc 4  <- mkSymNumBH
+    b :: Ifc 12 <- mkSymNumBH
+    rules
+      "r": when True ==> do
+        $display "k4=%0d,%0d,%0d,%0d,%0d k12=%0d,%0d,%0d,%0d,%0d"
+          a.getCmp a.getDiv a.getMod a.getAbs a.getMax
+          b.getCmp b.getDiv b.getMod b.getAbs b.getMax
+        $finish 0

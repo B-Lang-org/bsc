@@ -6,7 +6,7 @@ import Control.Monad(when, liftM, forM, zipWithM)
 import Data.Bits(shiftL)
 import Classic(isClassic)
 import Control.Monad.Except(throwError)
-import Control.Monad.State(StateT, runStateT, gets, get, put)
+import Control.Monad.State(StateT, runStateT, gets, get, put, modify)
 import Control.Monad.Reader(ReaderT, runReaderT, withReaderT, ask)
 import PPrint(ppReadable, ppString)
 import PFPrint(pfpString)
@@ -25,7 +25,7 @@ import ISyntax
 import ISyntaxUtil
 import IExpandUtils(isNumericIType)
 import ITransform(iTransExpr, iTransBoolExpr)
-import IntLit(IntLit(..), ilDec, ilSizedDec)
+import IntLit(IntLit(..), ilDec, ilSizedDec, ilSizedHex, ilBin)
 import ASyntax
 import ASyntaxUtil
 import GenWrapUtils(isGenId, dropGenSuffixId)
@@ -71,8 +71,14 @@ data AState = AState {
         errHandle :: ErrorHandle,
         varNo :: !Int, -- for new variable names
         cseMap :: CSEMap, -- for CSE
+        lpCseMap :: CSEMap, -- for DefP_LocalParam CSE (param / $clog2 helpers)
+        lpDefList :: [ADef], -- accumulated DefP_LocalParam defs (reverse order)
         stVarMap :: IdMap, -- I-expr names to A-expr names
         ieDefMap :: IEDefMap, -- accumulated definitions
+        -- definitions of type Integer, lowered once for each kind of context
+        -- (a parameter context names its values as localparams)
+        symIntDefs :: M.Map (Id, Bool) SymInt, -- exact value
+        symIntModDefs :: M.Map (Id, Bool, ASize) AExpr, -- value modulo 2^size
         flags :: Flags, -- to hold the flags on the Monad
         wmsgs :: [WMsg] -- to hold accumulated warnings
         }
@@ -87,8 +93,12 @@ aInitState errh svm flags =
              errHandle = errh,
              varNo = 1,
              cseMap = M.empty,
+             lpCseMap = M.empty,
+             lpDefList = [],
              stVarMap = svm,
              ieDefMap = M.empty,
+             symIntDefs = M.empty,
+             symIntModDefs = M.empty,
              flags = flags,
              wmsgs = []
            }
@@ -116,6 +126,18 @@ addMap :: AExpr -> AId -> AType -> M ()
 addMap e i t = do
         s <- get
         put (s { cseMap = M.insert e (i, t, e) (cseMap s) })
+
+findLocalParam :: AExpr -> AType -> Position -> M (AId, AType, AExpr)
+findLocalParam e t pos = do
+        s0 <- get
+        case M.lookup e (lpCseMap s0) of
+          Just ite -> return ite
+          Nothing -> do
+            i <- newAIdFromAExpr pos e
+            let d = ADef i t e [DefP_LocalParam]
+            modify $ \s -> s { lpCseMap = M.insert e (i, t, e) (lpCseMap s)
+                             , lpDefList = d : lpDefList s }
+            return (i, t, e)
 
 transId :: Id -> M Id
 transId i = do s <- get
@@ -246,6 +268,7 @@ aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcal
 
         defMap <- getDA
         cseMap <- getMap
+        lpDefs <- reverse <$> gets lpDefList
         -- traceM $ "defMap = " ++ ppReadable defMap
         -- traceM $ "cseMap = " ++ ppReadable cseMap
 
@@ -303,7 +326,7 @@ aDo imod@(IModule mi fmod be wi ps iks its clks rsts itvs pts idefs rs ifc ffcal
                         [ ADef i (ae_type e) (aSubst subst_map e) props
                           | (i, (e, props)) <- M.toList defMap,
                             defPropsHasNoCSE props ]
-                in  defs_from_cse ++ non_cse_defs
+                in  defs_from_cse ++ non_cse_defs ++ lpDefs
 
         reset_list <- mapM (\ir -> do ar <- aReset ir
                                       return (getResetId ir, ar))
@@ -501,9 +524,24 @@ aExprNoCSE e = withReaderT (const True) (aExpr e)
 iExprToBoundSize :: IExpr a -> Maybe ASize
 iExprToBoundSize (ICon _ (ICInt { iVal = IntLit { ilValue = n } }))
     | n >= 0 = Just (SizeConst n)
+    | otherwise = Nothing
 iExprToBoundSize (ICon _ (ICSize { iConType = ITAp _ (ITNum 32), iSizeVal = sz })) = Just (ASize sz)
 iExprToBoundSize (ICon _ (ICValue { iValDef = e })) = iExprToBoundSize e
+iExprToBoundSize (IAps (ICon _ (ICPrim _ op)) [ITNum 32] [e])
+    | op `elem` [PrimIntegerToBit, PrimIntegerToUIntBits, PrimIntegerToIntBits] = symIntToBoundSize e
 iExprToBoundSize _ = Nothing
+
+symIntToBoundSize :: IExpr a -> Maybe ASize
+symIntToBoundSize (ICon _ (ICInt { iVal = IntLit { ilValue = n } }))
+    | n >= 0 = Just (SizeConst n)
+    | otherwise = Nothing
+symIntToBoundSize (ICon _ (ICSize { iSizeVal = sz })) = Just (ASize sz)
+symIntToBoundSize (ICon _ (ICValue { iValDef = e })) = symIntToBoundSize e
+symIntToBoundSize (IAps (ICon _ (ICPrim _ PrimIntegerAdd)) _ [a, b]) =
+    aSizeAdd <$> symIntToBoundSize a <*> symIntToBoundSize b
+symIntToBoundSize (IAps (ICon _ (ICPrim _ PrimIntegerMul)) _ [a, b]) =
+    aSizeMul <$> symIntToBoundSize a <*> symIntToBoundSize b
+symIntToBoundSize _ = Nothing
 
 aExpr :: IExpr a -> M AExpr
 aExpr exp@(IAps (ICon isel (ICPrim _ PrimSelect)) [ITNum i1, ITNum i2, ITNum i3] [e]) = do
@@ -550,6 +588,32 @@ aExpr (IAps (ICon i (ICPrim _ PrimRange)) _ [_,_,e]) =
 -- XXX hack to get strings into the compiler (masquerade as integers or bits)
 aExpr (IAps (ICon i1 (ICPrim _ PrimIntegerToBit)) _ [IAps (ICon i2 (ICPrim _ PrimStringToInteger)) _ [s]]) =
         aExpr s
+-- Lower symbolic Integer -> Bit/UInt/Int conversions at the destination width.
+aExpr (IAps (ICon i (ICPrim _ op)) [t] [e])
+    | op `elem` [PrimIntegerToBit, PrimIntegerToUIntBits, PrimIntegerToIntBits]
+    , isNumericIType t = aSymIntMod i (getIdPosition i) (ASize t) e
+-- Lower undecided symbolic Integer comparisons (==, <=, <) to hardware comparisons
+-- at a width that holds both operands exactly.
+aExpr (IAps (ICon i (ICPrim _ op)) _ [e1, e2])
+    | op `elem` [PrimIntegerEQ, PrimIntegerLE, PrimIntegerLT] = do
+        let pos = getIdPosition i
+        a <- aSymInt i pos e1
+        b <- aSymInt i pos e2
+        let lo = min (siLo a) (siLo b)
+            -- wide enough for both values, and no narrower than an operand
+            w  = maximum [symIntWidth lo (max (siHi a) (siHi b)), siW a, siW b]
+            fit x = resizeAExpr i pos (siLo x < 0) (siW x) (SizeConst w) (siE x) >>= mkSimpleAExpr pos
+        ea <- fit a
+        eb <- fit b
+        let needSigned = lo < 0
+            aop = case (op, needSigned) of
+                    (PrimIntegerEQ, _)     -> PrimEQ
+                    (PrimIntegerLT, True)  -> PrimSLT
+                    (PrimIntegerLT, False) -> PrimULT
+                    (PrimIntegerLE, True)  -> PrimSLE
+                    (PrimIntegerLE, False) -> PrimULE
+                    _                      -> internalError ("AConv.aExpr: unexpected Integer cmp: " ++ show op)
+        return (APrim i aTBool aop [ea, eb])
 -- special cases for sign and zero extensions, since they depend on the type information
 aExpr e@(IAps (ICon i (ICPrim _ PrimSignExt)) [_,_,t] es)
     | isNumericIType t = do
@@ -1156,10 +1220,330 @@ mkSimpleAExpr pos expr = case expr of
     ASParam {} -> return expr
     _ -> do
       noCSE <- ask
-      if noCSE
-        then return expr
-        else do (aid, ty, _) <- find expr (aType expr) pos
-                return (ASDef ty aid)
+      (aid, ty, _) <- (if noCSE then findLocalParam else find) expr (aType expr) pos
+      return (ASDef ty aid)
+
+-- Resize a concrete-width `srcW`-bit AExpr to target width `dstSz` (signed or unsigned).
+resizeAExpr :: Id -> Position -> Bool -> Integer -> ASize -> AExpr -> M AExpr
+resizeAExpr cid _ _ _ (SizeConst 0) _ = return (ASInt cid (ATBitC 0) (ilDec 0))
+resizeAExpr cid pos isSigned srcW dstSz e
+  | SizeConst k <- dstSz, k == srcW = return e
+  -- a literal is written at its new width
+  | SizeConst k <- dstSz, ASInt i _ lit <- e =
+      let pow n = 1 `shiftL` fromInteger n
+          bits  = ilValue lit `mod` pow srcW
+          val   = if isSigned && srcW > 0 && bits >= pow (srcW - 1) then bits - pow srcW else bits
+          v     = val `mod` pow k
+      in  return (ASInt i (ATBitC k) (if v < pow 31 then ilSizedDec k v else ilSizedHex k v))
+  | otherwise = do
+      e' <- mkSimpleAExpr pos e
+      let extOp = if isSigned then PrimSignExt else PrimZeroExt
+          hiIdx = case dstSz of
+                    SizeConst k -> aNat (k - 1)
+                    _           -> sizeToAExpr (aSizeSub dstSz (SizeConst 1))
+      case dstSz of
+        SizeConst k | k < srcW  -> return (APrim cid (ATBit dstSz) PrimExtract [e', hiIdx, aNat 0])
+                    | otherwise -> return (APrim cid (ATBit dstSz) extOp [e'])
+        _ -> do
+            wide <- mkSimpleAExpr pos (APrim cid (ATBit (aSizeAdd dstSz (SizeConst srcW))) extOp [e'])
+            return (APrim cid (ATBit dstSz) PrimExtract [wide, hiIdx, aNat 0])
+
+-- The value of a symbolic Integer expression, lowered for one use.  The
+-- bounds hold for every value of the parameters.  siE has siW bits: two's
+-- complement when siLo is negative, unsigned otherwise.
+data SymInt = SymInt { siLo :: Integer, siHi :: Integer, siW :: Integer, siE :: AExpr }
+
+-- Widest symbolic Integer value that is lowered exactly.
+maxSymIntWidth :: Integer
+maxSymIntWidth = 4096
+
+-- Largest value of a size parameter (aTSize).
+maxSizeParam :: Integer
+maxSizeParam = (1 `shiftL` 64) - 1
+
+-- Bits that hold every value from lo to hi (two's complement when lo < 0).
+symIntWidth :: Integer -> Integer -> Integer
+symIntWidth lo hi
+  | lo >= 0   = max 1 (bitLen hi)
+  | otherwise = 1 + max (bitLen (-lo - 1)) (bitLen (max 0 hi))
+  where bitLen n = log2 (n + 1)
+
+-- Bounds of a size over all parameter values, and the largest value that
+-- aSizeToAExprM computes on the way.  Nothing: no bound below 2^maxSymIntWidth.
+sizeRange :: IType -> Maybe (Integer, Integer, Integer)
+sizeRange (ITNum n) = Just (n, n, n)
+sizeRange (ITVar _) = Just (0, maxSizeParam, maxSizeParam)
+sizeRange (ITAp (ITAp (ITCon op _ _) a) b) = do
+    (la, ha, ta) <- sizeRange a
+    (lb, hb, tb) <- sizeRange b
+    let res lo hi top = Just (lo, hi, maximum [ta, tb, hi, top])
+    if      op == idTAdd then res (la + lb) (ha + hb) 0
+    else if op == idTSub then res (max 0 (la - hb)) (max 0 (ha - lb)) 0
+    else if op == idTMul then res (la * lb) (ha * hb) 0
+    else if op == idTDiv then res 0 ha (ha + hb)
+    else if op == idTMax then res (max la lb) (max ha hb) 0
+    else if op == idTMin then res (min la lb) (min ha hb) 0
+    else internalError ("AConv.sizeRange: unexpected numeric type function: " ++ ppReadable op)
+sizeRange (ITAp (ITCon op _ _) a) = do
+    (la, ha, ta) <- sizeRange a
+    if      op == idTLog then Just (0, log2 (max 1 ha), ta)
+    else if op == idTExp then
+        if ha < maxSymIntWidth then Just (1 `shiftL` fromInteger la, 1 `shiftL` fromInteger ha,
+                                          max ta (1 `shiftL` fromInteger ha))
+                               else Nothing
+    else internalError ("AConv.sizeRange: unexpected numeric type function: " ++ ppReadable op)
+sizeRange t = internalError ("AConv.sizeRange: unexpected numeric IType: " ++ ppReadable t)
+
+symIntTooWide :: Position -> M a
+symIntTooWide pos =
+    throwError (pos, ESizePolyUnsupported
+                       ("A symbolic Integer value that can need more than " ++
+                        itos maxSymIntWidth ++ " bits")
+                       []
+                       ("The operands of a comparison, a division and log2 are computed " ++
+                        "exactly.  Rewrite the expression so that their values are bounded, " ++
+                        "for example with the size TMin#(n, 62) in place of a size n."))
+
+-- 2 ** x at type ty.  A negative exponent has no value: 0 is emitted for it.
+aPow2 :: Id -> Position -> AType -> AExpr -> AExpr -> SymInt -> M AExpr
+aPow2 cid pos ty one zero x = do
+    amt <- mkSimpleAExpr pos (siE x)
+    let sh = APrim cid ty PrimSL [one, amt]
+    if siLo x >= 0
+      then return sh
+      else do
+        sh' <- mkSimpleAExpr pos sh
+        let top = aNat (siW x - 1)
+        neg <- mkSimpleAExpr pos (APrim cid aTBool PrimExtract [amt, top, top])
+        return (APrim cid ty PrimIf [neg, zero, sh'])
+
+-- Lower a symbolic Integer expression (`itInteger`) to an AExpr over ASParams
+-- that holds its exact value: each operation is as wide as the bounds of its
+-- result need, so no intermediate value wraps.
+aSymInt :: Id -> Position -> IExpr a -> M SymInt
+aSymInt cid pos = go
+  where
+    mkSimple = mkSimpleAExpr pos
+    mkS ty op args = mkSimple (APrim cid ty op args)
+    mkB    op args = mkS aTBool op args
+    -- an operand outside the domain of an operation is reported at the operation
+    opPos i = bestPosition (getPosition i) pos
+    litAt i w n =
+        let v = n `mod` (1 `shiftL` fromInteger w)
+        in  ASInt i (ATBitC w) (if v < (1 `shiftL` 31) then ilSizedDec w v else ilSizedHex w v)
+    -- x at w bits; exact when the bounds of x fit in w bits, modulo 2^w otherwise
+    fit w x = resizeAExpr cid pos (siLo x < 0) (siW x) (SizeConst w) (siE x) >>= mkSimple
+    mk lo hi f = do
+        let w = symIntWidth lo hi
+        when (w > maxSymIntWidth) (symIntTooWide pos)
+        e <- f w
+        return (SymInt lo hi w e)
+    arith i op lo hi xs = mk lo hi $ \w -> APrim i (ATBitC w) op <$> mapM (fit w) xs
+
+    go (ICon i (ICValue { iValDef = e })) = do
+        key <- (,) i <$> ask
+        mr <- gets (M.lookup key . symIntDefs)
+        case mr of
+          Just r  -> return r
+          Nothing -> do
+            r0 <- go e
+            r  <- (\e' -> r0 { siE = e' }) <$> mkSimple (siE r0)
+            modify (\s -> s { symIntDefs = M.insert key r (symIntDefs s) })
+            return r
+    go (ICon i (ICInt { iVal = IntLit { ilValue = n } })) =
+        mk n n $ \w -> return (litAt i w n)
+    go (ICon i (ICSize { iSizeVal = sz })) =
+        case sizeRange sz of
+          Nothing -> symIntTooWide pos
+          Just (lo, hi, top) -> do
+            let w = max 64 (symIntWidth 0 top)
+            when (w > maxSymIntWidth) (symIntTooWide pos)
+            SymInt lo hi w <$> aSizeToAExprM i pos (SizeConst w) (ASize sz)
+    go (ICon i (ICModParam _)) =
+        return (SymInt (negate (1 `shiftL` 63)) ((1 `shiftL` 63) - 1) 64 (ASParam (ATBitC 64) i))
+    go (IAps (ICon i (ICPrim _ PrimIntegerNeg)) _ [e1]) = do
+        a <- go e1
+        arith i PrimNeg (negate (siHi a)) (negate (siLo a)) [a]
+    go (IAps (ICon i (ICPrim _ PrimIntegerLog2)) _ [e1]) = do
+        (hi, arg) <- withReaderT (const True) $ do
+            a <- go e1
+            when (siHi a <= 0) $ throwError (opPos i, EInvalidLog)
+            ea <- mkSimple (siE a)
+            -- $clog2 reads its operand as unsigned: a value below 1 becomes 0,
+            -- which the Bluesim link reports
+            arg <- if siLo a >= 0
+                   then return ea
+                   else do let zero = litAt i (siW a) 0
+                           isPos <- mkB PrimSLT [zero, ea]
+                           mkS (ATBitC (siW a)) PrimIf [isPos, ea, zero]
+            return (siHi a, arg)
+        SymInt 0 (log2 hi) 32 <$> mkSimple (mkClog2AExpr (ATBitC 32) i arg)
+    go (IAps (ICon i (ICPrim _ PrimIntegerAdd)) _ [e1, e2]) = do
+        a <- go e1; b <- go e2
+        arith i PrimAdd (siLo a + siLo b) (siHi a + siHi b) [a, b]
+    go (IAps (ICon i (ICPrim _ PrimIntegerSub)) _ [e1, e2]) = do
+        a <- go e1; b <- go e2
+        arith i PrimSub (siLo a - siHi b) (siHi a - siLo b) [a, b]
+    go (IAps (ICon i (ICPrim _ PrimIntegerMul)) _ [e1, e2]) = do
+        a <- go e1; b <- go e2
+        let ps = [ x * y | x <- [siLo a, siHi a], y <- [siLo b, siHi b] ]
+        arith i PrimMul (minimum ps) (maximum ps) [a, b]
+    go (IAps (ICon i (ICPrim _ PrimIntegerExp)) _ [e1, e2])
+      | ICon _ (ICInt { iVal = IntLit { ilValue = 2 } }) <- e1 = do
+        x <- go e2
+        when (siHi x < 0) $ throwError (opPos i, EIntegerNegativeExponent)
+        when (siHi x >= maxSymIntWidth) (symIntTooWide pos)
+        let lo = if siLo x < 0 then 0 else 1 `shiftL` fromInteger (siLo x)
+        mk lo (1 `shiftL` fromInteger (siHi x)) $ \w ->
+            aPow2 i pos (ATBitC w) (litAt i w 1) (litAt i w 0) x
+    go (IAps (ICon i (ICPrim _ op)) _ [e1, e2])
+      | op `elem` [PrimIntegerQuot, PrimIntegerRem, PrimIntegerDiv, PrimIntegerMod] =
+        goDiv i op e1 e2
+    go (IAps (ICon i (ICPrim _ PrimIf)) _ [c, thn, els]) = do
+        ec <- aSExpr c >>= mkSimple
+        t <- go thn; e <- go els
+        mk (min (siLo t) (siLo e)) (max (siHi t) (siHi e)) $ \w -> do
+            et <- fit w t; ee <- fit w e
+            return (APrim i (ATBitC w) PrimIf [ec, et, ee])
+    go e = internalError ("AConv.aSymInt: unexpected symbolic Integer expr: " ++ ppReadable e)
+
+    -- Division in sign and magnitude: PrimQuot and PrimRem are unsigned.
+    goDiv i op e1 e2 = do
+        a <- go e1; b <- go e2
+        let magA = max (abs (siLo a)) (abs (siHi a))
+            magB = max (abs (siLo b)) (abs (siHi b))
+            -- both magnitudes fit in w bits; so does the negation of any result
+            -- when an operand can be negative
+            w    = symIntWidth 0 (max magA magB) + (if bothNonNeg then 0 else 1)
+            opTy = ATBitC w
+            zeroW = litAt i w 0
+            oneW  = litAt i w 1
+            signOf x | siLo x >= 0 = Just False
+                     | siHi x <  0 = Just True
+                     | otherwise   = Nothing
+            bit0 = ASInt i aTBool (ilBin 0)
+            bit1 = ASInt i aTBool (ilBin 1)
+            signAndAbs x = do
+                ex <- fit w x
+                case signOf x of
+                  Just False -> return (Just False, bit0, ex)
+                  Just True  -> (,,) (Just True) bit1 <$> mkS opTy PrimNeg [ex]
+                  Nothing    -> do
+                    s    <- mkB PrimExtract [ex, aNat (w - 1), aNat (w - 1)]
+                    negX <- mkS opTy PrimNeg [ex]
+                    mag  <- mkS opTy PrimIf [s, negX, ex]
+                    return (Nothing, s, mag)
+            mkSel (Just True)  _  tE _  = return tE
+            mkSel (Just False) _  _  fE = return fE
+            mkSel Nothing      cE tE fE = return (APrim i opTy PrimIf [cE, tE, fE])
+            xorSign True  e = (,) Nothing <$> mkB PrimBNot [e]
+            xorSign False e = return (Nothing, e)
+            bothNonNeg = signOf a == Just False && signOf b == Just False
+            -- a quotient is no larger than its dividend; a remainder is smaller than the divisor
+            quotR | bothNonNeg = (0, siHi a)
+                  | otherwise  = (negate magA, magA)
+            remB = if magB == 0 then magA else min magA (magB - 1)
+            remR = case signOf a of
+                     Just False -> (0, remB)
+                     Just True  -> (negate remB, 0)
+                     Nothing    -> (negate remB, remB)
+            modB = max 0 (magB - 1)
+            modR = case signOf b of
+                     Just False -> (0, modB)
+                     Just True  -> (negate modB, 0)
+                     Nothing    -> (negate modB, modB)
+            ret (lo, hi) e = return (SymInt lo hi w e)
+        when (w > maxSymIntWidth) (symIntTooWide pos)
+        (mSa, sa, absA) <- signAndAbs a
+        (mSb, sb, absB) <- signAndAbs b
+        if bothNonNeg
+          then case op of
+                 PrimIntegerQuot -> ret quotR (APrim i opTy PrimQuot [absA, absB])
+                 PrimIntegerDiv  -> ret quotR (APrim i opTy PrimQuot [absA, absB])
+                 PrimIntegerRem  -> ret remR  (APrim i opTy PrimRem  [absA, absB])
+                 _               -> ret modR  (APrim i opTy PrimRem  [absA, absB])
+          else do
+            (mNegQ, negQ) <- case (mSa, mSb) of
+              (Just ba, Just bb) -> return (Just (ba /= bb), if ba /= bb then bit1 else bit0)
+              (Just ba, Nothing) -> xorSign ba sb
+              (Nothing, Just bb) -> xorSign bb sa
+              (Nothing, Nothing) -> mkB PrimEQ [sa, sb] >>= \eqS -> (,) Nothing <$> mkB PrimBNot [eqS]
+            let signedOp aop mS s = do
+                    v  <- mkS opTy aop [absA, absB]
+                    nv <- mkS opTy PrimNeg [v]
+                    mkSel mS s nv v
+            case op of
+              PrimIntegerQuot -> signedOp PrimQuot mNegQ negQ >>= ret quotR
+              PrimIntegerRem  -> signedOp PrimRem  mSa   sa   >>= ret remR
+              PrimIntegerDiv  -> do
+                  q   <- mkS opTy PrimQuot [absA, absB]
+                  r   <- mkS opTy PrimRem  [absA, absB]
+                  rNz <- mkB PrimEQ [r, zeroW] >>= \z -> mkB PrimBNot [z]
+                  qAdj <- case mNegQ of
+                    Just False -> return q
+                    _ -> do
+                      adj <- maybe (mkB PrimBAnd [negQ, rNz]) (const (return rNz)) mNegQ
+                      q1  <- mkS opTy PrimAdd [q, oneW]
+                      mkS opTy PrimIf [adj, q1, q]
+                  nv <- mkS opTy PrimNeg [qAdj]
+                  mkSel mNegQ negQ nv q >>= ret (negate magA, magA)
+              PrimIntegerMod  -> do
+                  r     <- mkS opTy PrimRem [absA, absB]
+                  rZero <- mkB PrimEQ [r, zeroW]
+                  rSubB <- mkS opTy PrimSub [r, absB]
+                  bSubR <- mkS opTy PrimSub [absB, r]
+                  oppV  <- mkSel mSb sb rSubB bSubR >>= mkSimple
+                  nr    <- mkS opTy PrimNeg [r]
+                  sameV <- mkSel mSa sa nr r >>= mkSimple
+                  nzV   <- mkSel mNegQ negQ oppV sameV >>= mkSimple
+                  ret modR (APrim i opTy PrimIf [rZero, zeroW, nzV])
+              _ -> internalError ("AConv.aSymInt.goDiv: unexpected op: " ++ show op)
+
+-- The value of a symbolic Integer expression modulo 2^dstSz, for a conversion
+-- to bits.  Sums, differences, products and powers of two are computed at the
+-- destination width, whatever their size; other operations are lowered exactly
+-- first.
+aSymIntMod :: Id -> Position -> ASize -> IExpr a -> M AExpr
+aSymIntMod cid _ (SizeConst 0) _ = return (ASInt cid (ATBitC 0) (ilDec 0))
+aSymIntMod cid pos dstSz e0 = go e0
+  where
+    ty = ATBit dstSz
+    mkSimple = mkSimpleAExpr pos
+    constAt n = aSizeToAExprM cid pos dstSz (SizeConst n) >>= mkSimple
+    bin i op a b = (\ea eb -> APrim i ty op [ea, eb]) <$> (go a >>= mkSimple) <*> (go b >>= mkSimple)
+    -- a value that has to be exact is reported at the operation that needs it
+    exactAt p = aSymInt cid (bestPosition p pos)
+
+    go (ICon i (ICValue { iValDef = e })) = do
+        key <- (\noCSE -> (i, noCSE, dstSz)) <$> ask
+        mr <- gets (M.lookup key . symIntModDefs)
+        case mr of
+          Just r  -> return r
+          Nothing -> do
+            r <- go e >>= mkSimple
+            modify (\s -> s { symIntModDefs = M.insert key r (symIntModDefs s) })
+            return r
+    go (ICon _ (ICInt { iVal = IntLit { ilValue = n } })) = constAt n
+    go (ICon i (ICSize { iSizeVal = sz })) = aSizeToAExprM i pos dstSz (ASize sz)
+    go (IAps (ICon i (ICPrim _ PrimIntegerNeg)) _ [a]) =
+        (\ea -> APrim i ty PrimNeg [ea]) <$> (go a >>= mkSimple)
+    go (IAps (ICon i (ICPrim _ PrimIntegerAdd)) _ [a, b]) = bin i PrimAdd a b
+    go (IAps (ICon i (ICPrim _ PrimIntegerSub)) _ [a, b]) = bin i PrimSub a b
+    go (IAps (ICon i (ICPrim _ PrimIntegerMul)) _ [a, b]) = bin i PrimMul a b
+    go (IAps (ICon i (ICPrim _ PrimIntegerExp)) _ [e1, e2])
+      | ICon _ (ICInt { iVal = IntLit { ilValue = 2 } }) <- e1 = do
+        x <- exactAt (getPosition i) e2
+        when (siHi x < 0) $
+            throwError (bestPosition (getPosition i) pos, EIntegerNegativeExponent)
+        one <- constAt 1
+        zero <- constAt 0
+        aPow2 i pos ty one zero x
+    go (IAps (ICon i (ICPrim _ PrimIf)) _ [c, thn, els]) = do
+        ec <- aSExpr c >>= mkSimple
+        (\et ee -> APrim i ty PrimIf [ec, et, ee]) <$> (go thn >>= mkSimple) <*> (go els >>= mkSimple)
+    go e = do
+        x <- exactAt (getIExprPosition e) e
+        resizeAExpr cid pos (siLo x < 0) (siW x) dstSz (siE x)
 
 -- Lower a symbolic size expression (`ICSize`) into an `AExpr` of target width `dst0`.
 aSizeToAExprM :: Id -> Position -> ASize -> ASize -> M AExpr
@@ -1169,22 +1553,7 @@ aSizeToAExprM cid pos dst0 sz0 = go dst0 sz0
     mkS ty op args = mkSimple (APrim cid ty op args)
     mkB    op args = mkS aTBool op args
     opWidthOf dstSz = case dstSz of { SizeConst k | k > 64 -> k; _ -> 64 }
-
-    resizeExpr _ _ (SizeConst 0) _ = return (ASInt cid (ATBitC 0) (ilDec 0))
-    resizeExpr isSigned srcW dstSz e
-      | SizeConst k <- dstSz, k == srcW = return e
-      | otherwise = do
-          e' <- mkSimple e
-          let extOp = if isSigned then PrimSignExt else PrimZeroExt
-              hiIdx = case dstSz of
-                        SizeConst k -> aNat (k - 1)
-                        _           -> sizeToAExpr (aSizeSub dstSz (SizeConst 1))
-          case dstSz of
-            SizeConst k | k < srcW  -> return (APrim cid (ATBit dstSz) PrimExtract [e', hiIdx, aNat 0])
-                        | otherwise -> return (APrim cid (ATBit dstSz) extOp [e'])
-            _ -> do
-                wide <- mkS (ATBit (aSizeAdd dstSz (SizeConst srcW))) extOp [e']
-                return (APrim cid (ATBit dstSz) PrimExtract [wide, hiIdx, aNat 0])
+    resizeExpr = resizeAExpr cid pos
 
     constAtWidth (SizeConst 0) _ = return (ASInt cid (ATBitC 0) (ilDec 0))
     constAtWidth (SizeConst w) n =
@@ -1221,7 +1590,7 @@ aSizeToAExprM cid pos dst0 sz0 = go dst0 sz0
       ITAp (ITCon op _ _) a
         | op == idTLog -> do
             let opW = opWidthOf dstSz
-            ea <- go (SizeConst opW) (ASize a) >>= mkSimple
+            ea <- withReaderT (const True) (go (SizeConst opW) (ASize a) >>= mkSimple)
             resizeExpr False 32 dstSz (mkClog2AExpr (ATBitC 32) cid ea)
         | op == idTExp ->
             (\one ea -> APrim cid (ATBit dstSz) PrimSL [one, ea])

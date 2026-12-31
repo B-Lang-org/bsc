@@ -59,6 +59,9 @@ module IExpandUtils(
         getSizeParams, setSizeParams, getSizeReqs, addSizeReq,
         getSizeConstraints, setSizeConstraints,
         lookupSizeCmp, addSizeCmp,
+        getSymCmpIfs, setSymCmpIfs,
+        getSymCmpVisits, setSymCmpVisits,
+        getSymIntCells, setSymIntCells,
         cleanupFinalRules,
         heapCellToHExpr,
         canLiftCond,
@@ -626,7 +629,14 @@ data GState = GState {
 
         -- answers of the size solver for comparisons of symbolic sizes
         -- under g_size_constraints (Nothing: not decided)
-        g_size_cmp_cache :: M.Map (PrimOp, IType, IType) (Maybe Bool)
+        g_size_cmp_cache :: M.Map (PrimOp, IType, IType) (Maybe Bool),
+
+        -- recursion-depth and total-visit guards for symbolic Integer cmp ifs
+        g_sym_cmp_ifs :: M.Map Position (Int, HExpr),
+        g_sym_cmp_visits :: M.Map Position Int,
+
+        -- heap cells already checked by isSymIntExprM, with the answer
+        g_sym_int_cells :: M.Map HeapPointer Bool
         }
 
 initGState :: ErrorHandle -> Flags ->
@@ -690,7 +700,10 @@ initGState errh flags symt alldefs atf_cache defId is_noinlined_func pps =
                       g_size_params = [],
                       g_size_reqs = [],
                       g_size_constraints = [],
-                      g_size_cmp_cache = M.empty
+                      g_size_cmp_cache = M.empty,
+                      g_sym_cmp_ifs = M.empty,
+                      g_sym_cmp_visits = M.empty,
+                      g_sym_int_cells = M.empty
  }
     in  gs
 
@@ -722,6 +735,24 @@ lookupSizeCmp k = gets (M.lookup k . g_size_cmp_cache)
 addSizeCmp :: (PrimOp, IType, IType) -> Maybe Bool -> G ()
 addSizeCmp k res =
     modify (\s -> s { g_size_cmp_cache = M.insert k res (g_size_cmp_cache s) })
+
+getSymCmpIfs :: G (M.Map Position (Int, HExpr))
+getSymCmpIfs = gets g_sym_cmp_ifs
+
+setSymCmpIfs :: M.Map Position (Int, HExpr) -> G ()
+setSymCmpIfs m = modify (\s -> s { g_sym_cmp_ifs = m })
+
+getSymCmpVisits :: G (M.Map Position Int)
+getSymCmpVisits = gets g_sym_cmp_visits
+
+setSymCmpVisits :: M.Map Position Int -> G ()
+setSymCmpVisits m = modify (\s -> s { g_sym_cmp_visits = m })
+
+getSymIntCells :: G (M.Map HeapPointer Bool)
+getSymIntCells = gets g_sym_int_cells
+
+setSymIntCells :: M.Map HeapPointer Bool -> G ()
+setSymIntCells m = modify (\s -> s { g_sym_int_cells = m })
 
 data GOutput a = GOutput { go_clock_domains :: [(ClockDomain, [HClock])],
                            go_resets   :: [HReset],

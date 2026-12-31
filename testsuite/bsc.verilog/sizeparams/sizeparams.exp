@@ -297,6 +297,38 @@ foreach sat_flag $sat_flags {
 # A chain of 40 provisos in which each size is twice the one before it
 test_c_veri_bsv_modules DoublingChainBSV {mkDoublingChain}
 
+# 12. Symbolic Integer arithmetic (div/mod/quot/rem, min/max/abs, signum,
+#     compare, small exponents, INT64_MIN) and runtime hardware comparisons
+#     in Verilog-2001 and Bluesim under both Yices and STP (0 G0010 warnings).
+#     The two compiles write the same files, so each is checked right after it.
+foreach sat_flag $sat_flags {
+    erase SymNumericOpsBSV.bo
+    test_c_veri_bsv_modules_options SymNumericOpsBSV {mkSymDivMod mkSymMinMaxCmp mkModZeroCheck mkSymNumEdge mkIntMinDiv mkDeepAltMinMax mkLogAndSatDiff} $sat_flag
+    if { $vtest == 1 } {
+        find_n_strings SymNumericOpsBSV.bsv.bsc-vcomp-out "G0010" 0
+        find_regexp mkLogAndSatDiff.v {localparam}
+        find_regexp mkLogAndSatDiff.v {\$clog2\(}
+    }
+}
+
+# 13. Classic BH symbolic Integer arithmetic and comparisons
+test_c_veri_multi SymNumericOpsBH sysSymNumericOpsBH {mkSymNumBH}
+
+# 14. Exact symbolic Integer values: more than 64 bits, Integers chosen by a
+#     run-time condition, implicit conditions, long loops over a size test,
+#     a chain of divisions as a reset value.  Bluesim is compiled on its own
+#     here (without -elab).
+test_c_veri_bsv_modules_options_separately SymNumericExactBSV {mkSymWide mkSymSelect mkSymImplicit mkSymLoops mkSymDivChain} ""
+
+# 15. The Verilog of an undecided comparison of sizes does not depend on the
+#     order in which the names of the sizes are first met
+if { $vtest == 1 } {
+    compile_verilog_pass SymTermOrderBSV.bsv
+    copy mkSymTermOrder.v mkSymTermOrder_first.v
+    compile_verilog_pass SymTermOrderSwapBSV.bsv
+    compare_file mkSymTermOrder.v mkSymTermOrder_first.v
+}
+
 
 # ----------
 # Negative tests (clean user-facing errors, no internal errors)
@@ -425,9 +457,9 @@ compile_verilog_fail_error BadProvisoInstBSV.bsv T0031
 compile_object_fail_error BadProvisoInstBSV.bsv T0031
 
 # A comparison whose answer depends on the value of the size parameter is
-# not evaluated
-compile_verilog_fail_error BadUndecidedCmpBSV.bsv G0013
-compile_object_fail_error BadUndecidedCmpBSV.bsv G0013
+# lowered to a hardware comparison
+compile_verilog_pass BadUndecidedCmpBSV.bsv
+compile_object_pass BadUndecidedCmpBSV.bsv
 
 # A Mul# proviso gives a variable by a division only when the provisos
 # exclude a divisor of zero
@@ -474,6 +506,43 @@ compile_verilog_fail_error BadSymVecIfcBSV.bsv T0043
 # Dynamic array select/update with symbolic-width index is not supported yet
 compile_verilog_fail_error BadDynArrayBSV.bsv G0129
 
+# Provably-zero symbolic divisor is rejected at compile time (G0059)
+compile_verilog_fail_error BadCompileDivZeroBSV.bsv G0059
+
+# Operands outside the domain of an operation for every size, powers that are
+# not supported and a comparison of a value without a bound are rejected at
+# compile time
+compile_verilog_fail_error BadSymIntDomainBSV.bsv G0059 1 mkBadSolverDivZero
+compile_verilog_fail_error BadSymIntDomainBSV.bsv G0085 1 mkBadLogNonPos
+compile_verilog_fail_error BadSymIntDomainBSV.bsv G0060 1 mkBadExpNegLit
+compile_verilog_fail_error BadSymIntDomainBSV.bsv G0060 1 mkBadExpNegSym
+compile_verilog_fail_error BadSymIntDomainBSV.bsv G0013 1 mkBadExpBase3
+compile_verilog_fail_error BadSymIntDomainBSV.bsv G0013 1 mkBadExpPow17
+compile_verilog_fail_error BadSymIntDomainBSV.bsv G0129 1 mkBadUnboundedCmp
+
+# Bluesim link-time division by zero and non-positive log2 are rejected cleanly (G0130)
+compile_object_pass BadSymDivZeroBSV.bsv
+link_objects_fail_error {sysBadDivZero.ba mkDivShift.ba} sysBadDivZero G0130
+link_objects_fail_error {sysBadQuotMod12.ba mkQuotMod12.ba} sysBadQuotMod12 G0130
+link_objects_fail_error {sysBadLogMod.ba mkLogMod.ba} sysBadLogMod G0130
+link_objects_fail_error {sysBadDivMulZero.ba mkDivMulZero.ba} sysBadDivMulZero G0130
+link_objects_fail_error {sysBadDivSubSelf.ba mkDivSubSelf.ba} sysBadDivSubSelf G0130
+link_objects_fail_error {sysBadDivEqSelf.ba mkDivEqSelf.ba} sysBadDivEqSelf G0130
+link_objects_fail_error {sysBadLogQuot.ba mkLogQuot.ba} sysBadLogQuot G0130
+
+# Static-only elaboration constructs conditioned on a symbolic Integer comparison
+# fail cleanly (G0013); a loop whose end depends on a size parameter reports
+# the limit on such loops (G0129)
+compile_verilog_fail_error BadSymStaticIfBSV.bsv G0013 1 mkBadSymModIf
+compile_verilog_fail_error BadSymStaticIfBSV.bsv G0013 1 mkBadSymRulesIf
+compile_verilog_fail_error BadSymStaticIfBSV.bsv G0129 1 mkBadSymLoop
+compile_verilog_fail_error BadSymStaticIfBSV.bsv G0129 1 mkBadSymFuncLoop
+compile_verilog_fail_error BadSymStaticIfBSV.bsv G0013 1 mkBadSymClockIf
+compile_verilog_fail_error BadSymStaticIfBSV.bsv G0013 1 mkBadSymResetIf
+
+# A register of another clock domain that chooses an Integer is reported (G0007)
+compile_verilog_fail_error BadSymClockCrossBSV.bsv G0007
+
 # ----------
 # Size requirements of a module, checked at each instantiation
 
@@ -495,8 +564,8 @@ compile_verilog_fail_error BadSizeReqImportBSV.bsv G0130
 foreach variant {ZERO_PORT ZERO_LOG ASSUMED_POS PARENT SELECT RESULT EXP} {
     compile_verilog_fail_error BadSizeReqBSV.bsv G0130 1 "" "-D $variant"
 }
-# An Integer subtraction that is negative for some sizes
-compile_verilog_fail_error BadSizeReqBSV.bsv G0013 1 "" "-D SUB"
+# An Integer subtraction that is negative for some sizes is now supported
+compile_verilog_pass BadSizeReqBSV.bsv "" "-D SUB"
 
 # A state instance with the name of the size parameter
 compile_verilog_fail_error BadParamInstClashBSV.bsv G0027
