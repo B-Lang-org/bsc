@@ -1,6 +1,6 @@
 package RPush(RPush(..), apply, tee, pass, passed,
              buffer, buffered, pipe,
-             (⨠), sink, spew, fifoToRPush) where
+             (⨠), (»), sink, spew, fifoToRPush) where
 
 import FIFO
 
@@ -19,6 +19,7 @@ import FIFO
 
 --@
 infixr 12 ⨠
+infixr 12 »
 
 --@ \begin{libverbatim}
 --@ interface RPush #(type a);
@@ -117,6 +118,11 @@ spew dst =
 --@ \end{libverbatim}
 (⨠) :: (Monad m) => (a -> m b) -> m a -> m b
 f ⨠ a = a `bind` f
+
+-- The older name of the operator.  Haskell does not accept this character in
+-- operators, so new code should use ⨠.
+(») :: (Monad m) => (a -> m b) -> m a -> m b
+(») = (⨠)
 
 pipe :: (Monad m) => (a -> m b) -> m a -> m b
 pipe f a = (f ⨠ a)

@@ -1,7 +1,11 @@
-package PullPiping(result) where
+package PullPiping(result, resultOld) where
 
 import Pull
 
 -- The ⨠ operator exported by Pull composes without warnings.
 result :: (Monad m) => m (Bit 8) -> m (Bit 8)
 result m = m ⨠ (\x -> return (x + 1))
+
+-- The older name of the operator still works, with a warning.
+resultOld :: (Monad m) => m (Bit 8) -> m (Bit 8)
+resultOld m = m » (\x -> return (x + 1))

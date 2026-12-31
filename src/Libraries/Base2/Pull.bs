@@ -1,4 +1,4 @@
-package Pull(Pull(..), apply, tee, pass, passed, buffer, buffered, (⨠), pipe, sink, spew) where
+package Pull(Pull(..), apply, tee, pass, passed, buffer, buffered, (⨠), (»), pipe, sink, spew) where
 
 --@ \subsubsection{Pull}
 --@
@@ -12,6 +12,7 @@ package Pull(Pull(..), apply, tee, pass, passed, buffer, buffered, (⨠), pipe, 
 --@
 
 infixl 12 ⨠
+infixl 12 »
 
 --@ \begin{libverbatim}
 --@ interface Pull #(type a);
@@ -110,6 +111,11 @@ spew = module
 --@ \end{libverbatim}
 (⨠) :: (Monad m) => m a -> (a -> m b) -> m b
 (⨠) = bind
+
+-- The older name of the operator.  Haskell does not accept this character in
+-- operators, so new code should use ⨠.
+(») :: (Monad m) => m a -> (a -> m b) -> m b
+(») = (⨠)
 
 pipe :: (Monad m) => m a -> (a -> m b) -> m b
 pipe = bind

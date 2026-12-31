@@ -1644,17 +1644,17 @@ Any other Unicode symbol character (general categories Sm, Sc, Sk and
 So), such as ≪ (U+226A), ≫ (U+226B) and ⨠ (U+2A20), is also a
 \nterm{symbol}.
 
-Some characters that older versions of {\BH} accepted in operators are
-no longer valid there, as part of unifying {\BH}'s lexical syntax with
-Haskell's: an operator containing a character that GHC's lexer does not
-accept is rejected with error P0227.  These are the ISO 8859-1
+{\BH} also accepts some characters in operators that GHC's lexer does
+not accept there.  An operator that contains one of them gives warning
+P0227, because tools that read Haskell syntax, such as Hoogle, cannot
+read its name.  These are the ISO 8859-1
 characters ª, «, ², ³, µ, ¹, º, », ¼, ½ and ¾, the soft hyphen (U+00AD),
 and a comma (U+002C) that directly follows another operator character.
-The following table suggests replacements for the removed characters:
+The following table suggests replacements for these characters:
 \begin{center}
   \begin{tabular}[t]{|l|p{3.2in}|}
     \hline
-    removed & suggested replacement \\
+    character & suggested replacement \\
     \hline
     « (U+00AB) & ≪ (U+226A, MUCH LESS-THAN) \\
     » (U+00BB) & ≫ (U+226B, MUCH GREATER-THAN) \\
@@ -1663,7 +1663,7 @@ The following table suggests replacements for the removed characters:
     ª, µ, º (U+00AA, U+00B5, U+00BA) & none needed as operators; these
         are letters in Unicode, and remain valid in identifiers after
         the first character.  At the start of a token they are still
-        read as operator characters, and so are rejected there \\
+        read as operator characters, and so give the warning there \\
     ¹, ², ³ (U+00B9, U+00B2, U+00B3) & ordinary digits; these
         characters remain valid in identifiers after the first
         character, as in Haskell \\
@@ -1675,12 +1675,9 @@ The following table suggests replacements for the removed characters:
     \hline
   \end{tabular}
 \end{center}
-Code that used the \te{»} (U+00BB) operator of the \te{Pull}, \te{Push}
-and \te{RPush} libraries has to use \te{⨠} (U+2A20) or the function
-\te{pipe}.
-The flag \te{-demote-errors P0227} turns the error into a warning for
-operators that a design defines itself; it does not bring back the
-library operator.
+The \te{Pull}, \te{Push} and \te{RPush} libraries also define their
+operator \te{⨠} (U+2A20) under its older name \te{»} (U+00BB).
+The flag \te{-promote-warnings P0227} turns the warning into an error.
 
 (Due to font limitations, the U+2A20 character is rendered above with
 an approximate glyph; the code point is authoritative.)

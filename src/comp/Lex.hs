@@ -1,7 +1,7 @@
 module Lex(Token(..), LexItem(..), LFlags(..), prLexItem,
            lexStart, lexStartWithPos,
            isIdChar, isSym, convLexErrorToErrMsg,
-           nonHaskellOperatorErrors) where
+           nonHaskellOperatorWarnings) where
 -- Bluespec lexical analysis.  Written for speed, not beauty!
 import Numeric(readFloat)
 import Data.Char
@@ -10,7 +10,7 @@ import qualified Data.Set as S
 
 import Util(itos, stableOrdNub)
 import Position
-import Error(internalError, ErrMsg(..), EMsg)
+import Error(internalError, ErrMsg(..), WMsg)
 import FStringCompat
 import PreStrings(fsEmpty)
 import SystemVerilogKeywords
@@ -506,20 +506,20 @@ isHsSymbol ch
         OtherSymbol
       ]
 
--- Errors for operator tokens containing characters that GHC's lexer
+-- Warnings for operator tokens containing characters that GHC's lexer
 -- would not accept (see isHsSymbol and GitHub issue #970).
 -- The token list may end with an infinite tail of L_eof (after a lexical
 -- error), so stop at the first L_eof or L_error.
-nonHaskellOperatorErrors :: [Token] -> [EMsg]
-nonHaskellOperatorErrors ts = concatMap err (takeWhile (not . isEnd) ts)
+nonHaskellOperatorWarnings :: [Token] -> [WMsg]
+nonHaskellOperatorWarnings ts = concatMap warn (takeWhile (not . isEnd) ts)
   where
     isEnd (Token _ L_eof) = True
     isEnd (Token _ (L_error _)) = True
     isEnd _ = False
-    err (Token pos (L_varsym fs)) = opErr pos (getFString fs)
-    err (Token pos (L_consym fs)) = opErr pos (getFString fs)
-    err _ = []
-    opErr pos op =
+    warn (Token pos (L_varsym fs)) = opWarn pos (getFString fs)
+    warn (Token pos (L_consym fs)) = opWarn pos (getFString fs)
+    warn _ = []
+    opWarn pos op =
         case stableOrdNub (filter (not . isHsSymbol) op) of
           [] -> []
-          cs -> [(pos, ENonHaskellOperator op cs)]
+          cs -> [(pos, WNonHaskellOperator op cs)]

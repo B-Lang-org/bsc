@@ -20,7 +20,7 @@ module Error(
              EMsgs(..),  -- a list of EMsg, to avoid overlapping instances
              bsWarningsAndErrors,
              bsError, bsErrorNoExit,
-             bsErrorDemotable, splitDemotedErrors,
+             bsErrorDemotable,
              bsWarning,
              bsMessage,
              -- version when not in the IO monad
@@ -303,15 +303,6 @@ bsErrorDemotable ref ds = bsWarningsAndErrors ref [] ds []
 bsErrorDemotableWithContext :: ErrorHandle -> MsgContext -> [EMsg] -> IO ()
 bsErrorDemotableWithContext ref ctx ds =
     bsWarningsAndErrorsWithContext ref ctx [] ds []
-
--- Split demotable errors into those that the flags ask to demote and
--- those that are still errors, without reporting either.  This is for
--- a caller that returns its warnings, to be reported later by bsWarning.
-splitDemotedErrors :: F.Flags -> [EMsg] -> ([WMsg], [EMsg])
-splitDemotedErrors flags ds =
-    let demoted = toMsgSet (F.demoteErrors flags)
-        isDemoted t = memberMsgSet t demoted
-    in  partition (isDemoted . getErrMsgTag . snd) ds
 
 bsWarning :: ErrorHandle -> [EMsg] -> IO ()
 bsWarning ref ws = bsWarningsAndErrors ref ws [] []
@@ -1214,7 +1205,7 @@ data ErrMsg =
         | ENoTopTypeSign String
         | WUnusedDef String
         -- The operator and the characters in it that GHC rejects
-        | ENonHaskellOperator String String
+        | WNonHaskellOperator String String
         | EConPatArgs String (Maybe String) Int Int
 
         -- XXX these should contain the type of the constructor
@@ -1904,7 +1895,7 @@ getErrorText (WUnusedDef i) =
 getErrorText ENotUTF8 =
     (Parse 224, empty, s2par "File encoding is not UTF-8")
 
-getErrorText (ENonHaskellOperator op cs) =
+getErrorText (WNonHaskellOperator op cs) =
     (Parse 227, empty,
      s2par ("The operator " ++ quote op ++ " contains the " ++
             (if plural then "characters " else "character ") ++

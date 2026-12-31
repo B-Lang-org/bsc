@@ -16,6 +16,10 @@ build: $(BUILDDIR) $(OBJS)
 $(BUILDDIR):
 	mkdir -p $@
 
+# These packages also export their operator under its older name, »
+$(BUILDDIR)/Pull.bo $(BUILDDIR)/Push.bo $(BUILDDIR)/RPush.bo: \
+  override BSCFLAGS += -suppress-warnings P0227
+
 # .bs.bo:
 $(BUILDDIR)/%.bo: %.bs
 	${BSC} ${BSCFLAGS} $<

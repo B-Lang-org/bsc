@@ -22,8 +22,7 @@ import Backend
 import Pragma(Pragma(..),PProp(..))
 import Position(noPosition, filePosition)
 import Error(internalError, EMsg, ErrMsg(..), ErrorHandle, bsError,
-             bsWarningsAndErrors, splitDemotedErrors, exitFailWith,
-             bsWarning, WMsg)
+             bsWarningsAndErrors, exitFailWith, bsWarning, WMsg)
 import PFPrint
 import FStringCompat
 import Lex
@@ -402,21 +401,14 @@ parseSrc' True errh flags filename inp = do
   let lflags = LFlags { lf_is_stdlib = stdlibNames flags,
                         lf_allow_sv_kws = not outlaw_sv_kws_as_classic_ids }
       tokens = lexStart lflags (mkFString filename) inp
-      lex_errs = nonHaskellOperatorErrors tokens
+      lex_warns = nonHaskellOperatorWarnings tokens
   -- Force the scan before parsing, so that the extra reference doesn't
   -- retain the whole token list for the duration of the parse.
-  _ <- CE.evaluate (length lex_errs)
+  _ <- CE.evaluate (length lex_warns)
   case chkParse pPackage tokens of
-      Right pkg -> do -- A demoted operator error is returned with the
-                      -- parser's warnings, so that it is reported only
-                      -- when the package is compiled.
-                      let (lex_warns, lex_errs') =
-                              splitDemotedErrors flags lex_errs
-                      when (not (null lex_errs')) $ bsError errh lex_errs'
-                      t <- dump errh flags t DFparsed dumpnames pkg
+      Right pkg -> do t <- dump errh flags t DFparsed dumpnames pkg
                       return (pkg, t, lex_warns ++ classicWarnings pkg)
-      -- The operator errors are still demotable when the parse fails.
-      Left errs -> do bsWarningsAndErrors errh [] lex_errs errs
+      Left errs -> do bsWarningsAndErrors errh lex_warns [] errs
                       internalError "Depend.parseSrc': no parse error"
 parseSrc' False errh flags filename inp =
   -- BSV parser

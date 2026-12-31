@@ -3,7 +3,7 @@ package NonHaskellOperator((»), («»), result) where
 -- U+00BB (RIGHT-POINTING DOUBLE ANGLE QUOTATION MARK) and U+00AB
 -- (LEFT-POINTING DOUBLE ANGLE QUOTATION MARK) are quotation marks in
 -- Unicode, which GHC does not accept in operators, so each use should
--- be rejected (and » should suggest ⨠ as a replacement).
+-- give a warning (and » should suggest ⨠ as a replacement).
 
 infixr 12 »
 

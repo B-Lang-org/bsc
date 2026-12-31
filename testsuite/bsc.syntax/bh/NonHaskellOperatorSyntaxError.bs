@@ -1,8 +1,7 @@
 package NonHaskellOperatorSyntaxError((»»), f) where
 
 -- An operator that GHC's lexer rejects, in a file that also has a syntax
--- error.  The operator errors are reported with the syntax error, and
--- -demote-errors P0227 still turns them into warnings.
+-- error.  The operator warnings are reported with the syntax error.
 
 (»») :: a -> b -> (a, b)
 x »» y = (x, y)
