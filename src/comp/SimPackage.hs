@@ -23,9 +23,7 @@ module SimPackage(
                   findInstMod,
 
                   getSimPackageInputs,
-                  getPortInfo,
-
-                  exclRulesDBToDisjRulesDB
+                  getPortInfo
                  ) where
 
 #if defined(__GLASGOW_HASKELL__) && (__GLASGOW_HASKELL__ >= 804)
@@ -107,7 +105,8 @@ data SimPackage =
              }
   deriving (Show)
 
--- Trimmed version of ExclusiveRulesDB, to hold just the disjoint info
+-- The map of RuleDisjointDB: for each rule, the rules that share a state
+-- instance with it and whose CAN_FIRE is disjoint from its own
 type DisjointRulesDB = M.Map ARuleId (S.Set ARuleId)
 
 data SimSchedule = SimSchedule
@@ -401,14 +400,5 @@ getPortInfo pps aif =
     in case vfi of
          (Method {}) -> Just (name, (en, ins, ret, isAction, rules))
          otherwise   -> Nothing
-
--- -----
-
-exclRulesDBToDisjRulesDB :: ExclusiveRulesDB -> DisjointRulesDB
-exclRulesDBToDisjRulesDB (ExclusiveRulesDB emap) =
-    let e_edges = M.toList emap
-        convEdge (r,(ds,es)) = (r, ds)
-        d_edges = map convEdge e_edges
-    in  M.fromList d_edges
 
 -- -----

@@ -12,6 +12,7 @@ import Wires
 import ASyntax
 import AUses(MethodId(..), UniqueUse(..), UseCond(..), RuleUses(..), ucTrue)
 import AScheduleInfo
+import RSchedule(RAT(..), PortAlloc(..), MuxArb(..))
 import ADumpScheduleInfo(RuleConflictType)
 import ForeignFunctions
 import Flags(Flags(..), DumpFlag(..), ResourceFlag(..), SATFlag(..),
@@ -34,7 +35,7 @@ import qualified Data.ByteString as B
 -- .ba file tag -- change this whenever the .ba format changes
 -- See also GenBin.header
 header :: [Byte]
-header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-ba-20260712-1"
+header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-ba-20261216-01"
 
 headerBS :: B.ByteString
 headerBS = B.pack header
@@ -360,26 +361,26 @@ instance Bin AIFace where
 -- Bin AScheduleInfo
 
 instance Bin AScheduleInfo where
-    writeBytes (AScheduleInfo ws mumap rumap rat erdb sorder sch sgraph rrdb vsi) =
+    writeBytes (AScheduleInfo ws mumap rumap rat rddb sorder sch sgraph rrdb vsi) =
         section "AScheduleInfo" $
-        do toBin ws; toBin mumap; toBin rumap; toBin rat; toBin erdb;
+        do toBin ws; toBin mumap; toBin rumap; toBin rat; toBin rddb;
            toBin sorder; toBin sch; toBin sgraph; toBin rrdb; toBin vsi
     readBytes =
         do ws <- fromBin; mumap <- fromBin; rumap <- fromBin; rat <- fromBin;
-           erdb <- fromBin; sorder <- fromBin; sch <- fromBin;
+           rddb <- fromBin; sorder <- fromBin; sch <- fromBin;
            sgraph <- fromBin; rrdb <- fromBin; vsi <- fromBin;
-           return (AScheduleInfo ws mumap rumap rat erdb sorder sch sgraph rrdb vsi)
+           return (AScheduleInfo ws mumap rumap rat rddb sorder sch sgraph rrdb vsi)
 
 instance Bin AScheduleErrInfo where
-    writeBytes (AScheduleErrInfo ws es mumap rumap rat erdb sorder sch sgraph rrdb vsi) =
+    writeBytes (AScheduleErrInfo ws es mumap rumap rat rddb sorder sch sgraph rrdb vsi) =
         section "AScheduleErrInfo" $
-        do toBin ws; toBin es; toBin mumap; toBin rumap; toBin rat; toBin erdb;
+        do toBin ws; toBin es; toBin mumap; toBin rumap; toBin rat; toBin rddb;
            toBin sorder; toBin sch; toBin sgraph; toBin rrdb; toBin vsi
     readBytes =
         do ws <- fromBin; es <- fromBin; mumap <- fromBin; rumap <- fromBin;
-           rat <- fromBin; erdb <- fromBin; sorder <- fromBin; sch <- fromBin;
+           rat <- fromBin; rddb <- fromBin; sorder <- fromBin; sch <- fromBin;
            sgraph <- fromBin; rrdb <- fromBin; vsi <- fromBin;
-           return (AScheduleErrInfo ws es mumap rumap rat erdb sorder sch sgraph rrdb vsi)
+           return (AScheduleErrInfo ws es mumap rumap rat rddb sorder sch sgraph rrdb vsi)
 
 instance Bin ASchedule where
     writeBytes (ASchedule ss order) = section "ASchedule" $ do toBin ss; toBin order
@@ -388,6 +389,30 @@ instance Bin ASchedule where
 instance Bin AScheduler where
     writeBytes (ASchedEsposito cs) = toBin cs
     readBytes = do cs <- fromBin; return (ASchedEsposito cs)
+
+-- for RAT
+instance Bin MuxArb where
+    writeBytes DirectPort  = putI 0
+    writeBytes ParallelMux = putI 1
+    writeBytes PriorityMux = putI 2
+    readBytes =
+        do tag <- getI
+           case tag of
+            0 -> return DirectPort
+            1 -> return ParallelMux
+            2 -> return PriorityMux
+            n -> internalError ("GenABin.Bin(MuxArb).readBytes: " ++ show n)
+
+instance Bin PortAlloc where
+    writeBytes (PortAlloc p arb us) =
+        section "PortAlloc" $ do toBin p; toBin arb; toBin us
+    readBytes =
+        do p <- fromBin; arb <- fromBin; us <- fromBin
+           return (PortAlloc p arb us)
+
+instance Bin RAT where
+    writeBytes (RAT m) = section "RAT" $ toBin m
+    readBytes = fmap RAT fromBin
 
 -- for RAT
 instance Bin MethodId where
@@ -417,19 +442,20 @@ instance Bin RuleUses where
     readBytes = do pus <- fromBin; rus <- fromBin; wus <- fromBin
                    return (RuleUses pus rus wus)
 
-instance Bin ExclusiveRulesDB where
-    writeBytes erdb = section "ExclusiveRulesDB" $ toBin (erdbToList erdb)
-    readBytes = do es <- fromBin; return (erdbFromList es)
+instance Bin RuleDisjointDB where
+    writeBytes (RuleDisjointDB m) =
+        section "RuleDisjointDB" $
+            toBin [ (r, S.toList ds) | (r, ds) <- M.toList m ]
+    readBytes =
+        do ds <- fromBin
+           let conv (r, rs) = (r, S.fromList rs)
+           return (RuleDisjointDB (M.fromList (map conv ds)))
 
 instance Bin RuleRelationDB where
-    writeBytes (RuleRelationDB dset cmap) =
-        section "RuleRelationDB" $ do toBin (S.toList dset)
-                                      toBin (M.toList cmap)
-    readBytes = do dset_list <- fromBin
-                   cmap_list <- fromBin
-                   let dset = S.fromList dset_list
-                       cmap = M.fromList cmap_list
-                   return (RuleRelationDB dset cmap)
+    writeBytes (RuleRelationDB cmap) =
+        section "RuleRelationDB" $ toBin (M.toList cmap)
+    readBytes = do cmap_list <- fromBin
+                   return (RuleRelationDB (M.fromList cmap_list))
 
 instance Bin RuleRelationInfo where
     writeBytes (RuleRelationInfo mCF mSC mRes mCycle mPragma mArb) =
