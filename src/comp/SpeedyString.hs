@@ -2,6 +2,7 @@
 {-# LANGUAGE BangPatterns #-}
 module SpeedyString(SString, toString, fromString, fromEnumName,
                     (++), concat, filter,
+                    foldrChars, lookupChars,
                     InternSnapshot(..), snapshotInternState, validSnapshot,
                     snapshotProblem, restoreInternState, internCount,
                     renderInternTable, sstringId) where
@@ -25,7 +26,7 @@ import qualified Data.ByteString.Short as SBS
 import qualified Data.ByteString.Short.Internal as SBS(unsafeIndex)
 import Data.Char(chr, ord, toUpper, isDigit)
 import Data.Word(Word8, Word64)
-import Data.List(foldl', intersperse)
+import Data.List(find, foldl', intersperse)
 import Data.Maybe(isNothing)
 import Numeric(showHex)
 -- import qualified NotSoSpeedyString
@@ -452,6 +453,48 @@ internBytes h p =
        case r of
          Right i -> return (SString i)
          Left j -> insert t j h 0 p
+
+
+-- Reading spellings
+--
+-- Questions about toString s, answered from s's entry without building the
+-- String.  A generated entry answers from genSpelling k, a lazy String of
+-- which only the part the question needs is built.
+
+data Entry = Packed !SBS.ShortByteString | Gen !Int
+
+-- toString's table read, without the decoding
+entryOf :: SString -> Entry
+entryOf (SString i) = unsafePerformIO $
+                      do t <- readIORef table
+                         if i < 0 || i >= tNext t then err else do
+                           k <- unsafeRead (tKey t) i
+                           if k == 0 then fmap Packed (unsafeRead (tStr t) i)
+                                     else return (Gen k)
+
+-- foldr f z (toString s), decoding each Char only when f demands it.
+{-# INLINE foldrChars #-}
+foldrChars :: (Char -> b -> b) -> b -> SString -> b
+foldrChars f z s =
+    case entryOf s of
+      Packed p -> let n = SBS.length p
+                      go i | i >= n = z
+                           | otherwise = f (charAt p i)
+                                           (go (i + leadWidth (byteAt p i)))
+                  in  go 0
+      Gen k -> foldr f z (genSpelling k)
+
+-- lookup (toString s) tbl, comparing each key with packs.
+lookupChars :: [(String, a)] -> SString -> Maybe a
+lookupChars tbl s =
+    case entryOf s of
+      Packed p -> fmap snd (find (packs p . fst) tbl)
+      Gen k -> lookup (genSpelling k) tbl
+
+-- the Char whose bytes start at i
+charAt :: SBS.ShortByteString -> Int -> Char
+charAt p i = let n = codeAt p i
+             in  if n < 0x80 then unsafeAt asciiChars n else chr n
 
 
 -- string hash function, stolen from FString
