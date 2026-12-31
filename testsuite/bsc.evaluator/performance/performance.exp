@@ -7,3 +7,20 @@ compile_verilog_pass TestPIf.bsv "" "+RTS -M265M -RTS"
 # involved), so a per-path push cannot terminate, while the memoized
 # push (pushBNot in IExpand) compiles it in seconds with default limits.
 compile_verilog_pass BNotShared.bsv
+
+# The same for ITransform, which pushes a negation, or a comparison with a
+# constant, into the branches of a conditional.  The state of each loop is
+# a DAG of shared conditionals, so a push per path takes time exponential
+# in the 32 steps.
+test_c_veri_bsv StateLoopLong
+test_c_veri_bsv StateSwap
+
+# The same loops with fewer steps, checked for every input
+test_c_veri_bsv StateLoopCheck
+
+# Designs that are rejected when the push does not use a condition that is
+# known where the shared state is used
+compile_verilog_pass StateGuard.bsv
+compile_verilog_pass StateBranch.bsv
+compile_verilog_pass StateDerivedFact.bsv
+compile_verilog_pass StateManyFacts.bsv

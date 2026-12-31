@@ -18,9 +18,10 @@ module ITransform(
 import Prelude hiding ((<>))
 #endif
 
-import Control.Monad(foldM, forM)
-import Control.Monad.State.Strict(State, runState, gets, get, put)
+import Control.Monad(filterM, foldM, forM)
+import Control.Monad.State.Strict(State, runState, gets, get, put, modify')
 import Data.List((\\))
+import Data.Maybe(isJust)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -64,9 +65,10 @@ iTransBoolExpr flags = optBoolExpr (optBool flags)
 iTransExpr :: ErrorHandle -> IExpr a -> (IExpr a, Bool)
 iTransExpr errh =
     let ?errh = errh
+        ?manyPaths = const False
     in iTransExpr'
 
-iTransExpr' :: (?errh :: ErrorHandle) =>
+iTransExpr' :: (?errh :: ErrorHandle, ?manyPaths :: Id -> Bool) =>
                IExpr a -> (IExpr a, Bool)
 iTransExpr' (IAps f ts es) = iTrAp emptyCtx f ts es
 iTransExpr' e = (e, False)
@@ -229,21 +231,168 @@ expandHRef e = return e        -- XXX
 iTrExpr' :: Ctx a -> [(IExpr a, Integer)] -> IExpr a -> [IType] -> [IExpr a] -> T (IExpr a) a
 iTrExpr' ctx idxs f ts es = do
         errh <- gets errHandle
+        info <- gets push_info
         let (et, trans) = let ?errh = errh
+                              ?manyPaths = hasManyPaths info
                           in iTrAp ctx f ts es
-        if trans then
-            iTrExpr ctx idxs et
-        else
-            do
-                e <- runCSE et
-                let t = iGetType e
-                    isBool = t == itBit1
-                if isBool && isT ctx e then
-                    return iTrue
-                else if isBool && isF ctx e then
-                    return iFalse
-                else
-                    return e
+        -- iTrAp can have a better rule for a comparison, but its rule for a
+        -- negation is the push
+        pushed <- if trans && not (isPrimBNot f) then return Nothing
+                  else pushIntoShared ctx (IAps f ts es)
+        case pushed of
+          Just e              -> return (decide e)
+          Nothing | trans     -> iTrExpr ctx idxs et
+                  | otherwise -> runCSE et >>= return . decide
+  where decide e =
+            let isBool = iGetType e == itBit1
+            in  if isBool && isT ctx e then iTrue
+                else if isBool && isF ctx e then iFalse
+                else e
+        isPrimBNot (ICon _ (ICPrim _ PrimBNot)) = True
+        isPrimBNot _ = False
+
+-- iTrAp pushes a negation, or a comparison with a constant, into the
+-- branches of a conditional, and does so once per path.  The branches can be
+-- CSE defs that many other conditionals share, so there can be exponentially
+-- more paths than defs.  When a CSE def has many paths, the push is done
+-- here instead, one def at a time, and the result for a shared def is kept.
+-- The result depends on the facts in the context, but only on those that
+-- can match a condition that the push meets.  Such a condition is made from
+-- parts of the def, so a fact about any name that does not occur in the def
+-- cannot match.  The result is kept for the other facts, and paths that
+-- differ only in facts that cannot match share it.
+pushIntoShared :: Ctx a -> IExpr a -> T (Maybe (IExpr a)) a
+pushIntoShared ctx app@(IAps _ _ (def@(ICon i (ICValue {})) : _)) = do
+        info <- gets push_info
+        let push c = mapM (iTrExpr c []) (pushStep c info app)
+        case M.lookup i info of
+          Just pinfo | pi_paths pinfo > maxPaths, isJust (pushStep emptyCtx info app) ->
+            if pi_uses pinfo < 2 then push ctx
+            else do
+              facts <- restrictCtx def ctx
+              done <- gets (M.findWithDefault M.empty app . push_map)
+              case M.lookup facts done of
+                Nothing -> do
+                  res <- push facts
+                  let keep r = modify' $ \ ts ->
+                          ts { push_map = M.insertWith M.union app (M.singleton facts r) (push_map ts) }
+                  mapM_ keep res
+                  return res
+                res -> return res
+          _ -> return Nothing
+pushIntoShared _ _ = return Nothing
+
+-- One step of a push into a CSE def: the case that the context selects, or
+-- both cases with the operation that joins them
+pushStep :: Ctx a -> M.Map Id PushInfo -> IExpr a -> Maybe (IExpr a)
+pushStep ctx _ (IAps f@(ICon _ (ICPrim _ PrimBNot)) _ [c@(ICon _ (ICValue { iValDef = IAps g ts es }))])
+    | isF ctx c = Just iTrue
+    | isT ctx c = Just iFalse
+    | otherwise = case (g, es) of
+        (ICon _ (ICPrim _ PrimIf), [cnd, thn, els])
+            | isT ctx cnd -> Just $ neg thn
+            | isF ctx cnd -> Just $ neg els
+            | otherwise   -> Just $ IAps g ts [cnd, neg thn, neg els]
+        (ICon _ (ICPrim _ PrimBAnd), [e1, e2])
+            | isT ctx e1  -> Just $ neg e2
+            | isT ctx e2  -> Just $ neg e1
+            | otherwise   -> Just $ IAps iOr [] [neg e1, neg e2]
+        (ICon _ (ICPrim _ PrimBOr), [e1, e2])
+            | isF ctx e1  -> Just $ neg e2
+            | isF ctx e2  -> Just $ neg e1
+            | otherwise   -> Just $ IAps iAnd [] [neg e1, neg e2]
+        _ -> Nothing
+  where neg e = IAps f [] [e]
+pushStep ctx info (IAps f@(ICon _ (ICPrim _ p)) ts [ICon i (ICValue { iValDef = IAps g _ [cnd, thn, els] }), c])
+    | pushesIntoConsts p, isIConInt c, maybe False pi_constIf (M.lookup i info) =
+        Just $ if isT ctx cnd then cmp thn
+               else if isF ctx cnd then cmp els
+               else IAps g [itBit1] [cnd, cmp thn, cmp els]
+  where cmp e = IAps f ts [e, c]
+pushStep _ _ _ = Nothing
+
+-- The names of the state, arguments, methods and so on that an expression
+-- uses, also through CSE defs (but not the names of the defs)
+getNamesT :: IExpr a -> T (S.Set Id) a
+getNamesT (ICon i (ICValue { iValDef = e })) = do
+        found <- gets (M.lookup i . push_names)
+        case found of
+          Just names -> return names
+          Nothing -> do
+            names <- getNamesT e
+            modify' $ \ ts -> ts { push_names = M.insert i names (push_names ts) }
+            return names
+getNamesT e@(IAps {}) = fmap S.unions $ mapM getNamesT (leaves e)
+getNamesT (ICon i _) = return $ S.singleton i
+getNamesT _ = return S.empty
+
+-- The parts of an expression that can have names, without looking into CSE
+-- defs
+leaves :: IExpr a -> [IExpr a]
+leaves (IAps f _ es) = concatMap leaves (f:es)
+leaves (ICon _ (ICPrim {})) = []
+leaves (ICon _ (ICInt {})) = []
+leaves (ICon _ (ICUndet {})) = []
+leaves e@(ICon _ _) = [e]
+leaves _ = []
+
+-- The facts in a context that use only names that the def uses.
+-- A fact can be very large, so this looks only at its first names.  A fact
+-- that stays although it cannot match is harmless: fewer paths share a result.
+restrictCtx :: IExpr a -> Ctx a -> T (Ctx a) a
+restrictCtx def (Ctx vs be) = do
+        names <- getNamesT def
+        let isUsed e = allM (fmap (`S.isSubsetOf` names) . getNamesT) (take 50 (leaves e))
+            allM f (x:xs) = f x >>= \ b -> if b then allM f xs else return False
+            allM _ [] = return True
+        vs' <- filterM (isUsed . fst) (M.toAscList vs)
+        be' <- bFilterM isUsed be
+        return $ Ctx (M.fromDistinctAscList vs') be'
+
+-- What a push needs to know about a CSE def (only kept for the defs that a
+-- push goes into)
+data PushInfo = PushInfo { pi_paths   :: !Int   -- the paths, up to maxPaths + 1
+                         , pi_constIf :: !Bool  -- an "if" with constants (or undefined values) at all ends
+                         , pi_uses    :: !Int   -- the defs that have it as a branch, up to 2 (only
+                                                -- counted for a def with many paths)
+                         }
+
+-- With at most this many paths, a push once per path is cheap.
+maxPaths :: Int
+maxPaths = 1000
+
+hasManyPaths :: M.Map Id PushInfo -> Id -> Bool
+hasManyPaths info i = maybe False ((> maxPaths) . pi_paths) (M.lookup i info)
+
+pushInfo :: M.Map Id PushInfo -> IExpr a -> Maybe PushInfo
+pushInfo info e@(IAps (ICon _ (ICPrim _ p)) _ _) =
+    case branches e of
+        [] -> Nothing
+        es -> Just $ PushInfo { pi_paths = min (maxPaths + 1) $ sum $ map (maybe 1 pi_paths . infoOf) es
+                              , pi_constIf = p == PrimIf && all isEnd es
+                              , pi_uses = 0 }
+  where isEnd b = isIConInt b || isUndet b || maybe False pi_constIf (infoOf b)
+        infoOf (ICon i (ICValue {})) = M.lookup i info
+        infoOf b = pushInfo info b
+pushInfo _ _ = Nothing
+
+-- The parts of a conditional that a push goes into
+branches :: IExpr a -> [IExpr a]
+branches (IAps (ICon _ (ICPrim _ PrimIf)) _ [_, thn, els]) = [thn, els]
+branches (IAps (ICon _ (ICPrim _ PrimBAnd)) _ es) = es
+branches (IAps (ICon _ (ICPrim _ PrimBOr)) _ es) = es
+branches _ = []
+
+-- Record a new def
+addPushInfo :: Id -> IExpr a -> M.Map Id PushInfo -> M.Map Id PushInfo
+addPushInfo i e info =
+    case pushInfo info e of
+        Nothing -> info
+        Just new -> M.insert i new $ foldr addUse info $ branches e
+  where addUse (ICon b (ICValue {})) m
+            | hasManyPaths m b = M.adjust (\ p -> p { pi_uses = min 2 (pi_uses p + 1) }) b m
+            | otherwise = m
+        addUse b m = foldr addUse m (branches b)
 
 runCSE :: IExpr a -> T (IExpr a) a
 runCSE e@(IAps _ _ _) = do
@@ -267,19 +416,19 @@ runCSE e = return e
 -- recursively transform an expression
 -- noting that a nontrivial transformation has happened
 {-# INLINE iTrAp2 #-}
-iTrAp2 :: (?errh :: ErrorHandle) =>
+iTrAp2 :: (?errh :: ErrorHandle, ?manyPaths :: Id -> Bool) =>
           Ctx a -> IExpr a -> [IType] -> [IExpr a] -> (IExpr a, Bool)
 iTrAp2 ctx e ts es = (iTrApExp ctx e ts es, True)
 
 -- transform an expression, forgetting whether an transformation
 -- was done or not - used for recursive transformation
 {-# INLINE iTrApExp #-}
-iTrApExp :: (?errh :: ErrorHandle) =>
+iTrApExp :: (?errh :: ErrorHandle, ?manyPaths :: Id -> Bool) =>
             Ctx a -> IExpr a -> [IType] -> [IExpr a] -> IExpr a
 iTrApExp ctx e ts es = fst (iTrAp ctx e ts es)
 
 -- transform an expression, if it is an application
-iTrExprIfAp :: (?errh :: ErrorHandle) =>
+iTrExprIfAp :: (?errh :: ErrorHandle, ?manyPaths :: Id -> Bool) =>
                Ctx a -> IExpr a -> (IExpr a, Bool)
 iTrExprIfAp ctx (IAps f ts es) = iTrAp ctx f ts es
 iTrExprIfAp _   e              = (e,False)
@@ -289,7 +438,7 @@ iTrExprIfAp _   e              = (e,False)
 -- The arguments need to be unfolded when they are matched against IAps nodes,
 -- since these are already CSEed.
 -- Returns a flag indicating whether the expression changed or not
-iTrAp :: (?errh :: ErrorHandle) =>
+iTrAp :: (?errh :: ErrorHandle, ?manyPaths :: Id -> Bool) =>
          Ctx a -> IExpr a -> [IType] -> [IExpr a] -> (IExpr a, Bool)
 
 -- eliminate null actions
@@ -479,17 +628,20 @@ iTrAp ctx p@(ICon _ (ICPrim _ PrimBOr)) _ [c1, c2]
 -- not (e1 || e2)     -->  not e1 && not e2
 -- not (e1 RELOP e2)  -->  e1 (inv RELOP) e2
 -- not (if c t e)     -->  if c (not t) (not e)
+-- The push stops at a CSE def with many paths, for pushIntoShared.
 -- XXX There is no rule for pushing inside dynamic array select/update
 iTrAp ctx p@(ICon _ (ICPrim _ PrimBNot)) _ [c]
          | isF ctx c = (iTrue, True)
          | isT ctx c = (iFalse, True)
          | otherwise = case expVal c of
               IAps   (ICon _ (ICPrim _ PrimBNot)) _  [e]        -> (e, True)
-              IAps   (ICon _ (ICPrim _ PrimBAnd)) _  [e1, e2]   -> iTrAp2 ctx iOr  [] [iTrApExp ctx iNot [] [e1], iTrApExp ctx iNot [] [e2]]
-              IAps   (ICon _ (ICPrim _ PrimBOr))  _  [e1, e2]   -> iTrAp2 ctx iAnd [] [iTrApExp ctx iNot [] [e1], iTrApExp ctx iNot [] [e2]]
-              IAps i@(ICon _ (ICPrim _ PrimIf))  [t] [e1,e2,e3] -> iTrAp2 ctx i [t] [e1, iTrApExp ctx iNot [] [e2], iTrApExp ctx iNot [] [e3]]
+              IAps   (ICon _ (ICPrim _ PrimBAnd)) _  [e1, e2]   -> iTrAp2 ctx iOr  [] [neg e1, neg e2]
+              IAps   (ICon _ (ICPrim _ PrimBOr))  _  [e1, e2]   -> iTrAp2 ctx iAnd [] [neg e1, neg e2]
+              IAps i@(ICon _ (ICPrim _ PrimIf))  [t] [e1,e2,e3] -> iTrAp2 ctx i [t] [e1, neg e2, neg e3]
               u@(ICon i (ICUndet t k Nothing)) -> (u, True)
               _                                                 -> (IAps p [] [c], False)
+  where neg e@(ICon i (ICValue {})) | ?manyPaths i = IAps iNot [] [e]
+        neg e = iTrApExp ctx iNot [] [e]
 
 -- e == e --> True
 iTrAp ctx (ICon _ (ICPrim _ PrimEQ)) _ [e, e'] | e == e' = (iTrue, True)
@@ -901,8 +1053,7 @@ iTrAp ctx e0@(ICon _ (ICPrim _ PrimEQ)) [ITNum 1] [e, ICon _ (ICInt { iVal = Int
 iTrAp ctx rel_c@(ICon _ (ICPrim _ p)) t1@[ITNum i1] [e', c] |
     -- app of a 1-bit prim with a single type variable
     (isIConInt c) &&  -- c is a constant
-    -- XXX can we include other ops?
-    (p `elem` [PrimEQ, PrimULT, PrimULE, PrimSLT, PrimSLE]) &&
+    pushesIntoConsts p &&
     (isIfElseOfIConInt e')
   = let ap (IAps i@(ICon _ (ICPrim _ PrimIf)) ts [cnd, thn, els]) =
             -- the result of the "if" is now 1-bit
@@ -1282,6 +1433,7 @@ impliesnot ctx a b = isF (addT a ctx) b
 
 -- The BExpr is a formula of what we know is true
 data Ctx a = Ctx (M.Map (IExpr a) IValue) (BExpr a)
+    deriving (Eq, Ord)
 type IValue = Integer
 
 emptyCtx :: Ctx a
@@ -1368,17 +1520,25 @@ noRefs (IRefT {})    = False
 noRefs (IAps f _ es) = all noRefs (f:es)
 noRefs _             = True
 
-isIfElseOfIConInt :: IExpr a -> Bool
+-- An "if" with constants at all ends (which is not checked for a CSE def
+-- with many paths, as pushIntoShared handles those)
+isIfElseOfIConInt :: (?manyPaths :: Id -> Bool) => IExpr a -> Bool
 isIfElseOfIConInt (IAps (ICon _ (ICPrim _ PrimIf)) [t] [cnd, thn, els]) =
     isIfElseOfIConInt' thn && isIfElseOfIConInt' els
   where
     isIfElseOfIConInt' (IAps (ICon _ (ICPrim _ PrimIf)) [t] [cnd, thn, els]) =
         isIfElseOfIConInt' thn && isIfElseOfIConInt' els
-    isIfElseOfIConInt' (ICon _ (ICValue { iValDef = e })) =
-        isIfElseOfIConInt' e
+    isIfElseOfIConInt' (ICon i (ICValue { iValDef = e })) =
+        not (?manyPaths i) && isIfElseOfIConInt' e
     isIfElseOfIConInt' e = isIConInt e || isUndet e
-isIfElseOfIConInt (ICon _ (ICValue { iValDef = e })) = isIfElseOfIConInt e
+isIfElseOfIConInt (ICon i (ICValue { iValDef = e })) = not (?manyPaths i) && isIfElseOfIConInt e
 isIfElseOfIConInt _ = False
+
+-- The operations that are pushed into such an "if" when the other operand
+-- is a constant
+-- XXX can we include other ops?
+pushesIntoConsts :: PrimOp -> Bool
+pushesIntoConsts p = p `elem` [PrimEQ, PrimULT, PrimULE, PrimSLT, PrimSLE]
 
 isConstExprForPrim :: PrimOp -> IExpr a -> Bool
 isConstExprForPrim prim (IAps (ICon _ (ICPrim _ p)) _ [e1,e2]) =
@@ -1428,7 +1588,20 @@ data TState a = TState {
         --   * the def ("IDef defname deftype e")
         -- When the monad is run, because all exprs are inlined and then CSE'd
         -- back up, the defs for the package will come from this map.
-        cse_map :: M.Map (IExpr a) (IExpr a, IDef a)
+        cse_map :: M.Map (IExpr a) (IExpr a, IDef a),
+
+        -- What a push needs to know about the CSE defs, by name
+        push_info :: M.Map Id PushInfo,
+
+        -- The negations and comparisons that were pushed into a CSE def with
+        -- many paths, each with the results to share, by the facts that were
+        -- used (see pushIntoShared)
+        push_map :: M.Map (IExpr a) (M.Map (Ctx a) (IExpr a)),
+
+
+        -- The names that the conditions in a CSE def can use, by the name of
+        -- the def (only for the defs that pushIntoShared has handled)
+        push_names :: M.Map Id (S.Set Id)
         }
 
 type T b a = State (TState a) b
@@ -1442,6 +1615,9 @@ runT errh flags no prefix xforms =
                            , idNo = no
                            , def_map = M.empty
                            , cse_map = M.empty
+                           , push_info = M.empty
+                           , push_map = M.empty
+                           , push_names = M.empty
                            }
     in case runState xforms initState of
          (x, ts) ->
@@ -1474,7 +1650,8 @@ newExprT t e = do
             d = IDef i t e []  -- props get lost here, but restored in iTransRenameIdsInDef
             cmap' = M.insert e (e', d) cmap
             !n'   = n + 1
-        cmap' `seq` put $ ts { idNo = n', cse_map = cmap' }
+            !info' = addPushInfo i e (push_info ts)
+        cmap' `seq` put $ ts { idNo = n', cse_map = cmap', push_info = info' }
         -- traceM ("newExprT " ++ ppString e ++ " -> " ++ ppString (e',d))
         return e'
 
@@ -1730,6 +1907,8 @@ iTransFixupDefNames flags = do
                [ (rename_expr e, (rename_expr ref, rename_def def))
                  | (e, (ref, def)) <- M.toList old_csemap ]
 
+      new_push_info = M.mapKeys (iTransRenameId rename_map) (push_info transform_state)
+
       -- fix up the defs to refer to new CSE name in their exprs
       -- (the def names themselves are unchanged)
       new_defmap =
@@ -1738,7 +1917,11 @@ iTransFixupDefNames flags = do
 
       new_state :: TState a
       new_state = transform_state { def_map = new_defmap,
-                                    cse_map = new_csemap }
+                                    cse_map = new_csemap,
+                                    push_info = new_push_info,
+                                    -- caches, which have the old names
+                                    push_map = M.empty,
+                                    push_names = M.empty }
   put new_state
 
 -- given a map from old to new identifiers, replace all occurrences

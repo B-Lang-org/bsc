@@ -1,11 +1,12 @@
 {-# LANGUAGE CPP #-}
-module BExpr(BExpr, bNothing, bAdd, bImplies, bImpliesB) where
+module BExpr(BExpr, bNothing, bAdd, bFilterM, bImplies, bImpliesB) where
 
 #if defined(__GLASGOW_HASKELL__) && (__GLASGOW_HASKELL__ >= 804)
 import Prelude hiding ((<>))
 #endif
 
 import Util(isOrdSubset, mergeOrdNoDup)
+import Control.Monad(filterM)
 import PPrint
 import ISyntax
 import ISyntaxUtil
@@ -18,12 +19,14 @@ import Prim
 -- A BExpr records information when is know to be true.
 -- bNothing is no information
 -- bAdd adds an additional fact
+-- bFilterM keeps only the facts that satisfy a test
 -- bImplies checks if the know facts implies an expression.
 --  bImplies is allowed to answer False even if the implication
 --  is true, but not the other way around.
 
 bNothing :: BExpr a
 bAdd :: IExpr a -> BExpr a -> BExpr a
+bFilterM :: Monad m => (IExpr a -> m Bool) -> BExpr a -> m (BExpr a)
 bImplies :: BExpr a -> IExpr a -> Bool
 bImpliesB :: BExpr a -> BExpr a -> Bool
 
@@ -69,6 +72,7 @@ bImpliesB _ _ = False
 -}
 
 newtype BExpr a = A [IExpr a]
+    deriving (Eq, Ord)
 
 instance PPrint (BExpr a) where
     pPrint d p (A es) = text "(B" <+> pPrint d 0 es <> text ")"
@@ -76,6 +80,8 @@ instance PPrint (BExpr a) where
 bNothing = A [iTrue]
 
 bAdd e (A es) = A $ mergeOrdNoDup (get e) es
+
+bFilterM f (A es) = fmap A (filterM f es)
 
 bImplies (A es) e =
 --        if length es > 1 then trace (ppReadable (e, es, isOrdSubset (get e) es)) $ isOrdSubset (get e) es
