@@ -1,0 +1,27 @@
+package ForeignCtxParams(sysForeignCtxParams) where
+
+-- A foreign function with numeric provisos, bound to a real module.
+-- The provisos are checked at each use and then erased: the instances
+-- are the same as without them (see ForeignParams.bs for the module).
+foreign vctx :: (Add iw iw ow, Max iw 1 iw) => Bit iw -> Bit ow =
+    "ForeignParamsMod",("i","o")
+
+-- a polymorphic caller that passes the provisos on
+twice :: (Add a a b, Max a 1 a) => Bit a -> Bit b
+twice x = vctx x
+
+-- the same, without applying the foreign function
+twicePointFree :: (Add a a b, Max a 1 a) => Bit a -> Bit b
+twicePointFree = vctx
+
+{-# verilog sysForeignCtxParams #-}
+sysForeignCtxParams :: Module Empty
+sysForeignCtxParams =
+  module
+    rules
+      when True ==>
+        action
+          $display "direct     %h" ((vctx (0x5a :: Bit 12)) :: Bit 24)
+          $display "caller     %h" ((twice (0x5a :: Bit 8)) :: Bit 16)
+          $display "point-free %h" ((twicePointFree (0x5a :: Bit 16)) :: Bit 32)
+          $finish 0

@@ -41,6 +41,7 @@ import ISyntaxSubst
 import ISyntaxUtil
 import Undefined
 import Prim
+import StdPrel(isPreClassPred)
 import Pragma(CSchedulePragma, Pragma(..))
 import IConvLet(docycles, reorderDs, unpoly)
 
@@ -85,7 +86,17 @@ iConvVar flags r env i =
                 case findVar r i of
                 Just (VarInfo VarPrim (_ :>: sc) _ _) -> ICon i (ICPrim (iConvSc flags r sc) (toPrim i))
                 Just (VarInfo (VarForg name tvns mps) (_ :>: sc) _ _) ->
-                        let t = iConvSc flags r sc
+                        let -- numeric contexts are checked at each
+                            -- application by the typechecker and their
+                            -- (content-free) dictionaries dropped at the
+                            -- CApply clause elsewhere, so the foreign's
+                            -- type is the base type without dictionary
+                            -- arrows; any other provisos (noinline's
+                            -- WrapField, pre-resolution) convert as-is
+                            Forall ks (ps :=> qt) = sc
+                            t = if all isPreClassPred ps
+                                then iConvSc flags r (Forall ks ([] :=> qt))
+                                else iConvSc flags r sc
                             -- inputs are grouped per argument;
                             -- foreign functions have one (unsplit) port per argument,
                             -- so each inner list is a singleton.
@@ -482,6 +493,15 @@ iConvE errh flags r env pvs eee@(CStructT ct fs@((f,_):_)) =
         ks = getKs n fty
         fty = lookupSelType flags ti f r
         st = argType (iInst fty tvs)
+-- Drop the dictionary arguments from applications of foreign functions
+-- declared with (numeric-only) contexts: the provisos are checked at
+-- each application by the typechecker, and the dictionaries carry no
+-- content (the numeric classes have no methods), so they are erased
+-- here, mirroring the dropDicts treatment of primitives below.
+iConvE errh flags r env pvs (CApply f es)
+    | Just n <- foreignPredCount r env f =
+        iAps (iConvE errh flags r env pvs f) []
+             (map (iConvE errh flags r env pvs) (drop n es))
 -- Get rid of dictionary argument to primConcat & co
 iConvE errh flags r env pvs (CApply (CTApply (CVar i) ts) (_: es))
     | (Just f) <- lookup i dropDicts =
@@ -639,6 +659,28 @@ ruleStrConcat e1 e2 =
 
 str_ :: CExpr
 str_ = CLitT tString (CLiteral noPosition (LString "_"))
+
+-- The number of dictionary arguments that an application of this
+-- expression carries (the number of provisos on the declaration), if
+-- the expression is a foreign function declared with provisos; Nothing
+-- otherwise.  The typechecker applies such a function to its
+-- dictionaries directly, with a type application in between unless the
+-- function has no type variables.  A local definition with the name of
+-- a foreign function is not that function: like iConvVar, look in the
+-- environment first.
+foreignPredCount :: SymTab -> Env a -> CExpr -> Maybe Int
+foreignPredCount r env (CTApply (CVar i) _) = foreignVarPredCount r env i
+foreignPredCount r env (CVar i) = foreignVarPredCount r env i
+foreignPredCount _ _ _ = Nothing
+
+foreignVarPredCount :: SymTab -> Env a -> Id -> Maybe Int
+foreignVarPredCount r env i
+    | M.member i env = Nothing
+    | otherwise =
+        case findVar r i of
+          Just (VarInfo (VarForg _ _ _) (_ :>: Forall _ (ps :=> _)) _ _)
+            | not (null ps), all isPreClassPred ps -> Just (length ps)
+          _ -> Nothing
 
 dropDicts :: [(Id, IExpr a)]
 dropDicts = [(idPrimConcat, icPrimConcat),

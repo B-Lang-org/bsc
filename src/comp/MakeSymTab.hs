@@ -686,7 +686,19 @@ chkTopDef r mi src_pkg isDep (CIValueSign i ct) = do
     sc <- mkSchemeWithSymTab r ct
     return [(i, VarInfo VarDefn (i :>: sc) (isDep i) src_pkg)]
 chkTopDef r mi src_pkg isDep (Cforeign i qt on ops ni) = do
-    qual_t@(_ :=> t) <- convCQType r qt
+    qual_t@(preds :=> t) <- convCQType r qt
+    -- Only numeric provisos are permitted on foreign functions: they are
+    -- checked at each application and then erased (their dictionaries
+    -- carry no content), so the foreign implementation never sees them.
+    -- Anything else (e.g. Bits) would need real dictionary content or
+    -- coercion insertion, which a foreign body cannot provide.
+    -- (noinline-created foreign functions carry WrapField provisos at
+    -- this stage; they are checked in typecheck, as before)
+    case filter (not . isPreClassPred) preds of
+      (p:_) | not ni -> throwError (getPosition i,
+                            EForeignCtxNotNumeric (pfpString i)
+                                (pfpString (removePredPositions p)))
+      _ -> return ()
     let tvs = tv qual_t
         sc = quantify tvs qual_t
         -- A function bound to a module (a port list is given) passes its
@@ -696,8 +708,16 @@ chkTopDef r mi src_pkg isDep (Cforeign i qt on ops ni) = do
         -- order of the type arguments at applications, where AConv pairs
         -- these names with the numeric arguments.  A variable of another
         -- kind (a phantom argument of a type synonym) is not a parameter.
+        -- Neither is a variable that occurs only in a proviso: provisos
+        -- are checked and then erased, so they must not change what the
+        -- module is given.  Such a variable keeps its place in the list,
+        -- with an empty name, so that the names still pair with the
+        -- numeric arguments.
+        type_tvs = tv t
         tvnames = if isJust ops
-                  then [ getIdString (getTyVarId v) | v <- tvs, kind v == KNum ]
+                  then [ if v `elem` type_tvs
+                         then getIdString (getTyVarId v) else ""
+                       | v <- tvs, kind v == KNum ]
                   else []
     let name = case on of
                 Just s -> s
@@ -741,7 +761,8 @@ chkTopDef r mi src_pkg isDep (Cforeign i qt on ops ni) = do
         -- The parameter names are written into the generated Verilog as
         -- they are, so each must be a Verilog identifier (a Classic type
         -- variable can contain a prime) and must not be a Verilog keyword.
-        bad_names = [ n | n <- tvnames,
+        -- (an empty name is not a parameter, see tvnames)
+        bad_names = [ n | n <- tvnames, not (null n),
                           not (vIsValidIdent n) || n `elem` vKeywords ]
     -- (the first component is matched first, so the lists are only
     -- computed for a function that is bound to a module)

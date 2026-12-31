@@ -1,0 +1,9 @@
+package ForeignCtxNoTyVar(wrap) where
+
+-- A foreign function with a proviso and no type variable.  The proviso
+-- does not hold, so it stays on the declaration, and a caller with the
+-- same proviso passes it on.  That application has no type arguments.
+foreign vf :: (Add 2 2 5) => Bit 8 -> Bit 8 = "Mod",("i","o")
+
+wrap :: (Add 2 2 5) => Bit 8 -> Bit 8
+wrap x = vf x

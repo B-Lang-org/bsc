@@ -1,0 +1,21 @@
+package EForeignParamSolved_Kind(sysEForeignParamSolved_Kind, Ifc) where
+
+-- The proviso determines a type variable that is not numeric.  Such a
+-- variable is not a parameter of the module.
+type (Tag :: * -> # -> *) a n = Bit n
+
+class Pick x a | x -> a where {}
+
+instance Pick Bool Bool where {}
+
+foreign vkind :: (Pick Bool a) => Tag a n -> Bit n = "Mod",("i","o")
+
+interface Ifc =
+  getKind :: Bit 8
+
+{-# verilog sysEForeignParamSolved_Kind #-}
+sysEForeignParamSolved_Kind :: Module Ifc
+sysEForeignParamSolved_Kind =
+  module
+    interface
+      getKind = vkind 3

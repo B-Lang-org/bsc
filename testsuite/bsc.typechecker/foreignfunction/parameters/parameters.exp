@@ -1,0 +1,51 @@
+# Tests for the instance parameters of a foreign function that is bound
+# to a module (a Classic "foreign" declaration with a port list)
+
+# A proviso that is solved at the declaration must not determine a
+# numeric type variable of the type.  A compiler without this check
+# accepts these files, so first remove any .bo file that it left.
+erase EForeignParamSolved.bo
+compile_fail_error EForeignParamSolved.bs T0181
+compare_file EForeignParamSolved.bs.bsc-out
+
+erase EForeignParamSolved_Value.bo
+compile_fail_error EForeignParamSolved_Value.bs T0181
+compare_file EForeignParamSolved_Value.bs.bsc-out
+
+erase EForeignParamSolved_Result.bo
+compile_fail_error EForeignParamSolved_Result.bs T0181
+compare_file EForeignParamSolved_Result.bs.bsc-out
+
+# two variables are named
+erase EForeignParamSolved_Two.bo
+compile_fail_error EForeignParamSolved_Two.bs T0181
+compare_file EForeignParamSolved_Two.bs.bsc-out
+
+# two variables become equal through a third one
+erase EForeignParamSolved_Alias.bo
+compile_fail_error EForeignParamSolved_Alias.bs T0181
+compare_file EForeignParamSolved_Alias.bs.bsc-out
+
+# the type in the message keeps a proviso that is not solved
+erase EForeignParamSolved_Unsolved.bo
+compile_fail_error EForeignParamSolved_Unsolved.bs T0181
+compare_file EForeignParamSolved_Unsolved.bs.bsc-out
+
+# Accepted: a solved proviso that determines no numeric type variable of
+# the type, a proviso that only renames such a variable, and any solved
+# proviso on a function that is not bound to a module.  The parameters
+# are matched with or without their names.
+compile_verilog_pass EForeignParamSolved_OK.bs
+if { $vtest == 1 } {
+find_regexp sysEForeignParamSolved_OK.v {Mod #\((\.n\()?8\)?\) instance_vclosed_[0-9]+\(}
+find_regexp sysEForeignParamSolved_OK.v {Mod #\((\.n\()?8\)?\) instance_vprov_[0-9]+\(}
+find_regexp sysEForeignParamSolved_OK.v {Mod #\((\.n\()?8\)?, (\.m\()?16\)?\) instance_valias1_[0-9]+\(}
+find_regexp sysEForeignParamSolved_OK.v {Mod #\((\.n\()?8\)?, (\.m\()?16\)?\) instance_valias2_[0-9]+\(}
+find_regexp sysEForeignParamSolved_OK.v {Mod #\((\.n\()?8\)?\) instance_vsame1_[0-9]+\(}
+find_regexp sysEForeignParamSolved_OK.v {Mod #\((\.n\()?8\)?\) instance_vsame2_[0-9]+\(}
+find_regexp sysEForeignParamSolved_OK.v {assign getFn = fn\(8'd4\)}
+}
+
+# A proviso that determines a type variable that is not numeric is an
+# error of its own.
+compile_fail_error EForeignParamSolved_Kind.bs T0163

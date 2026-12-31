@@ -1,0 +1,24 @@
+package ForeignCtxProvisoOnly(sysForeignCtxProvisoOnly) where
+
+-- A numeric type variable that occurs only in a proviso is not an
+-- instance parameter.  The module ForeignParamsMod declares only the
+-- parameters iw and ow, so an instance with any other parameter would
+-- not elaborate.  The name of such a variable need not be a Verilog
+-- identifier (k' is not one).
+foreign vnz :: (Add 1 k' iw, Log iw lw) => Bit iw -> Bit ow =
+    "ForeignParamsMod",("i","o")
+
+-- provisos can also relate the widths through such a variable
+foreign vquad :: (Add iw iw mid, Add mid mid ow) => Bit iw -> Bit ow =
+    "ForeignParamsMod",("i","o")
+
+{-# verilog sysForeignCtxProvisoOnly #-}
+sysForeignCtxProvisoOnly :: Module Empty
+sysForeignCtxProvisoOnly =
+  module
+    rules
+      when True ==>
+        action
+          $display "nonzero %h" ((vnz (0x5a :: Bit 8)) :: Bit 24)
+          $display "quad    %h" ((vquad (0x5a :: Bit 8)) :: Bit 32)
+          $finish 0

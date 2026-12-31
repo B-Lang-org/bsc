@@ -1,0 +1,5 @@
+package EForeignParamSolved_Unsolved(vcat) where
+
+-- The first proviso gives the type variable n a value and the second
+-- proviso stays.  The type in the message has the proviso that stays.
+foreign vcat :: (Add 4 4 n, Add n m k) => Bit n -> Bit m -> Bit k = "Mod",("a" "b","o")
