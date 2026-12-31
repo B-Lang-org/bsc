@@ -1,0 +1,58 @@
+checking package dependencies
+compiling InputArg_InstPorts.bsv
+code generation for sysInputArg_InstPorts_RegUnused starts
+=== IOproperties (InputArg_InstPorts sysInputArg_InstPorts_RegUnused):
+Name                         I/O  size props
+b                              I    16 reg
+CLK                            I     1 clock
+RST_N                          I     1 reset
+
+
+-----
+
+Verilog file created: sysInputArg_InstPorts_RegUnused.v
+code generation for sysInputArg_InstPorts_UnusedReg starts
+=== IOproperties (InputArg_InstPorts sysInputArg_InstPorts_UnusedReg):
+Name                         I/O  size props
+b                              I    16 reg
+CLK                            I     1 clock
+RST_N                          I     1 reset
+
+
+-----
+
+Verilog file created: sysInputArg_InstPorts_UnusedReg.v
+code generation for sysInputArg_InstPorts_RegPlain starts
+=== IOproperties (InputArg_InstPorts sysInputArg_InstPorts_RegPlain):
+Name                         I/O  size props
+b                              I    16
+CLK                            I     1 clock
+RST_N                          I     1 reset
+
+
+-----
+
+Verilog file created: sysInputArg_InstPorts_RegPlain.v
+code generation for sysInputArg_InstPorts_PlainReg starts
+=== IOproperties (InputArg_InstPorts sysInputArg_InstPorts_PlainReg):
+Name                         I/O  size props
+b                              I    16
+CLK                            I     1 clock
+RST_N                          I     1 reset
+
+
+-----
+
+Verilog file created: sysInputArg_InstPorts_PlainReg.v
+code generation for sysInputArg_InstPorts_OneInst starts
+=== IOproperties (InputArg_InstPorts sysInputArg_InstPorts_OneInst):
+Name                         I/O  size props
+b                              I    16
+CLK                            I     1 clock
+RST_N                          I     1 reset
+
+
+-----
+
+Verilog file created: sysInputArg_InstPorts_OneInst.v
+All packages are up to date.

@@ -43,6 +43,11 @@ compare_file InputArg_ConcatReg.bsv.bsc-vcomp-out
 compile_verilog_pass InputArg_ExtractRegAndUnused.bsv {} {-dIOproperties}
 compare_file InputArg_ExtractRegAndUnused.bsv.bsc-vcomp-out
 
+# connected to argument ports of imported modules which have different
+# props (the order of the instantiations must not matter)
+compile_verilog_pass InputArg_InstPorts.bsv {} {-dIOproperties}
+compare_file InputArg_InstPorts.bsv.bsc-vcomp-out
+
 # ----------
 
 # Test input port props on a method argument
@@ -53,6 +58,12 @@ compare_file InputArg_ExtractRegAndUnused.bsv.bsc-vcomp-out
 # registered in one use
 compile_verilog_pass MethodArg_OneReg.bsv {} {-dIOproperties}
 compare_file MethodArg_OneReg.bsv.bsc-vcomp-out
+
+# connected, through a wire, to argument ports of imported modules which
+# have different props (a parent module uses the props of the method's
+# port, so the props of its module argument are tested, too)
+compile_verilog_pass MethodArg_InstPorts.bsv {} {-dIOproperties}
+compare_file MethodArg_InstPorts.bsv.bsc-vcomp-out
 
 # XXX fill in more cases, like for module argument
 
@@ -118,6 +129,39 @@ compare_file MethodValue_ConcatRegAndConst.bsv.bsc-vcomp-out
 
 compile_verilog_pass InoutProps_ArgToIfc.bsv {} {-dIOproperties}
 compare_file InoutProps_ArgToIfc.bsv.bsc-vcomp-out
+
+# an argument inout fed through to an interface inout across a module
+# boundary: the leaf's argument port is live, and the parent (whose
+# interface inout comes from the leaf's interface inout) is live too
+compile_verilog_pass InoutProps_ArgToIfcHier.bsv {} {-dIOproperties}
+compare_file InoutProps_ArgToIfcHier.bsv.bsc-vcomp-out
+
+# two independent argument inouts, each with its own interface inout
+compile_verilog_pass InoutProps_TwoArgToIfc.bsv {} {-dIOproperties}
+compare_file InoutProps_TwoArgToIfc.bsv.bsc-vcomp-out
+
+# an argument inout exposed at an inout inside a subinterface
+compile_verilog_pass InoutProps_ArgToSubIfc.bsv {} {-dIOproperties}
+compare_file InoutProps_ArgToSubIfc.bsv.bsc-vcomp-out
+
+# two argument inouts, of which only one is exposed at an interface
+# inout: the other one is still unused
+compile_verilog_pass InoutProps_OneOfTwoArgToIfc.bsv {} {-dIOproperties}
+compare_file InoutProps_OneOfTwoArgToIfc.bsv.bsc-vcomp-out
+
+# one argument inout exposed at two interface inouts
+compile_verilog_pass InoutProps_ArgToTwoIfc.bsv {} {-dIOproperties}
+compare_file InoutProps_ArgToTwoIfc.bsv.bsc-vcomp-out
+
+# an argument inout connected to an inout port of an imported module
+# and also exposed at an interface inout
+compile_verilog_pass InoutProps_ArgToBVIAndIfc.bsv {} {-dIOproperties}
+compare_file InoutProps_ArgToBVIAndIfc.bsv.bsc-vcomp-out
+
+# the same with two instances, and an argument that is only connected to
+# the two instances
+compile_verilog_pass InoutProps_ArgToTwoBVIAndIfc.bsv {} {-dIOproperties}
+compare_file InoutProps_ArgToTwoBVIAndIfc.bsv.bsc-vcomp-out
 
 compile_verilog_pass InoutProps_BVIArg.bsv {} {-dIOproperties}
 compare_file InoutProps_BVIArg.bsv.bsc-vcomp-out
