@@ -57,6 +57,6 @@ compile_pass FlowC.bsv {} 1
 
 # After "bpackage clear", a package loaded again under the same name
 # can define a synonym differently
-compile_pass relv1/RelP.bsv {-bdir relv1} 1
-compile_pass relv2/RelP.bsv {-bdir relv2} 1
+compile_pass relv1/RelP.bsv {} 1
+compile_pass relv2/RelP.bsv {} 1
 bluetcl_exec_compare_pass reload.tcl reload.tcl
