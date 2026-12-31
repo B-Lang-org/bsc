@@ -1,6 +1,6 @@
 {-# LANGUAGE RankNTypes, ScopedTypeVariables, PatternGuards #-}
 module IConv(
-             iConvPackage, iConvT, iConvExpr, iConvSc, iConvDef,
+             iConvPackage, iConvT, iConvExpr, iConvSc, iConvDefs,
              lookupSelType
             ) where
 
@@ -67,13 +67,17 @@ iConvPackage errh flags r ctypeATFCache (CPackage pi _ _ _ _ ds _) =
                                   (M.map convT ctypeATFCache)
 
 
-iConvDef :: ErrorHandle -> Flags -> SymTab -> IPackage a -> CDefn -> IDef a
-iConvDef errh flags r (IPackage pi _ _ ds _) def =
+-- Convert definitions against a package.  The environment of the
+-- package's definitions is built once for all of them.
+iConvDefs :: ErrorHandle -> Flags -> SymTab -> IPackage a -> [CDefn] -> [IDef a]
+iConvDefs errh flags r (IPackage pi _ _ ds _) defs =
     let env = M.fromList ([(i, ICon i (ICDef t e)) | IDef i t e _ <- ds])
         pvs = map IVar tmpVarIds
-    in  case iConvD errh flags pi r env pvs def of
-        [d] -> d
-        ds -> internalError ("iConvDef " ++ ppReadable ds ++ ppReadable def)
+        conv def = case iConvD errh flags pi r env pvs def of
+                   [d] -> d
+                   ds' -> internalError ("iConvDefs " ++ ppReadable ds' ++
+                                         ppReadable def)
+    in  map conv defs
 
 iConvVar :: Flags -> SymTab -> Env a -> Id -> IExpr a
 iConvVar flags r env i =

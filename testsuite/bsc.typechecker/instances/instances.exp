@@ -59,8 +59,8 @@ test_c_veri OverlapWithSyn sysOverlapWithSyn.out.expected
 
 # Test for bug 632
 # More deterministic instance-ordering sorts out the recursion
-# So now we just warn about the orphan instance
-compile_pass_warning RecursiveInstance.bsv T0127
+# So now it compiles (its orphan instance is declared orphan)
+compile_pass RecursiveInstance.bsv
 
 # ----------
 

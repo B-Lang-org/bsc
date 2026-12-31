@@ -1283,24 +1283,27 @@ does not determine), and the instance is an orphan if the class and
 the source types of any one dependency are all defined elsewhere.  An
 orphan is used only where its package is imported, so two packages
 that use the same type can silently resolve the class to different
-instances.  An orphan instance therefore gets a warning (T0127):
-instances should be defined in the package that defines the class or
-one of the instance's source types (for each dependency, if there are
+instances.  An orphan instance is therefore an error (T0127):
+instances must be defined in the package that defines the class or one
+of the instance's source types (for each dependency, if there are
 several).  To give a type a different instance, wrap it in a new type
 defined alongside the instance.  The optional {\te{orphan}}
 annotation, written between the {\te{class}} keyword and the context
-or class name, declares that orphan instances of the class are
-expected.  A class can
+or class name, allows orphan instances of the class.  A class can
 have both an {\te{orphan}} and a coherence annotation, in either
 order.  An orphan instance of such a class must itself be declared
 {\te{orphan}}, by writing the word after the {\te{instance}} keyword
-(section {\ref{sec-instances}}); it then gets no warning.  The
-second annotation is required because orphan
+(section {\ref{sec-instances}}); it is then accepted, with no error
+or warning.  The second annotation is required because orphan
 instances are discouraged even when the class allows them: each one
 has to be confirmed where it is written, so that it is deliberate and
 a reader of the instance can see that it is an orphan.
-Earlier releases of the compiler do not accept the {\te{orphan}}
-annotations.
+The error can be demoted to a warning with
+{\te{-demote-errors T0127}}.  This is meant for temporarily getting
+the compiler's output while debugging, not for keeping orphan
+instances in a design.  Earlier releases of the compiler accept the
+flag too (there the message is a warning already), but they do not
+accept the {\te{orphan}} annotations.
 
 Example (from the Prelude):
 \begin{verbatim}
@@ -1332,10 +1335,10 @@ the implementation of the methods of the class.
 
 \index{orphan@\te{orphan} (keyword)}
 The optional {\te{orphan}} annotation confirms that the instance is
-an orphan (section {\ref{sec-classes}}).  Without it, an orphan
-instance of a class declared {\te{orphan}} gets a warning (T0127).
-An orphan instance of a class that is not declared {\te{orphan}} gets
-the warning with or without it.  Orphan instances are discouraged
+an orphan (section {\ref{sec-classes}}).  It is required on an orphan
+instance of a class declared {\te{orphan}}; without it, the instance
+is an error (T0127).  It does not allow an orphan instance of a class
+that is not declared {\te{orphan}}.  Orphan instances are discouraged
 even for the classes that allow them, which is why the class's own
 annotation is not enough.  On an instance that is not an orphan, the
 annotation is misleading, and the compiler warns (T0184) that it

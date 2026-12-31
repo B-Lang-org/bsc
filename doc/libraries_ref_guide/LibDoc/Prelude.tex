@@ -88,6 +88,11 @@ Note: the numeric keyword is not required
 
 The functions {\tt pack} and {\tt unpack} are provided to convert
 elements to {\tt Bit\#()} and to convert {\tt Bit\#()} elements to another datatype.
+
+\te{Bits} is not declared \te{orphan}, so an orphan instance of it (one
+in a package that defines neither \te{Bits} nor the instance's type) is
+an error (T0127).
+
 \begin{center}
 \begin{tabular}{|p{1 in}|p{4in}|}
 \hline

@@ -1,0 +1,6 @@
+package OrphanNotNeededContinueUse where
+
+import OrphanNotNeededContinue
+
+e :: Bool
+e = cOther

@@ -80,16 +80,16 @@ import Pragma
 import VModInfo(VPathInfo, VPort)
 import Deriving(derive)
 import SymTab
-import MakeSymTab(mkSymTab, cConvInst, getPackagesUsedInTypes)
+import MakeSymTab(mkSymTab, cConvInst, mkInstId, getPackagesUsedInTypes)
 import TypeCheck(cCtxReduceIO, cTypeCheck, mergeCATFCaches)
 import PoisonUtils(mkPoisonedCDefn)
-import GenSign(genUserSign, genEverythingSign)
+import GenSign(genUserSign, checkOrphanInsts, genEverythingSign)
 import Simplify(simplify)
 import ISyntax(IPackage(..), IModule(..), IATFCache, mergeIATFCaches,
                IEFace(..), IDef(..), IExpr(..), fdVars)
 import ISyntaxUtil(iMkRealBool, iMkLitSize, iMkString{-, itSplit -}, isTrue)
 import InstNodes(getIStateLocs, flattenInstTree)
-import IConv(iConvPackage, iConvDef)
+import IConv(iConvPackage, iConvDefs)
 import FixupDefs(fixupDefs, updDef)
 import ISyntaxCheck(tCheckIPackage, tCheckIModule)
 import ISimplify(iSimplify)
@@ -429,6 +429,20 @@ compilePackage
     --putStr (ppReadable mod)
     t <- dump errh flags t DFtypecheck dumpnames mod
 
+    -- Generate the user-visible type signature now, so that its errors
+    -- (such as for orphan instances) come before any code is generated.
+    -- With -continue-after-errors, only check the orphan instances now
+    -- (the instances with errors are poisoned below) and generate the
+    -- signature after the code, so that the errors of the code are
+    -- reported too
+    let genUserSign' = genUserSign errh (enablePoisonPills flags) symt mctx
+    (early_user_sign, orphan_err_insts) <-
+        if enablePoisonPills flags
+        then do insts <- checkOrphanInsts errh symt mctx
+                return (Nothing, insts)
+        else do sign <- genUserSign'
+                return (Just sign, [])
+
     --when (early flags) $ return ()
     let prefix = dirName name ++ "/"
 
@@ -460,7 +474,15 @@ compilePackage
     --------------------------------------------
     start flags DFinternal
     let combinedATFCache = mergeCATFCaches ctypeATFCache atfCacheFromCtxReduce
-    imod <- iConvPackage errh flags symt combinedATFCache mod'
+    imod0 <- iConvPackage errh flags symt combinedATFCache mod'
+    -- With -continue-after-errors, poison the instances with orphan errors
+    -- before any definition is simplified or elaborated with them, so that
+    -- their uses are reported, in this package and in its importers
+    (poisoned_insts, _) <-
+        compileCDefsToIDefs errh flags dumpnames symt imod0
+            [ mkPoisonedCDefn (mkInstId pkgId t) qt
+            | qt@(CQType _ t) <- orphan_err_insts ]
+    let imod = replaceIDefs poisoned_insts imod0
     t <- dump errh flags t DFinternal dumpnames imod
     when (showISyntax flags) (putStrLnF (show imod))
     iPCheck flags symt imod "internal"
@@ -631,8 +653,8 @@ compilePackage
     -- Finally, generate interface files
     start flags DFwriteBin
 
-    -- Generate the user-visible type signature
-    (bi_sig, pkgsUsedInExports) <- genUserSign errh symt mctx
+    -- Generate the user-visible type signature, if not done above
+    (bi_sig, pkgsUsedInExports) <- maybe genUserSign' return early_user_sign
     -- Generate a type signature where everything is visible
     bo_sig <- genEverythingSign errh symt mctx
 
@@ -660,7 +682,7 @@ compilePackage
     --     binmap' = ...
     --     hashmap' = ...
 
-    return (success && not tcErrors, binmap, hashmap)
+    return (success && not tcErrors && null orphan_err_insts, binmap, hashmap)
 
 
 genModule ::
@@ -2189,12 +2211,39 @@ missingUserFiles flags cSrcFiles = filterM cantFind cSrcFiles
 
 -- ===============
 
+-- Replace the definitions of a package that have the names of the given
+-- definitions.  Each given definition has to replace one.
+replaceIDefs :: [IDef a] -> IPackage a -> IPackage a
+replaceIDefs [] ipkg = ipkg
+replaceIDefs new_defs ipkg =
+    let new_map = M.fromList [ (i, d) | d@(IDef i _ _ _) <- new_defs ]
+        old_ids = S.fromList [ i | IDef i _ _ _ <- ipkg_defs ipkg ]
+        missing = filter (`S.notMember` old_ids) (M.keys new_map)
+        replace d@(IDef i _ _ _) = M.findWithDefault d i new_map
+    in  if null missing
+        then ipkg { ipkg_defs = map replace (ipkg_defs ipkg) }
+        else internalError ("replaceIDefs: no definition for: " ++
+                            ppReadable missing)
+
+-- ===============
+
 compileCDefToIDef :: ErrorHandle -> Flags -> DumpNames -> SymTab ->
                      IPackage a -> CDefn -> IO (IDef a, Bool)
 compileCDefToIDef errh flags dumpnames symt ipkg def =
  do
+    (idefs, ok) <- compileCDefsToIDefs errh flags dumpnames symt ipkg [def]
+    case idefs of
+      [idef] -> return (idef, ok)
+      _ -> internalError "compileCDefToIDef: unexpected number of defs"
+
+-- Compile several definitions against one package, in one pass
+compileCDefsToIDefs :: ErrorHandle -> Flags -> DumpNames -> SymTab ->
+                       IPackage a -> [CDefn] -> IO ([IDef a], Bool)
+compileCDefsToIDefs _ _ _ _ _ [] = return ([], True)
+compileCDefsToIDefs errh flags dumpnames symt ipkg defs =
+ do
     let pkgid = ipkg_name ipkg
-    let cpkg0 = CPackage pkgid (Left []) [] [] [] [def] []
+    let cpkg0 = CPackage pkgid (Left []) [] [] [] defs []
     t <- getNow
 
     start flags DFwrapper_ctxreduce
@@ -2207,16 +2256,15 @@ compileCDefToIDef errh flags dumpnames symt ipkg def =
 
     start flags DFwrapper_simplified
     let cpkg_simp = simplify flags cpkg_chk
-        def' = case cpkg_simp of
-                 (CPackage _ _ _ _ _ [d] _) -> d
-                 _ -> internalError "compileCDefToIDef: unexpected number of defs"
+        defs' = case cpkg_simp of
+                  (CPackage _ _ _ _ _ ds _) -> ds
     t <- dump errh flags t DFwrapper_simplified dumpnames cpkg_simp
 
     start flags DFwrapper_internal
-    let idef = iConvDef errh flags symt ipkg def'
-    t <- dump errh flags t DFwrapper_internal dumpnames idef
+    let idefs = iConvDefs errh flags symt ipkg defs'
+    t <- dump errh flags t DFwrapper_internal dumpnames idefs
 
-    return (idef, not tcErrors)
+    return (idefs, not tcErrors)
 
 -- ===============
 

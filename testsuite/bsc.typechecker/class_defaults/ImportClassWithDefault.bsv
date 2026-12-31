@@ -2,7 +2,7 @@
 import ClassWithDefault::*;
 
 // warn about missing "i" but not "g"
-instance C#(UInt#(8));
+instance orphan C#(UInt#(8));
   function f(x) = x > 17;
   function h(x) = x > 2;
 endinstance

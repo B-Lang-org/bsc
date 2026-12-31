@@ -4525,23 +4525,28 @@ does not determine), and the instance is an orphan if the typeclass
 and the source types of any one dependency are all defined elsewhere.
 An orphan is used only where its package is imported, so two packages
 that use the same type can silently resolve the class to different
-instances.  An orphan instance therefore gets a warning (T0127):
-instances should be defined in the package that defines the typeclass or
+instances.  An orphan instance is therefore an error (T0127):
+instances must be defined in the package that defines the typeclass or
 one of the instance's source types (for each dependency, if there are
 several).  To give a type a different
 instance, wrap it in a new type defined alongside the instance.  The
 optional \texttt{orphan} annotation, written between the
-\texttt{typeclass} keyword and the typeclass name, declares that orphan
-instances of the class are expected.  An orphan instance of such a typeclass must itself
+\texttt{typeclass} keyword and the typeclass name, allows orphan
+instances of the class.  An orphan instance of such a typeclass must itself
 be declared \texttt{orphan}, by writing the word after the
-\texttt{instance} keyword (Section \ref{sec-instance-def}); it then
-gets no warning.  The second annotation is
+\texttt{instance} keyword (Section \ref{sec-instance-def}); it is
+then accepted, with no error or warning.  The second annotation is
 required because orphan instances are discouraged even when the
 typeclass allows them: each one has to be confirmed where it is
 written, so that it is deliberate and a reader of the instance can see
 that it is an orphan.  The word \texttt{orphan} is a keyword only in
-these two positions; elsewhere it is an ordinary identifier.  Earlier
-releases of the compiler do not accept the \texttt{orphan} annotations.
+these two positions; elsewhere it is an ordinary identifier.  The error
+can be demoted to a
+warning with \texttt{-demote-errors T0127}.  This is meant for
+temporarily getting the compiler's output while debugging, not for
+keeping orphan instances in a design.  Earlier releases of the compiler
+accept the flag too (there the message is a warning already), but they
+do not accept the \texttt{orphan} annotations.
 
 Example (from the Standard Prelude package):
 \index{Standard Prelude}
@@ -4717,10 +4722,10 @@ endinstance
 
 \index{orphan@\te{orphan} (instance annotation)}
 The optional \texttt{orphan} annotation confirms that the instance is
-an orphan (Section \ref{sec-typeclass-def}).  Without it, an orphan
-instance of a typeclass declared \texttt{orphan} gets a warning (T0127).
-An orphan instance of a typeclass that is not declared \texttt{orphan}
-gets the warning with or without it.  Orphan
+an orphan (Section \ref{sec-typeclass-def}).  It is required on an
+orphan instance of a typeclass declared \texttt{orphan}; without it,
+the instance is an error (T0127).  It does not allow an orphan
+instance of a typeclass that is not declared \texttt{orphan}.  Orphan
 instances are discouraged even for the typeclasses that allow them,
 which is why the typeclass's own annotation is not enough.  On an
 instance that is not an orphan, the annotation is misleading, and the

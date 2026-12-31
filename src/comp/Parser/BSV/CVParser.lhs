@@ -1130,8 +1130,8 @@ TYPE CLASSES AND INSTANCES
 >        assertEmptyAttributes EAttribsTypeclass atts
 >        -- optional "orphan" annotation: a soft keyword like
 >        -- "dependencies" (unambiguous because typeclass names are
->        -- uppercase).  An orphan instance gets a warning unless
->        -- its typeclass is declared "orphan" and it is too.
+>        -- uppercase).  Unless the typeclass is declared "orphan", an
+>        -- orphan instance of it is an error.
 >        orphan <- option False (pTheString "orphan" >> return True)
 >        let annots = CClassAnnots Nothing orphan
 >        (name, params) <- pTypedefConParams <?> "typeclass name"

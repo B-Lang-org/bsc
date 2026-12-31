@@ -1,0 +1,18 @@
+package NoOrphanContinueHeadsUse where
+
+import NoOrphanContinueHeads
+
+-- Each of these modules uses one of the orphan instances of
+-- NoOrphanContinueHeads, so neither can be generated
+
+{-# verilog mkNoOrphanContinueContext #-}
+mkNoOrphanContinueContext :: Module Empty
+mkNoOrphanContinueContext =
+  module
+    r :: Reg Bool <- mkReg cContext
+
+{-# verilog mkNoOrphanContinueSynonym #-}
+mkNoOrphanContinueSynonym :: Module Empty
+mkNoOrphanContinueSynonym =
+  module
+    r :: Reg Bool <- mkReg cSynonym
