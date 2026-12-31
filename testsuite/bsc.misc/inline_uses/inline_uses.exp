@@ -1,0 +1,39 @@
+# The inline pass counts the uses of a definition.  It inlines a
+# definition that is used once and keeps one that is used more often.
+
+if {$vtest == 1} {
+
+compile_verilog_pass InlineUses.bsv {} "-dinline=inline_%m.out"
+
+# Two uses in one expression are two uses: the sum of rule useTwice
+# keeps its definition, and the sum of rule useOnce is inlined.
+find_n_strings inline_sysInlineUses.out {= PrimAdd} 1
+
+# The bytes that a compile of WideRule.bsv allocates up to a stage
+proc allocated_up_to { stage } {
+    global srcdir
+    global subdir
+    set stats "WideRule.$stage.stats.out"
+    bsc_compile_verilog WideRule.bsv {} \
+        "-KILL$stage +RTS -t$stats --machine-readable -RTS"
+    set in [open [file join [absolute $srcdir] $subdir $stats] r]
+    set text [read $in]
+    close $in
+    regexp {"bytes allocated", "([0-9]+)"} $text -> n
+    return $n
+}
+
+# The pass takes linear time in the number of references.  For a rule with
+# 4000 register writes it allocates 32 MB.  It allocated 690 MB when it
+# appended the reference lists of the subterms.
+set before [allocated_up_to inlineFmt]
+set after  [allocated_up_to inline]
+set used   [expr {$after - $before}]
+verbose -log "inline pass: $used bytes allocated"
+if { $used < 150000000 } {
+    pass "the inline pass of `WideRule.bsv' allocates less than 150 MB"
+} else {
+    fail "the inline pass of `WideRule.bsv' should allocate less than 150 MB"
+}
+
+}
