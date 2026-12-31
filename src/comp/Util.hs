@@ -364,6 +364,15 @@ nubByFst :: (Eq a) => [(a, b)] -> [(a, b)]
 nubByFst xs = nubBy f xs
   where f a b = (fst a == fst b)
 
+-- nubByFst for an ordered key: O(n log n), and the same result when Eq
+-- and Ord agree on the key
+stableOrdNubByFst :: (Ord a) => [(a, b)] -> [(a, b)]
+stableOrdNubByFst = stableOrdNubByFst' S.empty
+  where stableOrdNubByFst' _ [] = []
+        stableOrdNubByFst' s (p@(a, _) : ps)
+          | a `S.member` s = stableOrdNubByFst' s ps
+          | otherwise = p : stableOrdNubByFst' (S.insert a s) ps
+
 sortPair :: (Ord a) => (a, a) -> (a, a)
 sortPair (x, y) = if (y < x) then (y, x) else (x, y)
 
