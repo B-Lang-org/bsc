@@ -1,0 +1,185 @@
+package RoundTripMemo where
+
+-- Shapes that the memos of the format 2 Type writer meet.  The check of
+-- -check-bin-roundtrip compares the encoding with one made without the
+-- memos (see frontend.exp).
+
+import Vector
+
+-- One type variable name at kind *, at a numeric kind and at kind
+-- * -> *, at more positions than a memo keeps for one name
+
+idA :: a -> a
+idA x = x
+
+bitA :: Bit a -> Bit a
+bitA x = x
+
+monadA :: (Monad a) => a Bool -> a Bool
+monadA x = x
+
+maybeA :: a -> Maybe a
+maybeA x = Just x
+
+vecA :: Vector a Bool -> Vector a Bool
+vecA x = x
+
+listA :: List a -> List a
+listA x = x
+
+pairA :: a -> a -> (a, a)
+pairA x y = (x, y)
+
+-- A type whose sort has a long payload, used with a type variable at
+-- many positions: such a use keeps its own position, so it is a new
+-- TCon node with a sort that is already written
+
+data Tagged a = T000 a | T001 | T002 | T003 | T004 | T005 | T006 | T007
+              | T008 | T009 | T010 | T011 | T012 | T013 | T014 | T015 | T016
+              | T017 | T018 | T019 | T020 | T021 | T022 | T023 | T024 | T025
+              | T026 | T027 | T028 | T029 | T030 | T031 | T032 | T033 | T034
+              | T035 | T036 | T037 | T038 | T039 | T040 | T041 | T042 | T043
+              | T044 | T045 | T046 | T047 | T048 | T049 | T050 | T051 | T052
+              | T053 | T054 | T055 | T056 | T057 | T058 | T059 | T060 | T061
+              | T062 | T063 | T064 | T065 | T066 | T067 | T068 | T069 | T070
+              | T071 | T072 | T073 | T074 | T075 | T076 | T077 | T078 | T079
+              | T080 | T081 | T082 | T083 | T084 | T085 | T086 | T087 | T088
+              | T089 | T090 | T091 | T092 | T093 | T094 | T095 | T096 | T097
+              | T098 | T099 | T100 | T101 | T102 | T103 | T104 | T105 | T106
+              | T107 | T108 | T109 | T110 | T111 | T112 | T113 | T114 | T115
+              | T116 | T117 | T118 | T119 | T120 | T121 | T122 | T123 | T124
+              | T125 | T126 | T127 | T128 | T129
+
+tag1 :: Tagged a -> Tagged a
+tag1 x = x
+
+tag2 :: Tagged a -> Maybe (Tagged a)
+tag2 x = Just x
+
+tag3 :: List (Tagged a) -> List (Tagged a)
+tag3 x = x
+
+tag4 :: Tagged a -> Tagged a -> (Tagged a, Tagged a)
+tag4 x y = (y, x)
+
+isFirst :: Tagged a -> Bool
+isFirst t = case t of
+              T000 _ -> True
+              _ -> False
+
+-- The same with an interface, and with numeric types at several
+-- positions
+
+interface Port a n =
+    put :: a -> Action
+    get :: a
+    count :: UInt n
+    full :: Bool
+
+port1 :: Port a n -> Port a n
+port1 x = x
+
+port2 :: Port a 300 -> Port a 300
+port2 x = x
+
+port3 :: Port a n -> Vector 300 (Port a n) -> Vector 300 (Port a n)
+port3 _ v = v
+
+port4 :: Port (Tagged a) n -> Port (Tagged a) 70000 -> Bool
+port4 _ _ = True
+
+-- More type constructors than one base-254 digit counts, so that the
+-- entry of a TCon node holds a sort index of two digits
+
+data E000 = E000; data E001 = E001; data E002 = E002; data E003 = E003
+data E004 = E004; data E005 = E005; data E006 = E006; data E007 = E007
+data E008 = E008; data E009 = E009; data E010 = E010; data E011 = E011
+data E012 = E012; data E013 = E013; data E014 = E014; data E015 = E015
+data E016 = E016; data E017 = E017; data E018 = E018; data E019 = E019
+data E020 = E020; data E021 = E021; data E022 = E022; data E023 = E023
+data E024 = E024; data E025 = E025; data E026 = E026; data E027 = E027
+data E028 = E028; data E029 = E029; data E030 = E030; data E031 = E031
+data E032 = E032; data E033 = E033; data E034 = E034; data E035 = E035
+data E036 = E036; data E037 = E037; data E038 = E038; data E039 = E039
+data E040 = E040; data E041 = E041; data E042 = E042; data E043 = E043
+data E044 = E044; data E045 = E045; data E046 = E046; data E047 = E047
+data E048 = E048; data E049 = E049; data E050 = E050; data E051 = E051
+data E052 = E052; data E053 = E053; data E054 = E054; data E055 = E055
+data E056 = E056; data E057 = E057; data E058 = E058; data E059 = E059
+data E060 = E060; data E061 = E061; data E062 = E062; data E063 = E063
+data E064 = E064; data E065 = E065; data E066 = E066; data E067 = E067
+data E068 = E068; data E069 = E069; data E070 = E070; data E071 = E071
+data E072 = E072; data E073 = E073; data E074 = E074; data E075 = E075
+data E076 = E076; data E077 = E077; data E078 = E078; data E079 = E079
+data E080 = E080; data E081 = E081; data E082 = E082; data E083 = E083
+data E084 = E084; data E085 = E085; data E086 = E086; data E087 = E087
+data E088 = E088; data E089 = E089; data E090 = E090; data E091 = E091
+data E092 = E092; data E093 = E093; data E094 = E094; data E095 = E095
+data E096 = E096; data E097 = E097; data E098 = E098; data E099 = E099
+data E100 = E100; data E101 = E101; data E102 = E102; data E103 = E103
+data E104 = E104; data E105 = E105; data E106 = E106; data E107 = E107
+data E108 = E108; data E109 = E109; data E110 = E110; data E111 = E111
+data E112 = E112; data E113 = E113; data E114 = E114; data E115 = E115
+data E116 = E116; data E117 = E117; data E118 = E118; data E119 = E119
+data E120 = E120; data E121 = E121; data E122 = E122; data E123 = E123
+data E124 = E124; data E125 = E125; data E126 = E126; data E127 = E127
+data E128 = E128; data E129 = E129; data E130 = E130; data E131 = E131
+data E132 = E132; data E133 = E133; data E134 = E134; data E135 = E135
+data E136 = E136; data E137 = E137; data E138 = E138; data E139 = E139
+data E140 = E140; data E141 = E141; data E142 = E142; data E143 = E143
+data E144 = E144; data E145 = E145; data E146 = E146; data E147 = E147
+data E148 = E148; data E149 = E149; data E150 = E150; data E151 = E151
+data E152 = E152; data E153 = E153; data E154 = E154; data E155 = E155
+data E156 = E156; data E157 = E157; data E158 = E158; data E159 = E159
+data E160 = E160; data E161 = E161; data E162 = E162; data E163 = E163
+data E164 = E164; data E165 = E165; data E166 = E166; data E167 = E167
+data E168 = E168; data E169 = E169; data E170 = E170; data E171 = E171
+data E172 = E172; data E173 = E173; data E174 = E174; data E175 = E175
+data E176 = E176; data E177 = E177; data E178 = E178; data E179 = E179
+data E180 = E180; data E181 = E181; data E182 = E182; data E183 = E183
+data E184 = E184; data E185 = E185; data E186 = E186; data E187 = E187
+data E188 = E188; data E189 = E189; data E190 = E190; data E191 = E191
+data E192 = E192; data E193 = E193; data E194 = E194; data E195 = E195
+data E196 = E196; data E197 = E197; data E198 = E198; data E199 = E199
+data E200 = E200; data E201 = E201; data E202 = E202; data E203 = E203
+data E204 = E204; data E205 = E205; data E206 = E206; data E207 = E207
+data E208 = E208; data E209 = E209; data E210 = E210; data E211 = E211
+data E212 = E212; data E213 = E213; data E214 = E214; data E215 = E215
+data E216 = E216; data E217 = E217; data E218 = E218; data E219 = E219
+data E220 = E220; data E221 = E221; data E222 = E222; data E223 = E223
+data E224 = E224; data E225 = E225; data E226 = E226; data E227 = E227
+data E228 = E228; data E229 = E229; data E230 = E230; data E231 = E231
+data E232 = E232; data E233 = E233; data E234 = E234; data E235 = E235
+data E236 = E236; data E237 = E237; data E238 = E238; data E239 = E239
+
+manyA :: (E000, E001, E002, E003, E004, E005, E006, E007,
+          E008, E009, E010, E011, E012, E013, E014, E015,
+          E016, E017, E018, E019, E020, E021, E022, E023,
+          E024, E025, E026, E027, E028, E029, E030, E031,
+          E032, E033, E034, E035, E036, E037, E038, E039,
+          E040, E041, E042, E043, E044, E045, E046, E047,
+          E048, E049, E050, E051, E052, E053, E054, E055,
+          E056, E057, E058, E059, E060, E061, E062, E063,
+          E064, E065, E066, E067, E068, E069, E070, E071,
+          E072, E073, E074, E075, E076, E077, E078, E079,
+          E080, E081, E082, E083, E084, E085, E086, E087,
+          E088, E089, E090, E091, E092, E093, E094, E095,
+          E096, E097, E098, E099, E100, E101, E102, E103,
+          E104, E105, E106, E107, E108, E109, E110, E111,
+          E112, E113, E114, E115, E116, E117, E118, E119,
+          E120, E121, E122, E123, E124, E125, E126, E127,
+          E128, E129, E130, E131, E132, E133, E134, E135,
+          E136, E137, E138, E139, E140, E141, E142, E143,
+          E144, E145, E146, E147, E148, E149, E150, E151,
+          E152, E153, E154, E155, E156, E157, E158, E159,
+          E160, E161, E162, E163, E164, E165, E166, E167,
+          E168, E169, E170, E171, E172, E173, E174, E175,
+          E176, E177, E178, E179, E180, E181, E182, E183,
+          E184, E185, E186, E187, E188, E189, E190, E191,
+          E192, E193, E194, E195, E196, E197, E198, E199,
+          E200, E201, E202, E203, E204, E205, E206, E207,
+          E208, E209, E210, E211, E212, E213, E214, E215,
+          E216, E217, E218, E219, E220, E221, E222, E223,
+          E224, E225, E226, E227, E228, E229, E230, E231,
+          E232, E233, E234, E235, E236, E237, E238, E239) -> Bool
+manyA _ = True
