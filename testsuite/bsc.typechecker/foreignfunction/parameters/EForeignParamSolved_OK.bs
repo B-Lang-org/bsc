@@ -1,0 +1,44 @@
+package EForeignParamSolved_OK(sysEForeignParamSolved_OK, Ifc) where
+
+-- A proviso that is solved at the declaration and determines no type
+-- variable of the type is accepted.
+foreign vclosed :: (Add 2 2 4) => Bit n -> Bit n = "Mod",("i","o")
+
+-- The proviso gives a value to a type variable that is not in the type.
+foreign vprov :: (Add 4 4 k) => Bit n -> Bit n = "Mod",("i","o")
+
+-- The proviso makes a type variable of the type equal to one that is
+-- not in the type.  The type keeps its two sizes, whichever way the
+-- proviso is written.
+foreign valias1 :: (NumEq n k) => Bit n -> Bit m = "Mod",("i","o")
+foreign valias2 :: (NumEq k n) => Bit n -> Bit m = "Mod",("i","o")
+
+-- The same for a type with one type variable.
+foreign vsame1 :: (NumEq n m) => Bit n -> Bit n = "Mod",("i","o")
+foreign vsame2 :: (NumEq m n) => Bit n -> Bit n = "Mod",("i","o")
+
+-- A function that is not bound to a module passes no parameters, so a
+-- proviso may determine its type variables.
+foreign vfn :: (Add n 0 m) => Bit n -> Bit m = "fn"
+
+interface Ifc =
+  getClosed :: Bit 8
+  getProv   :: Bit 8
+  getAlias1 :: Bit 16
+  getAlias2 :: Bit 16
+  getSame1  :: Bit 8
+  getSame2  :: Bit 8
+  getFn     :: Bit 8
+
+{-# verilog sysEForeignParamSolved_OK #-}
+sysEForeignParamSolved_OK :: Module Ifc
+sysEForeignParamSolved_OK =
+  module
+    interface
+      getClosed = vclosed 3
+      getProv   = vprov 3
+      getAlias1 = valias1 (3 :: Bit 8)
+      getAlias2 = valias2 (3 :: Bit 8)
+      getSame1  = vsame1 3
+      getSame2  = vsame2 3
+      getFn     = vfn 4

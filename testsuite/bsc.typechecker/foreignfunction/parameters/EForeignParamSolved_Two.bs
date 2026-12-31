@@ -1,0 +1,5 @@
+package EForeignParamSolved_Two(vtwo) where
+
+-- The provisos give both type variables a value, so the module would
+-- get no parameter at all.
+foreign vtwo :: (Add 4 4 n, Add 8 8 m) => Bit n -> Bit m = "Mod",("i","o")

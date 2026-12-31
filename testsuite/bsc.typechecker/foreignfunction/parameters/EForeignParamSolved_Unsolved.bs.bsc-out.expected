@@ -1,0 +1,9 @@
+checking package dependencies
+compiling EForeignParamSolved_Unsolved.bs
+Error: "EForeignParamSolved_Unsolved.bs", line 5, column 8: (T0181)
+  Foreign function `vcat' is bound to a module, and its provisos determine the
+  type variable `n' of its type. The module gets an instance parameter for
+  each numeric type variable of the type, and it would get none for a variable
+  that the provisos determine. Declare the function with the type that the
+  provisos leave:
+  Type: (Prelude.Add 8 m k) => Prelude.Bit 8 -> Prelude.Bit m -> Prelude.Bit k

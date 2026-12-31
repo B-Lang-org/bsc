@@ -1,0 +1,5 @@
+package EForeignParamSolved_Alias(valias) where
+
+-- The provisos make both type variables equal to a third one, which
+-- is not in the type, so one parameter would be left for the two.
+foreign valias :: (NumEq n k, NumEq m k) => Bit n -> Bit m = "Mod",("i","o")

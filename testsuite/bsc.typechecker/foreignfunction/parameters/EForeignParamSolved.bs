@@ -1,0 +1,7 @@
+package EForeignParamSolved(vsame) where
+
+-- A foreign function that is bound to a module passes one instance
+-- parameter for each numeric type variable of its type.  This proviso
+-- is solved at the declaration and determines such a variable (n
+-- becomes m), so the module would silently get one parameter less.
+foreign vsame :: (NumEq n m) => Bit n -> Bit m = "Mod",("i","o")
