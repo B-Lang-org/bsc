@@ -566,7 +566,6 @@ sat dvs ps p =
                             solveNumericResiduals ps result
                         when (null needed') $ do
                             recordPackageUse mpkg
-                            recordATFs s_final
                         return (SatResult needed' sbs' s_final commitment)
             Just (Reduction qs sb us (Just (h@(IsIn c _))) mpkg) | fromMaybe ai (allowIncoherent c) ->
               satTrace ("sat calls satMany (incoherent) ") $ do
