@@ -823,8 +823,11 @@ reverse (V v) = V (Array.reverse v)
 --@ \end{libverbatim}
 transpose :: Vector m (Vector n a) -> Vector n (Vector m a)
 transpose v =
-    let l = toList (map toList v)
-    in  V (Array.listToArray (List.map (\ vx -> V (Array.listToArray vx)) (List.transpose l)))
+    -- a list of no rows does not have the number of columns
+    if (valueOf m) == 0
+    then replicate newVector
+    else let l = toList (map toList v)
+         in  V (Array.listToArray (List.map (\ vx -> V (Array.listToArray vx)) (List.transpose l)))
 
 --@ Matrix transposition of a Vector of Lists.
 --@ \index{transposeLN@\te{transposeLN} (\te{Vector} function)}
@@ -833,6 +836,7 @@ transpose v =
 --@          transposeLN( List#(Vector#(vsize, a_type)) lvs );
 --@ \end{libverbatim}
 transposeLN :: List (Vector n a) -> Vector n (List a)
+transposeLN Nil = replicate Nil
 transposeLN l =
     let ls = List.map toList l
     in  V (Array.listToArray (List.transpose ls))
