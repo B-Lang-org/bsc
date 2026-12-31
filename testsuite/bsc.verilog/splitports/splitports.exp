@@ -298,3 +298,6 @@ compile_verilog_pass SplitIfTuple.bsv
 compile_verilog_pass SplitIfTuple.bsv {} {-no-lift}
 # The cross-rule variant exercises AState's per-port muxing of tuple args.
 compile_verilog_pass CrossRule.bsv
+
+# A split ActionValue result called under a condition
+test_c_veri_bsv SplitActionValueCond

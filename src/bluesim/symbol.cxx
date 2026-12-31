@@ -37,9 +37,18 @@ void* bk_get_ptr(tSymbol sym)
 tSymTag get_symtag(tSymbol sym)
 {
   if (sym != BAD_SYMBOL)
-    return (tSymTag)(sym->info & 0xf);
+    return (tSymTag)(sym->info & 0x7);
   else
     return SYM_UNKNOWN;
+}
+
+/* Test if a symbol's value pointer refers to a WideData object */
+bool is_wide_symbol(tSymbol sym)
+{
+  if (sym != BAD_SYMBOL)
+    return (sym->info & SYM_WIDE) != 0;
+  else
+    return false;
 }
 
 /* Get a pointer to the data for a symbol value */
@@ -49,6 +58,12 @@ const unsigned int* symbol_value(void* ptr, unsigned int sz)
     return (const unsigned int*) ptr;
   else
     return (const unsigned int*) (((WideData*)ptr)->data);
+}
+
+/* Get a pointer to the data for a WideData symbol value */
+const unsigned int* wide_symbol_value(void* ptr)
+{
+  return (const unsigned int*) (((WideData*)ptr)->data);
 }
 
 /* Initialize a tSym structure */

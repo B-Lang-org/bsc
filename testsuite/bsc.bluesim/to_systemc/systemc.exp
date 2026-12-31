@@ -3,6 +3,9 @@ if { $systemctest == 1 } {
 compile_object_pass Methods.bsv
 create_systemc_objects_fail_error sysMethods.ba sysMethods S0064 1 {-systemc}
 
+compile_object_pass SplitResult.bsv
+create_systemc_objects_fail_error sysSplitResult.ba sysSplitResult S0064 1 {-systemc}
+
 compile_object_pass Path.bsv
 create_systemc_objects_fail_error sysPath.ba sysPath S0063 1 {-systemc}
 

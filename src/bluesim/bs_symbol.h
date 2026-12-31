@@ -15,6 +15,12 @@ typedef unsigned char tSymTag;
 #define SYM_RANGE    6
 #define SYM_COMPUTED 7
 
+/* Flag bit (bit 3) indicating the symbol points to a WideData object
+ * regardless of bit width (for example, <= 64-bit tuple ports/defs). */
+#define SYM_WIDE      8
+#define SYM_WIDE_DEF  (SYM_DEF  | SYM_WIDE)
+#define SYM_WIDE_PORT (SYM_PORT | SYM_WIDE)
+
 /* Symbol information structure */
 struct tSym
 {
@@ -36,6 +42,8 @@ typedef struct
 void init_symbol(tSym* symptr, const char* key, tSymTag tag,
 		 void* value = NULL, unsigned int sz = 0);
 tSymTag get_symtag(tSymbol sym);
+bool is_wide_symbol(tSymbol sym);
 const unsigned int* symbol_value(void* ptr, unsigned int sz);
+const unsigned int* wide_symbol_value(void* ptr);
 
 #endif /* __BS_SYMBOL_H__ */

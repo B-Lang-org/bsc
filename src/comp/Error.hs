@@ -4271,7 +4271,8 @@ getErrorText (ESystemCWrapperInvalidMethods methods) =
     (System 64, empty,
      s2par ("Generation of a SystemC model restricts the top-level " ++
             "interface to only Action methods and value methods with no " ++
-            "arguments.  SystemC model generation is not supported for " ++
+            "arguments, and does not support results that are split into " ++
+            "multiple ports.  SystemC model generation is not supported for " ++
             "the following methods:") $+$
      nest 2 (sepList (map text methods) comma))
 
