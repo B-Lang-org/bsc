@@ -1,5 +1,5 @@
 module IInline(iInline, iSortDs) where
-import Data.List(group, sort, nub)
+import Data.List(group, sort)
 import Util
 import qualified Data.Set as S
 import qualified Data.Map as M
@@ -115,7 +115,7 @@ iInlineUseLimit use_limit
                 else
                     let is = iValVars (get i)
                     in  -- trace ("add " ++ ppReadable (i, is)) $
-                        step (is ++ allIds) (S.insert i done) (nub is ++ pend)
+                        step (is ++ allIds) (S.insert i done) (is ++ pend)
         dis = step is S.empty (remOrdDup (sort is))
         ics = [ (i, length is) | is@(i:_) <- group (sort dis), i `S.member` defids ]
         onemap = M.fromList [ (i, iSubst onemap dmap (get i))
@@ -142,12 +142,16 @@ iInlineUseLimit use_limit
                           imod_state_insts = state_vars' }
     in new_imod
 
+-- The definition references in e, one entry per occurrence: iInlineUseLimit
+-- counts uses from the duplicates.  Built onto an accumulator, because
+-- appending the subterms' lists copies each entry once per enclosing node.
 iValVars :: IExpr a -> [Id]
-iValVars (IAps e _ es) = iValVars e ++ concatMap iValVars es
-iValVars (ICon i (ICValue { })) = [i]
-iValVars (ICon i (ICUndet {imVal = Just e})) = iValVars e
-iValVars (ICon _ _) = []
-iValVars e = internalError ("iValVars: " ++ ppReadable e)
+iValVars e0 = go e0 []
+  where go (IAps e _ es) acc = go e (foldr go acc es)
+        go (ICon i (ICValue { })) acc = i : acc
+        go (ICon i (ICUndet {imVal = Just e})) acc = go e acc
+        go (ICon _ _) acc = acc
+        go e _ = internalError ("iValVars: " ++ ppReadable e)
 
 -- #############################################################################
 -- #

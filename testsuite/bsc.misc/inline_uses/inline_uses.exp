@@ -1,0 +1,12 @@
+# The inline pass counts the uses of a definition.  It inlines a
+# definition that is used once and keeps one that is used more often.
+
+if {$vtest == 1} {
+
+compile_verilog_pass InlineUses.bsv {} "-dinline=inline_%m.out"
+
+# Two uses in one expression are two uses: the sum of rule useTwice
+# keeps its definition, and the sum of rule useOnce is inlined.
+find_n_strings inline_sysInlineUses.out {= PrimAdd} 1
+
+}
