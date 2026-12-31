@@ -6,7 +6,7 @@
 module Yices (
 
     -- * Types
-    Expr,
+    Expr(unExpr),
     Type,
     Context,
     Status(..),
@@ -133,6 +133,8 @@ module Yices (
 
     -- * Models
     getModel,
+    freeModel,
+    trueInModel,
     printModel
 
     --getModelBool,
@@ -774,6 +776,23 @@ getModel :: Context -> IO Model
 getModel ctx = do
   Model <$>
     (withForeignPtr (yContext ctx) $ \cptr -> yices_get_model cptr 1)
+
+freeModel :: Model -> IO ()
+freeModel mdl = when (unModel mdl /= nullPtr) $ yices_free_model (unModel mdl)
+
+-- Whether a formula is true in the model.  A variable that the model does
+-- not assign has a default value there (false or zero), since getModel
+-- keeps the model's substitutions.  A formula that cannot be evaluated is
+-- not true.
+trueInModel :: Model -> Expr -> IO Bool
+trueInModel mdl e
+  | unModel mdl == nullPtr = return False
+  | otherwise = alloca $ \vptr -> do
+      res <- yices_get_bool_value (unModel mdl) (unExpr e) vptr
+      if res /= 0
+        then return False
+        else do v <- peek vptr
+                return (v /= 0)
 
 printModel :: Model -> IO ()
 printModel mdl = do

@@ -484,6 +484,7 @@ traceflags = [
           "trace-simplify",
           "trace-smt-conv",
           "trace-smt-test",
+          "trace-smt-witness",
           "trace-state-loc",
           "trace-syn",
           "trace-tcvar",
