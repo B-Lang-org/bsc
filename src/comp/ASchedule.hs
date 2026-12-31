@@ -26,6 +26,7 @@ import System.IO.Unsafe
 import Debug.Trace(traceM)
 import qualified Data.Map as M
 import qualified Data.Set as S
+import qualified Data.IntMap as IM
 import qualified Data.IntSet as IS
 import Data.Array.Unboxed(Array, UArray, accumArray)
 import qualified Data.Array.Unboxed as UA
@@ -782,8 +783,19 @@ aSchedule_step1 errh flags prefix pps amod = do
   let cf_rules_test r1 r2 = ordPair (r1, r2) `S.member` cf_rules_set
 
   -- determine which rule conditions are disjoint
+  --
+  -- Only the pairs whose verdict a later step reads are tested (see
+  -- disjointReadPairs, which adds the pairs that a .ba stores).
+  -- -show-rule-rel can ask about any pair, so it tests every pair, and
+  -- so does -no-sched-transposed, the reference path.
+  let disjoint_pairs =
+          if (not (null (schedQueries flags)) || not (schedTransposed flags))
+          then uniquePairs ruleNames
+          else disjointReadPairs (genABin flags) ruleNames
+                   ruleMethodUseMap ncSetCF methodUseMap ruleBetweenMap
+                   (rumRuleUsesFF ruleUseMap)
   (disjoint_set, disjointState2) <-
-      convIO $ genDisjointSet disjointState1 (map ruleName rules) schedPragmas
+      convIO $ genDisjointSet disjointState1 disjoint_pairs schedPragmas
 
   -- XXX use ordPair to reduce the set size?
   let rule_disjoint r1 r2 = if (r1 == r2)
@@ -4231,6 +4243,98 @@ ruleCandidates (RuleCandidates rs users) usemap =
     map (rs UA.!) $ IS.toAscList $
         IS.unions [ M.findWithDefault IS.empty obj users
                   | obj <- M.keys usemap ]
+
+-- The pairs of "uniquePairs ruleNames", in its order, whose disjointness
+-- verdict a later step reads.  A pair that is not tested reads as not
+-- disjoint, so a pair may be left out only if no reader asks about it.
+-- The readers and the pairs they ask about:
+--  * the CF conflict map: rules with CF-conflicting method uses;
+--  * resource allocation and the arbitration of a method's ports: rules
+--    whose bodies use one method that has two or more uses;
+--  * the two-rule static-schedule check, through the exclusive rules:
+--    rules using two methods of an instance with a rule between them;
+--  * foreign-task ordering in the schedule graph (and .bo method
+--    conflict/earliness scheduling): rules that both use foreign functions;
+--  * the disjoint rules stored in a .ba ("for_abin"): rules that share an
+--    instance.
+-- -show-rule-rel can ask about any pair, so the caller tests every pair
+-- for it.  A mutually_exclusive pragma adds no pair: it only answers the
+-- test of a pair that is in the list.
+disjointReadPairs :: Bool -> [ARuleId] -> RuleMethodUseMap ->
+                     NoConflictSet -> MethodUsesMap -> RuleBetweenMap ->
+                     (ARuleId -> Bool) -> [(ARuleId, ARuleId)]
+disjointReadPairs for_abin ruleNames rule_meth_map ncset meth_uses
+                  rule_between usesFF =
+    let
+        n = length ruleNames
+        rule_arr :: Array Int ARuleId
+        rule_arr = UA.listArray (0, n - 1) ruleNames
+        pos_map = M.fromList (zip ruleNames [0..])
+        positions rs = [ i | r <- rs, Just i <- [M.lookup r pos_map] ]
+        -- the position and the uses of each rule
+        rule_uses = [ (i, maybe M.empty snd (M.lookup r rule_meth_map))
+                    | (i, r) <- zip [0..] ruleNames ]
+        inst_users = positionSets
+                         [ (obj, i) | (i, um) <- rule_uses, obj <- M.keys um ]
+        meth_users = positionSets
+                         [ (MethodId obj m, i)
+                         | (i, um) <- rule_uses, (obj, ms) <- M.toList um,
+                           (m, _) <- ms ]
+        usersOf m = M.findWithDefault IS.empty m meth_users
+
+        -- For each used method, the users of the methods of its instance
+        -- that conflict with it (ready methods aside, as in "conflicts").
+        -- Two rules have conflicting uses exactly when one of them is
+        -- found here under a method that the other uses.
+        inst_meths = M.fromListWith (++)
+                         [ (obj, [m]) | MethodId obj m <- M.keys meth_users,
+                                        not (isRdyId m) ]
+        conflict_users = M.fromList
+            [ (MethodId obj m1,
+               IS.unions [ usersOf (MethodId obj m2)
+                         | (m2, k2) <- ms,
+                           not (noConflict k1 k2 && noConflict k2 k1) ])
+            | (obj, ms0) <- M.toList inst_meths,
+              let (num, noConflict) = ncInstance ncset obj,
+              let ms = [ (m, num m) | m <- ms0 ],
+              (m1, k1) <- ms ]
+        cf_partners um =
+            IS.unions [ M.findWithDefault IS.empty (MethodId obj m)
+                            conflict_users
+                      | (obj, ms) <- M.toList um, (m, _) <- ms ]
+
+        -- resource allocation and port arbitration compare the body
+        -- users of the uses of one method, when it has several uses
+        meth_groups =
+            [ IS.fromList (positions (concat [ as | (_, (_, as, _)) <- uses ]))
+            | uses@(_:_:_) <- M.elems meth_uses ]
+        between_groups =
+            [ p | (m1, m2) <- M.keys rule_between,
+                  let g1 = usersOf m1, let g2 = usersOf m2,
+                  not (IS.null g1), not (IS.null g2),
+                  p <- [(g1, g2), (g2, g1)] ]
+        group_partners = IM.fromListWith (++) $
+            [ (i, [g]) | g <- meth_groups, i <- IS.toList g ] ++
+            [ (i, [g2]) | (g1, g2) <- between_groups, i <- IS.toList g1 ]
+
+        ff_rules = IS.fromList [ i | (i, r) <- zip [0..] ruleNames, usesFF r ]
+
+        -- Foreign-task disjointness also feeds schedule-graph task order and
+        -- .bo method conflict/earliness scheduling under -verilog without .ba.
+        -- Rules with conflicting uses share an instance, so inst_users covers
+        -- cf_partners when a .ba is written.
+        partners (i, um) =
+            IS.unions $
+                IM.findWithDefault [] i group_partners ++
+                [ ff_rules | IS.member i ff_rules ] ++
+                (if for_abin
+                 then [ M.findWithDefault IS.empty obj inst_users
+                      | obj <- M.keys um ]
+                 else [ cf_partners um ])
+    in
+        [ (r, rule_arr UA.! j)
+        | (r, iu@(i, _)) <- zip ruleNames rule_uses,
+          j <- IS.toAscList (snd (IS.split i (partners iu))) ]
 
 type MethodIdMap = M.Map AId [(AId, AExpr)]
 

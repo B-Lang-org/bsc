@@ -1,0 +1,70 @@
+checking package dependencies
+compiling DisjointRules.bsv
+code generation for mkDisjointRules starts
+=== schedule (DisjointRules mkDisjointRules):
+parallel: [esposito: [__me_check_4 -> [],
+		      RL_r_zero -> [],
+		      RL_r_one -> [],
+		      RL_w_zero -> [],
+		      RL_w_one -> [],
+		      RL_m_a -> [],
+		      RL_m_b -> []]]
+order: [RL_r_zero, RL_r_one, RL_w_zero, RL_w_one, RL_m_a, RL_m_b, __me_check_4]
+
+-----
+
+=== resources (DisjointRules mkDisjointRules):
+[(a.read, [(a.read, 1)]),
+ (a.write, [(a.write a_PLUS_1___d3, 1)]),
+ (b.read, [(b.read, 1)]),
+ (b.write, [(b.write b_PLUS_1___d6, 1)]),
+ (c.read, [(c.read, 1)]),
+ (c.write, [(c.write c_PLUS_1___d8, 1), (c.write c_PLUS_2___d9, 1)]),
+ (d.write, [(d.write 8'd1, 1), (d.write 8'd2, 1)]),
+ (sel.read, [(sel.read, 1)])]
+
+-----
+
+=== vschedinfo (DisjointRules mkDisjointRules):
+SchedInfo [] [] [] []
+
+-----
+
+Schedule dump file created: mkDisjointRules.sched
+=== Generated schedule for mkDisjointRules ===
+
+Rule schedule
+-------------
+Rule: r_zero
+Predicate: cfg == 2'd0
+Blocking rules: (none)
+
+Rule: r_one
+Predicate: cfg == 2'd1
+Blocking rules: (none)
+
+Rule: w_zero
+Predicate: cfg == 2'd0
+Blocking rules: (none)
+
+Rule: w_one
+Predicate: cfg == 2'd1
+Blocking rules: (none)
+
+Rule: m_a
+Predicate: sel[0]
+Blocking rules: (none)
+
+Rule: m_b
+Predicate: sel[1]
+Blocking rules: (none)
+
+Rule: __me_check_4
+Predicate: True
+Blocking rules: (none)
+
+Logical execution order: r_zero, r_one, w_zero, w_one, m_a, m_b, __me_check_4
+
+===============================================
+Verilog file created: mkDisjointRules.v
+All packages are up to date.

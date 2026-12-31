@@ -1,0 +1,75 @@
+# The scheduler tests the disjointness of two rules only when a later
+# step reads the verdict (disjointReadPairs in ASchedule.hs); a pair that
+# is not tested counts as not disjoint.  Each module here needs the
+# verdict of one kind of pair.
+#
+# A compile that writes a .ba file (-elab) and one that does not
+# (-no-elab) test different lists of pairs, so each source is compiled
+# both ways.
+
+# -no-elab follows -verilog so -elab is off even if -verilog enables it,
+# and without -u the source is always recompiled.
+proc compile_no_elab { source {options ""} } {
+    set out [make_bsc_output_name $source-no-elab]
+    set flags "-no-show-timestamps -no-show-version -verilog -no-elab"
+    if [gen_basic_output "$flags $options $source" $out] {
+        pass "`$source' compiles with -verilog -no-elab"
+    } else {
+        fail "`$source' should compile with -verilog -no-elab"
+    }
+    return $out
+}
+
+if {$vtest == 1} {
+
+# Two uses of one port.  Without the verdict the uses would be a
+# resource conflict (G0002).
+compile_verilog_pass_no_warning ReadPairs.bsv {} {-elab}
+no_warnings [compile_no_elab ReadPairs.bsv]
+
+# With -no-sched-conditions the conflict map does not test the
+# conditions of two conflicting calls itself, so the callers of the
+# self-conflicting method conflict (G0010) unless they were found
+# disjoint.  (The .bo file is erased so that -u recompiles.)
+erase_many *.bo
+compile_verilog_pass_no_warning ReadPairs.bsv {} {-elab -no-sched-conditions}
+no_warnings [compile_no_elab ReadPairs.bsv {-no-sched-conditions}]
+
+# A port that takes any number of uses.  The port properties show
+# whether its callers were found exclusive.
+compile_verilog_pass_warning PortAny.bsv G0022 1 {} {-elab -semantic-ports-comment}
+find_regexp_fail sysPortAny.v {EN_go +I +1 +unused}
+set out [compile_no_elab PortAny.bsv {-semantic-ports-comment}]
+find_n_warning $out G0022 1
+find_regexp_fail sysPortAny.v {EN_go +I +1 +unused}
+
+# Two exclusive rules that call methods with a rule between them.
+# Rules that were not found disjoint would conflict (G0010) under
+# -no-sched-conditions.
+compile_verilog_pass_warning RuleBetween.bsv G0100 1 {} {-elab}
+find_n_warning [compile_no_elab RuleBetween.bsv] G0100 1
+set out [compile_no_elab RuleBetween.bsv {-no-sched-conditions}]
+find_n_warning $out G0100 1
+find_n_warning $out G0010 0
+
+# Two exclusive rules or methods that both execute foreign tasks and
+# share no state instance: tested even under -verilog -no-elab so no
+# spurious task-order edge or method conflict is recorded.
+compile_verilog_pass_warning ForeignTasks.bsv G0020 1 {} {-elab -trace-smt-test -trace-seqgraph}
+find_n_strings [make_bsc_vcomp_output_name ForeignTasks.bsv] {comparing rules:} 2
+find_n_strings [make_bsc_vcomp_output_name ForeignTasks.bsv] {CFFuncArbitraryChoice} 0
+erase ForeignTasks.bo
+set out [compile_no_elab ForeignTasks.bsv {-trace-smt-test -trace-seqgraph}]
+find_n_warning $out G0020 1
+find_n_strings $out {comparing rules:} 2
+find_n_strings $out {CFFuncArbitraryChoice} 0
+
+# The number of tested pairs, from the solver's trace.  Two rules that
+# share no instance are not tested.  Two rules that only read one
+# register are tested when a .ba file is written, and only then.
+compile_verilog_pass PairCount.bsv {} {-elab -trace-smt-test}
+find_n_strings [make_bsc_vcomp_output_name PairCount.bsv] {comparing rules:} 1
+set out [compile_no_elab PairCount.bsv {-trace-smt-test}]
+find_n_strings $out {comparing rules:} 0
+
+}
