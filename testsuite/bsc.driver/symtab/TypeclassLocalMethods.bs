@@ -1,0 +1,25 @@
+package TypeclassLocalMethods where
+
+import TypeclassLocal_Leaf
+
+-- The local class and the imported class both have a method k1.
+class K a where
+  k1 :: a -> Bit 8
+
+instance K Bool where
+  k1 x = if x then 42 else 17
+
+instance TypeclassLocal_Leaf.K Bool where
+  k1 x = not x
+  k2 x = x
+  k3 x = x
+
+{-# verilog sysTypeclassLocalMethods #-}
+sysTypeclassLocalMethods :: Module Empty
+sysTypeclassLocalMethods = module
+  rules
+    "test": when True ==>
+      action
+        $display "local k1: %d" (k1 True)
+        $display "imported k1: %b" (TypeclassLocal_Leaf.k1 True)
+        $finish 0
