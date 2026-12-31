@@ -78,21 +78,24 @@ main = do
         after <- snapshotInternState
         check "the table is that snapshot" (after == sample)
       ["generated"] -> do
-        let spellings = ["a", "_tctyvar5", "_tcdict2", "_tctyvar05", "b"]
-            snap = InternSnapshot 5 (zip [0 ..] spellings)
+        let spellings = ["a", "_tctyvar5", "_tcdict2", "_tctyvar05", "__i7",
+                         "__j0", "__i07", "b"]
+            snap = InternSnapshot 8 (zip [0 ..] spellings)
         r <- restoreInternState snap
         check "generated spellings restore" (r == Right ())
         check "each spelling is its entry"
-              (map (sstringId . fromString) spellings == [0 .. 4])
+              (map (sstringId . fromString) spellings == [0 .. 7])
         check "a generated name is its entry"
               (sstringId (fromEnumName "tctyvar" 5) == 1 &&
-               sstringId (fromEnumName "tcdict" 2) == 2)
+               sstringId (fromEnumName "tcdict" 2) == 2 &&
+               sstringId (fromEnumName "_i" 7) == 4 &&
+               sstringId (fromEnumName "_j" 0) == 5)
         n <- internCount
-        check "finding the entries adds none" (n == 5)
+        check "finding the entries adds none" (n == 8)
         c <- evaluate (fromString "c")
         v9 <- evaluate (fromEnumName "tctyvar" 9)
         check "strings interned after the restore follow every restored entry"
-              (sstringId c == 5 && sstringId v9 == 6)
+              (sstringId c == 8 && sstringId v9 == 9)
         check "a new generated name is spelled out"
               (toString v9 == "_tctyvar9" && fromString "_tctyvar9" == v9)
         pre <- evaluate (fromString "_tctyvar")
@@ -103,7 +106,7 @@ main = do
                sstringId (S.concat [pre, zero, five]) == 3)
         after <- snapshotInternState
         check "the snapshot appends newly interned names in order"
-              (after == InternSnapshot 10
+              (after == InternSnapshot 13
                           (zip [0 ..] (spellings ++ ["c", "_tctyvar9",
                                                      "_tctyvar", "5", "0"])))
       ["lazycount"] -> do
