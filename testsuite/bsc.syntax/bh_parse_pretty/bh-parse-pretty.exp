@@ -36,3 +36,6 @@ compile_ppp_pass_bug DollarColonEqualsPrecedencePretty1.bs "github#568"
 compile_ppp_pass DollarColonEqualsPrecedencePretty2.bs
 compile_ppp_pass DollarColonEqualsPrecedencePretty3.bs
 
+
+# the "orphan" annotations of classes and instances
+compile_ppp_pass OrphanAnnotations.bs

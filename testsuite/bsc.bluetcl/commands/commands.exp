@@ -4,6 +4,7 @@ bsc_compile Test.bsv {-verilog -elab}
 bsc_compile Test2.bsv {-verilog -elab}
 bsc_compile TestSchedErr.bsv {-verilog -elab}
 bsc_compile TaggedUnionPoly.bsv
+bsc_compile OrphanClassTest.bs
 
 set sedPosition {-e /position.*%/s/\[0-9\]/N/g}
 set sedCRegPosition { -e s/CReg\[0-9\]\+/CRegNNNN/g }
@@ -41,6 +42,9 @@ bluetcl_run_compare_pass type.tcl "" "" $sedPosition
 # which bluetcl should be able to handle regardless of the
 # syntax it is set to for output.
 bluetcl_run_compare_pass type_bh.tcl "" "" $sedPosition
+
+# Test that "type" shows the orphan annotation
+bluetcl_run_compare_pass orphanclass.tcl
 
 # Test "module"
 bluetcl_run_compare_pass module.tcl

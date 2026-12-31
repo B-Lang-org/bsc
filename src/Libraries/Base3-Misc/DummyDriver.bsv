@@ -10,7 +10,7 @@ import Vector::*;
 // This is a module which provides a Get interface that is
 // never ready.
 //
-// instance DummyDriver#(Get#(t)) provisos(Bits#(t,st));
+// instance orphan DummyDriver#(Get#(t)) provisos(Bits#(t,st));
 //    module mkStub(Get#(t) ifc);
 //      method ActionValue#(t) get() if (False);
 //        return ?;
@@ -18,7 +18,9 @@ import Vector::*;
 //    endmodule
 // endinstance
 
-typeclass DummyDriver#(type i);
+// Declared orphan: users define instances for interfaces from other
+// packages, as in the Get example above
+typeclass orphan DummyDriver#(type i);
   module mkStub(i ifc);
 endtypeclass
 

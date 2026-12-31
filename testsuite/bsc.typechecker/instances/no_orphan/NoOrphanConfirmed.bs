@@ -1,0 +1,9 @@
+package NoOrphanConfirmed where
+
+import NoOrphanClasses
+
+-- Declaring an orphan instance orphan does not allow it when its class
+-- is not declared orphan (T0127)
+
+instance orphan NoOrphan (UInt n) where
+  noOrphan x = x == 0

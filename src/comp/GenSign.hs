@@ -132,13 +132,13 @@ genSign errh exportAll symt
 
         -- ss: the signature file entry for exported defs in this package and
         --     all exported defs from imported packages
-        (ss, warnss) = unzip $ concatMap (genDefSign symt look currentPkg) ds ++
-                                 [ dw | CImpSign _ _ (CSignature ii _ _ ds) <- impsigs,
-                                        d <- ds, dw <- genDefSign symt look ii d ]
+        ss = concatMap (genDefSign symt look currentPkg) ds ++
+                [ dw | CImpSign _ _ (CSignature ii _ _ ds) <- impsigs,
+                       d <- ds, dw <- genDefSign symt look ii d ]
 
         -- list of warnings produced while generating signatures
-        -- currently only for orphan instances
-        warns = concat warnss
+        -- currently only for this package's orphan instances
+        warns = concatMap (orphanInstWarnings symt currentPkg) ds
 
         -- def: the names of the defs in ss (that have names),
         -- plus ATF type constructors from exported classes.
@@ -335,16 +335,52 @@ fromPrelude _ = True
 
 -- ---------------
 
+-- Whether a type constructor is defined outside the given package.
+-- TyNum/TyStr count as imported, so instances mentioning them are
+-- exported, and they do not keep an instance from being an orphan.
+importedTyCon :: Id -> TyCon -> Bool
+importedTyCon currentPkg (TyCon i _ _) = getIdQual i /= getIdFString currentPkg
+importedTyCon _ (TyNum _ _) = True
+importedTyCon _ (TyStr _ _) = True
+
+-- The warnings for an instance in this package, whether or not the
+-- package exports it.  An orphan instance gets a warning unless both its
+-- class and the instance itself are declared orphan.  So does an instance
+-- that is declared orphan when it is not one.
+orphanInstWarnings :: SymTab -> Id -> CDefn -> [WMsg]
+orphanInstWarnings s currentPkg d@(Cinstance inst_orphan qt@(CQType _ t) _)
+    | orphan_inst = [ (getPosition d,
+                       WOrphanInst inst_str (pfpString cls_id) cls_orphan)
+                    | not (cls_orphan && inst_orphan) ]
+    | otherwise   = [ (getPosition d, WInstUnusedOrphanQualifier inst_str)
+                    | inst_orphan ]
+  where imported = importedTyCon currentPkg
+        fj1 = fromJustOrErr ("bad instance con: " ++ ppReadable qt)
+        cls_tcon = fj1 $ leftTyCon t
+        cls_id = fj1 $ leftCon t
+        fj2 = fromJustOrErr ("missing instance class: " ++ ppReadable qt)
+        cls = fj2 $ findSClass s (CTypeclass cls_id)
+        cls_orphan = allowOrphan cls
+        inst_cls_args = map expandSyn (tyConArgs t)
+        fd_sigs = map (map not) (funDeps cls)
+        inst_heads = zipWith boolCompress fd_sigs (repeat inst_cls_args)
+        -- a head is an orphan if this package defines none of its types,
+        -- whether or not the package exports them
+        orphan_head = all imported . concatMap allTyCons
+        orphan_inst = imported cls_tcon && any orphan_head inst_heads
+        inst_str = pfpString (expandSyn t)
+orphanInstWarnings _ _ _ = []
+
 -- XXX export from symbol table
 -- check export list
-genDefSign :: SymTab -> (Id -> Maybe Bool) -> Id -> CDefn -> [(CDefn, [WMsg])]
+genDefSign :: SymTab -> (Id -> Maybe Bool) -> Id -> CDefn -> [CDefn]
 genDefSign s look currentPkg d@(Ctype ik vs t) =
   let i = iKName ik
       qi = qualId currentPkg i
   in
     case look qi of
     Nothing -> []
-    Just _ -> [(Ctype (qualIdK currentPkg s ik) vs (qualType s t), [])]
+    Just _ -> [Ctype (qualIdK currentPkg s ik) vs (qualType s t)]
 genDefSign s look currentPkg d@(Cdata { cd_visible = vis,
                                         cd_name = ik,
                                         cd_type_vars = vs,
@@ -356,12 +392,12 @@ genDefSign s look currentPkg d@(Cdata { cd_visible = vis,
     case look qi of
     Nothing -> []
 --    Just False -> [CItype (qualIdK currentPkg s ik) vs]
-    Just vis' -> [(Cdata { cd_visible = vis && vis',
-                          cd_name = qualIdK currentPkg s ik,
-                          cd_type_vars = vs,
-                          cd_original_summands = map qual_original_summand ocs,
-                          cd_internal_summands = map qual_internal_summand cs,
-                          cd_derivings = [] }, [])]
+    Just vis' -> [Cdata { cd_visible = vis && vis',
+                         cd_name = qualIdK currentPkg s ik,
+                         cd_type_vars = vs,
+                         cd_original_summands = map qual_original_summand ocs,
+                         cd_internal_summands = map qual_internal_summand cs,
+                         cd_derivings = [] }]
                  where qual_original_summand summand =
                            summand { cos_names = map (qualId currentPkg)
                                                   (cos_names summand) }
@@ -375,7 +411,7 @@ genDefSign s look currentPkg d@(Cstruct vis ss@(SDataCon i _) ik vs fs _) =
   let qi = qualId currentPkg i
   in
     case look qi of
-    Just True -> [(Cstruct vis ss (qualIdK currentPkg s ik) vs (qualFields currentPkg s fs) [], [])]
+    Just True -> [Cstruct vis ss (qualIdK currentPkg s ik) vs (qualFields currentPkg s fs) []]
     _ -> []
 genDefSign s look currentPkg d@(Cstruct vis ss ik vs fs _) =
   let i = iKName ik
@@ -384,7 +420,7 @@ genDefSign s look currentPkg d@(Cstruct vis ss ik vs fs _) =
     case look qi of
     Nothing -> []
 --    Just False -> [CItype (qualIdK currentPkg s ik) vs]
-    Just vis' -> [(Cstruct (vis && vis') ss (qualIdK currentPkg s ik) vs (qualFields currentPkg s fs) [], [])]
+    Just vis' -> [Cstruct (vis && vis') ss (qualIdK currentPkg s ik) vs (qualFields currentPkg s fs) []]
 genDefSign s look currentPkg (Cclass incoh ps ik vs fds ats fs) =
   let i = iKName ik
       qi = qualId currentPkg i
@@ -397,13 +433,13 @@ genDefSign s look currentPkg (Cclass incoh ps ik vs fds ats fs) =
   in
     case look qi of
     Nothing -> []
-    Just True -> [(Cclass incoh (map (qualPred s) ps) (qualIdK currentPkg s ik) vs fds qats (qualFields currentPkg s fs),[])]
-    Just False -> [(CIclass incoh (map (qualPred s) ps) (qualIdK currentPkg s ik) vs fds indepExportedATFs [getPosition ik], [])]
-genDefSign s look currentPkg d@(Cinstance qt@(CQType ps t) _) =
+    Just True -> [Cclass incoh (map (qualPred s) ps) (qualIdK currentPkg s ik) vs fds qats (qualFields currentPkg s fs)]
+    Just False -> [CIclass incoh (map (qualPred s) ps) (qualIdK currentPkg s ik) vs fds indepExportedATFs [getPosition ik]]
+genDefSign s look currentPkg d@(Cinstance _ qt@(CQType ps t) _) =
     -- trace (ppReadable (leftCon t, map leftCon (tyConArgs t))) $
     let tcs = leftTyCons (t : tyConArgs t) in
     if all (\c -> exported c || imported c) tcs then
-        [(CIinstance currentPkg (qualCQType s qt), [(getPosition d, WOrphanInst (pfpString (expandSyn t))) | orphan_inst ])]
+        [CIinstance currentPkg (qualCQType s qt)]
     else
         []
   where leftTyCons = mapMaybe leftTyCon
@@ -418,56 +454,43 @@ genDefSign s look currentPkg d@(Cinstance qt@(CQType ps t) _) =
                                 (isTConArrow c && getIdFString currentPkg == fsPrelude)
         exported (TyStr _ _) = False
         exported (TyNum _ _) = False
-        imported (TyCon i _ _) = getIdQual i /= getIdFString currentPkg
-        -- TyNum/TyStr are imported for the purposes of the "orphan check"
-        imported (TyNum _ _) = True
-        imported (TyStr _ _) = True
-        fj1 = fromJustOrErr ("bad instance con: " ++ ppReadable qt)
-        cls_tcon = fj1 $ leftTyCon t
-        cls_con_name = CTypeclass $ fj1 $ leftCon t
-        fj2 = fromJustOrErr ("missing instance class: " ++ ppReadable qt)
-        cls = fj2 $ findSClass s cls_con_name
-        inst_cls_args = map expandSyn (tyConArgs t)
-        fd_sigs = map (map not) (funDeps cls)
-        inst_heads = zipWith boolCompress fd_sigs (repeat inst_cls_args)
-        orphan_head = not . (any exported) . (concatMap allTyCons)
-        orphan_inst = imported (cls_tcon) && any orphan_head inst_heads
+        imported = importedTyCon currentPkg
 
 genDefSign s look currentPkg (CValueSign (CDef i qt _)) =
   let qi = qualId currentPkg i
   in  case look qi of
         Nothing -> []
-        Just _ -> [(CIValueSign qi (qualCQType s qt), [])]
+        Just _ -> [CIValueSign qi (qualCQType s qt)]
 genDefSign s look currentPkg (Cforeign i qt ms mps ni) =
   let qi = qualId currentPkg i
   in  case look qi of
         Nothing -> []
-        Just _ -> [(Cforeign qi (qualCQType s qt) ms mps ni, [])]
+        Just _ -> [Cforeign qi (qualCQType s qt) ms mps ni]
 genDefSign s look currentPkg (Cprimitive i qt) =
   let qi = qualId currentPkg i
   in  case look qi of
         Nothing -> []
-        Just _ -> [(Cprimitive qi (qualCQType s qt), [])]
+        Just _ -> [Cprimitive qi (qualCQType s qt)]
 genDefSign s look currentPkg (CprimType ik) =
   let i = iKName ik
       qi = qualId currentPkg i
   in
     case look qi of
     Nothing -> []
-    Just _ -> [(CprimType (qualIdK currentPkg s ik), [])]
+    Just _ -> [CprimType (qualIdK currentPkg s ik)]
 genDefSign s look currentPkg (CIValueSign i qt) =
   let qi = qualId currentPkg i
   in
     case look qi of
     Nothing -> []
-    Just _ -> [(CIValueSign i qt, [])]
+    Just _ -> [CIValueSign i qt]
 genDefSign s look currentPkg (CItype ik vs poss) =
   let i = iKName ik
       qi = qualId currentPkg i
   in
     case look qi of
     Nothing -> []
-    Just _ -> [(CItype ik vs poss, [])]
+    Just _ -> [CItype ik vs poss]
 genDefSign s look currentPkg (CPragma (Pproperties i props)) =
   let qi = qualId currentPkg i
   in
@@ -479,7 +502,7 @@ genDefSign s look currentPkg (CPragma (Pproperties i props)) =
         let props' = [ p | p@(PPdeprecate _) <- props ]
         in  if (null props')
             then []
-            else [(CPragma (Pproperties i props'), [])]
+            else [CPragma (Pproperties i props')]
 genDefSign s look currentPkg d = []
 
 -- ---------------
@@ -694,7 +717,7 @@ expandPkgExports symt impsigs exps =
 
 classToIClass :: Id -> Kind -> Class -> [CAssocDepFun] -> [Position] -> CDefn
 classToIClass i k (Class { csig=tvs, super=ps, funDeps2=bss2,
-                           allowIncoherent = incoh}) ats poss =
+                           allowIncoherent = incoh, allowOrphan = orphan}) ats poss =
     let getTVarId (TyVar i _ _) = i
         tvis = map getTVarId tvs
 
@@ -716,7 +739,7 @@ classToIClass i k (Class { csig=tvs, super=ps, funDeps2=bss2,
             in  foldr foldFn ([],[]) bis
         fds = map bsToFd bss2
     in
-        CIclass incoh ps' (IdKind i k) tvis fds ats poss
+        CIclass (CClassAnnots incoh orphan) ps' (IdKind i k) tvis fds ats poss
 
 -- ---------------
 -- Package usage tracking for unused import warnings
