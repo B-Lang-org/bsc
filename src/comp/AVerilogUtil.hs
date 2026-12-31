@@ -1025,7 +1025,7 @@ vState  flags rewire_map avinst =
         -- (nub, because several methods might have their return value
         --  come from the same output port)
         meth_return_vals =
-            nub
+            stableOrdNub
                 [ (mkVId (portid s ino),
                    mkResId m k ino)
                   | ((Method m _ _ mult ss outs me), (_,_,retTypes))
@@ -1059,7 +1059,8 @@ vState  flags rewire_map avinst =
         -- method return values
         -- XXX we should error if these ports are used at varying widths
         -- XXX or varying names after rewiring
-        output_wire_connections = nubByFst (meth_return_vals ++ special_wire_connections)
+        output_wire_connections =
+            stableOrdNubByFst (meth_return_vals ++ special_wire_connections)
 
         -- instantiation parameters
         paramExprs =
