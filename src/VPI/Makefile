@@ -1,4 +1,4 @@
-PWD:=$(shell pwd)
+export PWD := $(CURDIR)
 TOP:=$(PWD)/../..
 
 include $(TOP)/platform.mk
@@ -35,11 +35,17 @@ COPT ?= -O3
 CDEBUG ?=
 CFLAGS += $(PROF) $(COPT) $(CDEBUG)
 
+# Debug paths and __FILE__ must be relative to the checkout.
+CFLAGS += -ffile-prefix-map=$(abspath $(TOP))/=./
+
 ifeq ($(OSTYPE), Darwin)
 # for Mac OS X, declare that the binary is dynamic and undefined references
 # will be looked up later when the library is linked
 LIBBDPI=libbdpi.dylib
 LDFLAGS = -dynamiclib -Wl,-install_name,@rpath/$(LIBBDPI),-undefined,dynamic_lookup
+# The debug map records object paths and times. A path may contain commas.
+LDFLAGS += -Xlinker -oso_prefix -Xlinker "$(abspath $(TOP))/"
+export ZERO_AR_DATE = 1
 else
 LIBBDPI=libbdpi.so
 LDFLAGS = -shared -Wl,-soname,$(LIBBDPI)
@@ -47,7 +53,7 @@ endif
 
 vpath %.c ../
 
-%.o:%.c
+%.o:%.c Makefile
 	$(CC) -E -MM $< > $*.p
 	cp $*.p $*.d; \
 	sed -e 's/#.*//' -e 's/^[^:]*: *//' -e 's/ *\\$$//' \
@@ -57,7 +63,7 @@ vpath %.c ../
 
 # -------------------------
 
-$(LIBBDPI): libbdpi.o
+$(LIBBDPI): libbdpi.o Makefile
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $<
 
 # Static check of the header files before releasing them.
