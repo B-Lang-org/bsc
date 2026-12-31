@@ -1,0 +1,18 @@
+package OrphanNotNeededContinue where
+
+import NoOrphanClasses
+
+data Local = Local
+
+data Other = Other
+
+-- Not an orphan, but declared orphan (T0184)
+instance orphan NoOrphan Local where
+  noOrphan _ = True
+
+-- An instance without a message
+instance NoOrphan Other where
+  noOrphan _ = False
+
+cOther :: Bool
+cOther = noOrphan Other

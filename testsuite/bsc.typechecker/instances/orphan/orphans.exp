@@ -1,5 +1,8 @@
-compile_pass_warning EitherOrphan.bsv T0127 3
+# An orphan instance of a Prelude class that is not declared orphan is an
+# error (T0127); an instance for a type that the package defines is not
+# an orphan
+compile_fail_error EitherOrphan.bsv T0127 3
 compile_pass_no_warning ExceptionNotOrphan.bsv
-compile_pass_warning BoundedOrphan.bsv T0127
+compile_fail_error BoundedOrphan.bsv T0127
 compile_pass_no_warning MyBoundedNotOrphan.bsv
 

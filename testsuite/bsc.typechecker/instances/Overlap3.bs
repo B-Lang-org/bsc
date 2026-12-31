@@ -2,7 +2,7 @@ package Overlap3(sysOverlap3) where
 
 import Displayable
 
-instance (Displayable a) => Displayable (Maybe a)
+instance orphan (Displayable a) => Displayable (Maybe a)
    where
      display (Valid a) = action
                            $write "Valid "

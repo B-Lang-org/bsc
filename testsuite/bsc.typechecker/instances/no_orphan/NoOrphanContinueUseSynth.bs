@@ -1,0 +1,11 @@
+package NoOrphanContinueUseSynth where
+
+import NoOrphanContinue
+
+-- c is defined with the orphan instance of NoOrphanContinue, so this
+-- module cannot be generated
+{-# verilog mkNoOrphanContinueUseSynth #-}
+mkNoOrphanContinueUseSynth :: Module Empty
+mkNoOrphanContinueUseSynth =
+  module
+    r :: Reg Bool <- mkReg c

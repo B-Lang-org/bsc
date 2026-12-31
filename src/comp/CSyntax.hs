@@ -199,7 +199,7 @@ data CClassAnnots = CClassAnnots
       -- Nothing = follow the -incoherent-instance-matches flag
       cca_incoherent :: Maybe Bool
       -- the class is declared "orphan": an orphan instance of it that
-      -- is also declared "orphan" gets no warning (T0127)
+      -- is also declared "orphan" is allowed, not an error (T0127)
     , cca_orphan     :: Bool
     } deriving (Eq, Ord, Show)
 

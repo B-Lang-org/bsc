@@ -2,7 +2,7 @@
 import ClassWithDefault_Clauses::*;
 
 // warn about missing "i" but not "g"
-instance C#(Bit#(1));
+instance orphan C#(Bit#(1));
   function f(x) = (x > 17) ? 1 : 0;
   function h(x) = (x > 2) ? 1 : 0;
 endinstance

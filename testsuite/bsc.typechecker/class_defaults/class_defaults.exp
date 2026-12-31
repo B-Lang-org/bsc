@@ -67,7 +67,7 @@ find_regexp sysClassWithDefault_Clauses.v {2no}
 
 # Test that the class with clauses can be imported and instances defined
 
-compile_verilog_pass_warning ImportClassWithDefault_Clauses.bsv T0127 1
+compile_verilog_pass ImportClassWithDefault_Clauses.bsv
 
 # The proper answers are in the verilog
 if { $vtest == 1 } {

@@ -1,6 +1,6 @@
 checking package dependencies
 compiling OrphanInstsUnconfirmed.bs
-Warning: "OrphanInstsUnconfirmed.bs", line 8, column 9: (T0127)
+Error: "OrphanInstsUnconfirmed.bs", line 8, column 9: (T0127)
   Orphan typeclass instance OrphanClasses.Orphan (Prelude.UInt n). The
   instance's typeclass and all of the instance's source types are defined in
   other packages (if the typeclass has several dependencies, the source types
@@ -10,4 +10,4 @@ Warning: "OrphanInstsUnconfirmed.bs", line 8, column 9: (T0127)
   The typeclass OrphanClasses.Orphan is declared orphan, so orphan instances
   of it are allowed, but each must also be declared orphan, with "orphan"
   after "instance".
-All packages are up to date.
+  This error can be demoted to a warning with -demote-errors T0127.

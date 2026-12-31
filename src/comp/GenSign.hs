@@ -1,17 +1,16 @@
-module GenSign(genUserSign, genEverythingSign) where
+module GenSign(genUserSign, checkOrphanInsts, genEverythingSign) where
 import Data.List((\\), sortBy, unionBy, groupBy, partition)
 import Data.Maybe(mapMaybe)
 import qualified Data.Map as M
 import qualified Data.Set as S
-import Control.Monad(when)
 
 import PFPrint
 
 import Util
 
 import PreStrings(fsPrelude)
-import Error(internalError, EMsg, WMsg, ErrMsg(..),
-             ErrorHandle, bsError, bsWarning)
+import Error(internalError, EMsg, ErrMsg(..),
+             ErrorHandle, bsWarningsAndErrors, bsWarningsAndErrorsNoExit)
 import Id
 import FStringCompat(FString, getFString)
 import PreStrings(fsEmpty)
@@ -35,13 +34,22 @@ import TypeCheck(qualifyClassDefaults)
 
 -- only exports what the user asked to export
 -- (auto-exports everything if the user said nothing)
-genUserSign :: ErrorHandle -> SymTab -> CPackage -> IO (CSignature, S.Set Id)
-genUserSign errh symtab cpkg@(CPackage pkgName _ _ _ _ _ _) =
+-- The messages for orphan instances are reported here too, unless
+-- orphansReported says that checkOrphanInsts has reported them.
+genUserSign :: ErrorHandle -> Bool -> SymTab -> CPackage
+            -> IO (CSignature, S.Set Id)
+genUserSign errh orphansReported symtab cpkg@(CPackage pkgName _ _ _ _ _ _) =
     -- XXX should we internal error on any errors or warnings?
-    case (genSign errh False symtab cpkg) of
-        Left msgs -> bsError errh msgs
-        Right (sign, warns, reexportedPkgs) -> do
-            when (not $ null warns) $ bsWarning errh warns
+    -- the errors for orphan instances can be demoted (-demote-errors T0127)
+    let (res, (ws, es)) = genSign errh False symtab cpkg
+        (orphan_ws, orphan_errs) = if orphansReported then ([], []) else (ws, es)
+    in case res of
+        -- report the orphan instances along with the errors
+        Left errs -> do bsWarningsAndErrors errh orphan_ws orphan_errs errs
+                        internalError "genUserSign"
+        Right (sign, reexportedPkgs) -> do
+            if null orphan_ws && null orphan_errs then return ()
+              else bsWarningsAndErrors errh orphan_ws orphan_errs []
             -- Track packages used in two ways:
             -- 1. Items from imported packages that end up in exports (export foo, where foo is from Pkg)
             let usedPkgsFromItems = getPackagesUsedByExports pkgName sign
@@ -49,13 +57,28 @@ genUserSign errh symtab cpkg@(CPackage pkgName _ _ _ _ _ _) =
             let usedPkgs = S.union usedPkgsFromItems reexportedPkgs
             return (sign, usedPkgs)
 
+-- For -continue-after-errors: report the messages for the orphan instances
+-- of a package without exiting, and return the instances that have an
+-- error (a promoted warning is one).  Each instance is paired with its own
+-- messages, because instances can share a position (for example when they
+-- come from two uses of one macro).
+checkOrphanInsts :: ErrorHandle -> SymTab -> CPackage -> IO [CQType]
+checkOrphanInsts errh symtab (CPackage pkgName _ _ _ _ cdefs _) = do
+    let inst_msgs = [ (qt, orphanInstMsgs symtab pkgName d)
+                    | d@(Cinstance _ qt _) <- cdefs ]
+        ws = concat [ w | (_, (w, _)) <- inst_msgs ]
+        es = concat [ e | (_, (_, e)) <- inst_msgs ]
+    errs <- if null ws && null es then return []
+            else bsWarningsAndErrorsNoExit errh ws es []
+    return [ qt | (qt, (w, e)) <- inst_msgs, any (`elem` errs) (w ++ e) ]
+
 -- export everything as visible (for internal use in the evaluator)
 -- XXX eventually combine this with the above and just have one CSignature
 genEverythingSign :: ErrorHandle -> SymTab -> CPackage -> IO CSignature
 genEverythingSign errh symtab cpkg =
-    case (genSign errh True symtab cpkg) of
+    case fst (genSign errh True symtab cpkg) of
         Left msgs -> internalError ("genEverythingSign")
-        Right (sig, _, _) -> return sig
+        Right (sig, _) -> return sig
 
 
 -- XXX not quite baked -- attempt to use generics for signature file i/o
@@ -65,9 +88,10 @@ genEverythingSign errh symtab cpkg =
 --      Left  msgs -> messageExit serror msgs
 --      Right sign -> writeFileCatch fn (gshow sign)
 
--- Returns: Either errors (signature, warnings, packages used by non-empty re-exports)
+-- Returns: Either errors (signature, packages used by non-empty re-exports),
+-- and the warnings and errors about orphan instances
 genSign :: ErrorHandle -> Bool -> SymTab -> CPackage ->
-           Either [EMsg] (CSignature, [WMsg], S.Set Id)
+           (Either [EMsg] (CSignature, S.Set Id), ([EMsg], [EMsg]))
 genSign errh exportAll symt
         pkg@(CPackage currentPkg exportList imps impsigs fixs ds0 includes) =
     let
@@ -136,9 +160,10 @@ genSign errh exportAll symt
                 [ dw | CImpSign _ _ (CSignature ii _ _ ds) <- impsigs,
                        d <- ds, dw <- genDefSign symt look ii d ]
 
-        -- list of warnings produced while generating signatures
-        -- currently only for this package's orphan instances
-        warns = concatMap (orphanInstWarnings symt currentPkg) ds
+        -- warnings and errors about orphans for this package's instances,
+        -- exported or not
+        msgs = let (wss, ess) = unzip (map (orphanInstMsgs symt currentPkg) ds)
+               in  (concat wss, concat ess)
 
         -- def: the names of the defs in ss (that have names),
         -- plus ATF type constructors from exported classes.
@@ -293,6 +318,13 @@ genSign errh exportAll symt
             in  -- duplicates are OK because they are qualified
                 filter (`notElem` ss_names) exp_names
          -}
+
+        result = case errors of
+            [] -> if (not (null failedExports))
+                  then internalError ("failed exports: " ++
+                                      ppReadable failedExports)
+                  else Right (sign, reexportedPkgs)
+            errs -> Left errs
     in
 {-
         trace ("\nexps=\n" ++ ppReadable exps ++
@@ -302,12 +334,7 @@ genSign errh exportAll symt
                "\n\nudef=\n" ++ ppReadable udef ++
                "\n\nss'=\n" ++ ppReadable ss' ++ "\n\n") $
 -}
-        case errors of
-            [] -> if (not (null failedExports))
-                  then internalError ("failed exports: " ++
-                                      ppReadable failedExports)
-                  else Right (sign, warns, reexportedPkgs)
-            errs -> Left errs
+        (result, msgs)
 
 -- ---------------
 
@@ -343,33 +370,38 @@ importedTyCon currentPkg (TyCon i _ _) = getIdQual i /= getIdFString currentPkg
 importedTyCon _ (TyNum _ _) = True
 importedTyCon _ (TyStr _ _) = True
 
--- The warnings for an instance in this package, whether or not the
--- package exports it.  An orphan instance gets a warning unless both its
--- class and the instance itself are declared orphan.  So does an instance
--- that is declared orphan when it is not one.
-orphanInstWarnings :: SymTab -> Id -> CDefn -> [WMsg]
-orphanInstWarnings s currentPkg d@(Cinstance inst_orphan qt@(CQType _ t) _)
-    | orphan_inst = [ (getPosition d,
-                       WOrphanInst inst_str (pfpString cls_id) cls_orphan)
-                    | not (cls_orphan && inst_orphan) ]
-    | otherwise   = [ (getPosition d, WInstUnusedOrphanQualifier inst_str)
-                    | inst_orphan ]
+-- The warnings and errors for an instance in this package, whether or
+-- not the package exports it.  An orphan instance is an error unless
+-- both its class and the instance itself are declared orphan.  Declaring
+-- an instance orphan when it is not an orphan is a warning.
+orphanInstMsgs :: SymTab -> Id -> CDefn -> ([EMsg], [EMsg])
+orphanInstMsgs s currentPkg d@(Cinstance inst_orphan qt@(CQType _ t) _) =
+    ([ unused_orphan_msg | inst_orphan, not orphan_inst ],
+     [ orphan_msg | orphan_inst, not (cls_orphan && inst_orphan) ])
   where imported = importedTyCon currentPkg
         fj1 = fromJustOrErr ("bad instance con: " ++ ppReadable qt)
         cls_tcon = fj1 $ leftTyCon t
         cls_id = fj1 $ leftCon t
+        cls_con_name = CTypeclass cls_id
         fj2 = fromJustOrErr ("missing instance class: " ++ ppReadable qt)
-        cls = fj2 $ findSClass s (CTypeclass cls_id)
-        cls_orphan = allowOrphan cls
+        cls = fj2 $ findSClass s cls_con_name
         inst_cls_args = map expandSyn (tyConArgs t)
         fd_sigs = map (map not) (funDeps cls)
         inst_heads = zipWith boolCompress fd_sigs (repeat inst_cls_args)
         -- a head is an orphan if this package defines none of its types,
         -- whether or not the package exports them
         orphan_head = all imported . concatMap allTyCons
-        orphan_inst = imported cls_tcon && any orphan_head inst_heads
+        orphan_inst = imported (cls_tcon) && any orphan_head inst_heads
+        -- whether the class is declared orphan (so only the instance is
+        -- not), and whether the class has several dependencies
+        cls_orphan = allowOrphan cls
+        several_deps = length (funDeps cls) > 1
         inst_str = pfpString (expandSyn t)
-orphanInstWarnings _ _ _ = []
+        orphan_msg = (getPosition d,
+                      EOrphanInst inst_str (pfpString cls_id)
+                                  cls_orphan several_deps)
+        unused_orphan_msg = (getPosition d, WInstUnusedOrphanQualifier inst_str)
+orphanInstMsgs _ _ _ = ([], [])
 
 -- XXX export from symbol table
 -- check export list

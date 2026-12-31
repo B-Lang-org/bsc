@@ -1,0 +1,13 @@
+package NoOrphanContinueSynth where
+
+import NoOrphanClasses
+
+instance NoOrphan (Maybe Integer) where
+  noOrphan _ = True
+
+-- This module uses the orphan instance, so it cannot be generated
+{-# verilog mkNoOrphanContinueSynth #-}
+mkNoOrphanContinueSynth :: Module Empty
+mkNoOrphanContinueSynth =
+  module
+    r :: Reg Bool <- mkReg (noOrphan (Nothing :: Maybe Integer))

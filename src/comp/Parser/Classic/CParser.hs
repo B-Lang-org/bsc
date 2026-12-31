@@ -436,8 +436,8 @@ pClassBodyItem =
 
 -- Annotations after "class", in either order: "coherent" or "incoherent",
 -- and "orphan" (a soft keyword, unambiguous because class names are
--- uppercase).  An orphan instance gets a warning unless its class is
--- declared "orphan" and it is too.
+-- uppercase).  Unless the class is declared "orphan", an orphan instance
+-- of it is an error.
 pClassAnnots :: CParser CClassAnnots
 pClassAnnots =
         pCoherence +.+ option pOrphan

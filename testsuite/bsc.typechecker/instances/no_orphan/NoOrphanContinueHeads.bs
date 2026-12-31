@@ -1,0 +1,20 @@
+package NoOrphanContinueHeads where
+
+import NoOrphanClasses
+
+-- An orphan instance with a context
+instance (NoOrphan a) => NoOrphan (Maybe a) where
+  noOrphan (Just x) = noOrphan x
+  noOrphan Nothing = False
+
+-- An orphan instance whose head is written with a type synonym
+type Pair = (Bool, Bool)
+
+instance NoOrphan Pair where
+  noOrphan (x, y) = x && y
+
+cContext :: Bool
+cContext = noOrphan (Just True)
+
+cSynonym :: Bool
+cSynonym = noOrphan (True, False)

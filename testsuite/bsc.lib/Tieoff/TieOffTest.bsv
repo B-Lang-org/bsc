@@ -6,7 +6,7 @@ import FShow::*;
 
 import StmtFSM::*;
 
-instance TieOff #(Get #(t) )
+instance orphan TieOff #(Get #(t) )
    provisos( FShow#(t) ) ;
    module mkTieOff ( Get#(t) ifc, Empty inf);
       rule getSink (True);
@@ -18,7 +18,7 @@ endinstance
 
 
 
-instance TieOff #(Get #(Bool) );
+instance orphan TieOff #(Get #(Bool) );
    module mkTieOff ( Get#(Bool) ifc, Empty inf);
       rule getSink (True);
          Bool val <- ifc.get;
