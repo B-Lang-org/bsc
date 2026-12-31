@@ -1,0 +1,41 @@
+-- Classic BH co-simulation test for symbolic-width dynamic Vector select
+-- and update over fixed-length Vectors.
+package SymVecIndexBH(Ifc(..), mkSymVecBH, sysSymVecIndexBH) where
+
+import Vector
+
+interface Ifc w m =
+    upd :: Bit w -> Bit m -> Action
+    rd  :: Bit w -> Bit m
+
+{-# verilog mkSymVecBH #-}
+mkSymVecBH :: (Add 1 _w w, Add 4 _m m) => Module (Ifc w m)
+mkSymVecBH =
+  module
+    rv :: Reg (Vector 5 (Bit m)) <- mkReg (genWith fromInteger)
+    interface
+      upd idx val = rv := update rv idx val
+      rd idx      = select rv idx
+
+{-# verilog sysSymVecIndexBH #-}
+sysSymVecIndexBH :: Module Empty
+sysSymVecIndexBH =
+  module
+    v1 :: Ifc 1 8 <- mkSymVecBH
+    v4 :: Ifc 4 8 <- mkSymVecBH
+    step :: Reg (Bit 2) <- mkReg 0
+    rules
+      "s0": when step == 0 ==> do
+        v1.upd 1 0x5A
+        v4.upd 3 0xA5
+        step := 1
+      "s1": when step == 1 ==> do
+        -- Out-of-bounds update must be a no-op
+        v4.upd 7 0xFF
+        step := 2
+      "s2": when step == 2 ==> do
+        $display "bh_a v1_0=%02h v4_3=%02h" (v1.rd 0) (v4.rd 3)
+        step := 3
+      "s3": when step == 3 ==> do
+        $display "bh_b v1_1=%02h v4_4=%02h" (v1.rd 1) (v4.rd 4)
+        $finish 0

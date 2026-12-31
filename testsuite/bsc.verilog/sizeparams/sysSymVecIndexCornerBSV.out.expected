@@ -1,0 +1,54 @@
+ 0 rag2=000000 rag4=000000
+ 0 emptyRow=00,00
+ 0 overwritten=99,99
+ 0 get=10,10 updGet=77,77
+lit w1 sel=a0,b1,b1 upd=d3c2b177,d3c277a0,d3c277a0
+lit w2 sel=a0,b1,d3 upd=d3c2b177,d3c277a0,77c2b1a0
+lit w3 sel=a0,b1,d3 upd=d3c2b177,d3c277a0,77c2b1a0
+ 1 rag2=000000 rag4=000000
+ 1 emptyRow=00,00
+ 1 overwritten=99,99
+ 1 get=11,11 updGet=11,11
+ 2 rag2=a1a1a1 rag4=a1a1a1
+ 2 emptyRow=e1,e1
+ 2 overwritten=99,99
+ 2 get=10,10 updGet=10,10
+ 3 rag2=a1a1a1 rag4=a1a1a1
+ 3 emptyRow=e1,e1
+ 3 overwritten=99,99
+ 3 get=11,11 updGet=77,77
+ 4 rag2=a1a1a1 rag4=a1a1a1
+ 4 emptyRow=e1,e1
+ 4 overwritten=99,99
+ 4 live=a0,a0
+ 5 rag2=a1a1a1 rag4=a1a1a1
+ 5 emptyRow=e1,e1
+ 5 overwritten=99,99
+ 5 live=b1,b1
+ 6 rag2=a5a5a5 rag4=a5a5a5
+ 6 emptyRow=e5,e5
+ 6 overwritten=99,99
+ 6 live=55,55
+ 7 rag2=a5a5a5 rag4=a5a5a5
+ 7 emptyRow=e5,e5
+ 7 overwritten=99,99
+ 7 live=d3,d3
+ 8 rag2=a5a5a5 rag4=a5a5a5
+ 8 emptyRow=e5,e5
+ 8 overwritten=99,99
+ 8 get=10,10 updGet=77,77
+ 9 rag2=a5a5a5 rag4=a5a5a5
+ 9 emptyRow=e5,e5
+ 9 overwritten=99,99
+ 9 get=11,11 updGet=11,11
+10 rag2=a5a5a5 rag4=a5a5a5
+10 emptyRow=e9,e9
+10 overwritten=99,99
+10 get=10,10 updGet=10,10
+11 rag2=a5a5a5 rag4=a5a5a5
+11 emptyRow=e9,e9
+11 overwritten=99,99
+11 get=11,11 updGet=77,77
+12 rag2=a5a5a5 rag4=a5a5a5
+12 emptyRow=e9,e9
+12 overwritten=99,99

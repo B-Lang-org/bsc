@@ -11,6 +11,16 @@ test_c_veri_bsv TwoLevelUpdateList
 test_c_veri_bsv DynamicSelectUpdateArray
 test_c_veri_bsv DynamicSelectUpdateList
 
+# A select after an update when the indexes can be out of range: an Action
+# runs only when the select index is in range and equal to the index of its
+# update, and a value read at the index of an update is the value that was
+# written.  For values the generated select needs no bounds comparison.
+test_c_veri_bsv UpdateSelectActionBounds
+test_c_veri_bsv UpdateSelectValueBounds
+if { $vtest == 1 } {
+    find_n_strings sysUpdateSelectValueBounds.v { <= 3'd4} 0
+}
+
 compile_verilog_pass PermuteVector.bsv
 compile_verilog_pass PermuteListN.bsv
 
@@ -232,6 +242,11 @@ find_regexp sysStringVecParam.v \
 # miscomputed because the additional arguments were not considered)
 
 compile_verilog_pass VecOfRegFile_Sub.bsv
+
+# ---------------
+
+# Test dynamic selection and update when the elements are Actions or functions
+test_c_veri_bsv DynamicSelectFunctions
 
 # ---------------
 
