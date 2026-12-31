@@ -1,0 +1,2 @@
+Warning: BRAM 'top.narrow' -- Write collision at address 0x2
+Warning: BRAM 'top.wide' -- Write collision at address 0x2
