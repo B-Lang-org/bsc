@@ -26,6 +26,9 @@ import System.IO.Unsafe
 import Debug.Trace(traceM)
 import qualified Data.Map as M
 import qualified Data.Set as S
+import qualified Data.IntSet as IS
+import Data.Array.Unboxed(Array)
+import qualified Data.Array.Unboxed as UA
 
 import qualified GraphMap as G
 import qualified GraphWrapper as GW
@@ -482,7 +485,7 @@ type Step1Output =
      M.Map ARuleId (Maybe ClockDomain),
      RuleUsesMap,
      ARuleId -> ARuleId -> Bool,
-     ARuleId -> ARuleId -> Bool,
+     S.Set (ARuleId, ARuleId),
      ARuleId -> ARuleId -> Bool,
      S.Set (ARuleId, ARuleId),
      Bool,
@@ -686,6 +689,10 @@ aSchedule_step1 errh flags prefix pps amod = do
   let (ruleMethodUseMap, rulePCConflictUseMap) =
           makeRuleMethodUseMaps ncSetPC ruleUseMap
 
+  -- Rules that share no instance have no conflicting method uses, so
+  -- the conflict maps visit only the rules sharing one with each rule.
+  let conflictCands = mkRuleCandidates ruleMethodUseMap
+
   -- Check that the actions in a rule are parallel composable.
   -- This may throw an error
   disjointState1 <- verifySafeRuleActions flags userDefs rulePCConflictUseMap disjointState0
@@ -731,7 +738,7 @@ aSchedule_step1 errh flags prefix pps amod = do
 
   (cfConflictMap0, setToTestForStaticSchedule_cf, disjointState3) <-
       mkConflictMap flags disjointState2
-                    ruleMethodUseMap ncSetCF cf_or_disjoint
+                    ruleMethodUseMap conflictCands ncSetCF cf_or_disjoint
 
   -- for better memory performance, force the computation
   deepseq (G.toList cfConflictMap0) $
@@ -750,7 +757,7 @@ aSchedule_step1 errh flags prefix pps amod = do
 
   (pcConflictMap0, setToTestForStaticSchedule_pc, disjointState4) <-
       mkConflictMap flags disjointState3
-                    ruleMethodUseMap ncSetPC cf_map_test
+                    ruleMethodUseMap conflictCands ncSetPC cf_map_test
 
   -- for better memory performance, force the computation
   deepseq (G.toList pcConflictMap0) $
@@ -774,7 +781,7 @@ aSchedule_step1 errh flags prefix pps amod = do
       -- for methods and rules (just the method conflict edges)
   (scConflictMap0, setToTestForStaticSchedule_sc, disjointState5) <-
       mkConflictMap flags disjointState4
-                    ruleMethodUseMap ncSetSC pc_map_test
+                    ruleMethodUseMap conflictCands ncSetSC pc_map_test
 
   -- for better memory performance, force the computation
   deepseq (G.toList scConflictMap0) $
@@ -1038,11 +1045,32 @@ aSchedule_step1 errh flags prefix pps amod = do
       --      r2 must sequence before r1 (if they fire in the same cycle)
       -- scGraph is a list of all rules (r1,r2) where r1 /= r2 and there
       -- is only a conflict from r1 to r2 (and not a conflict the other way)
+      -- (equivalent to probing all rule pairs, but enumerated from each
+      -- rule's out-edges; the neighbor lists are sorted back into
+      -- ruleNames order, which the all-pairs scan produced;
+      -- -no-sched-transposed restores the all-pairs probe, for debug)
       scGraph = tr "let scGraph" $
-          [(r,[r' | r' <- ruleNames, r' /= r,
+          if (not (schedTransposed flags))
+          then [(r,[r' | r' <- ruleNames, r' /= r,
                           (r',r) `G.notMember` scConflictMapResources,
                           (r,r') `G.member` scConflictMapResources])
               | r <- ruleNames]
+          else
+          -- (each position is paired with the rule's Id in ruleNames,
+          -- which is the Id the all-pairs scan returns: an edge key can
+          -- be another occurrence of the name, with another position,
+          -- such as one from a scheduling attribute)
+          let rulePosMap = M.fromList (zip ruleNames
+                                           (zip [(0::Integer)..] ruleNames))
+              out_edges r = maybe [] M.keys
+                                (G.getOutEdgeMap scConflictMapResources r)
+              in_rule_order r's =
+                  M.elems (M.fromList [ pr | r' <- r's,
+                                        (Just pr) <- [M.lookup r' rulePosMap] ])
+          in  [(r, in_rule_order
+                       [r' | r' <- out_edges r, r' /= r,
+                             (r',r) `G.notMember` scConflictMapResources])
+                  | r <- ruleNames]
 
       -- scGraph is going to be used to determine a static global TRS
       -- reference order for simultaneous firing of rules in one cycle.
@@ -1117,7 +1145,7 @@ aSchedule_step1 errh flags prefix pps amod = do
          , rule_domain_map
          , ruleUseMap
          , rule_disjoint
-         , cf_rules_test
+         , cf_rules_set
          , cf_or_disjoint
          , setToTestForStaticSchedule
          , dumpDOT
@@ -1178,7 +1206,7 @@ aSchedule_step2 errh flags prefix pps urgency_pairs amod ( scConflictMap0
                                                          , rule_domain_map
                                                          , ruleUseMap
                                                          , rule_disjoint
-                                                         , cf_rules_test
+                                                         , cf_rules_set
                                                          , cf_or_disjoint
                                                          , setToTestForStaticSchedule
                                                          , dumpDOT
@@ -1204,6 +1232,10 @@ aSchedule_step2 errh flags prefix pps urgency_pairs amod ( scConflictMap0
       rules          = tr "let rules"  $ interfaceRules ++ userRules
       ruleNames      = tr "let ruleNames"   $ map ruleName rules -- [ARuleId]
 
+      -- cf_rules_set is the set of conflict-free pragma pairs built in
+      -- step1; verifyStaticSchedule enumerates each rule's partners from it
+      cf_rules_test r1 r2 = ordPair (r1, r2) `S.member` cf_rules_set
+
   -- ====================
   -- Rule Relation DB (3 of 4)
 
@@ -1225,7 +1257,7 @@ aSchedule_step2 errh flags prefix pps urgency_pairs amod ( scConflictMap0
   -- XXX the data in cycleDrops, conflictEdgesSP, and resDrops' should
   -- XXX not be needed, because those are in the final maps!
   let exclusive_rules_db =
-          mkExclusiveRulesDB ruleNames ruleUseMap
+          mkExclusiveRulesDB (schedTransposed flags) ruleNames ruleUseMap
               rule_disjoint cf_rules_test
               cfConflictMapFinal scConflictMapFinal
               resDrops' cycleDrops scConflictEdgesSP
@@ -1250,11 +1282,26 @@ aSchedule_step2 errh flags prefix pps urgency_pairs amod ( scConflictMap0
       --
       -- (r1,r2) in scGraphFinal <==>
       --     r2 must sequence before r1 (if they fire in the same cycle)
+      -- (equivalent to probing all vertex pairs, but enumerated from
+      -- each vertex's out-edges; M.keys and G.vertices are both in
+      -- ascending order, so the adjacency lists are unchanged; each
+      -- edge key is mapped to the vertex of that name, which is the Id
+      -- the all-pairs probe returns;
+      -- -no-sched-transposed restores the all-pairs probe, for debug)
       scGraphFinal = tr "let scGraphFinal" $
-          [(r,[r' | r' <- G.vertices scConflictMapFinal, r' /= r,
+          if (not (schedTransposed flags))
+          then [(r,[r' | r' <- G.vertices scConflictMapFinal, r' /= r,
                     (r',r) `G.notMember` scConflictMapFinal,
                     (r,r') `G.member` scConflictMapFinal])
               | r <- G.vertices scConflictMapFinal]
+          else
+          let vmap = M.fromList [ (v, v) | v <- G.vertices scConflictMapFinal ]
+              out_edges r = maybe [] M.keys
+                                (G.getOutEdgeMap scConflictMapFinal r)
+          in  [(r,[v | r' <- out_edges r, r' /= r,
+                       (Just v) <- [M.lookup r' vmap],
+                       (r',r) `G.notMember` scConflictMapFinal])
+                  | r <- G.vertices scConflictMapFinal]
 
   -- dump scgraphFinal if flagged
   when trace_scgraph $
@@ -1333,7 +1380,7 @@ aSchedule_step2 errh flags prefix pps urgency_pairs amod ( scConflictMap0
   -- urgency cycles, than to wait and report cycles in the combined graph.
   _ <- tr "urgency order" $
            convEM errh $
-           flattenUrgencyMap nm urgencyMap
+           flattenUrgencyMap (schedTransposed flags) nm urgencyMap
 
   -- trace flag to warn if some user-specified urgencies were not added
   when (trace_no_urgency_edge && not (null schedUrgencyEdges_dropped)) $
@@ -1393,7 +1440,7 @@ aSchedule_step2 errh flags prefix pps urgency_pairs amod ( scConflictMap0
       tr "verifyStaticScheduleTwoRules" $
       verifyStaticScheduleTwoRules errh flags gen_backend1 nm
           ruleBetweenMap ruleMethodUseMap ruleNames
-          exclusive_rules_db cf_rules_test setToTestForStaticSchedule
+          exclusive_rules_db cf_rules_set setToTestForStaticSchedule
           seq_reachmap seq_map seq_graph sched_id_order
 
   -- the implied edges are only between CF/ME rules so it is OK to add them all
@@ -1510,7 +1557,8 @@ aSchedule_step3 errh flags prefix pps amod ( scConflictMap0
       -- more urgent rules which conflict (and thus block the rule)
       urgency_conflicts =
           tr "let urgency_conflicts" $
-          scheduleEsposito scConflictMapFinal ifcRuleNamesSet final_urgency_order
+          scheduleEsposito (schedTransposed flags)
+              scConflictMapFinal ifcRuleNamesSet final_urgency_order
 
       schedule = tr "let schedule" $
                  ASchedule [(ASchedEsposito urgency_conflicts)]
@@ -1806,19 +1854,16 @@ aSchedule_step3 errh flags prefix pps amod ( scConflictMap0
 --              signals)
 --  rs        = rules to be scheduled (in urgency order)
 --
-scheduleEsposito :: ConflictMap -> S.Set ARuleId -> [ARuleId] ->
+scheduleEsposito :: Bool -> ConflictMap -> S.Set ARuleId -> [ARuleId] ->
                     [(ARuleId, [ARuleId])]
-scheduleEsposito cmap_sc method_names rs =
+scheduleEsposito transposed cmap_sc method_names rs =
     let
         -- is the "rule" a method
         -- XXX we could avoid a lookup by tagging the Id with a property
         isMethod ruleid = ruleid `S.member` method_names
 
-        -- computes whether two rules conflict for the purposes of scheduling
-        -- Note: Conflicting methods which are at the same urgency level
-        --   should not have that conflict reflected in the WILL_FIRE signals.
-        --   It is reflected in the ifc annotations, leaving the urgency
-        --   decision to the caller.
+        -- computes whether two rules conflict for the purposes of
+        -- scheduling (used by the all-pairs scan, transposed=False)
         rulesConflict r1 r2 =
           if isMethod r1 && isMethod r2 then
              False
@@ -1832,8 +1877,46 @@ scheduleEsposito cmap_sc method_names rs =
             in  (res_for_r:res, r:rs_so_far)
 
         (conflicts_in_reverse, _) = foldl foldfunc ([], []) rs
+
+        -- computes whether two rules conflict for the purposes of scheduling
+        -- Note: Conflicting methods which are at the same urgency level
+        --   should not have that conflict reflected in the WILL_FIRE signals.
+        --   It is reflected in the ifc annotations, leaving the urgency
+        --   decision to the caller.
+        -- Only rules with SC conflict edges in both directions can
+        -- block each other, so enumerate each rule's candidates from
+        -- the conflict map's adjacency (forward and reversed) instead
+        -- of scanning every more-urgent rule.  The blocker lists are
+        -- ordered by descending urgency position, which is the order
+        -- the scan of rs_so_far (most recently seen first) produced.
+        -- Each position is paired with the rule's Id in rs, which is the
+        -- Id that scan returns: an edge key can be another occurrence of
+        -- the name, with another position.
+        posMap = M.fromList (zip rs (zip [(0::Integer)..] rs))
+
+        rev_adj = M.fromListWith S.union
+                      [ (v2, S.singleton v1)
+                        | (v1, vws) <- G.toList cmap_sc, (v2, _) <- vws ]
+
+        conflict_cands r =
+            let outs = maybe S.empty M.keysSet (G.getOutEdgeMap cmap_sc r)
+                ins  = M.findWithDefault S.empty r rev_adj
+            in  S.intersection outs ins
+
+        blockers r r_pos =
+            M.elems $ M.fromList
+                [ (negate p, r0)
+                  | r' <- S.toList (conflict_cands r),
+                    not (isMethod r && isMethod r'),
+                    (Just (p, r0)) <- [M.lookup r' posMap],
+                    p < r_pos ]
+
+        conflicts_in_order =
+            [ (r, blockers r r_pos) | (r, r_pos) <- zip rs [0..] ]
     in
-        reverse conflicts_in_reverse
+        if transposed
+        then conflicts_in_order
+        else reverse conflicts_in_reverse
 
 -- ========================================================================
 -- Warn and record arbitrary earliness/urgency orders
@@ -1965,11 +2048,39 @@ warnAndRecordArbitraryEarliness
              WActionShadowing (pString_r r_earlier) (pString_r r_later)
                  (map pfpString ms))
 
-        foldfunc r (edges, ffunc_edges, arb_msgs, shadow_msgs, rs_so_far) =
-            let arbs = filter (is_earliness_arbitrary r) rs_so_far
+        -- Each rule, with the earlier rules that can have a CF conflict
+        -- with it (is_earliness_arbitrary and has_shadowing hold for no
+        -- others) and the earlier rules that can have a task order with it
+        -- (both rules use foreign functions).
+        candidates
+          | schedTransposed flags =
+              [ (r, earlier_of r (maybe [] M.keys (G.getOutEdgeMap cmap_cf r)),
+                    if (rumRuleUsesFF rmap r) then earlier_of r ff_rules else [])
+              | r <- reverse_earliness ]
+          -- -no-sched-transposed: every earlier rule
+          | otherwise =
+              [ (r, earlier, earlier) | (r:earlier) <- tails reverse_earliness ]
+        ff_rules = filter (rumRuleUsesFF rmap) reverse_earliness
+
+        -- The rules among r's that are earlier than r, in the order of
+        -- reverse_earliness.  Each position is paired with the rule's Id
+        -- in that list, because an edge key can be another occurrence of
+        -- the name, with another position.
+        earlier_of r r's =
+            case (M.lookup r e_posMap) of
+              Nothing -> []
+              Just (k, _) -> M.elems (M.fromList
+                            [ pr | r' <- r's,
+                                   (Just pr@(p, _)) <- [M.lookup r' e_posMap],
+                                   p > k ])
+        e_posMap = M.fromList (zip reverse_earliness
+                                   (zip [(0::Integer)..] reverse_earliness))
+
+        foldfunc (r, cf_cands, ff_cands) (edges, ffunc_edges, arb_msgs, shadow_msgs) =
+            let arbs = filter (is_earliness_arbitrary r) cf_cands
                 new_arb_msgs = mapMaybe (warn_earliness_choice r) arbs
-                ffunc_arbs = filter (has_task_order r) rs_so_far
-                shadows = mapMaybe (has_shadowing r) rs_so_far
+                ffunc_arbs = filter (has_task_order r) ff_cands
+                shadows = mapMaybe (has_shadowing r) cf_cands
                 new_shadow_msgs = map warn_action_shadowing shadows
                 new_edges =
                     -- r is the later rule, so create an edge that
@@ -1982,12 +2093,11 @@ warnAndRecordArbitraryEarliness
             in  (new_edges ++ edges,
                  new_ffunc_edges ++ ffunc_edges,
                  new_arb_msgs ++ arb_msgs,
-                 new_shadow_msgs ++ shadow_msgs,
-                 r:rs_so_far)
+                 new_shadow_msgs ++ shadow_msgs)
 
         -- this starts with the earliest rule
-        (edges, ffunc_edges, arb_msgs, shadow_msgs, _) =
-            foldr foldfunc ([],[],[],[],[]) reverse_earliness
+        (edges, ffunc_edges, arb_msgs, shadow_msgs) =
+            foldr foldfunc ([],[],[],[]) candidates
 
         msgs = arb_msgs ++
                if (warnActionShadowing flags) then shadow_msgs else []
@@ -3743,7 +3853,8 @@ mkRuleDisjointDB rule_names rule_uses_map are_disjoint =
 -- XXX this probably still computes disjointness for too many rules
 -- unless other uses are required we should only compute disjointness for
 -- rules that call methods with argumnets
-mkExclusiveRulesDB :: [Id] -- all rule identifiers
+mkExclusiveRulesDB :: Bool -- enumerate candidates from indexes (False: all pairs)
+                   -> [Id] -- all rule identifiers
                    -> RuleUsesMap -- used to test if two rules have any method calls in common
                    -> RuleDisjointTest -- function to test rule disjointness (for rules with methods in common)
                    -> RuleDisjointTest -- function to test if rules have been annotated conflict-free
@@ -3753,13 +3864,32 @@ mkExclusiveRulesDB :: [Id] -- all rule identifiers
                    -> [(Id,Id,[Conflicts])] -- conflicts from cycle dropping
                    -> [(Id,Id,[Conflicts])] -- conflicts from earliness priorities
                    -> ExclusiveRulesDB
-mkExclusiveRulesDB rule_names rule_uses_map are_disjoint are_cf cf_map sc_map
+mkExclusiveRulesDB transposed rule_names rule_uses_map are_disjoint are_cf cf_map sc_map
                    res_drops cycle_drops earliness_drops =
   let
       rule_objs_map = rumToObjectMap rule_uses_map
       getRuleObjUses r =
           fromJustOrErr ("mkExclusiveRulesDB: getRuleObjUses: " ++ ppReadable r)
               (M.lookup r rule_objs_map)
+
+      -- The two membership tests below can only hold for rules sharing
+      -- a state instance with r1 ("disjoint"), or with an SC edge or a
+      -- drop-list entry from r1 ("excludes"), so the candidates for each
+      -- rule are enumerated from these indexes instead of all rules.
+      -- (The result sets are unordered, so enumeration order is free.)
+      obj_index = M.fromListWith S.union
+                      [ (obj, S.singleton r)
+                        | (r, objs) <- M.toList rule_objs_map,
+                          obj <- S.toList objs ]
+      drop_index = M.fromListWith S.union
+                       [ (r1, S.singleton r2)
+                         | (r1, r2, _) <-
+                               res_drops ++ cycle_drops ++ earliness_drops ]
+      -- The candidates select elements of this set, so that the result
+      -- sets hold the Ids of rule_names, as the scan of all rules does
+      -- (an index entry can be another occurrence of the name, with
+      -- another position, such as one from a scheduling attribute).
+      rule_name_set = S.fromList rule_names
 
 {-
       -- for efficiency, this was moved into mkOneRule
@@ -3809,7 +3939,16 @@ mkExclusiveRulesDB rule_names rule_uses_map are_disjoint are_cf cf_map sc_map
                   | (r1 `disjoint` r2) = (S.insert r2 accum_ds, accum_es)
                   | (r1 `excludes` r2) = (accum_ds, S.insert r2 accum_es)
                   | otherwise          = (accum_ds, accum_es)
-              (ds, es) = foldl foldFunc (S.empty, S.empty) rule_names
+              cands = S.unions
+                          [ S.unions [ M.findWithDefault S.empty obj obj_index
+                                       | obj <- S.toList r1_uses ]
+                          , maybe S.empty M.keysSet
+                                (G.getOutEdgeMap sc_map r1)
+                          , M.findWithDefault S.empty r1 drop_index ]
+              (ds, es) = foldl foldFunc (S.empty, S.empty)
+                             (if transposed
+                              then S.toList (S.intersection rule_name_set cands)
+                              else rule_names)
           in
               if (S.null ds && S.null es)
               then []
@@ -3951,9 +4090,10 @@ doQueries errh flags rule_names rule_disjoint relationDB =
 --   RuleUsesMap      :: M.Map RuleId RuleUses
 
 mkConflictMap :: Flags -> DisjointTestState ->
-                 RuleMethodUseMap -> NoConflictSet -> RuleDisjointTest ->
+                 RuleMethodUseMap -> RuleCandidates ->
+                 NoConflictSet -> RuleDisjointTest ->
                  SM (ConflictMap, S.Set (ARuleId, ARuleId), DisjointTestState)
-mkConflictMap flags dtstate rule_meth_map ncset ignore_conflicts =
+mkConflictMap flags dtstate rule_meth_map cands ncset ignore_conflicts =
     let
         checkOneUse :: AExpr -> AExpr ->
                        ([(MethodId, MethodId)], Bool, DisjointTestState) ->
@@ -3998,7 +4138,10 @@ mkConflictMap flags dtstate rule_meth_map ncset ignore_conflicts =
           (ARuleId, (AExpr, MethodIdMap)) ->
           SM ([(ARuleId, [(ARuleId, [Conflicts])])], S.Set (ARuleId, ARuleId), DisjointTestState)
         checkRule (ps, igns, dts) ru@(rule1, (p1, usemap1)) = do
-          (es, igns', dts') <- foldM (checkUses ru) ([], igns, dts) (M.toList rule_meth_map)
+          let rule2s = if not (schedTransposed flags)
+                       then M.toList rule_meth_map
+                       else ruleCandidates cands usemap1
+          (es, igns', dts') <- foldM (checkUses ru) ([], igns, dts) rule2s
           let ps' = ((rule1, es):ps)
           return (ps', igns', dts')
     in
@@ -4007,6 +4150,35 @@ mkConflictMap flags dtstate rule_meth_map ncset ignore_conflicts =
            return (G.fromList res, igns, dtstate')
 
 -- ----------
+
+-- The rules of a RuleMethodUseMap in its order, and the positions of the
+-- rules using each instance.
+data RuleCandidates =
+    RuleCandidates (Array Int (ARuleId, (AExpr, MethodIdMap)))
+                   (M.Map AId IS.IntSet)
+
+mkRuleCandidates :: RuleMethodUseMap -> RuleCandidates
+mkRuleCandidates rule_meth_map =
+    let rs = M.toList rule_meth_map
+        users = positionSets [ (obj, i)
+                             | (i, (_, (_, usemap))) <- zip [0..] rs,
+                               obj <- M.keys usemap ]
+    in  RuleCandidates (UA.listArray (0, length rs - 1) rs) users
+
+-- The positions listed under each key.  Each set is built from a list, so
+-- a key with many positions leaves no chain of deferred unions.
+positionSets :: Ord k => [(k, Int)] -> M.Map k IS.IntSet
+positionSets kis =
+    M.map IS.fromList (M.fromListWith (++) [ (k, [i]) | (k, i) <- kis ])
+
+-- The rules using an instance of the given uses, in the map's order: the
+-- only rules whose uses can conflict with them.
+ruleCandidates :: RuleCandidates -> MethodIdMap ->
+                  [(ARuleId, (AExpr, MethodIdMap))]
+ruleCandidates (RuleCandidates rs users) usemap =
+    map (rs UA.!) $ IS.toAscList $
+        IS.unions [ M.findWithDefault IS.empty obj users
+                  | obj <- M.keys usemap ]
 
 type MethodIdMap = M.Map AId [(AId, AExpr)]
 
@@ -4104,8 +4276,8 @@ mkUrgencyMap vs es =
     let graph1 = foldl G.addVertex G.empty vs
     in  foldl G.addEdge graph1 es
 
-flattenUrgencyMap :: Id -> UrgencyMap -> ErrorMonad [ARuleId]
-flattenUrgencyMap moduleId umap =
+flattenUrgencyMap :: Bool -> Id -> UrgencyMap -> ErrorMonad [ARuleId]
+flattenUrgencyMap transposed moduleId umap =
     let
         -- vertices of the graph
         vs = G.vertices umap
@@ -4117,12 +4289,25 @@ flattenUrgencyMap moduleId umap =
         -- than reverse the output of tsort, we get urgency order for
         -- unconstrained rules in the order in which they appeared in
         -- the code.
-        ugraph = [(r, [r' | r' <- vs,
-                            r' /= r,
-                            -- let's try making the graph in the
-                            -- opposite direction
-                            -- (r,r') `G.member` umap])
-                           (r',r) `G.member` umap])
+        -- (the reversed adjacency is accumulated from the edge list
+        -- rather than probed for all vertex pairs; sources arrive in
+        -- ascending order from G.toList, matching the scan over vs;
+        -- each source is prepended to its destination's list and the
+        -- list is reversed once, since appending each source on the
+        -- right costs time quadratic in the number of sources;
+        -- with transposed=False, probe all pairs, for debug)
+        rev_adj = M.map reverse $
+                  M.fromListWith (++)
+                      [ (r, [r']) | (r', vws) <- G.toList umap,
+                                    (r, _) <- vws ]
+        ugraph = if (not transposed)
+                 then [(r, [r' | r' <- vs,
+                                 r' /= r,
+                                 (r',r) `G.member` umap])
+                         | r <- vs]
+                 else
+                 [(r, [r' | r' <- M.findWithDefault [] r rev_adj,
+                            r' /= r])
                     | r <- vs]
 
     in
@@ -4560,22 +4745,51 @@ verifyStaticScheduleOneRule errh flags gen_backend
 verifyStaticScheduleTwoRules ::
     ErrorHandle -> Flags -> Maybe Backend -> AId ->
     RuleBetweenMap -> RuleMethodUseMap ->
-    [ARuleId] -> ExclusiveRulesDB -> RuleDisjointTest ->
+    [ARuleId] -> ExclusiveRulesDB -> S.Set (ARuleId, ARuleId) ->
     S.Set (ARuleId, ARuleId) ->
     ReachableMap -> CSMap -> [(CSNode,[CSNode])] -> SchedOrdMap ->
     SM (Maybe Backend, [(CSNode, CSNode, CSEdge)])
 verifyStaticScheduleTwoRules errh flags gen_backend moduleId
                              ruleBetweenMap ruleMethodUseMap
-                             ruleNames erdb cf_rules_test setToTest
+                             ruleNames erdb cf_pairs setToTest
                              reachmap seq_map seq_graph sched_id_order =
     let
+        cf_rules_test r1 r2 = ordPair (r1, r2) `S.member` cf_pairs
+
+        -- Only pairs that are exclusive, asserted conflict_free, or in
+        -- setToTest are examined, so enumerate each rule's candidate
+        -- partners from those, in the ascending order the scan of the
+        -- later map entries would have visited them.
+        ExclusiveRulesDB excl_map = erdb
+        cf_partner_index = M.fromListWith S.union $ concat
+            [ [ (a, S.singleton b), (b, S.singleton a) ]
+              | (a, b) <- S.toList cf_pairs ]
+        stt_index = M.fromListWith S.union
+            [ (a, S.singleton b) | (a, b) <- S.toList setToTest ]
+        candidate_partners r1 =
+            let excl_set = case (M.lookup r1 excl_map) of
+                             Just (ds, es) -> S.union ds es
+                             Nothing -> S.empty
+            in  S.unions [ excl_set,
+                           M.findWithDefault S.empty r1 cf_partner_index,
+                           M.findWithDefault S.empty r1 stt_index ]
         -- avoid duplicate messages by applying to a whole list
         checkOneRule ::
             [(ARuleId, (AExpr, M.Map AId [(AId, AExpr)]))] ->
             [Either EMsg (ARuleId, ARuleId, [(MethodId, MethodId)])]
         checkOneRule ((r1, (_, r1_usemap)):rest) =
           let
-              r2s = map fst rest
+              -- the later rules among the candidates (M.toList visits
+              -- the rest of the map in ascending order); the Ids are
+              -- the map's keys, as in that scan, since a candidate can
+              -- be another occurrence of the name, with another
+              -- position, and a message below reports its position;
+              -- with -no-sched-transposed, scan all the later rules
+              r2s = if (schedTransposed flags)
+                    then [ r2 | r2 <- M.keys (M.restrictKeys ruleMethodUseMap
+                                                  (candidate_partners r1)),
+                                r2 > r1 ]
+                    else map fst rest
 
               excl_or_cf r1 r2 = areRulesExclusive erdb r1 r2 ||
                                  cf_rules_test r1 r2
