@@ -1,3 +1,10 @@
+# The predicate and instance reads have no body rules to arbitrate.
+# Bound the heap in case the allocator retries without dropping a pair.
+if {$vtest == 1} {
+    compile_verilog_pass_warning BodySharing.bs G0003 1 {} {-resource-simple +RTS -H32M -M256M -RTS}
+    find_regexp BodySharing.bs.bsc-vcomp-out {RL_alpha. and\s+.RL_beta}
+}
+
 # test resource allocation
 if {$vtest == 1} {
 

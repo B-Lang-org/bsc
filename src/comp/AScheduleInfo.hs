@@ -3,21 +3,18 @@ module AScheduleInfo (
     AScheduleErrInfo(..),
     AScheduleInfo(..),
     Conflicts(..),
-    ExclusiveRulesDB(..),
     FastSchedNode(..),
+    RuleDisjointDB(..),
     RuleRelationDB(..),
     RuleRelationInfo(..),
     SchedNode(..),
     areRulesDisjoint,
-    areRulesExclusive,
     defaultRuleRelationship,
-    erdbFromList,
-    erdbToList,
     getRuleRelation,
     getSchedNodeId,
     isSchedNode,
     printRuleRelationInfo,
-    rrdbFromList,
+    rddbToMap,
     unionRuleRelationInfo
 ) where
 
@@ -66,7 +63,7 @@ data AScheduleInfo = AScheduleInfo
       asi_rule_uses_map        :: RuleUsesMap,
 
       asi_resource_alloc_table :: RAT,
-      asi_exclusive_rules_db   :: ExclusiveRulesDB,
+      asi_rule_disjoint_db     :: RuleDisjointDB,
       asi_sched_order          :: [SchedNode],
       asi_schedule             :: ASchedule,
       asi_sched_graph          :: [(SchedNode, [SchedNode])],
@@ -134,7 +131,7 @@ data AScheduleErrInfo = AScheduleErrInfo
       -- In order of computation:
       --
       asei_resource_alloc_table :: Maybe RAT,
-      asei_exclusive_rules_db   :: Maybe ExclusiveRulesDB,
+      asei_rule_disjoint_db     :: Maybe RuleDisjointDB,
       asei_sched_order          :: Maybe [SchedNode],
       asei_schedule             :: Maybe ASchedule,
       asei_sched_graph          :: Maybe [(SchedNode, [SchedNode])],
@@ -169,49 +166,28 @@ instance PPrint AScheduleErrInfo where
 
 -- ---------------
 
--- A cache of what is known about whether rules are exclusive (post-scheduling)
--- It can be queried for two pieces of information:
--- * Are the CAN_FIRE signals for the rules disjoint?
--- * Are the WILL_FIRE signals for the rules disjoint?
---   (This is a superset which also takes into account rule executions
---    that have been forced to be exclusive due to conflicts etc.)
-newtype ExclusiveRulesDB =
-    ExclusiveRulesDB (M.Map ARuleId (S.Set ARuleId, S.Set ARuleId))
+-- CAN_FIRE predicate disjointness for rules that share a state instance.
+-- Used by Bluesim to short-circuit CAN_FIRE evaluation (particularly to avoid
+-- recomputing a CAN_FIRE changed by a mutually exclusive rule with no schedule
+-- edge) and by Bluetcl's "rule rel" query on rules sharing a submodule.
+-- WILL_FIRE exclusivity after conflict arbitration stays local to ASchedule,
+-- which resolves per-port mux arbitration directly into RAT.
+newtype RuleDisjointDB =
+    RuleDisjointDB (M.Map ARuleId (S.Set ARuleId))
 
-instance NFData ExclusiveRulesDB where
-  rnf (ExclusiveRulesDB m) = rnf m
+instance NFData RuleDisjointDB where
+    rnf (RuleDisjointDB m) = rnf m
 
--- Are the WILL_FIRE signals of the rules exclusive?
--- (Used in Verilog backend for determining if a priority mux is needed.)
--- Note: we check both the disjoint set and the exclusive set, since we
--- do not make a redundant record of exclusivity when it is implied by
--- disjointness.
-areRulesExclusive :: ExclusiveRulesDB -> ARuleId -> ARuleId -> Bool
-areRulesExclusive (ExclusiveRulesDB exclusive_fmap) r1 r2 =
-    let (disj_set, excl_set) = M.findWithDefault (S.empty, S.empty) r1 exclusive_fmap
-    in (S.member r2 disj_set) || (S.member r2 excl_set)
+areRulesDisjoint :: RuleDisjointDB -> ARuleId -> ARuleId -> Bool
+areRulesDisjoint (RuleDisjointDB disjoint_fmap) r1 r2 =
+    S.member r2 (M.findWithDefault S.empty r1 disjoint_fmap)
 
--- Are the CAN_FIRE signals of the rules exclusive?
--- (Used in Bluesim backend for short-circuiting the CF computation,
--- particularly to avoid computing a CF which has changed due to the
--- execution of a mutually exclusive rule -- for which no sched edge exists.)
-areRulesDisjoint :: ExclusiveRulesDB -> ARuleId -> ARuleId -> Bool
-areRulesDisjoint (ExclusiveRulesDB exclusive_fmap) r1 r2 =
-    let (disj_set, _) = M.findWithDefault (S.empty, S.empty) r1 exclusive_fmap
-    in  S.member r2 disj_set
+rddbToMap :: RuleDisjointDB -> M.Map ARuleId (S.Set ARuleId)
+rddbToMap (RuleDisjointDB disjoint_map) = disjoint_map
 
-erdbToList :: ExclusiveRulesDB -> [(ARuleId,([ARuleId],[ARuleId]))]
-erdbToList (ExclusiveRulesDB exclusive_map) =
-    let conv (r, (d_set, e_set)) = (r, (S.toList d_set, S.toList e_set))
-    in  map conv (M.toList exclusive_map)
-
-erdbFromList :: [(ARuleId,([ARuleId],[ARuleId]))] -> ExclusiveRulesDB
-erdbFromList xs =
-    let conv (r, (ds, es)) = (r, (S.fromList ds, S.fromList es))
-    in  ExclusiveRulesDB (M.fromList (map conv xs))
-
-instance Show ExclusiveRulesDB where
-    show erdb = show (erdbToList erdb)
+instance Show RuleDisjointDB where
+    show (RuleDisjointDB disjoint_map) =
+        show (M.toList (M.map S.toList disjoint_map))
 
 -- ---------------
 
@@ -258,16 +234,16 @@ instance Ord FastSchedNode where
 -- ---------------
 
 -- This structure represents information about pairs of rules:
---   - If a pair is not in the set, then their predicates are not disjoint
 --   - If a pair is not in the map, then the rules have no conflicts
 --   - If a pair maps to a RuleRelationInfo value, then the breakdown
 --     of conflicts is given in the RuleRelationInfo structure.
-data RuleRelationDB =
-    RuleRelationDB (S.Set (ARuleId,ARuleId))                  -- disjointness
-                   (M.Map (ARuleId,ARuleId) RuleRelationInfo) -- conflicts
+-- Predicate disjointness is not recorded: -show-rule-rel asks the
+-- scheduler's own test, and Bluesim uses RuleDisjointDB.
+newtype RuleRelationDB =
+    RuleRelationDB (M.Map (ARuleId,ARuleId) RuleRelationInfo) -- conflicts
 
 instance NFData RuleRelationDB where
-  rnf (RuleRelationDB s m) = rnf2 s m
+  rnf (RuleRelationDB m) = rnf m
 
 data RuleRelationInfo = RuleRelationInfo { mCF :: Maybe Conflicts
                                          , mSC :: Maybe Conflicts
@@ -291,27 +267,12 @@ defaultRuleRelationship = RuleRelationInfo { mCF     = Nothing
                                            }
 
 
-rrdbToList :: RuleRelationDB ->
-              [((ARuleId,ARuleId),Bool,(Maybe RuleRelationInfo))]
-rrdbToList (RuleRelationDB dset cmap) =
-    let all_pairs = dset `S.union` (M.keysSet cmap)
-    in [ (k, k `S.member` dset, M.lookup k cmap) | k <- S.toList all_pairs ]
-
-rrdbFromList :: [((ARuleId,ARuleId),Bool,(Maybe RuleRelationInfo))] ->
-                RuleRelationDB
-rrdbFromList xs =
-    let dset = S.fromList [ k | (k,True,_) <- xs ]
-        cmap = M.fromList [ (k,rri) | (k,_,(Just rri)) <- xs ]
-    in RuleRelationDB dset cmap
-
 instance Show RuleRelationDB where
-    show rrdb = show (rrdbToList rrdb)
+    show (RuleRelationDB cmap) = show (M.toList cmap)
 
-getRuleRelation :: RuleRelationDB -> ARuleId -> ARuleId -> (Bool,RuleRelationInfo)
-getRuleRelation (RuleRelationDB dset cmap) r1 r2 =
-    let disj = S.member (r1,r2) dset
-        rri  = M.findWithDefault defaultRuleRelationship (r1,r2) cmap
-    in (disj,rri)
+getRuleRelation :: RuleRelationDB -> ARuleId -> ARuleId -> RuleRelationInfo
+getRuleRelation (RuleRelationDB cmap) r1 r2 =
+    M.findWithDefault defaultRuleRelationship (r1,r2) cmap
 
 -- -----
 
@@ -376,8 +337,10 @@ instance NFData Conflicts where
 
 -- -----
 
-printRuleRelationInfo :: ARuleId -> ARuleId -> Bool -> RuleRelationInfo -> Doc
-printRuleRelationInfo rule1 rule2 isDisjoint
+-- Nothing for the disjointness means it is not known
+printRuleRelationInfo :: ARuleId -> ARuleId -> Maybe Bool -> RuleRelationInfo ->
+                         Doc
+printRuleRelationInfo rule1 rule2 mDisjoint
         (RuleRelationInfo mCF mSC mRes mCycle mPragma mArb) =
     let
         -- print a single conflict of a given type
@@ -390,10 +353,13 @@ printRuleRelationInfo rule1 rule2 isDisjoint
          pPrint PDReadable 0 rule1 <> text "\" and \"" <>
          pPrint PDReadable 0 rule2 <> text "\":")
         $+$
-        sep [text "predicates",
-             (if isDisjoint
-              then text "are" else text "are not"),
-              text "disjoint"]
+        (case mDisjoint of
+           Just isDisjoint ->
+               sep [text "predicates",
+                    (if isDisjoint
+                     then text "are" else text "are not"),
+                     text "disjoint"]
+           Nothing -> s2par "predicate disjointness not recorded")
         $+$
         nest 4 (pp_conflict "<>" mCF $+$
                 pp_conflict "<" mSC $+$

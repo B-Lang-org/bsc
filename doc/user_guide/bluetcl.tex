@@ -364,7 +364,10 @@ Returns information about rules in a post elaboration module.
 \hline
 \hline
 {\bf rule} {\bf  rel} {\em modname rule1 rule2}& Shows the relationship
-between two rules in the module.\\
+between two rules in the module.  Whether the two predicates are
+disjoint is recorded only for rules that use a common submodule; for
+other pairs the command says that it is not recorded, and the compiler
+flag -show-rule-rel reports it.\\
 \hline
 {\bf rule} {\bf  full} {\em modname rule}&
 Returns a tagged structure detailing the rules position, 

@@ -1,0 +1,30 @@
+package BodySharing (mkBodySharing, mkSample) where
+
+import RegFile
+
+{-# synthesize mkSample #-}
+mkSample :: Bit 8 -> Module Empty
+mkSample x =
+  module
+    sample :: Reg (Bit 8) <- mkRegU
+    rules
+      "capture": when True ==> sample := x
+
+-- Six reads share five ports. Only the last four can be arbitrated.
+{-# synthesize mkBodySharing #-}
+mkBodySharing :: Module Empty
+mkBodySharing =
+  module
+    mem :: RegFile (Bit 4) (Bit 8) <- mkRegFileFull
+    active :: Reg Bool <- mkReg False
+    a :: Reg (Bit 8) <- mkRegU
+    b :: Reg (Bit 8) <- mkRegU
+    c :: Reg (Bit 8) <- mkRegU
+    d :: Reg (Bit 8) <- mkRegU
+    _ <- mkSample (mem.sub 2)
+    rules
+      "test": when mem.sub 1 == 0 ==> active := not active
+      "alpha": when True ==> a := mem.sub 3
+      "beta": when True ==> b := mem.sub 4
+      "gamma": when True ==> c := mem.sub 5
+      "delta": when True ==> d := mem.sub 6

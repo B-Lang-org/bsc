@@ -21,14 +21,24 @@ FlexibleInstances is necessary.
 -- This module exports the data type RAT (resource allocation table) and
 -- the function "rSchedule" which is used by ASchedule to create the RAT.
 --
-module RSchedule(rSchedule, RAT, ratToNestedLists) where
+module RSchedule(
+    rSchedule,
+    RAT(..),
+    PortAlloc(..),
+    MuxArb(..),
+    ratMethodPorts,
+    ratInsertSingleUses,
+    resolveRatMuxArb
+) where
 
 import Data.List((\\),partition,sortBy)
+import qualified Data.List as L
 import Data.Maybe(maybeToList)
 import Control.Monad(when)
 import qualified Data.Map as M
 import qualified Data.Set as S
 import qualified GraphMap as G
+import Eval(NFData(..), rnf3)
 import ASyntax(AId)
 import AUses(RuleId, MethodId, UniqueUse, MethodUsesMap, MethodUsers,
              getMIdPosition, getUUPos, hasSideEffects, differentArgs,
@@ -41,7 +51,7 @@ import PFPrint(pfpString)
 import Id(Id)
 import Position(prPosition,getPosition)
 
-import Util({- traces, -} allPairs)
+import Util({- traces, -} allPairs, uniquePairs)
 import Debug.Trace(traceM)
 import IOUtil(progArgs)
 import PPrint
@@ -56,7 +66,54 @@ trace_uugraph = "-trace-uugraph" `elem` progArgs
 -- ==============================
 -- Data types
 
-type RAT = M.Map MethodId (M.Map UniqueUse Integer) -- resource allocation table
+-- How an allocated method port arbitrates among its uses:
+--   DirectPort  - single UniqueUse on the port (wired directly, no mux)
+--   ParallelMux - multiple uses with pairwise-exclusive callers (PrimMux)
+--   PriorityMux - multiple uses arbitrated in schedule order (PrimPriMux)
+data MuxArb = DirectPort
+            | ParallelMux
+            | PriorityMux
+    deriving (Eq, Ord, Show)
+
+instance PPrint MuxArb where
+    pPrint _ _ DirectPort  = text "direct"
+    pPrint _ _ ParallelMux = text "parallel"
+    pPrint _ _ PriorityMux = text "priority"
+
+instance NFData MuxArb where
+    rnf DirectPort  = ()
+    rnf ParallelMux = ()
+    rnf PriorityMux = ()
+
+-- An allocated copy (port 1..k) of a method, its mux arbitration
+-- discipline, and the uses assigned to it.
+data PortAlloc = PortAlloc !Integer !MuxArb [UniqueUse]
+    deriving (Eq, Show)
+
+instance NFData PortAlloc where
+    rnf (PortAlloc p arb us) = rnf3 p arb us
+
+newtype RAT = RAT (M.Map MethodId [PortAlloc]) -- resource allocation table
+    deriving (Eq, Show)
+
+instance NFData RAT where
+    rnf (RAT m) = rnf m
+
+mkPortAllocs :: M.Map UniqueUse Integer -> [PortAlloc]
+mkPortAllocs uMap =
+    [ let uUses = reverse revUses
+          arb = case uUses of
+                  [_] -> DirectPort
+                  _   -> PriorityMux
+      in  PortAlloc port arb uUses
+    | (port, revUses) <- M.toAscList $
+          L.foldl' (\acc (u, p) -> M.insertWith (++) p [u] acc)
+                   M.empty
+                   (M.toList uMap) ]
+
+portAllocsToPairs :: [PortAlloc] -> [(UniqueUse, Integer)]
+portAllocsToPairs ports =
+    M.toList (M.fromList [ (u, p) | PortAlloc p _ us <- ports, u <- us ])
 
 -- hack to avoid sorting order differences after switching from a list to a map
 sortRatList :: [(MethodId, [(UniqueUse, Integer)])] -> [(MethodId, [(UniqueUse, Integer)])]
@@ -64,7 +121,60 @@ sortRatList = sortBy cmp
     where cmp x y = compare (ppString x) (ppString y)
 
 ratToNestedLists :: RAT -> [(MethodId, [(UniqueUse, Integer)])]
-ratToNestedLists = sortRatList . M.toList . M.map M.toList
+ratToNestedLists (RAT m) =
+    sortRatList [ (mId, portAllocsToPairs ports) | (mId, ports) <- M.toList m ]
+
+-- Methods and their allocated ports in the canonical RAT order.
+ratMethodPorts :: RAT -> [(MethodId, [PortAlloc])]
+ratMethodPorts (RAT m) =
+    map snd $
+        L.sortOn (ppString . fst)
+            [ ((mId, portAllocsToPairs ports), (mId, ports))
+            | (mId, ports) <- M.toList m ]
+
+-- Insert newly instantiated conflict-free condition wire methods, each
+-- having a single unmuxed use on port 1.  Any overlap with an existing
+-- method in the RAT is an internal error.
+ratInsertSingleUses :: RAT -> [(MethodId, UniqueUse)] -> RAT
+ratInsertSingleUses oldRat@(RAT oldMap) entries
+    | null entries = oldRat
+    | otherwise =
+        let newMap = M.fromList
+                         [ (mId, [PortAlloc 1 DirectPort [u]])
+                         | (mId, u) <- entries ]
+            dupErr m _ _ =
+                internalError
+                    ("Conflict between original RAT and newRatEntries on methodId " ++
+                     ppReadable m ++ "\n" ++
+                     "Should be impossible because newRatEntries is all about newly instantiated wires.\n" ++
+                     "RAT:           " ++ ppReadable oldRat ++ "\n" ++
+                     "newRatEntries: " ++ ppReadable (RAT newMap))
+        in  RAT (M.unionWithKey dupErr oldMap newMap)
+
+-- Refine multi-use ports from conservative PriorityMux to ParallelMux
+-- once scheduling has computed the rule-exclusivity relation: a multi-use
+-- port can use a parallel mux iff all of its action/body caller rules are
+-- pairwise mutually exclusive (in both directions, since SC edges in
+-- ExclusiveRulesDB are directional).
+resolveRatMuxArb :: MethodUsesMap -> (RuleId -> RuleId -> Bool) -> RAT -> RAT
+resolveRatMuxArb mMap isExcl (RAT ratMap) =
+    RAT (M.mapWithKey resolveMethod ratMap)
+  where
+    resolveMethod mId ports =
+        let useUsers = M.fromListWith (\_ old -> old)
+                           (mapFst useDropCond (M.findWithDefault [] mId mMap))
+            resolvePort pa@(PortAlloc _ DirectPort _) = pa
+            resolvePort (PortAlloc p _ uUses) =
+                let armRules = [ r
+                               | u <- uUses
+                               , Just ([], rs, []) <- [M.lookup u useUsers]
+                               , r <- rs ]
+                    allExcl = and [ isExcl r r' && isExcl r' r
+                                  | (r, r') <- uniquePairs armRules
+                                  , r /= r' ]
+                    arb = if allExcl then ParallelMux else PriorityMux
+                in  PortAlloc p arb uUses
+        in  map resolvePort ports
 
 instance PPrint RAT where
   pPrint d p = pPrint d p . ratToNestedLists
@@ -113,7 +223,7 @@ rSchedule :: Id -> ResourceFlag -> M.Map MethodId Integer -> MethodUsesMap ->
 rSchedule moduleId rFlag rMaxs rMap areSimult =
     -- We don't need to worry about keys conflicting when combining xxs
     -- because those keys came from the keys of rMap.
-    let concatTuple (xxs,yys) = (M.unions xxs, concat yys)
+    let concatTuple (xxs,yys) = (RAT (M.unions [ m | RAT m <- xxs ]), concat yys)
         f = rSchedule' moduleId rFlag rMaxs areSimult
     in
         mapM f (M.toList rMap) >>= return . concatTuple . unzip
@@ -152,9 +262,10 @@ rSchedule' moduleId rFlag rMaxs areSimult mu@(mId, uses0) =
              (traceM $ "rSchedule: uugraph:\n" ++ ppReadable g)
          -- when (rMax <= 0) (verifySC g)
          if length uses > 16 && fromInteger rMax >= length uses
-           then return (M.singleton mId (M.fromList (zip (map fst uses) [1..])), [])
+           then let colors = M.fromList (zip (map fst uses) [1..])
+                in  return (RAT (M.singleton mId (mkPortAllocs colors)), [])
            else do (colors, drops) <- color rMax dropEdges g
-                   return (M.singleton mId colors, drops)
+                   return (RAT (M.singleton mId (mkPortAllocs colors)), drops)
 
 
 -- ==============================
@@ -249,12 +360,14 @@ simpleDropEdges :: Id -> (RuleId -> RuleId -> Bool) ->
                    (MethodId, [(UniqueUse, MethodUsers)]) ->
                    Integer -> StkL -> UUGraph -> ErrorMonad (StkL, UUGraph)
 simpleDropEdges moduleId areSimult (mId,uses) rMax st g =
-    if all null droppable || any sameRule rs
+    if null droppable || any sameRule rs
     then errDropEdges mId rMax st g
     else EMWarning warn (st',g')
+    -- Dropping an empty edge would rebuild the same graph indefinitely.
     where droppable = [map fromActionOf w
                        | v <- G.vertices g, v' <- G.neighbors g v,
-                       w <- maybeToList (G.lookup (v,v') g), all isActionOf w]
+                       w@(_:_) <- maybeToList (G.lookup (v,v') g),
+                       all isActionOf w]
           rs = case droppable of
                (xs:_) -> xs
                _      -> internalError "simpleDropEdges: nothing to drop!"

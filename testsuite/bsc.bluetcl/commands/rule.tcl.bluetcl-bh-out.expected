@@ -1,0 +1,139 @@
+-verilog
+----------
+mkRuleRel
+----------
+Scheduling info for rules "RL_c" and "RL_d":
+predicates are disjoint
+    no <> conflict
+    no < conflict
+    no resource conflict
+    no cycle conflict
+    no attribute conflict
+
+Scheduling info for rules "RL_d" and "RL_c":
+predicates are disjoint
+    no <> conflict
+    no < conflict
+    no resource conflict
+    no cycle conflict
+    no attribute conflict
+
+Scheduling info for rules "RL_c" and "RL_e":
+predicates are not disjoint
+    <>
+    conflict:
+    calls to
+      r3.write vs. r3.write
+      r3.write vs. r3.read
+      r3.read vs. r3.write
+    < conflict: calls to r3.write vs. r3.read
+    no resource conflict
+    no cycle conflict
+    no attribute conflict
+
+Scheduling info for rules "go" and "RL_c":
+predicates are not disjoint
+    <> conflict: calls to sel.write vs. sel.read
+    < conflict: calls to sel.write vs. sel.read
+    no resource conflict
+    no cycle conflict
+    no attribute conflict
+
+----------
+Scheduling info for rules "RL_a" and "RL_b":
+predicate disjointness not recorded
+    no <> conflict
+    no < conflict
+    no resource conflict
+    no cycle conflict
+    no attribute conflict
+
+Scheduling info for rules "RL_b" and "RL_a":
+predicate disjointness not recorded
+    no <> conflict
+    no < conflict
+    no resource conflict
+    no cycle conflict
+    no attribute conflict
+
+Scheduling info for rules "RL_a" and "RL_c":
+predicate disjointness not recorded
+    no <> conflict
+    no < conflict
+    no resource conflict
+    no cycle conflict
+    no attribute conflict
+
+Scheduling info for rules "RL_a" and "go":
+predicate disjointness not recorded
+    no <> conflict
+    no < conflict
+    no resource conflict
+    no cycle conflict
+    no attribute conflict
+
+----------
+Scheduling info for rules "RL_c" and "RL_c":
+predicates are not disjoint
+    <>
+    conflict:
+    calls to
+      r3.write vs. r3.write
+      r3.write vs. r3.read
+      r3.read vs. r3.write
+    < conflict: calls to r3.write vs. r3.read
+    no resource conflict
+    no cycle conflict
+    no attribute conflict
+
+Scheduling info for rules "RL_f" and "RL_f":
+predicates are not disjoint
+    no <> conflict
+    no < conflict
+    no resource conflict
+    no cycle conflict
+    no attribute conflict
+
+----------
+Error: Unknown position: (S0003)
+  Cannot find the binary file `RuleRelErr.bo' for package `RuleRelErr'
+
+----------
+Scheduling info for rules "RL_c" and "RL_d":
+predicates are disjoint
+    no <> conflict
+    no < conflict
+    no resource conflict
+    no cycle conflict
+    no attribute conflict
+
+Scheduling info for rules "RL_a" and "RL_c":
+predicates are not disjoint
+    <>
+    conflict:
+    calls to
+      r1.write vs. r1.write
+      r1.write vs. r1.read
+      r1.read vs. r1.write
+    < conflict: calls to r1.write vs. r1.read
+    no resource conflict
+    no cycle conflict
+    no attribute conflict
+
+Scheduling info for rules "RL_u1" and "RL_u2":
+predicates are not disjoint
+    no <> conflict
+    no < conflict
+    no resource conflict
+    no cycle conflict
+    no attribute conflict
+
+Scheduling info for rules "RL_a" and "RL_b":
+predicate disjointness not recorded
+    no <> conflict
+    no < conflict
+    no resource conflict
+    no cycle conflict
+    no attribute conflict
+
+----------
