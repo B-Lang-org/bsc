@@ -4,7 +4,9 @@
 
 void dollar_dumpfile(tSimStateHdl simHdl)
 {
-  bk_set_VCD_file(simHdl, "dump.vcd");
+  // the default file of the dump format in use: dump.vcd or dump.fst
+  std::string name = std::string("dump.") + bk_get_waveform_format(simHdl);
+  bk_set_VCD_file(simHdl, name.c_str());
 }
 
 void dollar_dumpfile(tSimStateHdl simHdl,

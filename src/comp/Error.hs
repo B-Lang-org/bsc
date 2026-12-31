@@ -1141,6 +1141,8 @@ data ErrMsg =
         | EUnrecognizedCmdLineText String
         | EUnknownVerilogSim String [String] Bool
         | EMissingVPIWrapperFile String Bool
+        -- simulator, dump format, formats that it supports
+        | EUnsupportedDumpFormat String String [String]
 
         -- ABin (.ba) file issues
         | WExtraABinFiles [String]
@@ -4524,6 +4526,11 @@ getErrorText (EMissingVPIWrapperFile fname is_dpi) =
      let ifctype = if is_dpi then "DPI" else "VPI"
      in  s2par ("Cannot find the " ++ ifctype ++ " file " ++ ishow fname ++
                 " in the Verilog search path."))
+
+getErrorText (EUnsupportedDumpFormat sim fmt valids) =
+    (System 104, empty,
+     s2par (sim ++ " does not support waveform dump format " ++ quote fmt ++
+            " (supported: " ++ intercalate ", " valids ++ ")"))
 
 -- Runtime errors
 getErrorText (EMutuallyExclusiveRulesFire r1 r2) =

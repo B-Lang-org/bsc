@@ -95,9 +95,9 @@ if { $ctest == 1 } {
     compile_object_pass DumpFormats.bsv
 
     # a format that Bluesim cannot write is rejected at link time
-    link_objects_fail_error sysDumpFormats sysDumpFormats S0015 1 {-dump-formats fst}
-    link_objects_fail_error sysDumpFormats sysDumpFormats S0015 1 {-dump-formats fsdb}
-    link_objects_fail_error sysDumpFormats sysDumpFormats S0015 1 {-dump-formats vcd,fst}
+    link_objects_fail_error sysDumpFormats sysDumpFormats S0104 1 {-dump-formats fsdb}
+    link_objects_pass sysDumpFormats sysDumpFormats {-dump-formats fst}
+    link_objects_pass sysDumpFormats sysDumpFormats {-dump-formats vcd,fst}
 
     # a model with VCD support
     link_objects_pass sysDumpFormats sysDumpFormats
