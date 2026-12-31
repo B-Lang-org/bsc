@@ -22,7 +22,7 @@ import Backend
 import Pragma(Pragma(..),PProp(..))
 import Position(noPosition, filePosition)
 import Error(internalError, EMsg, ErrMsg(..), ErrorHandle, bsError,
-             exitFailWith, bsWarning, WMsg)
+             bsWarningsAndErrors, exitFailWith, bsWarning, WMsg)
 import PFPrint
 import FStringCompat
 import Lex
@@ -400,11 +400,16 @@ parseSrc' True errh flags filename inp = do
   start flags DFparsed
   let lflags = LFlags { lf_is_stdlib = stdlibNames flags,
                         lf_allow_sv_kws = not outlaw_sv_kws_as_classic_ids }
-  case chkParse pPackage (lexStart lflags (mkFString filename) inp) of
+      tokens = lexStart lflags (mkFString filename) inp
+      lex_warns = nonHaskellOperatorWarnings tokens
+  -- Force the scan before parsing, so that the extra reference doesn't
+  -- retain the whole token list for the duration of the parse.
+  _ <- CE.evaluate (length lex_warns)
+  case chkParse pPackage tokens of
       Right pkg -> do t <- dump errh flags t DFparsed dumpnames pkg
-                      let ws = classicWarnings pkg
-                      return (pkg, t, ws)
-      Left errs -> bsError errh errs
+                      return (pkg, t, lex_warns ++ classicWarnings pkg)
+      Left errs -> do bsWarningsAndErrors errh lex_warns [] errs
+                      internalError "Depend.parseSrc': no parse error"
 parseSrc' False errh flags filename inp =
   -- BSV parser
   bsvParseString errh flags filename (baseName $ dropSuf filename) inp

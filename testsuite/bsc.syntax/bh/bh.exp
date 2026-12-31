@@ -205,3 +205,41 @@ compile_pass IfcArgNamesLower.bs
 compile_pass IfcArgNamesUpper.bs
 compile_fail_error IfcArgNamesQual.bs P0005
 
+# Github issue #970 -
+# operator characters that GHC's lexer would reject give a warning
+compile_pass_no_warning SchemaPipingOperator.bs
+compile_pass NonHaskellOperator.bs
+compare_file [make_bsc_output_name NonHaskellOperator.bs]
+# ... also without the dependency-analysis pass
+compile_pass NonHaskellOperator.bs "" 1
+find_n_warning [make_bsc_output_name NonHaskellOperator.bs] P0227 9
+# ... which is reported when its package is compiled, not each time the
+# dependency analysis parses the source
+compile_pass NonHaskellOperatorUser.bs
+find_n_warning [make_bsc_output_name NonHaskellOperatorUser.bs] P0227 1
+compile_pass NonHaskellOperatorUser.bs
+find_n_warning [make_bsc_output_name NonHaskellOperatorUser.bs] P0227 0
+# ... and which can be promoted to an error
+compile_fail_error NonHaskellOperator.bs P0227 9 "-promote-warnings P0227" 1
+# ... a syntax error is reported together with the warnings
+compile_fail_error NonHaskellOperatorSyntaxError.bs P0005
+find_n_warning [make_bsc_output_name NonHaskellOperatorSyntaxError.bs] P0227 3
+compile_fail_error NonHaskellOperatorSyntaxError.bs P0227 3 "-promote-warnings P0227"
+find_n_error [make_bsc_output_name NonHaskellOperatorSyntaxError.bs] P0005 1
+compile_fail_error NonHaskellOperatorSyntaxError.bs P0005 1 "-suppress-warnings P0227"
+find_n_warning [make_bsc_output_name NonHaskellOperatorSyntaxError.bs] P0227 0
+# ... the check stops at a lexical error (the token list has no end then)
+compile_fail_error NonHaskellOperatorLexError.bs P0003 1 "" 1
+compile_fail_error NonHaskellOperatorLexError.bs P0003
+find_n_warning [make_bsc_output_name NonHaskellOperatorLexError.bs] P0227 3
+# ... the other characters, each listed once in order of first appearance
+compile_pass NonHaskellOperatorChars.bs
+compare_file [make_bsc_output_name NonHaskellOperatorChars.bs]
+# ... which are still valid after the first character of an identifier
+compile_pass_no_warning NonHaskellOperatorIdChars.bs
+# The libraries define their operator under both names, and only a use of
+# the older name gives a warning
+compile_pass_warning PullPiping.bs P0227 1
+compile_pass_warning PushPiping.bs P0227 1
+compile_pass_warning RPushPiping.bs P0227 1
+

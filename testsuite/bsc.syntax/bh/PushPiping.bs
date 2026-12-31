@@ -1,0 +1,11 @@
+package PushPiping(result, resultOld) where
+
+import Push
+
+-- The ⨠ operator exported by Push composes without warnings.
+result :: (Monad m) => m (Bit 8) -> m (Bit 8)
+result m = (\x -> return (x + 1)) ⨠ m
+
+-- The older name of the operator still works, with a warning.
+resultOld :: (Monad m) => m (Bit 8) -> m (Bit 8)
+resultOld m = (\x -> return (x + 1)) » m

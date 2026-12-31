@@ -1,0 +1,10 @@
+package NonHaskellOperatorSyntaxError((»»), f) where
+
+-- An operator that GHC's lexer rejects, in a file that also has a syntax
+-- error.  The operator warnings are reported with the syntax error.
+
+(»») :: a -> b -> (a, b)
+x »» y = (x, y)
+
+f :: Bit 8
+f = (

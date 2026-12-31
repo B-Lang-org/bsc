@@ -1275,6 +1275,8 @@ TYPE CLASSES AND INSTANCES
 >            classicTokens = Lex.lexStartWithPos lflags pos classicText
 >            lexErrs = [(errpos, Lex.convLexErrorToErrMsg err)
 >                       | Lex.Token errpos (Lex.L_error err) <- classicTokens]
+>        -- the check that Depend.parseSrc' makes for a Classic file
+>        mapM_ parseWarn (Lex.nonHaskellOperatorWarnings classicTokens)
 >        case (lexErrs, Parse.parse CParser.pDefnsAndEOF classicTokens) of
 >          (err : _, _) -> failWithErr err -- lexical error
 >          (_, Right (results@((defs,x):rest))) ->
