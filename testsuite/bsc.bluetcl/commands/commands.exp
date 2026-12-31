@@ -3,6 +3,8 @@
 bsc_compile Test.bsv {-verilog -elab}
 bsc_compile Test2.bsv {-verilog -elab}
 bsc_compile TestSchedErr.bsv {-verilog -elab}
+bsc_compile RuleRel.bsv {-verilog -elab}
+bsc_compile RuleRelErr.bsv {-verilog -elab}
 bsc_compile TaggedUnionPoly.bsv
 
 set sedPosition {-e /position.*%/s/\[0-9\]/N/g}
@@ -55,7 +57,7 @@ bluetcl_run_compare_pass schedule_err.tcl
 bluetcl_run_compare_pass submodule.tcl
 
 # Test "rule"
-# XXX
+bluetcl_run_compare_pass rule.tcl
 
 # Test "debug"
 # XXX No need to test, just for internal use?
