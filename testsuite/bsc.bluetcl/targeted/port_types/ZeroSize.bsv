@@ -13,7 +13,7 @@ endinterface
 (* synthesize *)
 module sysZeroSize #(Inout#(UInt#(0)) io) ();
   Reg#(T#(0,0)) rg1 <- mkZeroSize_BVI;
-  Ifc#(0,0) rg2 <- mkZeroSize_Sub(0, io);
+  Ifc#(0,0) rg2 <- mkZeroSize_Sub(0, 0, io);
 endmodule
 
 
@@ -31,7 +31,8 @@ endmodule
 
 
 (* synthesize *)
-module mkZeroSize_Sub #(Bit#(0) p, Inout#(UInt#(0)) io) (Ifc#(0,0));
+module mkZeroSize_Sub #(parameter UInt#(0) q, Bit#(0) p,
+                        Inout#(UInt#(0)) io) (Ifc#(0,0));
    Reg#(T#(0,0)) rg <- mkRegU;
 
    method m1(y) = y;

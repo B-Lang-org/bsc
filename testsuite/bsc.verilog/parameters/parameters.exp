@@ -41,6 +41,10 @@ compile_object_pass ModulePort_WithStaticValue_TopLevel.bsv
 link_objects_pass_bug sysModulePort_WithStaticValue_TopLevel.ba \
     sysModulePort_WithStaticValue_TopLevel
 
+# Test that the uses of a port of width zero, which the generated module
+# does not have, take the value 0 and do not refer to the port
+test_c_veri_bsv_modules ModulePort_ZeroWidth mkModulePort_ZeroWidth_Sub
+
 # ----------
 # Tests for module arguments as parameters
 
@@ -101,5 +105,27 @@ if { $vtest == 1 } {
     move tbParamSize.out tbParamSize.v.out
     check_verilog_output tbParamSize.v.out sysParamSize.out.expected {}
 }
+
+# ----------
+# Test that a module parameter of width zero is not declared
+# (the instantiation already leaves it out) and that no use refers to it
+test_c_veri_bsv_modules ParamZeroWidth \
+    {mkParamZeroWidth_Sub mkParamZeroWidth_Leaf
+     mkParamZeroWidth_Use mkParamZeroWidth_Only}
+if { $vtest == 1 } {
+    # w is the only parameter that a module declares
+    find_n_strings mkParamZeroWidth_Sub.v {parameter} 1
+    find_n_strings mkParamZeroWidth_Leaf.v {parameter} 1
+    find_n_strings mkParamZeroWidth_Use.v {parameter} 1
+    find_n_strings mkParamZeroWidth_Only.v {parameter} 0
+}
+
+# With -v95 an instantiation gives the parameter values by position, so a
+# declaration that remained would take the value of the parameter after it
+erase ParamZeroWidth.bo
+erase ParamZeroWidth.bi
+test_veri_only_bsv_modules_options ParamZeroWidth \
+    {mkParamZeroWidth_Sub mkParamZeroWidth_Leaf
+     mkParamZeroWidth_Use mkParamZeroWidth_Only} {-v95}
 
 # ----------

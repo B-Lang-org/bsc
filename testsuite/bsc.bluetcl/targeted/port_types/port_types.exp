@@ -7,7 +7,7 @@ bsc_compile InhighEnable.bsv {-verilog -elab}
 bluetcl_run_compare_pass inhigh.tcl
 
 # ---------------
-# Test that zero-size ports are not reported
+# Test that zero-size ports and parameters are not reported
 
 bsc_compile ZeroSize.bsv {-verilog -elab}
 bluetcl_run_compare_pass zero_size.tcl
