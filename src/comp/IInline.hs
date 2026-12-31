@@ -1,15 +1,16 @@
 module IInline(iInline, iSortDs) where
-import Data.List(group, sort, nub)
-import Util
-import qualified Data.Set as S
+import Control.Monad.ST()
+import Data.Array.ST(newArray, readArray, runSTUArray, writeArray)
+import Data.Array.Unboxed(UArray, (!))
 import qualified Data.Map as M
+import qualified Data.Map.Strict as MS
 import SCC(tsort)
 import PPrint
 import ErrorUtil
 import Id
 import ISyntax
 import ISyntaxUtil(irulesMap, iDefsMap)
-import IInlineUtil(iSubst, iSubstIfc)
+import IInlineUtil(iSubst, iSubstIfc, DefSubst(..), iSubstDefs)
 import Prim
 import Data.Maybe(catMaybes)
 -- import Debug.Trace(trace)
@@ -96,58 +97,68 @@ iInlineUseLimit use_limit
                                 imod_local_defs  = ds,
                                 imod_rules       = rs,
                                 imod_interface   = ifc }) =
-    let ifcRuleVars = concatMap ruleVars (catMaybes [ mrs | IEFace _ _ _ mrs _ _ <- ifc ])
-        is = [ i | (IEFace i _ (Just (e, _)) _ _ _) <- ifc ]
-             ++ ruleVars rs
-             ++ concatMap varVars itvs
-             ++ ifcRuleVars
-             ++ [ i | (IDef i _ _ _) <- ds, keepEvenUnused i]
-        keepEvenUnused :: Id -> Bool
+    let -- the references from outside the defs
+        roots = concat [ iValVars e | IEFace _ _ (Just (e, _)) _ _ _ <- ifc ]
+                ++ ruleVars rs
+                ++ concatMap varVars itvs
+                ++ concatMap ruleVars (catMaybes [ mrs | IEFace _ _ _ mrs _ _ <- ifc ])
+                ++ [ i | IDef i _ _ _ <- ds, keepEvenUnused i ]
         keepEvenUnused i = hasIdProp i IdP_keepEvenUnused
-        defids = S.fromList [ i | IDef i _ _ _ <- ds ]
-        dm = M.fromList ([(i, e) | IDef i _ e _ <- ds ] ++
-                         [ (i, e) | (IEFace i _ (Just (e,_)) _ _ _) <- ifc ])
-        get i = case M.lookup i dm of (Just e) -> e; _-> internalError ("iInlineUseLimit " ++ ppString use_limit ++ ": " ++ ppReadable i)
-        step allIds done [] = allIds
-        step allIds done (i:pend) =
-                if i `S.member` done then
-                    step allIds done pend
-                else
-                    let is = iValVars (get i)
-                    in  -- trace ("add " ++ ppReadable (i, is)) $
-                        step (is ++ allIds) (S.insert i done) (nub is ++ pend)
-        dis = step is S.empty (remOrdDup (sort is))
-        ics = [ (i, length is) | is@(i:_) <- group (sort dis), i `S.member` defids ]
-        onemap = M.fromList [ (i, iSubst onemap dmap (get i))
-                             | (i, n_uses) <- ics, not (isKeepId i),
-                               n_uses <= use_limit ]
-        ds' = iDefsMap (iSubst onemap dmap) ds
-        ifc' = map (iSubstIfc onemap dmap) ifc
-        rs' = irulesMap (iSubst onemap dmap) rs
-        uses = M.fromList ics
-        getc' i = M.findWithDefault 0 i uses
-        getc i = {- trace ("getc: " ++ ppReadable (i, getc' i)) $ -} getc' i
-        ds'' = filter (\ (IDef i _ _ _) ->
-                        let uses = getc i in
-                        (keepEvenUnused i || uses > 0 && isKeepId i)
-                        || uses > use_limit) ds'
-        dmap = M.fromList [(i, e) | IDef i t e _ <- ds']
-        state_vars' = [ (name, sv { isv_iargs = es' })
-                      | (name, sv@(IStateVar { isv_iargs = es }))
-                            <- imod_state_insts imod,
-                        let es' = map (iSubst onemap dmap) es ]
-        new_imod = imod { imod_local_defs = ds'',
-                          imod_rules = rs',
-                          imod_interface = ifc',
-                          imod_state_insts = state_vars' }
-    in new_imod
+        defs = M.fromList [ (i, NumDef n e) | (n, IDef i _ e _) <- zip [0..] ds ]
+        uses = countUses (length ds) defs roots
+        -- A def stays if it is used and has to be kept or is used too often.
+        -- The references to any other def become its expression.
+        stays i n = let u = uses ! n
+                    in  u > use_limit || (u > 0 && isKeepId i) || keepEvenUnused i
+        subst = MS.mapWithKey (\ i (NumDef n e) ->
+                                   let e' = iSubstDefs subst e
+                                   in  if stays i n then Ref e' else Inline e')
+                              defs
+        sub = iSubstDefs subst
+        ds' = [ IDef i t e' ps | IDef i t _ ps <- ds, Just (Ref e') <- [M.lookup i subst] ]
+        ifc' = [ ie { ief_value = fmap (\ (e, t) -> (sub e, t)) (ief_value ie),
+                      ief_body  = fmap (irulesMap sub) (ief_body ie) }
+               | ie <- ifc ]
+        rs' = irulesMap sub rs
+        itvs' = [ (i, sv { isv_iargs = map sub (isv_iargs sv) }) | (i, sv) <- itvs ]
+    in  imod { imod_local_defs  = ds',
+               imod_rules       = rs',
+               imod_interface   = ifc',
+               imod_state_insts = itvs' }
 
+-- a def's position in the def list and its expression
+data NumDef a = NumDef !Int (IExpr a)
+
+-- For each def, by its position, the number of references to it from the
+-- roots and from the defs that the roots reach.
+countUses :: Int -> M.Map Id (NumDef a) -> [Id] -> UArray Int Int
+countUses n defs roots = runSTUArray (do
+    uses <- newArray (0, n - 1) 0
+    let count [] = return ()
+        count (i:is) =
+            case M.lookup i defs of
+              Nothing -> internalError ("countUses: " ++ ppReadable i)
+              Just (NumDef k e) -> do
+                  u <- readArray uses k
+                  writeArray uses k (u + 1)
+                  -- a def's own references count once, when it is reached
+                  count (if u == 0 then iValVarsOnto e is else is)
+    count roots
+    return uses)
+
+-- The definition references in e, one entry per occurrence: iInlineUseLimit
+-- counts uses from the duplicates.  Built onto an accumulator, because
+-- appending the subterms' lists copies each entry once per enclosing node.
 iValVars :: IExpr a -> [Id]
-iValVars (IAps e _ es) = iValVars e ++ concatMap iValVars es
-iValVars (ICon i (ICValue { })) = [i]
-iValVars (ICon i (ICUndet {imVal = Just e})) = iValVars e
-iValVars (ICon _ _) = []
-iValVars e = internalError ("iValVars: " ++ ppReadable e)
+iValVars e = iValVarsOnto e []
+
+iValVarsOnto :: IExpr a -> [Id] -> [Id]
+iValVarsOnto = go
+  where go (IAps e _ es) acc = go e (foldr go acc es)
+        go (ICon i (ICValue { })) acc = i : acc
+        go (ICon i (ICUndet {imVal = Just e})) acc = go e acc
+        go (ICon _ _) acc = acc
+        go e _ = internalError ("iValVars: " ++ ppReadable e)
 
 -- #############################################################################
 -- #
