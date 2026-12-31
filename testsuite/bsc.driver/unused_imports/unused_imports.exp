@@ -64,7 +64,7 @@ compile_pass_no_warning UseOrphanSeparatelyBS.bs
 # cTypeCheck never re-resolved Describable#(Bool), leaving BoolDescribable
 # out of pkgsUsedInCode and causing a spurious T0157.
 compile_pass_no_warning ProvisoDrop.bsv
-compile_pass_no_warning ProvisoDrop.bs
+compile_pass_no_warning ProvisoDropBS.bs
 
 # Tests 6e-6f: Incoherent instance match.
 # Helper packages: GeneralDescribable defines a general Describable#(a) instance;

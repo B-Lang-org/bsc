@@ -1,5 +1,5 @@
 (* synthesize *)
-module mkPort#(Bit#(16) y)(Empty);
+module mkPortBSV#(Bit#(16) y)(Empty);
 
    let x = exp(2,8);
    rule test;

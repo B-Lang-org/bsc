@@ -1,5 +1,5 @@
 (* synthesize *)
-module mkBug1439 ();
+module mkBug1439BSV ();
 
   Reg#(Bit#(12)) x <- mkReg(0);
   Reg#(Bit#(12)) y <- mkReg(1);

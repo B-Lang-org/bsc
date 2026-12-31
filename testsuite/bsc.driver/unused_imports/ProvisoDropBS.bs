@@ -4,7 +4,7 @@
 -- The converted instance body never calls describe on a Bool, so cTypeCheck
 -- does not re-resolve the predicate.  BoolDescribableBS should NOT get T0157.
 
-package ProvisoDrop where
+package ProvisoDropBS where
 
 import Helper
 import BoolDescribableBS  -- Orphan Describable Bool
