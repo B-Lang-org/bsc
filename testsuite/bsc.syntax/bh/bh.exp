@@ -59,7 +59,7 @@ compile_pass TaskIdentifiers.bs
 
 # need literal support for $display
 compile_pass ParseDisplay.bs -let-gen
-compile_pass ParseDisplay.bsv
+compile_pass ParseDisplayBSV.bsv
 
 compile_pass StringLit.bs 
 
