@@ -97,3 +97,11 @@ compile_fail InternTable.bs {-trace-intern-table}
 find_regexp InternTable.bs.bsc-out {^-trace-intern-table: no-such-dir/InternTable.intern.json: .*does not exist}
 unset ::env(BSC_INTERN_DUMP)
 compare_file InternTable.env.intern.json InternTable.default.intern.json
+
+# A program against the bsc library restores snapshots in fresh processes:
+# RestoreReject.hs runs one restore case per process, the snapshots that
+# must be rejected and the ones that must restore.  Untested without bluehs.
+foreach mode {invalid late empty generated lazycount lazyentry spellings
+              grow interrupted} {
+    bluehs_run_pass RestoreReject.hs [list $mode] RestoreReject.hs.$mode.bluehs-out
+}
