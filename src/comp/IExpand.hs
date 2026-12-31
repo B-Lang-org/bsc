@@ -4110,9 +4110,10 @@ conAp' i (ICPrim _ PrimArrayUpdate) f as = do
   doArrayUpdate f as
 
 conAp' sel_i sel_c@(ICPrim _ PrimArrayDynSelect) _
-           as@(T elem_ty: T sz_t@(ITNum idx_sz): E arr_e: E idx_e: as') = do
+           (T elem_ty: T sz_t@(ITNum idx_sz): E arr_e: E idx_e: sel_as) = do
   (idx_e', _) <- evalUH idx_e
-  let handleDynSel (ICon arr_i (ICLazyArray arr_ty arr Nothing)) = do
+  let -- as' are the arguments to apply to the selected element
+      handleDynSel as' (ICon arr_i (ICLazyArray arr_ty arr Nothing)) = do
         -- check for constant index
         case idx_e' of
           ICon _ (ICInt { iVal = IntLit { ilValue = n } }) ->
@@ -4133,13 +4134,14 @@ conAp' sel_i sel_c@(ICPrim _ PrimArrayDynSelect) _
                            (c:cs) -> all (eqFn c) cs
                            _ -> internalError ("doDynSel: empty array")
             if all_eq
-              then let (ArrayCell ptr ref) = head cells
-                       elem_e = IRefT elem_ty ptr S.empty ref
-                       -- still need to check the bounds
-                       sel_pos = getPosition sel_i
-                       res_e = mkDynSelBoundsCheck sel_pos idx_sz
-                                   (Array.bounds arr) idx_e' elem_ty elem_e
-                   in  evalAp "DynSel1" res_e as'
+              then do
+                let (ArrayCell ptr ref) = head cells
+                    elem_e = IRefT elem_ty ptr S.empty ref
+                    sel_pos = getPosition sel_i
+                -- still need to check the bounds
+                res_e <- mkDynSelBoundsCheck sel_pos idx_sz
+                             (Array.bounds arr) idx_e' elem_ty elem_e
+                evalAp "DynSel1" res_e as'
               else do
                 -- apply the elements to as' and eval
                 let mapFn (ArrayCell ptr ref) = do
@@ -4179,16 +4181,17 @@ conAp' sel_i sel_c@(ICPrim _ PrimArrayDynSelect) _
                           return (ArrayCell ref_p ref_r)
                     cells' <- mapM mkCell pes
                     let arr' = Array.listArray (Array.bounds arr) cells'
-                        arr_e'' = ICon arr_i (ICLazyArray arr_ty arr' Nothing)
+                        arr_e'' = ICon arr_i (ICLazyArray arr_ty' arr' Nothing)
                     return $ P pTrue $ IAps ic [elem_ty', sz_t] [arr_e'', idx_e']
       -- XXX consider reducing all DynUpd (e.g. put this code in conAp'
       -- XXX instead of here and in doArraySelect)
-      handleDynSel (IAps (ICon _ (ICPrim _ PrimArrayDynUpdate))
-                         [_, ITNum upd_idx_sz]
-                         [upd_arr_e, upd_idx_e, upd_val_e]) = do
+      handleDynSel as' (IAps (ICon _ (ICPrim _ PrimArrayDynUpdate))
+                             [_, ITNum upd_idx_sz]
+                             [upd_arr_e, upd_idx_e, upd_val_e]) = do
         -- Construct the result from expanding out PrimArrayDynUpdate:
         --    if (sel_idx == upd_idx) then upd_val else orig_arr[sel_idx]
-        (P p0 res0) <- evalStaticOp upd_arr_e elem_ty handleDynSel
+        -- (the arguments are applied to the whole result, below)
+        (P p0 res0) <- evalStaticOp upd_arr_e elem_ty (handleDynSel [])
         let mkExtend in_sz out_sz e =
                 let k = out_sz - in_sz
                     ts = [ITNum k, ITNum in_sz, ITNum out_sz]
@@ -4200,12 +4203,12 @@ conAp' sel_i sel_c@(ICPrim _ PrimArrayDynSelect) _
                    in  iePrimEQ (ITNum max_sz) e1 e2
             if_e = ieIf elem_ty eq_e upd_val_e res0
         addPredG p0 $ evalAp "array-select-update" if_e as'
-      handleDynSel arr_e' = do
+      handleDynSel _ arr_e' = do
         arr_e'' <- unheapAll arr_e'
         internalError ("doDynSel: array: " ++ ppReadable arr_e'')
   -- arr_e should only be an array or dyn-sel of an array,
   -- but we use evalStaticOp to avoid duplicating code
-  evalStaticOp arr_e elem_ty handleDynSel
+  evalStaticOp arr_e elem_ty (handleDynSel sel_as)
 
 
 conAp' i (ICPrim _ PrimArrayDynUpdate) f
@@ -4417,26 +4420,28 @@ doArrayLength f as = internalError("IExpand.doArrayLength : " ++ ppReadable f ++
 -- in the array)?  We'll need to experiment.
 --
 doArraySelect :: HExpr -> [Arg] -> G PExpr
-doArraySelect f (T elem_t : E arr_e : E idx_e : as) = do
+doArraySelect f (T elem_t : E arr_e : E idx_e : sel_as) = do
   (_, (P p idx_e')) <- evalUH idx_e
   case idx_e' of
     ICon idx_i idx_ic@(ICInt { iVal = IntLit { ilValue = index } }) -> do
-        let handleArraySelect ic@(ICon _ (ICLazyArray { iArray = arr })) =
+        let -- "as" are the arguments to apply to the selected element
+            handleArraySelect as ic@(ICon _ (ICLazyArray { iArray = arr })) =
                 if iArrayInRange arr index then do
                   (p, r) <- iArraySelect arr index
                   evalAp "array-select" (IRefT elem_t p S.empty r) as
                 else
                   -- this is the same as the "paradox handling" in doOut
                   evalAp "array-select-paradox" (icUndet elem_t UNotUsed) as
-            handleArraySelect (IAps (ICon _ (ICPrim _ PrimArrayDynUpdate))
-                                    [_, ITNum upd_idx_sz]
-                                    [upd_arr_e, upd_idx_e, upd_val_e]) = do
+            handleArraySelect as (IAps (ICon _ (ICPrim _ PrimArrayDynUpdate))
+                                       [_, ITNum upd_idx_sz]
+                                       [upd_arr_e, upd_idx_e, upd_val_e]) = do
                 -- Construct the result from expanding out PrimArrayDynUpdate:
                 --    if (sel_idx == upd_idx) then upd_val else orig_arr[sel_idx]
                 -- However, if the static selection index is greater than the max
                 -- value of the update index, then we know it won't match, so
                 -- just return the original value.
-                (P p0 res0) <- evalStaticOp upd_arr_e elem_t handleArraySelect
+                -- (The arguments are applied to the whole result, below.)
+                (P p0 res0) <- evalStaticOp upd_arr_e elem_t (handleArraySelect [])
                 let upd_idx_t = aitBit (ITNum upd_idx_sz)
                     idx_bits_e = ICon idx_i (idx_ic { iConType = upd_idx_t })
                     eq_e = iePrimEQ (ITNum upd_idx_sz) upd_idx_e idx_bits_e
@@ -4445,11 +4450,11 @@ doArraySelect f (T elem_t : E arr_e : E idx_e : as) = do
                 let max_upd_idx = 2 ^ upd_idx_sz
                     res = if (max_upd_idx > index) then if_e else res0
                 addPredG (pConj p0 p) $ evalAp "array-select-update" res as
-            handleArraySelect arr_e' = do
+            handleArraySelect _ arr_e' = do
                 --traceM("Select: " ++ show arr_e')
                 nfError "primArraySelect" $
                     mkAp f [T elem_t, E arr_e', E idx_e']
-        addPredG p $ evalStaticOp arr_e elem_t handleArraySelect
+        addPredG p $ evalStaticOp arr_e elem_t (handleArraySelect sel_as)
     _ -> internalError ("IExpand.doArraySelect: index: " ++ ppReadable idx_e')
 
 doArraySelect f as = internalError("IExpand.doArraySelect : " ++ ppReadable f ++ ppReadable as)
@@ -4768,11 +4773,12 @@ improveDynSel ic idx_e idx_sz arr_i arr_ty arr_bounds elem_es =
       all_eq = all (== elems_head) elems_tail
   in
     if all_eq
-    then -- still need to check the bounds
-         let sel_pos = getIExprPosition ic
-             res_e = mkDynSelBoundsCheck sel_pos idx_sz arr_bounds
-                         idx_e elem_ty elems_head
-         in  return (res_e, True)
+    then do
+      -- still need to check the bounds
+      let sel_pos = getIExprPosition ic
+      res_e <- mkDynSelBoundsCheck sel_pos idx_sz arr_bounds
+                   idx_e elem_ty elems_head
+      return (res_e, True)
     else
       case elems_head of
         -- improveIf handles ICLazyArray, but we don't want to do that here
@@ -4806,17 +4812,25 @@ improveDynSel ic idx_e idx_sz arr_i arr_ty arr_bounds elem_es =
 
 -- shared func for creating the code for an array selection bounds check
 mkDynSelBoundsCheck :: Position -> Integer -> (Integer, Integer) ->
-                       HExpr -> IType -> HExpr -> HExpr
+                       HExpr -> IType -> HExpr -> G HExpr
 mkDynSelBoundsCheck sel_pos idx_sz arr_bounds idx_e elem_ty elem_e =
   let sz_t = ITNum idx_sz
       max_idx = (2 ^ idx_sz) - 1
       last_elem_idx = snd arr_bounds
       range_e = let lit = iMkLitAt sel_pos (aitBit sz_t) last_elem_idx
                 in  iePrimULE sz_t idx_e lit
-      undet_e = icUndetAt sel_pos elem_ty UDontCare
+      -- A function or an ActionValue will be applied to arguments, which is
+      -- an internal error for ICUndet, so build its undefined value
+      is_applied = not (null (fst (itGetArrows elem_ty))) ||
+                   isActionType elem_ty || isitActionValue elem_ty
+      mkUndet | is_applied = do
+                    P _ e <- doBuildUndefined elem_ty sel_pos
+                                 (undefKindToInteger UDontCare) []
+                    return e
+              | otherwise = return $ icUndetAt sel_pos elem_ty UDontCare
   in  if (max_idx <= last_elem_idx)
-      then elem_e
-      else ieIf elem_ty range_e elem_e undet_e
+      then return elem_e
+      else ieIf elem_ty range_e elem_e <$> mkUndet
 
 
 -- start trying to short-circuit and

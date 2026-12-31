@@ -235,6 +235,11 @@ compile_verilog_pass VecOfRegFile_Sub.bsv
 
 # ---------------
 
+# Test dynamic selection and update when the elements are Actions or functions
+test_c_veri_bsv DynamicSelectFunctions
+
+# ---------------
+
 # Test that optimizations for PrimIf are now also implemented for
 # dynamic array select
 
