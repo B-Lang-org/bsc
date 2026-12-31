@@ -1,0 +1,19 @@
+package OrphanAnnotations where
+
+-- The annotations of a class and of an instance have to be printed in a
+-- form that the parser accepts
+
+class orphan POrphan a where
+  pOrphan :: a -> Bool
+
+class coherent orphan PCoherentOrphan a where
+  pCoherentOrphan :: a -> Bool
+
+class orphan incoherent POrphanIncoherent a where
+  pOrphanIncoherent :: a -> Bool
+
+struct Local =
+    x :: Bool
+
+instance orphan POrphan Local where
+  pOrphan l = l.x

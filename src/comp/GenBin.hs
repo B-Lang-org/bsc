@@ -26,7 +26,7 @@ doTrace = elem "-trace-genbin" progArgs
 -- .bo file tag -- change this whenever the .bo format changes
 -- See also GenABin.header
 header :: [Byte]
-header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-bo-20260714-1"
+header = B.unpack $ TE.encodeUtf8 $ T.pack "bsc-bo-20261117-2"
 
 headerBS :: B.ByteString
 headerBS = B.pack header
@@ -432,6 +432,10 @@ instance Bin CAssocDepFun where
     writeBytes (CAssocDepFun name ps rhs) = do toBin name; toBin ps; toBin rhs
     readBytes = do name <- fromBin; ps <- fromBin; rhs <- fromBin
                    return (CAssocDepFun name ps rhs)
+
+instance Bin CClassAnnots where
+    writeBytes (CClassAnnots incoh orphan) = do toBin incoh; toBin orphan
+    readBytes = CClassAnnots <$> fromBin <*> fromBin
 
 instance Bin CDefl where
     writeBytes (CLValueSign d qs) = do putI 0; toBin d; toBin qs

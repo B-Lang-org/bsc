@@ -49,7 +49,7 @@ classicWarnDefn (Cstruct {}) = return []
 -- Could look at default method definitions, but this seems like overkill.
 classicWarnDefn (Cclass {}) = return []
 -- Instances could also be overkill, but they can get complicated.
-classicWarnDefn (Cinstance _ ds) = concatMapM classicWarnDefl ds
+classicWarnDefn (Cinstance _ _ ds) = concatMapM classicWarnDefl ds
 classicWarnDefn (CValue _ cs) = concatMapM classicWarnClause cs
 classicWarnDefn (CValueSign d) = classicWarnDef d
 classicWarnDefn (Cforeign {}) = return []

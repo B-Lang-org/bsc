@@ -59,3 +59,6 @@ compile_ppp_pass Map.bsv
 
 # typeclass with associated type function
 compile_ppp_pass TypeclassATF.bsv
+
+# the "orphan" annotations of typeclasses and instances
+compile_ppp_pass OrphanAnnotations.bsv

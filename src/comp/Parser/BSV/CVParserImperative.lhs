@@ -2277,12 +2277,12 @@ to uniquify them.
 > convImperativeStmtsToCDefns (ISTypedef pos defns : rest) =
 >     do restDefns <- convImperativeStmtsToCDefns rest
 >        return (defns ++ restDefns)
-> convImperativeStmtsToCDefns (ISTypeclass pos name provisos dependencies parameters assocTypes functions : rest) =
->     do let defn = Cclass Nothing provisos name parameters dependencies assocTypes functions
+> convImperativeStmtsToCDefns (ISTypeclass pos annots name provisos dependencies parameters assocTypes functions : rest) =
+>     do let defn = Cclass annots provisos name parameters dependencies assocTypes functions
 >        restDefns <- convImperativeStmtsToCDefns rest
 >        return (defn : restDefns)
-> convImperativeStmtsToCDefns (ISTypeclassInstance pos classType functions : rest) =
->     do let defn = Cinstance classType functions
+> convImperativeStmtsToCDefns (ISTypeclassInstance pos orphan classType functions : rest) =
+>     do let defn = Cinstance orphan classType functions
 >        restDefns <- convImperativeStmtsToCDefns rest
 >        return (defn : restDefns)
 > convImperativeStmtsToCDefns (ISInterface pos name ifcPragmas params methods : rest) =
@@ -2834,9 +2834,9 @@ XXX   Detecting function argument collisions TBD
 >        mapM_ detectUnassigned (S.toList assignedFreeVarSetNotAllPaths)
 >        mapM_ (\var -> assign pos var ATNormal) (S.toList assignedFreeVarSetUnion)
 >        return [stmt]
-> checkImperativeStmt mi stmt@(ISTypeclass pos name provisos dependencies params _ functions) =
+> checkImperativeStmt mi stmt@(ISTypeclass pos _ name provisos dependencies params _ functions) =
 >     do return [stmt]
-> checkImperativeStmt mi stmt@(ISTypeclassInstance pos classType functions) =
+> checkImperativeStmt mi stmt@(ISTypeclassInstance pos _ classType functions) =
 >     do mapM_ detectUnassignedUsesDefl functions
 >        mapM_ warnShadowDefl functions
 >        return [stmt]

@@ -796,7 +796,8 @@ data ErrMsg =
         | EClassFundepsExtra String [String]
         | EClassFundepsEmpty String
         | WIncoherentMatch String String
-        | WOrphanInst String
+        | WOrphanInst String String Bool -- instance, class, class is orphan
+        | WInstUnusedOrphanQualifier String -- instance declared orphan that is not an orphan
         | WTransitiveIncoherentMatch String String String
         | EModInstWrongArgs [Position]
         | EAmbiguous [(String, Position, [(String, [Position])])]
@@ -2804,12 +2805,26 @@ getErrorText (WIncoherentMatch pred inst) =
     (Type 126, empty,
      s2par ("Proviso " ++ pred ++ " satisfied by incoherently matching the instance " ++ inst))
 
-getErrorText (WOrphanInst inst) =
+getErrorText (WOrphanInst inst cls cls_orphan) =
     (Type 127, empty,
-     s2par ("Exporting orphan typeclass instance " ++ inst ++ ". " ++
-            "The instance's typeclass as well as all of the instance's source type parameters " ++
-            " are defined in other packages. This can lead to confusing and inconsistent " ++
-            " instance resolution if the orphan instance is not imported everywhere it could be used."))
+     s2par ("Orphan typeclass instance " ++ inst ++ ". " ++
+            "The instance's typeclass and all of the instance's source types " ++
+            "are defined in other packages (if the typeclass has several " ++
+            "dependencies, the source types of one of them). This can lead to " ++
+            "confusing and inconsistent instance resolution if the orphan " ++
+            "instance is not imported everywhere it could be used.") $$
+     (if cls_orphan
+      then s2par ("The typeclass " ++ cls ++ " is declared orphan, so " ++
+                  "orphan instances of it are allowed, but each must " ++
+                  "also be declared orphan, with \"orphan\" after " ++
+                  "\"instance\".")
+      else empty))
+
+getErrorText (WInstUnusedOrphanQualifier inst) =
+    (Type 184, empty,
+     s2par ("Typeclass instance " ++ inst ++ " is declared orphan, but it " ++
+            "is not an orphan instance. Please remove \"orphan\" from the " ++
+            "instance declaration."))
 
 getErrorText (EBadInstanceOverlap inst1 inst2 position2) =
     (Type 128, empty,

@@ -1,0 +1,94 @@
+# Tests for the "orphan" annotation.  An orphan instance of a class gets
+# a warning (T0127) unless the class is declared "orphan" and the
+# instance is too ("instance orphan").  The class's "orphan" annotation
+# may come before or after "coherent"/"incoherent".
+
+# ----------
+# Classic
+
+# Classes not declared orphan; an instance in the class's own package is
+# not an orphan
+compile_pass_no_warning NoOrphanClasses.bs
+
+# An orphan instance of each class gets a warning
+compile_pass_warning NoOrphanInsts.bs T0127 3
+compare_file NoOrphanInsts.bs.bsc-out
+
+# "orphan" alone and in either order with a coherence annotation: an
+# orphan instance of each class, itself declared orphan, gets no warning
+compile_pass_no_warning OrphanClasses.bs
+compile_pass_no_warning OrphanInsts.bs
+
+# An orphan instance of a class declared orphan that is not itself
+# declared orphan gets the warning
+compile_pass_warning OrphanInstsUnconfirmed.bs T0127 1
+compare_file OrphanInstsUnconfirmed.bs.bsc-out
+
+# So does an orphan instance declared orphan when its class is not
+compile_pass_warning NoOrphanConfirmed.bs T0127 1
+compare_file NoOrphanConfirmed.bs.bsc-out
+
+# Declaring an instance orphan when it is not an orphan is a warning
+# (T0184), whether or not its class is declared orphan
+compile_pass_warning OrphanNotNeeded.bs T0184 2
+compare_file OrphanNotNeeded.bs.bsc-out
+
+# An instance in the package that defines its type is not an orphan
+compile_pass_no_warning NoOrphanTypeInst.bs
+
+# ... even when the package does not export the type
+compile_pass_no_warning NoOrphanHiddenTypeInst.bs
+compare_file NoOrphanHiddenTypeInst.bs.bsc-out
+
+# An orphan instance of a class exported abstractly (without its methods)
+# gets the warning
+compile_pass_no_warning NoOrphanAbstract.bs
+compile_pass_warning NoOrphanAbstractInst.bs T0127 1
+compare_file NoOrphanAbstractInst.bs.bsc-out
+
+# An orphan instance gets the warning even if the package does not export
+# it (here because its head names types that the package does not export)
+compile_pass_warning NoOrphanHidden.bs T0127 2
+compare_file NoOrphanHidden.bs.bsc-out
+
+# With several dependencies, the package must define one of the source
+# types of each dependency
+compile_pass_warning NoOrphanMultiDep.bs T0127 1
+compare_file NoOrphanMultiDep.bs.bsc-out
+
+# The coherence annotation keeps its meaning in either order
+compile_fail_error OrphanCoherent.bs T0030 2 {-incoherent-instance-matches}
+compile_pass OrphanIncoherent.bs
+
+# Each annotation may be given at most once
+compile_fail_error OrphanTwice.bs P0005
+compare_file OrphanTwice.bs.bsc-out
+
+# ----------
+# BSV
+
+compile_pass_no_warning NoOrphanClassesBSV.bsv
+
+compile_pass_warning NoOrphanInstsBSV.bsv T0127 1
+compare_file NoOrphanInstsBSV.bsv.bsc-out
+
+compile_pass_no_warning OrphanClassesBSV.bsv
+compile_pass_no_warning OrphanInstsBSV.bsv
+
+compile_pass_warning OrphanInstsUnconfirmedBSV.bsv T0127 1
+compare_file OrphanInstsUnconfirmedBSV.bsv.bsc-out
+
+compile_pass_warning NoOrphanConfirmedBSV.bsv T0127 1
+compare_file NoOrphanConfirmedBSV.bsv.bsc-out
+
+compile_pass_warning OrphanNotNeededBSV.bsv T0184 2
+compare_file OrphanNotNeededBSV.bsv.bsc-out
+
+compile_fail_error OrphanTwiceBSV.bsv P0005
+compare_file OrphanTwiceBSV.bsv.bsc-out
+
+# "orphan" is an ordinary identifier outside the two annotation positions
+compile_pass_no_warning OrphanIdentBSV.bsv
+
+# The library typeclass DummyDriver is declared orphan
+compile_pass_no_warning DummyDriverOrphanBSV.bsv

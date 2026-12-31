@@ -87,12 +87,12 @@ instance CtxRed CDefn where
         fs' <- mapM ctxRed fs
         return (Cstruct vis ss idk vs fs' ds)
 
-    ctxRed (Cinstance cqt ds) = do
+    ctxRed (Cinstance orphan cqt ds) = do
         (s, cqt') <- ctxRedInstHead cqt
         ds' <- ctxRed (apSub s ds)
         popBoundTVs  -- necessary after call to ctxRedCQType
                      -- but only after we've recursed into the defs
-        return (Cinstance cqt' ds')
+        return (Cinstance orphan cqt' ds')
 
     ctxRed f@(Cforeign {}) = do
         (_, cqt') <- ctxRedCQType (cforg_type f)

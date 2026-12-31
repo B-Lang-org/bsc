@@ -1,0 +1,9 @@
+package OrphanInstsUnconfirmed where
+
+import OrphanClasses
+
+-- An orphan instance of a class declared orphan must be declared orphan
+-- too ("instance orphan"); this one is not (T0127)
+
+instance Orphan (UInt n) where
+  orphan x = x == 0

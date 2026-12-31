@@ -189,6 +189,13 @@ pProps :: PDetail -> [PProp] -> Doc
 pProps _ [] = empty
 pProps d ps = t"(*" <+> sepList (map (pvPrint d 0) ps) (text ",") <+> text "*)"
 
+-- The annotation words of a typeclass.  BSV has no syntax for the
+-- coherence of a typeclass, so that word is printed as a comment.
+pvClassAnnotWords :: CClassAnnots -> [String]
+pvClassAnnotWords (CClassAnnots incoh orphan) =
+    [ "/* " ++ w ++ " */" | w <- cClassAnnotWords (CClassAnnots incoh False) ] ++
+    [ "orphan" | orphan ]
+
 instance PVPrint CDefn where
     pvPrint d p (Ctype i [] ty) =
         sep [t"typedef",
@@ -260,9 +267,9 @@ instance PVPrint CDefn where
 
     pvPrint d p (CValueSign def) = pvPrint d p def
 
-    pvPrint d p (Cclass Nothing ps ik is fd ats ss) =
+    pvPrint d p (Cclass annots ps ik is fd ats ss) =
        ((pBlockNT d 0 False
-        [t"typeclass" <+> pp d ik <+> pvParameterTypeVars d is,
+        [t (unwords ("typeclass" : pvClassAnnotWords annots)) <+> pp d ik <+> pvParameterTypeVars d is,
          pvpFDs d fd,
          if ps==[]
            then empty
@@ -271,11 +278,11 @@ instance PVPrint CDefn where
                             map (\s -> ppField d (t"function") True s <> t";") ss) empty $+$
        t"endtypeclass"
 
-    pvPrint d p (Cinstance (CQType ps ty) ds) =
+    pvPrint d p (Cinstance orphan (CQType ps ty) ds) =
       let (x, ys) = unravel ty
       in
        ((pBlockNT d 0 False
-        [t"instance" <+> pvPrint d 9 x <> pvParameterTypes d ys,
+        [ppInstanceKw orphan <+> pvPrint d 9 x <> pvParameterTypes d ys,
          if ps==[]
            then empty
            else t "  provisos (" <> sepList (map (pvPrint d 0) ps) (t",") <> t")"] empty)<> (t";")) $+$
