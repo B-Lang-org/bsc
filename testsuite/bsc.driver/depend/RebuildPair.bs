@@ -1,0 +1,9 @@
+package RebuildPair where
+
+import RebuildZinc
+import RebuildAmber
+
+mkPair :: Module Empty
+mkPair = module
+  _a <- mkRebuildAmber
+  _z <- mkRebuildZinc

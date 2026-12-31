@@ -13,6 +13,15 @@ compare_file WFilePackageNameMismatch_Top.bs.bsc-out
 compile_verilog_pass GenWrapQualifiedNames.bsv
 
 # -----
+# Test that packages that do not depend on each other are compiled in the
+# order in which the imports lead to them, even if another package used
+# their names first in the opposite order
+
+compile_pass RebuildOrder.bs
+find_regexp [make_bsc_output_name RebuildOrder.bs] \
+    {(?s)Warning: "[^"]*RebuildZinc\.bs"[^\n]*\(T0157\).*Warning: "[^"]*RebuildAmber\.bs"[^\n]*\(T0157\)}
+
+# -----
 # Test that Verilog preprocessor include files are checked and BSV files
 # are recompiled if any included file has changed
 
