@@ -192,6 +192,12 @@ compare_verilog sysDisplayDynConstArray.v
 
 # ---------------
 
+# Test selection when the index is Int#(0), which has no sign bit
+# (should select the first element)
+test_c_veri_bsv SizeZeroIntIndex
+
+# ---------------
+
 # Tests for Vector of type String
 
 if { $vtest == 1 } {
