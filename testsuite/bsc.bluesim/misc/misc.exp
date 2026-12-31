@@ -55,6 +55,13 @@ test_c_only_bsv SparseRF
 # Test that we correctly handle a renamed default clock
 test_c_only_bsv ClkTest
 
+# Test that we find the default clock when its port is named by a prefix,
+# and when the default clock shares its schedule with a clock argument
+# Bound simulation by time in case the clock never ticks.
+foreach top {ClkPrefix ClkFamilyArg} {
+    test_c_only_bsv_modules_options $top {} {} {} {} {} {-c {sim runto 100}}
+}
+
 # Test that we generate correct code for a module with
 # multiple identically named defs in different instances,
 # only some of which are inlined into the schedule function.
