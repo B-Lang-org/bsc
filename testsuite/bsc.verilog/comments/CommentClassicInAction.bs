@@ -1,0 +1,15 @@
+package CommentClassicInAction where
+
+-- A doc pragma is not accepted in an action block
+
+{-# properties mkCommentClassicInAction = { verilog } #-}
+mkCommentClassicInAction :: Module Empty
+mkCommentClassicInAction =
+  module
+    r :: Reg Bool <- mkRegU
+    rules
+      "flip": when True ==>
+        action
+          {-# doc = "This is not an instance" #-}
+          x :: Bool <- return (not r)
+          r := x

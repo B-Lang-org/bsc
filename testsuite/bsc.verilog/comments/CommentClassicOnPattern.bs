@@ -1,0 +1,10 @@
+package CommentClassicOnPattern where
+
+-- A doc pragma needs the instance name of a variable binding
+
+{-# properties mkCommentClassicOnPattern = { verilog } #-}
+mkCommentClassicOnPattern :: Module Empty
+mkCommentClassicOnPattern =
+  module
+    {-# doc = "This binding has no name" #-}
+    _ :: Reg Bool <- mkRegU
