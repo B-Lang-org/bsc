@@ -100,6 +100,11 @@ compile_pass StructLit_QualImp_QualField.bs
 # And for struct patterns
 compile_pass StructPat_QualImp_QualField.bs
 
+# A constructor with more than one argument is built and matched,
+# when imported qualified
+compile_object_pass ConMultiArg_QualImp_Sub.bs
+test_c_veri ConMultiArg_QualImp
+
 # --
 
 # Test the error when the type is imported qualified
