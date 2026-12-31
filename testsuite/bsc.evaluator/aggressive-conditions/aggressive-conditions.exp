@@ -57,10 +57,46 @@ compare_file sysCanLift_DefExp.sched
 
 # -----
 
+# Test that the implicit condition of the second argument of && or || is
+# needed only when the first argument does not decide the result, also when
+# the second argument evaluates to a constant
+compile_verilog_pass AndOrGuardedConst.bs {} {-aggressive-conditions -show-schedule}
+if { $vtest == 1 } {
+compare_file sysAndOrGuardedConst.sched
+}
+
+# -----
+
 # Example for Bug 900
 # XXX Could check the resulting rule predicates to confirm no lifting
 
 compile_verilog_pass CantLift_AVValue_Arg.bsv
 compile_verilog_pass CantLift_AVValue_NoArg.bsv
+
+# -----
+
+# Equal-arm shortcut in IExpand.doIf when the evaluated then arm equals an
+# already-WHNF else expression: the then arm's implicit condition must still
+# be guarded by the branch condition rather than applied unconditionally.
+test_c_veri_bs_modules_options IfEqualArmsGuard {} \
+    "-aggressive-conditions" sysIfEqualArmsGuard.out.expected
+test_c_veri_bs_modules_options IfEqualArmsGuardAttr {} \
+    "-no-aggressive-conditions" sysIfEqualArmsGuard.out.expected
+
+# The same shortcut, checked in the schedule.  Except in rule "lit", the
+# else arms are constructor applications, which are in WHNF as written.
+compile_verilog_pass IfEqualArmsGuardSched.bs {} {-aggressive-conditions -show-schedule}
+if { $vtest == 1 } {
+copy sysIfEqualArmsGuardSched.sched sysIfEqualArmsGuardSched.agg.sched
+compare_file sysIfEqualArmsGuardSched.agg.sched
+}
+
+# Without the flag, only the rule with the attribute is aggressive
+erase IfEqualArmsGuardSched.bo
+compile_verilog_pass IfEqualArmsGuardSched.bs {} {-no-aggressive-conditions -show-schedule}
+if { $vtest == 1 } {
+copy sysIfEqualArmsGuardSched.sched sysIfEqualArmsGuardSched.noagg.sched
+compare_file sysIfEqualArmsGuardSched.noagg.sched
+}
 
 # -----

@@ -4508,9 +4508,14 @@ doIf f@(ICon _ (ICPrim _ PrimIf)) [T t, E cnd, E thn, E els] = do
             eval1 thn
            else do -- evaluate to WHNF and try again
              (ethn, P pthn thn') <- evalUH thn
-             if thn' == els then
-              return (P pthn thn')
-               else do
+             if thn' == els then do
+               -- els is syntactically the WHNF thn', so it adds no top-level
+               -- predicate; implicit conditions inside it are in heap cells
+               -- shared with thn'.  Only pthn belongs to the then arm, so the
+               -- condition is dropped from the value but kept in the predicate.
+               p_if <- pIf ecnd pthn pTrue
+               return (P p_if thn')
+              else do
                 (eels, P pels els') <- evalUH els
                 -- additional equality tests have moved to improveIf
                 when doTraceIf $ traceM("improveIf try: " ++ ppReadable(t,thn',els'))
@@ -4836,7 +4841,11 @@ doAnd2 f as@[E e1, E e2] pe1@(P p1 ie1) = do
     (ee2, P p e2') <- evalUH e2
     case e2' of
       ICon _ (ICInt { iVal = IntLit { ilValue = 0 } }) -> return $ P p iFalse
-      ICon _ (ICInt { iVal = IntLit { ilValue = 1 } }) -> return $ P (pConj p1 p) ie1 -- don't reevaluate
+      ICon _ (ICInt { iVal = IntLit { ilValue = 1 } }) -> do
+          -- don't reevaluate; the second argument's implicit condition
+          -- applies only when the first argument is True (as in walkNF)
+          p_if <- pIf e1 p pTrue
+          return $ P (pConj p1 p_if) ie1
       _ -> bldAp' "PrimBAnd" f [E e1, E ee2] -- e1 and ee2 have the implicit conditions
 
 doAnd2 f as pe = internalError("IExpand.doAnd2 : " ++ ppReadable f ++ ppReadable as ++ ppReadable pe)
@@ -4856,7 +4865,11 @@ doOr2 :: HExpr -> [Arg] -> PExpr -> G PExpr
 doOr2 f as@[E e1, E e2] pe1@(P p1 ie1) = do
     (ee2, P p e2') <- evalUH e2
     case e2' of
-      ICon _ (ICInt { iVal = IntLit { ilValue = 0 } }) -> return $ P (pConj p1 p) ie1 -- don't reevaluate
+      ICon _ (ICInt { iVal = IntLit { ilValue = 0 } }) -> do
+          -- don't reevaluate; the second argument's implicit condition
+          -- applies only when the first argument is False (as in walkNF)
+          p_if <- pIf e1 pTrue p
+          return $ P (pConj p1 p_if) ie1
       ICon _ (ICInt { iVal = IntLit { ilValue = 1 } }) -> return $ P p iTrue
       _ -> bldAp' "PrimBOr" f [E e1, E ee2] -- e1 and ee2 have the implicit conditions
 doOr2 f as pe = internalError("IExpand.doOr : " ++ ppReadable f ++ ppReadable as ++ ppReadable pe)

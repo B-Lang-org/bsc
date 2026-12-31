@@ -1,0 +1,64 @@
+=== Generated schedule for sysAndOrGuardedConst ===
+
+Method schedule
+---------------
+Method: marg
+Ready signal: gb
+Conflict-free: marg
+
+Rule schedule
+-------------
+Rule: andTrue
+Predicate: (! selr) || gb
+Blocking rules: (none)
+
+Rule: orFalse
+Predicate: selr || gb
+Blocking rules: (none)
+
+Rule: andDyn
+Predicate: (! selr) || gb
+Blocking rules: (none)
+
+Rule: orDyn
+Predicate: selr || gb
+Blocking rules: (none)
+
+Rule: andTrueG
+Predicate: crdy && ((! selr) || gb)
+Blocking rules: (none)
+
+Rule: orFalseG
+Predicate: crdy && (selr || gb)
+Blocking rules: (none)
+
+Rule: andTrueN
+Predicate: (s2
+	    ? crdy
+	    : drdy) &&
+	   ((s2
+	     ? ! selr
+	     : (! dr)) ||
+	    gb)
+Blocking rules: (none)
+
+Rule: andFalse
+Predicate: gb
+Blocking rules: (none)
+
+Rule: orTrue
+Predicate: gb
+Blocking rules: (none)
+
+Logical execution order: marg,
+			 andTrue,
+			 orFalse,
+			 andDyn,
+			 orDyn,
+			 andTrueG,
+			 orFalseG,
+			 andTrueN,
+			 andFalse,
+			 orTrue
+
+====================================================

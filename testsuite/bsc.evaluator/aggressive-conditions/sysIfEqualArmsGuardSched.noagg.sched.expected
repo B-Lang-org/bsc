@@ -1,0 +1,48 @@
+=== Generated schedule for sysIfEqualArmsGuardSched ===
+
+Method schedule
+---------------
+Method: marg
+Ready signal: ready
+Conflict-free: marg, mval
+
+Method: mval
+Ready signal: ready
+Conflict-free: marg, mval
+
+Rule schedule
+-------------
+Rule: ctor
+Predicate: ready
+Blocking rules: (none)
+
+Rule: lit
+Predicate: ready
+Blocking rules: (none)
+
+Rule: shared
+Predicate: readyA && readyB
+Blocking rules: (none)
+
+Rule: attrAgg
+Predicate: (! sel) || ready
+Blocking rules: (none)
+
+Rule: attrCons
+Predicate: ready
+Blocking rules: (none)
+
+Rule: avsel
+Predicate: ready
+Blocking rules: (none)
+
+Logical execution order: marg,
+			 mval,
+			 ctor,
+			 lit,
+			 shared,
+			 attrAgg,
+			 attrCons,
+			 avsel
+
+========================================================
