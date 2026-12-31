@@ -43,5 +43,18 @@ link_objects_pass {sysMEValueMethod} sysMEValueMethod
 find_n_strings model_sysMEValueMethod.cxx {DEF_CAN_FIRE_get} 0
 
 # =========================
+# Test that calls of system tasks do not order methods of different clock
+# domains (the schedule of one domain would then refer to the other)
+
+compile_object_pass TaskMethodsTwoDomains.bsv
+link_objects_pass {sysTaskMethodsTwoDomains} sysTaskMethodsTwoDomains
+
+# Test that they do not order a method and a rule either (when the module
+# is a submodule, that could make a cycle with a real order)
+
+compile_object_pass TaskMethodAndRule.bsv
+link_objects_pass {sysTaskMethodAndRule mkTaskMethodAndRule_Sub} sysTaskMethodAndRule
+
+# =========================
 
 }
