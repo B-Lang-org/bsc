@@ -249,12 +249,14 @@ simpleDropEdges :: Id -> (RuleId -> RuleId -> Bool) ->
                    (MethodId, [(UniqueUse, MethodUsers)]) ->
                    Integer -> StkL -> UUGraph -> ErrorMonad (StkL, UUGraph)
 simpleDropEdges moduleId areSimult (mId,uses) rMax st g =
-    if all null droppable || any sameRule rs
+    if null droppable || any sameRule rs
     then errDropEdges mId rMax st g
     else EMWarning warn (st',g')
+    -- Dropping an empty edge would rebuild the same graph indefinitely.
     where droppable = [map fromActionOf w
                        | v <- G.vertices g, v' <- G.neighbors g v,
-                       w <- maybeToList (G.lookup (v,v') g), all isActionOf w]
+                       w@(_:_) <- maybeToList (G.lookup (v,v') g),
+                       all isActionOf w]
           rs = case droppable of
                (xs:_) -> xs
                _      -> internalError "simpleDropEdges: nothing to drop!"
