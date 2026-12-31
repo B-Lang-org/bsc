@@ -8,7 +8,7 @@ import Pragma(isAlwaysRdy, isEnWhenRdy)
 import FileNameUtil(mkCxxName, mkHName)
 import ASyntax(AAbstractInput(..), AIFace(..),
                AExpr(..), AClock(..),
-               aIfaceArgs, aif_name, aIfaceProps)
+               aIfaceArgs, aIfaceResType, aif_name, aIfaceProps, isTupleType)
 import ASyntaxUtil
 import VModInfo(vName_to_id, VPathInfo(..))
 import Wires
@@ -34,10 +34,14 @@ checkSystemCIfc errh flags sim_system = do
         path_desc = ppReadable pathinfo
         path_err = (noPosition,ESystemCWrapperComboPaths path_desc)
     when (not (null paths)) $ bsError errh [path_err]
-    let isBad m@(AIDef {})         = not (null (aIfaceArgs m))
+    let -- a split result has several ports, which the wrapper can't connect
+        isSplit m                  = isTupleType (aIfaceResType m)
+        isBad m@(AIDef {})         = not (null (aIfaceArgs m)) || isSplit m
         isBad m@(AIActionValue {}) = -- we allow ActionValue methods only
-                                     -- if they have no arguments and no enable
+                                     -- if they have no arguments, no enable,
+                                     -- and no split result
                                      not ((null (aIfaceArgs m)) &&
+                                          (not (isSplit m)) &&
                                           (isEnWhenRdy pps (aif_name m)))
         isBad _                    = False
         bad_methods = [ getIdBaseString (aif_name m)

@@ -117,3 +117,14 @@ if {$ctest == 1} {
     copy mkTimescaleTest.out mkTimescaleTest_2.out
     compare_file mkTimescaleTest_2.out mkTimescaleTest_2.out.expected
 }
+
+# The value of a split method result
+if {$ctest == 1} {
+
+    compile_object_pass SplitResult.bsv mkSplitResult
+    link_objects_pass {} mkSplitResult
+
+    sim_output mkSplitResult "-f split.cmd"
+    copy mkSplitResult.out mkSplitResult_split.out
+    compare_file mkSplitResult_split.out mkSplitResult_split.out.expected
+}
