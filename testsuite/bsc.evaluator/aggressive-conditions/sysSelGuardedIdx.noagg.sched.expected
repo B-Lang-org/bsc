@@ -1,0 +1,21 @@
+=== Generated schedule for sysSelGuardedIdx ===
+
+Method schedule
+---------------
+Method: mval
+Ready signal: crdy && rdy0 && rdy1
+Conflict-free: mval, marg
+ 
+Method: marg
+Ready signal: crdy && rdy0 && rdy1
+Conflict-free: mval, marg
+ 
+Rule schedule
+-------------
+Rule: store
+Predicate: crdy && rdy0 && rdy1
+Blocking rules: (none)
+ 
+Logical execution order: mval, marg, store
+
+================================================

@@ -9,6 +9,34 @@ compile_verilog_pass ExpandedBug.bsv "" "+RTS -M384M -RTS"
 
 # -----
 
+# Test that the implicit condition of the condition of an if is needed
+# whichever arm is selected, also when the arms have the same value,
+# under both aggressive and conservative implicit conditions
+compile_verilog_pass IfGuardedCond.bs {} {-aggressive-conditions -show-schedule}
+if { $vtest == 1 } {
+compare_file sysIfGuardedCond.sched
+}
+erase IfGuardedCond.bo
+erase sysIfGuardedCond.sched
+compile_verilog_pass IfGuardedCond.bs {} {-no-aggressive-conditions -show-schedule}
+if { $vtest == 1 } {
+compare_file sysIfGuardedCond.sched sysIfGuardedCond.noagg.sched.expected
+}
+
+# The same for the implicit condition of the index of an array selection
+compile_verilog_pass SelGuardedIdx.bsv {} {-aggressive-conditions -show-schedule}
+if { $vtest == 1 } {
+compare_file sysSelGuardedIdx.sched
+}
+erase SelGuardedIdx.bo
+erase sysSelGuardedIdx.sched
+compile_verilog_pass SelGuardedIdx.bsv {} {-no-aggressive-conditions -show-schedule}
+if { $vtest == 1 } {
+compare_file sysSelGuardedIdx.sched sysSelGuardedIdx.noagg.sched.expected
+}
+
+# -----
+
 # Test that conditions arising from array selection are not lifted
 compile_verilog_pass MethodCondVecSel.bsv {} {-aggressive-conditions}
 if { $vtest == 1 } {
