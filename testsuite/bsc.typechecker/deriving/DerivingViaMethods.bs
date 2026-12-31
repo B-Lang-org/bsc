@@ -1,0 +1,44 @@
+package DerivingViaMethods(sysDerivingViaMethods) where
+
+-- Methods with the class parameter in each position that deriving via
+-- delegates: several arguments, the result, and the argument of a
+-- function argument.
+
+class MyC a where
+  same :: a -> a -> Bool
+  make :: Bool -> a
+  pick :: Bool -> a -> a -> a
+  apply :: (a -> Bool) -> a -> Bool
+
+data W a = W a
+
+instance (Bits a n) => MyC (W a) where
+  same (W x) (W y) = pack x == pack y
+  make b = W (unpack (if b then 0x55 else 0x33))
+  pick b x y = if b then x else y
+  apply f (W x) = f (W x)
+
+-- a type parameter and a constructor with several arguments
+data T p = T (UInt 4) p
+  deriving (Bits)
+  deriving MyC via W
+
+struct S =
+  { x :: UInt 4
+  ; y :: UInt 4
+  } deriving (Bits)
+    deriving MyC via W
+
+sysDerivingViaMethods :: Module Empty
+sysDerivingViaMethods = module
+  rules
+    when True ==> do
+      let a :: T (UInt 4) = make True
+      let b :: T (UInt 4) = make False
+      $display "%h %h" (pack a) (pack b)
+      $display "%b %b" (same a a) (same a b)
+      $display "%h %h" (pack (pick True a b)) (pack (pick False a b))
+      $display "%b %b" (apply (same a) a) (apply (same a) b)
+      let s :: S = make True
+      $display "%h %b" (pack s) (same s (make False))
+      $finish

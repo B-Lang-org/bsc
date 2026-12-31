@@ -581,7 +581,7 @@ getFTCDn (CIclass incoh ps i vs fds atfs useposs) =
 
 getFTDer :: CDeriving -> S.Set Id
 getFTDer (CStock tcs) = S.fromList (map typeclassId tcs)
-getFTDer (CVia tc _) = S.singleton (typeclassId tc)
+getFTDer (CVia tc tgt) = S.fromList [typeclassId tc, tgt]
 
 getVDefIds :: CDefn -> [Id]
 getVDefIds (CValueSign (CDef i _ _)) = [i]

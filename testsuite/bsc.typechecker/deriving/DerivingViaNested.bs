@@ -1,0 +1,18 @@
+package DerivingViaNested() where
+
+-- The class parameter is under another type constructor in the result,
+-- where it cannot be unwrapped: the method would call itself.
+
+class MyC a where
+  flag :: a -> Bool
+  gen :: Maybe a
+
+data W a = W a
+
+instance (Bits a n) => MyC (W a) where
+  flag _ = True
+  gen = Valid (W (unpack 0))
+
+data T = T (Int 8)
+  deriving (Bits)
+  deriving MyC via W

@@ -1,0 +1,6 @@
+checking package dependencies
+compiling DerivingViaRecord.bs
+Error: "DerivingViaRecord.bs", line 15, column 11: (T0000)
+  Illegal deriving: MyC via W: the via target must be a data type with one
+  type parameter and one visible constructor, named like the type, whose only
+  argument is the parameter, with no field name

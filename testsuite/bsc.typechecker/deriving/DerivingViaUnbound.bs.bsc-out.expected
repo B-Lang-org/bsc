@@ -1,0 +1,4 @@
+checking package dependencies
+compiling DerivingViaUnbound.bs
+Error: "DerivingViaUnbound.bs", line 7, column 19: (T0007)
+  Unbound type constructor `NoSuchType'
