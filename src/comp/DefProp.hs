@@ -6,6 +6,7 @@ module DefProp(
 
 import Eval(NFData(..), rnf)
 import PPrint
+import FStringCompat(FString)
 import Id(Id)
 import IType(IType)
 
@@ -26,7 +27,7 @@ data DefProp
   -- FixupDefs to deduplicate lifted dictionaries across packages.  The
   -- three properties are written together, at lift time, and only when
   -- the evidence is coherent and renderable:
-  | DefP_DictRendering String
+  | DefP_DictRendering FString
       -- ^ slot-normalized rendering of the dictionary's own evidence
       -- level: an injective string in which references to other lifted
       -- dictionaries appear as position markers (D0, D1, ...) into the
@@ -60,7 +61,7 @@ defPropsHasNoCSE = elem DefP_NoCSE
 -- slot order), and the referenced types (in slot order).  A dictionary
 -- without a rendering (incoherent, or evidence outside the renderable
 -- shapes) is never deduplicated across packages.
-defPropsDictEvidence :: [DefProp] -> Maybe (String, [Id], [IType])
+defPropsDictEvidence :: [DefProp] -> Maybe (FString, [Id], [IType])
 defPropsDictEvidence props =
     case [ s | DefP_DictRendering s <- props ] of
       [s] -> Just (s,

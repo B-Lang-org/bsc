@@ -10,6 +10,7 @@ import ErrorUtil(internalError)
 import IOUtil(progArgs)
 import Id
 import DefProp(DefProp(..), defPropsDictEvidence)
+import FStringCompat(FString)
 import ISyntax
 import ISyntaxXRef(updateIExprPosition)
 import ISyntaxUtil(iDefsMap, itIsDictType)
@@ -29,7 +30,7 @@ trace_drop_dicts = "-trace-drop-dicts" `elem` progArgs
 -- or evidence outside the renderable shapes) is never merged with
 -- anything but itself.
 data DictEv = DictEv {
-    dev_rendering :: String,
+    dev_rendering :: FString,
     dev_kids :: [Id],
     dev_types :: [IType]
 }

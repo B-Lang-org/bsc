@@ -15,7 +15,7 @@ import IOUtil(progArgs)
 import Util(mapSndM, itos)
 
 import CSyntax
-import FStringCompat(FString)
+import FStringCompat(FString, mkFString)
 import CFreeVars(getPV, getFVE, fvSetToFreeVars)
 import CType
 import Assump
@@ -334,7 +334,7 @@ handleDict incoherent p t e = do
                     else renderEvidence (flags s0) (symt s0) e'
               props = case mev of
                         Nothing -> []
-                        Just (str, kids, tys) -> [ DefP_DictRendering str,
+                        Just (str, kids, tys) -> [ DefP_DictRendering (mkFString str),
                                                    DefP_DictKids kids,
                                                    DefP_DictTypes tys ]
           when (trace_lift_dicts && not incoherent && null props) $ traceM $
