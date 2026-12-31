@@ -251,9 +251,10 @@ iTrExpr' ctx idxs f ts es = do
                 e <- runCSE et
                 let t = iGetType e
                     isBool = t == itBit1
-                if isBool && isT ctx e then
+                    x = ctxExpansion ctx e
+                if isBool && isT ctx x then
                     return iTrue
-                else if isBool && isF ctx e then
+                else if isBool && isF ctx x then
                     return iFalse
                 else
                     return e
@@ -321,8 +322,8 @@ iTrAp ctx (ICon _ (ICPrim _ PrimJoinActions)) _ [e, ICon _ (ICPrim _ PrimNoActio
 -- if c t _             -->  t
 -- if c _ e             -->  e
 iTrAp ctx p@(ICon _ (ICPrim _ PrimIf)) [t] [cnd, thn, els]
-        | isT ctx cnd = (thn, True)
-        | isF ctx cnd = (els, True)
+        | isT ctx x = (thn, True)
+        | isF ctx x = (els, True)
         | eqE thn els = (thn, True)
         | otherwise   = case (t == itBit1, thn, els) of
            (True, ICon _ (ICInt { iVal = IntLit { ilValue = 1 } }), ICon _ (ICInt { iVal = IntLit { ilValue = 0 } })) -> (cnd, True)
@@ -447,6 +448,7 @@ iTrAp ctx p@(ICon _ (ICPrim _ PrimIf)) [t] [cnd, thn, els]
                 (_, ICon _ (ICUndet {}), _) -> (els, True)
 
                 _ -> (IAps p [t] [cnd, thn, els], False)
+  where x = ctxExpansion ctx cnd
 
 -- Boolean optimization
 
@@ -459,13 +461,15 @@ iTrAp ctx p@(ICon _ (ICPrim _ PrimIf)) [t] [cnd, thn, els]
 -- e1 && e2    --> False        IF e1 IMPLIES ~e2
 -- e2 && e1    --> False        IF e2 IMPLIES ~e1
 iTrAp ctx p@(ICon _ (ICPrim _ PrimBAnd)) _ [c1, c2]
-         | isF ctx c1 || isF ctx c2 = (iFalse, True) -- fast special case
+         | isF ctx x1 || isF ctx x2 = (iFalse, True) -- fast special case
          | isUndet c1 || isUndet c2 = (iFalse, True)
-         | implies ctx c1 c2        = (c1, True)
-         | implies ctx c2 c1        = (c2, True)
-         | impliesnot ctx c1 c2     = (iFalse, True)
-         | impliesnot ctx c2 c1     = (iFalse, True)
+         | implies ctx x1 x2        = (c1, True)
+         | implies ctx x2 x1        = (c2, True)
+         | impliesnot ctx x1 x2     = (iFalse, True)
+         | impliesnot ctx x2 x1     = (iFalse, True)
          | otherwise                = (IAps p [] [c1, c2], False)
+  where x1 = ctxExpansion ctx c1
+        x2 = ctxExpansion ctx c2
 
 -- True || e  --> True
 -- e || True  --> True
@@ -477,13 +481,15 @@ iTrAp ctx p@(ICon _ (ICPrim _ PrimBAnd)) _ [c1, c2]
 -- e1 || e2   --> True          IF ~e2 IMPLIES e1
 
 iTrAp ctx p@(ICon _ (ICPrim _ PrimBOr)) _ [c1, c2]
-         | isT ctx c1 || isT ctx c2 = (iTrue, True) -- fast special case
+         | isT ctx x1 || isT ctx x2 = (iTrue, True) -- fast special case
          | isUndet c1 || isUndet c2 = (iTrue, True)
-         | implies ctx c2 c1        = (c1, True)
-         | implies ctx c1 c2        = (c2, True)
-         | notimplies ctx c1 c2     = (iTrue, True)
-         | notimplies ctx c2 c1     = (iTrue, True)
+         | implies ctx x2 x1        = (c1, True)
+         | implies ctx x1 x2        = (c2, True)
+         | notimplies ctx c1 x2     = (iTrue, True)
+         | notimplies ctx c2 x1     = (iTrue, True)
          | otherwise                = (IAps p [] [c1, c2], False)
+  where x1 = ctxExpansion ctx c1
+        x2 = ctxExpansion ctx c2
 
 -- not True           -->  False
 -- not False          -->  True
@@ -494,8 +500,8 @@ iTrAp ctx p@(ICon _ (ICPrim _ PrimBOr)) _ [c1, c2]
 -- not (if c t e)     -->  if c (not t) (not e)
 -- XXX There is no rule for pushing inside dynamic array select/update
 iTrAp ctx p@(ICon _ (ICPrim _ PrimBNot)) _ [c]
-         | isF ctx c = (iTrue, True)
-         | isT ctx c = (iFalse, True)
+         | isF ctx x = (iTrue, True)
+         | isT ctx x = (iFalse, True)
          | otherwise = case expVal c of
               IAps   (ICon _ (ICPrim _ PrimBNot)) _  [e]        -> (e, True)
               IAps   (ICon _ (ICPrim _ PrimBAnd)) _  [e1, e2]   -> iTrAp2 ctx iOr  [] [iTrApExp ctx iNot [] [e1], iTrApExp ctx iNot [] [e2]]
@@ -503,6 +509,7 @@ iTrAp ctx p@(ICon _ (ICPrim _ PrimBNot)) _ [c]
               IAps i@(ICon _ (ICPrim _ PrimIf))  [t] [e1,e2,e3] -> iTrAp2 ctx i [t] [e1, iTrApExp ctx iNot [] [e2], iTrApExp ctx iNot [] [e3]]
               u@(ICon i (ICUndet t k Nothing)) -> (u, True)
               _                                                 -> (IAps p [] [c], False)
+  where x = ctxExpansion ctx c
 
 -- e == e --> True
 iTrAp ctx (ICon _ (ICPrim _ PrimEQ)) _ [e, e'] | e == e' = (iTrue, True)
@@ -1195,18 +1202,12 @@ splitConstExpr _ _ _ = Nothing
 -----------------------------------------------------------------------------
 
 addT :: IExpr a -> Ctx a -> Ctx a
-addT original ctx = --trace ("addT\n" ++ ppReadable (original, ctx, addT' ctx)) $
-                addT' ctx
-  where addT' (Ctx vs be m) = Ctx (addEqs expanded vs) (bAddFacts factsToAdd be) m
-        expanded = ctxExpand ctx original
-        -- the cached facts of a def, or of its negation as addF builds it
-        factsToAdd =
-            case original of
-              IAps (ICon _ (ICPrim _ PrimBNot)) _ [ref]
-                | Just entry <- lookupCtxExpansion ctx ref -> ce_addFalseFacts entry
-              _ | Just entry <- lookupCtxExpansion ctx original -> ce_trueFacts entry
-              _ -> bFacts expanded
-        addEqs (IAps (ICon _ (ICPrim _ PrimEQ)) _ [i, ICon _ (ICInt { iVal = IntLit { ilValue = v } })]) vs = M.insert i v vs
+addT e ctx = addExpansion (ctxExpansion ctx e) ctx
+
+-- addT, for an operand already expanded
+addExpansion :: Expansion a -> Ctx a -> Ctx a
+addExpansion x (Ctx vs0 be m) = Ctx (addEqs (ex_expr x) vs0) (bAddFacts (ex_trueFacts x) be) m
+  where addEqs (IAps (ICon _ (ICPrim _ PrimEQ)) _ [i, ICon _ (ICInt { iVal = IntLit { ilValue = v } })]) vs = M.insert i v vs
         -- XXX case for when the const is on the left?
         -- XXX case for (e1 == e2), when e1 or e2 exists in the set, add the other as the same val
         addEqs (IAps (ICon _ (ICPrim _ PrimBAnd)) _ [e1, e2]) vs = addEqs e1 (addEqs e2 vs)
@@ -1234,7 +1235,7 @@ expandWith :: ExpMap a -> IExpr a -> IExpr a
 expandWith m (IAps e ts es) = IAps e ts (map (expandWith m) es)
 expandWith m (ICon i (ICValue { iValDef = e@(IAps (ICon _ (ICPrim _ p)) _ _ )}))
     | isAndOrCmp p = case M.lookup i m of
-                       Just entry -> ce_expr entry
+                       Just entry -> ex_expr entry
                        Nothing -> expandWith m e
 expandWith _ e = e
 
@@ -1248,7 +1249,7 @@ expandWithStrict m (IAps e ts es) =
     in  foldr seq (IAps e ts es') es'
 expandWithStrict m (ICon i (ICValue { iValDef = e@(IAps (ICon _ (ICPrim _ p)) _ _ )}))
     | isAndOrCmp p = case M.lookup i m of
-                       Just entry -> ce_expr entry
+                       Just entry -> ex_expr entry
                        Nothing -> expandWithStrict m e
 expandWithStrict _ e = e
 
@@ -1258,35 +1259,44 @@ expandWithStrict _ e = e
 -- A name is entered once and then always means the same def: newExprT
 -- makes a new name for each def, and iTransFixupDefNames, which renames
 -- the defs, builds the map again.  The map lasts for one run of the pass.
-type ExpMap a = M.Map Id (CachedExpansion a)
+type ExpMap a = M.Map Id (Expansion a)
 
-data CachedExpansion a = CachedExpansion {
-        ce_expr           :: IExpr a,   -- expValAndOrCmp of the def
-        ce_trueFacts      :: BFacts a,  -- bFacts ce_expr          (isT, addT)
+data Expansion a = Expansion {
+        ex_expr           :: IExpr a,   -- expValAndOrCmp of the def
+        ex_trueFacts      :: BFacts a,  -- bFacts ex_expr          (isT, addT)
         -- Keep the two false-fact caches separate: addF negates the def
         -- before expansion, so its "not" is always a wrapper, while isF
         -- applies ieNot to the expansion, which can cancel a "not".
         -- BExpr matches facts syntactically, so the two can differ.
-        ce_addFalseFacts  :: BFacts a,  -- bFacts (not ce_expr)    (addF)
-        ce_testFalseFacts :: BFacts a   -- bFacts (ieNot ce_expr)  (isF)
+        ex_addFalseFacts  :: BFacts a,  -- bFacts (not ex_expr)    (addF)
+        ex_testFalseFacts :: BFacts a   -- bFacts (ieNot ex_expr)  (isF)
     }
 
--- The cache entry for a def, given its expansion.
-mkCachedExpansion :: IExpr a -> CachedExpansion a
-mkCachedExpansion x =
-    CachedExpansion { ce_expr = x,
-                      ce_trueFacts = bFacts x,
-                      ce_addFalseFacts = bFacts (IAps iNot [] [x]),
-                      ce_testFalseFacts = bFacts (ieNot x) }
+-- The facts of an operand or a def, given its expansion.
+mkExpansion :: IExpr a -> Expansion a
+mkExpansion x =
+    Expansion { ex_expr = x,
+                ex_trueFacts = bFacts x,
+                ex_addFalseFacts = bFacts (IAps iNot [] [x]),
+                ex_testFalseFacts = bFacts (ieNot x) }
 
 -- The cached expansion for a reference to an and/or/cmp CSE def.
-lookupCtxExpansion :: Ctx a -> IExpr a -> Maybe (CachedExpansion a)
+lookupCtxExpansion :: Ctx a -> IExpr a -> Maybe (Expansion a)
 lookupCtxExpansion (Ctx _ _ m) (ICon i (ICValue { iValDef = IAps (ICon _ (ICPrim _ p)) _ _ }))
     | isAndOrCmp p = M.lookup i m
 lookupCtxExpansion _ _ = Nothing
 
-ctxExpand :: Ctx a -> IExpr a -> IExpr a
-ctxExpand (Ctx _ _ m) e = expandWith m e
+-- What the context tests need to know of an operand.  A rule that asks
+-- several questions about an operand makes this once.  It depends only on
+-- the expansion map, which addT and addF do not change.
+ctxExpansion :: Ctx a -> IExpr a -> Expansion a
+ctxExpansion ctx@(Ctx _ _ m) e
+    | Just x <- lookupCtxExpansion ctx e = x
+    -- the negation of a def, as addF builds it
+    | IAps (ICon _ (ICPrim _ PrimBNot)) _ [ref] <- e,
+      Just x <- lookupCtxExpansion ctx ref = new { ex_trueFacts = ex_addFalseFacts x }
+    | otherwise = new
+  where new = mkExpansion (expandWith m e)
 
 ctxWithExpMap :: ExpMap a -> Ctx a -> Ctx a
 ctxWithExpMap m (Ctx vs be _) = Ctx vs be m
@@ -1308,11 +1318,11 @@ expValAndOr (ICon _ (ICValue { iValDef = e@(IAps (ICon _ (ICPrim _ p)) _ _ )})) 
 expValAndOr e = e
 -}
 
-isT :: Ctx a -> IExpr a -> Bool
-isT ctx@(Ctx vs be _) original = --traces ("isT\n" ++ ppReadable (original, expanded, ctx, isT')) $
+isT :: Ctx a -> Expansion a -> Bool
+isT (Ctx vs be _) x = --traces ("isT\n" ++ ppReadable (expanded, isT')) $
                         isT'
-  where expanded = ctxExpand ctx original
-        factsToTest = maybe (bFacts expanded) ce_trueFacts (lookupCtxExpansion ctx original)
+  where expanded = ex_expr x
+        factsToTest = ex_trueFacts x
         isT' =
             bImpliesFacts be factsToTest ||
             case expanded of
@@ -1329,11 +1339,11 @@ isT ctx@(Ctx vs be _) original = --traces ("isT\n" ++ ppReadable (original, expa
             _ -> False
 
 
-isF :: Ctx a -> IExpr a -> Bool
-isF ctx@(Ctx vs be _) original = --traces ("isF\n" ++ ppReadable (original, expanded, ctx, isF')) $
+isF :: Ctx a -> Expansion a -> Bool
+isF (Ctx vs be _) x = --traces ("isF\n" ++ ppReadable (expanded, isF')) $
                         isF'
-  where expanded = ctxExpand ctx original
-        factsToTest = maybe (bFacts (ieNot expanded)) ce_testFalseFacts (lookupCtxExpansion ctx original)
+  where expanded = ex_expr x
+        factsToTest = ex_testFalseFacts x
         isF' =
             bImpliesFacts be factsToTest ||
             case expanded of
@@ -1358,16 +1368,16 @@ isF _ _ = False
 -}
 
 -- a --> b
-implies :: Ctx a -> IExpr a -> IExpr a -> Bool
-implies ctx a b = isT (addT a ctx) b
+implies :: Ctx a -> Expansion a -> Expansion a -> Bool
+implies ctx a b = isT (addExpansion a ctx) b
 
 -- ~a --> b
-notimplies :: Ctx a -> IExpr a -> IExpr a -> Bool
+notimplies :: Ctx a -> IExpr a -> Expansion a -> Bool
 notimplies ctx a b = isT (addF a ctx) b
 
 -- a --> ~b
-impliesnot :: Ctx a -> IExpr a -> IExpr a -> Bool
-impliesnot ctx a b = isF (addT a ctx) b
+impliesnot :: Ctx a -> Expansion a -> Expansion a -> Bool
+impliesnot ctx a b = isF (addExpansion a ctx) b
 
 -----------------------------------------------------------------------------
 
@@ -1573,7 +1583,7 @@ newExprT t e = do
             emap' = case e of
                       IAps (ICon _ (ICPrim _ p)) _ _ | isAndOrCmp p
                         -> let x = expandWithStrict emap e
-                           in  x `seq` M.insert i (mkCachedExpansion x) emap
+                           in  x `seq` M.insert i (mkExpansion x) emap
                       _ -> emap
             !n'   = n + 1
         cmap' `seq` emap' `seq` put $ ts { idNo = n', cse_map = cmap', exp_map = emap' }
@@ -1845,7 +1855,7 @@ iTransFixupDefNames flags = do
       -- evaluated as it is built; they all refer to this one version.)
       new_expmap =
           M.fromList
-               [ (i, mkCachedExpansion (expandWith new_expmap e))
+               [ (i, mkExpansion (expandWith new_expmap e))
                  | (_, (ICon i (ICValue {}), IDef _ _ e@(IAps (ICon _ (ICPrim _ p)) _ _) _))
                        <- M.toList new_csemap
                  , isAndOrCmp p ]

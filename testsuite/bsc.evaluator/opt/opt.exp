@@ -73,3 +73,45 @@ if { $vtest == 1 } {
 #
 compile_verilog_pass ImproveIf_ConUndet_OneCon.bsv {} \
     {-steps-max-intervals 10 -steps-warn-interval 100000 +RTS -K10m -RTS}
+
+# Test the rules of the expression transformation in which one operand of
+# && or ||, or an enclosing condition, decides another operand: by the
+# simulation output, by the reduced expressions in the generated Verilog,
+# and for the merged register writes by the output of the lift stage
+test_c_veri_bsv_modules_options BoolGuards {} {-dlift}
+if { $vtest == 1 } {
+    find_n_strings sysBoolGuards.v {$display("and-implies   %b %b", p && q, p && q)} 1
+    find_n_strings sysBoolGuards.v {$display("and-excludes  %b %b", 1'd0, 1'd0)} 1
+    find_n_strings sysBoolGuards.v {$display("or-implies    %b %b", p || r, p || r)} 1
+    find_n_strings sysBoolGuards.v {$display("or-covers     %b %b", 1'd1, 1'd1)} 1
+    find_n_strings sysBoolGuards.v {$display("unrelated     %b %b", q && r, q || r)} 1
+    find_n_strings sysBoolGuards.v {$display("eq-implies    %b %b", x == 3'd3, x == 3'd3)} 1
+    find_n_strings sysBoolGuards.v {$display("eq-excludes   %b %b %b %b", 1'd0, 1'd0, 1'd0, 1'd0)} 1
+    find_n_strings sysBoolGuards.v {$display("ne-implies    %b %b", x != 3'd4, x != 3'd4)} 1
+    find_n_strings sysBoolGuards.v {$display("ne-covers     %b %b %b %b", 1'd1, 1'd1, 1'd1, 1'd1)} 1
+    find_n_strings sysBoolGuards.v {$display("if-decided    %d %d", p ? 2'd1 : 2'd3, q ? 2'd3 : 2'd2)} 1
+    find_n_strings sysBoolGuards.v {$display("not-decided   %b %b", !p && q, !p || q)} 1
+    find_n_strings sysBoolGuards.v {$display("if-and-imp    %b %b", x == 3'd3, x == 3'd4)} 1
+    find_n_strings sysBoolGuards.v {$display("if-and-exc    %b %b", 1'd0, 1'd0)} 1
+    find_n_strings sysBoolGuards.v {$display("if-or-imp     %b %b", x == 3'd3, x != 3'd4)} 1
+    find_n_strings sysBoolGuards.v {$display("if-or-cov     %b %b", 1'd1, 1'd1)} 1
+    find_n_strings sysBoolGuards.v {assign orFlag$D_IN = state != 3'd2 ;} 1
+    find_n_strings sysBoolGuards.v {assign andFlag$D_IN = state == 3'd2 ;} 1
+    find_n_strings sysBoolGuards.v {assign andImp$D_IN = x == 3'd3 ;} 1
+    find_n_strings sysBoolGuards.v {assign andExc$D_IN = 1'd0 ;} 1
+    find_n_strings sysBoolGuards.v {assign andExc2$D_IN = 1'd0 ;} 1
+    find_n_strings sysBoolGuards.v {assign orImp$D_IN = x == 3'd3 ;} 1
+    find_n_strings sysBoolGuards.v {assign orCov$D_IN = 1'd1 ;} 1
+    find_n_strings sysBoolGuards.v {assign orCov2$D_IN = 1'd1 ;} 1
+    # Later stages repeat these reductions, so only the output of the lift
+    # stage shows that the expression transformation made them
+    set lifted [make_bsc_vcomp_output_name BoolGuards.bsv]
+    find_n_strings $lifted {andImp (PrimEQ} 1
+    find_n_strings $lifted {andFlag (PrimEQ} 1
+    find_n_strings $lifted {andExc 0} 1
+    find_n_strings $lifted {andExc2 0} 1
+    find_n_strings $lifted {orImp (PrimEQ} 1
+    find_n_strings $lifted {orFlag (PrimBNot (PrimEQ} 1
+    find_n_strings $lifted {orCov 1} 1
+    find_n_strings $lifted {orCov2 1} 1
+}
