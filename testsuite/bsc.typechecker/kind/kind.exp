@@ -149,3 +149,10 @@ compile_fail_error DataConstrOfNoArgsAppliedToMultipleArgs.bsv T0143
 compare_file [make_bsc_output_name DataConstrOfNoArgsAppliedToMultipleArgs.bsv]
 
 # ----------
+
+# A top-level definition that leaves a type variable of string kind or of
+# kind * -> * undetermined is reported as ambiguous
+compile_fail_error UnconstrainedStrKind.bs T0033
+compile_fail_error UnconstrainedFunKind.bs T0033
+
+# ----------

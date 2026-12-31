@@ -2882,7 +2882,13 @@ evalStaticOp e resultType handler =
 evalStaticOp' :: Bool -> Bool -> Bool ->
                  HExpr -> IType ->
                  (HExpr -> (HPred, HExpr) -> G PExpr) -> G PExpr
-evalStaticOp' doUH doBK doUndet e resultType handler = do
+evalStaticOp' = evalStaticOpArr Nothing
+
+{-# INLINE evalStaticOpArr #-}
+evalStaticOpArr :: Maybe (G PExpr) -> Bool -> Bool -> Bool ->
+                   HExpr -> IType ->
+                   (HExpr -> (HPred, HExpr) -> G PExpr) -> G PExpr
+evalStaticOpArr mArrFallback doUH doBK doUndet e resultType handler = do
   (ee, pe@(P p e')) <-
       -- for some array ops, we don't want to force the array (in evalUH)
       if doUH
@@ -2900,8 +2906,8 @@ evalStaticOp' doUH doBK doUndet e resultType handler = do
 
     -- found dynamic expression
     IAps f@(ICon _ (ICPrim _ PrimIf)) [t] [cnd, thn, els] -> do
-      P pthn thn' <- evalStaticOp' doUH doBK doUndet thn resultType handler
-      P pels els' <- evalStaticOp' doUH doBK doUndet els resultType handler
+      P pthn thn' <- evalStaticOpArr mArrFallback doUH doBK doUndet thn resultType handler
+      P pels els' <- evalStaticOpArr mArrFallback doUH doBK doUndet els resultType handler
       when doTraceIf $ traceM("evalStaticOp: improveIf try: " ++ ppReadable (t,thn',els'))
       (e'', _) <- improveIf f resultType cnd thn' els'
       when doTraceIf $ traceM("evalStaticOp: improveIf result: " ++ ppReadable e'')
@@ -2910,7 +2916,7 @@ evalStaticOp' doUH doBK doUndet e resultType handler = do
     IAps ic@(ICon _ (ICPrim _ PrimArrayDynSelect))
              [_, ITNum idx_sz] [arr_e, idx_e] -> do
       addPredG p $
-          evalStaticOpInArray' doUH doBK doUndet
+          evalStaticOpInArray' mArrFallback doUH doBK doUndet
                                ic idx_e idx_sz arr_e resultType handler
 
 {-
@@ -2927,7 +2933,7 @@ evalStaticOp' doUH doBK doUndet e resultType handler = do
     -- push inside book-keeping operators
     IAps f@(ICon _ (ICPrim _ PrimSetSelPosition)) [ty] [e_pos, e_res]
       | doBK -> do
-      P p_res e_res' <- evalStaticOp' doUH doBK doUndet e_res resultType handler
+      P p_res e_res' <- evalStaticOpArr mArrFallback doUH doBK doUndet e_res resultType handler
       let p' = pConj p p_res
       -- try reapplying the prim, in case it can apply now
       addPredG p' $
@@ -2950,11 +2956,11 @@ evalStaticOp' doUH doBK doUndet e resultType handler = do
         _ -> return res
 
 {-# INLINE evalStaticOpInArray' #-}
-evalStaticOpInArray' :: Bool -> Bool -> Bool ->
+evalStaticOpInArray' :: Maybe (G PExpr) -> Bool -> Bool -> Bool ->
                         HExpr -> HExpr -> Integer ->
                         HExpr -> IType ->
                         (HExpr -> (HPred, HExpr) -> G PExpr) -> G PExpr
-evalStaticOpInArray' doUH doBK doUndet
+evalStaticOpInArray' mArrFallback doUH doBK doUndet
                      ic idx_e idx_sz arr_e resultType handler = do
   -- doUH doesn't apply here
   (_, P arr_p arr_e') <- evalUH arr_e
@@ -2970,15 +2976,17 @@ evalStaticOpInArray' doUH doBK doUndet
         let cells = Array.elems arr
             mapFn (ArrayCell ref_p ref_r) = do
                 let ref_e = IRefT elem_ty ref_p S.empty ref_r
-                ref_pe' <- evalStaticOp' doUH doBK doUndet
-                                         ref_e resultType handler
+                ref_pe' <- evalStaticOpArr mArrFallback doUH doBK doUndet
+                                           ref_e resultType handler
                 return (pExprToHExpr ref_pe')
         cell_es' <- mapM mapFn cells
         (e', _) <- improveDynSel ic idx_e idx_sz
                         arr_i arr_ty' (Array.bounds arr) cell_es'
         return $ P arr_p e'
-    _ -> internalError ("evalStaticOpInArray': fall through: " ++
-                        ppReadable arr_e')
+    _ -> case mArrFallback of
+           Just fb -> addPredG arr_p fb
+           Nothing -> internalError ("evalStaticOpInArray': fall through: " ++
+                                     ppReadable arr_e')
 
 -- Evaluate an expression to WHNF
 -- WHNF can involve top level suspended primitives (handled later by handlePrim)
@@ -3336,7 +3344,7 @@ conAp' _ (ICIs { conTagInfo = cti }) i as =
               ty = itBit1
           evalStaticOp' True True False e ty (doIs i tys cti)
       _ -> internalError ("conAp': ICIs: " ++ ppReadable (mkAp i as))
-conAp' c (ICOut { iConType = outty, conTagInfo = cti }) o as = do
+conAp' c (ICOut { iConType = outty, conTagInfo = cti, outCont = Nothing }) o as = do
     case dropT as of
       E e : as' -> do
           let tys = takeT as
@@ -3352,6 +3360,29 @@ conAp' c (ICOut { iConType = outty, conTagInfo = cti }) o as = do
 -}
           evalStaticOp' True True False e resType (doOut o c tys ty cti as')
       _ -> internalError ("conAp': ICOut: " ++ ppReadable (mkAp o as))
+conAp' c (ICOut { iConType = outty, conTagInfo = cti, outCont = Just n }) o as = do
+    let tys = takeT as
+        expectedTyArgs = countForalls outty
+        countForalls (ITForAll _ _ body) = 1 + countForalls body
+        countForalls _ = 0
+        residualType ty [] = ty
+        residualType (ITForAll v _ body) (T ta : rest) =
+            residualType (tSubst v ta body) rest
+        residualType (ITAp (ITAp arr _) res) (E _ : rest)
+            | arr == itArrow = residualType res rest
+        residualType ty rest =
+            internalError ("IExpand.conAp' ICOut residualType: " ++ ppReadable (ty, rest))
+    case dropT as of
+      E e : E k : rest | length tys == expectedTyArgs -> do
+          outty' <- instFunType outty tys
+          let rTy = case outty' of
+                      ITAp _ (ITAp _ rt) -> rt
+                      _ -> internalError ("IExpand.conAp' ICOut cont: " ++ ppReadable outty')
+              resType = residualType rTy rest
+              dynErr = errG (getPosition c, EDynamicRefinedMatch (pfpString c))
+          evalStaticOpArr (Just dynErr) True True False e resType
+              (doOutCont c n rTy cti k rest)
+      _ -> bldAp' "ICOut-partial" o as
 conAp' c (ICSel { iConType = selty, selNo = n }) sel as = do
     case dropT as of
       E e : as' -> do
@@ -3416,7 +3447,12 @@ conAp' _ (ICPrim _ PrimSeq) _ (T _ : T _ : E e1 : E e2 : as) = do
 
 -- implicit-condition strictness
 conAp' _ (ICPrim _ PrimSeqCond) _ as0@(T t1 : T _ : E e1 : E e2 : as) = do
-   when (not (isAbstractType t1)) $
+   -- A "data ... where" type also has the representation ConcPrim;
+   -- getBuriedPreds visits the fields of its constructors.
+   let isDataType = case getITypeSort t1 of
+                      Just (TIdata {}) -> True
+                      _ -> False
+   when (not (isAbstractType t1 || isDataType)) $
      internalError ("PrimSeqCond not abstract: " ++ ppReadable as0)
    -- unheap to make sure we get the full implicit condition
    -- forcing bit-arrays is a nice side effect
@@ -3616,6 +3652,36 @@ conAp' i (ICPrim _ PrimStringOf) _ [T (ITStr s), _] =
 -- stringOf, for non-expanded type operators
 -- errors here because we handle it in evalAp'
 conAp' i (ICPrim _ PrimStringOf) _ [T t, _] = internalError ("PrimStringOf unsimplified: " ++ ppReadable t)
+
+-- cmpNat, comparing two concrete numeric types and returning a NatCmp witness
+conAp' i (ICPrim primTy PrimCmpNat) _ (T ta0 : T tb0 : rest) = do
+    norm <- getTypeNormalizerC
+    let ta = changedOrId norm ta0
+        tb = changedOrId norm tb0
+    case (ta, tb) of
+      (ITNum a, ITNum b) ->
+          let con = if a < b then idNatLt else if a == b then idNatEq else idNatGt
+              resIT = instPrim2 primTy ta tb
+          in  evalCExpr "PrimCmpNat" (CCon con []) resIT rest
+      -- a ground type operator without a value, such as TDiv 1 0
+      (ITNum _, _) -> errG (getPosition i, ETypeArgNoValue "cmpNat" (ppString tb))
+      _            -> errG (getPosition i, ETypeArgNoValue "cmpNat" (ppString ta))
+conAp' _ (ICPrim _ PrimCmpNat) fe as = bldAp' "PrimCmpNat" fe as
+
+-- eqStr, comparing two concrete string types and returning a StrEq witness
+conAp' i (ICPrim primTy PrimEqStr) _ (T ta0 : T tb0 : rest) = do
+    norm <- getTypeNormalizerC
+    let ta = changedOrId norm ta0
+        tb = changedOrId norm tb0
+    case (ta, tb) of
+      (ITStr a, ITStr b) ->
+          let con = if a == b then idStrSame else idStrDiff
+              resIT = instPrim2 primTy ta tb
+          in  evalCExpr "PrimEqStr" (CCon con []) resIT rest
+      -- a ground type operator without a value, such as TNumToStr (TSub 0 1)
+      (ITStr _, _) -> errG (getPosition i, ETypeArgNoValue "eqStr" (ppString tb))
+      _            -> errG (getPosition i, ETypeArgNoValue "eqStr" (ppString ta))
+conAp' _ (ICPrim _ PrimEqStr) fe as = bldAp' "PrimEqStr" fe as
 
 -- typeOf needs to expand type operators like SizeOf that are implemented via
 -- synonym-expansion - no other synonyms should survive in the evaluator
@@ -4252,6 +4318,37 @@ conAp' _ ac@(ICLazyArray {}) f as = do
 conAp' _ c e as = internalError ("conAp':\n" ++ show c ++ "\n" ++ ppReadable (mkAp e as))
 
 
+-- The implicit conditions of the fields that the user wrote in a payload
+-- struct (the first nEv fields hold dictionaries).
+getPayloadPreds :: Int -> HExpr -> G HPred
+getPayloadPreds nEv payload = do
+  (_, P p e) <- evalUH payload
+  p' <- case e of
+          IAps (ICon _ (ICTuple { })) _ es -> do
+            ps <- mapM getFieldPreds (drop nEv es)
+            return (foldr pConj pTrue ps)
+          IAps (ICon _ (ICPrim _ PrimIf)) _ [cnd, thn, els] -> do
+            pthn <- getPayloadPreds nEv thn
+            pels <- getPayloadPreds nEv els
+            pIf cnd pthn pels
+          _ -> getBuriedPreds e
+  return (pConj p p')
+ where
+  -- A field is visited as primImpCondOf visits a whole value.  A field
+  -- with a polymorphic type or with provisos is skipped, as the ConcPoly
+  -- instance of PrimDeepSeqCond' skips such a field of an ordinary type.
+  getFieldPreds fe = do
+    norm <- getTypeNormalizerC
+    let ft = iGetTypeNorm norm fe
+        ce = CLam (Right id_x) (CApply (CVar idPrimDeepSeqCond) [CVar id_x, CVar id_x])
+    case ft of
+      ITForAll {} -> return pTrue
+      ITAp (ITAp arr dTy) _ | arr == itArrow && isDictIType dTy -> return pTrue
+      _ -> do
+        P pf f <- evalCExpr "PrimSeqCond field" ce (ft `itFun` ft) []
+        (_, P p' _) <- evalUH (mkAp f [E fe])
+        return (pConj pf p')
+
 -- This is like "walkNF" except that it doesn't require the expression
 -- to be fully-evaluated to primitive types.  It is used to implement
 -- impCondOf, which can be called on expressions of non-primitive type.
@@ -4340,6 +4437,13 @@ getBuriedPreds (IAps ic@(ICon i_sel (ICSel { })) ts1 [e])
     | (i_sel == idAVValue_ || i_sel == idAVAction_) = do
   --traceM("getBuriedPreds: AV sel")
   getBuriedPreds e
+-- A constructor of a "data ... where" type keeps its fields in a payload
+-- struct, and the type has no Generic structure (its representation is
+-- ConcPrim).  So the fields that primDeepSeqCond visits for an ordinary
+-- type are visited here, where the hidden types are known.
+getBuriedPreds (IAps (ICon _ (ICCon { })) _ [payload])
+  | Just (TIstruct (SDataCon _ _ (Just nEv)) _) <- getITypeSort (iGetType payload) =
+  getPayloadPreds nEv payload
 getBuriedPreds e@(ICon _ _) = do
   --traceM("getBuriedPreds: con: e = " ++ ppReadable e ++ show e)
   return pTrue
@@ -4609,17 +4713,33 @@ improveIf f t cnd
 -}
 
 -- push if improvement inside matching constructors
+-- (require identical type arguments when existential parameters are present so
+-- constructors carrying distinct payload types, e.g. Exact (Bit 8) vs
+-- Exact (Bit 16), stay unmerged)
 improveIf f t cnd (IAps (ICon i1 c1@(ICCon {conTagInfo = cti1})) ts1 es1)
-                  (IAps (ICon i2 c2@(ICCon {conTagInfo = cti2})) ts2 es2) | conNo cti1 == conNo cti2
-                                                           -- need to check that constructor numbers match
-                                                           -- because that test is otherwise buried in i1 == i2
-                                                           = do
+                  (IAps (ICon i2 c2@(ICCon {conTagInfo = cti2})) ts2 es2)
+    | conNo cti1 == conNo cti2 && (not hasExArgs || map TKey ts1 == map TKey ts2)
+  -- need to check that constructor numbers match
+  -- because that test is otherwise buried in i1 == i2
+  = do
   when doTraceIf $ traceM ("improveIf ICCon triggered" ++ show i1 ++ show i2)
   argTypes <- (fst . itGetArrows) <$> instFunType (iConType c1) ts1
   when (length argTypes /= length es1 || length argTypes /= length es2) $ internalError ("improveIf Con:" ++ ppReadable (argTypes, es1, es2))
   (es', bs) <- mapAndUnzipM (\(t, e1, e2) -> improveIf f t cnd e1 e2) (zip3 argTypes es1 es2)
   -- unambiguous improvement because the ICCon has propagated out
   return ((IAps (ICon i1 c1) ts1 es'), True)
+  where
+    resArity = length (snd (splitITAp (snd (itGetArrows (dropForAll (iConType c1))))))
+    hasExArgs = length ts1 > resArity
+
+-- Two applications of one constructor that reach this point hide different
+-- types.  They are kept apart here: the last case below merges branches that
+-- are equal as expressions, and that equality skips the kinds of quantified
+-- type variables.
+improveIf f t cnd thn@(IAps (ICon _ (ICCon {conTagInfo = cti1})) _ _)
+                  els@(IAps (ICon _ (ICCon {conTagInfo = cti2})) _ _)
+    | conNo cti1 == conNo cti2
+  = return (mkAp f [T t, E cnd, E thn, E els], False)
 
 -- push if improvement inside structs/tuples
 improveIf f t cnd (IAps (ICon i1 c1@(ICTuple {})) ts1 es1)
@@ -5036,6 +5156,35 @@ doOut out c tys ty cti as ee (p, e) =
         -- otherwise fail
         _ -> internalError ("doOut: " ++ ppReadable (out, e, as))
 
+doOutCont :: Id -> Int -> IType -> ConTagInfo -> HExpr -> [Arg] ->
+             HExpr -> (HPred, HExpr) -> G PExpr
+doOutCont c n rTy cti k rest _ (p, e) =
+    case e of
+        IAps (ICon _ (ICCon { conTagInfo = cti' })) conTys [payload] ->
+            if conNo cti == conNo cti'
+            then let exTys = drop (length conTys - n) conTys
+                 in  addPredG p $ evalAp "outCont C" k (map T exTys ++ (E payload : rest))
+            else unusedResult
+
+        -- A value made from bits has no hidden types and no stored
+        -- dictionaries.  With another constructor's tag the arm is not
+        -- selected; with this constructor's tag it cannot be elaborated.
+        IAps (ICon _ (ICPrim _ PrimChr)) _ [ICon _ (ICInt { iVal = IntLit { ilValue = tag } })]
+            | tag /= conTag cti -> unusedResult
+
+        ICon u (ICUndet { iuKind = uk }) -> do
+            let kind_integer = undefKindToInteger uk
+            addPredG p $ doBuildUndefined rTy (getPosition u) kind_integer rest
+
+        _ ->
+            errG (getPosition c, EDynamicRefinedMatch (pfpString c))
+  where
+    -- The result type can be a function type, so the unused value has to
+    -- be built for the remaining arguments (it cannot be applied to them).
+    unusedResult =
+        addPredG p $
+        doBuildUndefined rTy (getPosition c) (undefKindToInteger UNotUsed) rest
+
 doSel :: HExpr -> Id -> [IType] -> IType -> Integer -> [Arg] ->
          HExpr -> (HPred, HExpr) -> G PExpr
 doSel sel s tys ty n as ee (p, e) =
@@ -5180,6 +5329,12 @@ isIntLit :: Arg -> Bool
 isIntLit (E (ICon _ (ICInt { }))) = True
 isIntLit (T (ITNum _)) = True
 isIntLit _ = False
+
+instPrim2 :: IType -> IType -> IType -> IType
+instPrim2 (ITForAll v1 _ (ITForAll v2 _ body)) ta tb =
+    tSubstBatch (M.fromList [(v1, ta), (v2, tb)]) body
+instPrim2 pt ta tb =
+    internalError ("IExpand.instPrim2: unexpected primitive type: " ++ ppReadable (pt, ta, tb))
 
 evalCExpr :: String -> CExpr -> IType -> [Arg] -> G PExpr
 evalCExpr tag ce it as = do

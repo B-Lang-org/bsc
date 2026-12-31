@@ -1,0 +1,25 @@
+package ConMultiArg_QualImp where
+
+-- Constructors with more than one argument are built and matched through
+-- a qualified import.
+import qualified ConMultiArg_QualImp_Sub
+
+first :: ConMultiArg_QualImp_Sub.Pr -> UInt 8
+first (ConMultiArg_QualImp_Sub.MkPr x b) = if b then x else 0
+
+area :: ConMultiArg_QualImp_Sub.Shape -> UInt 8
+area ConMultiArg_QualImp_Sub.Dot = 0
+area (ConMultiArg_QualImp_Sub.Line n) = n
+area (ConMultiArg_QualImp_Sub.Box w h) = w * h
+
+{-# verilog sysConMultiArg_QualImp #-}
+sysConMultiArg_QualImp :: Module Empty
+sysConMultiArg_QualImp = module
+    rules
+        "r": when True ==> action
+            $display "%0d %0d" (first (ConMultiArg_QualImp_Sub.MkPr 4 True))
+                               (first (ConMultiArg_QualImp_Sub.MkPr 4 False))
+            $display "%0d %0d %0d" (area ConMultiArg_QualImp_Sub.Dot)
+                                   (area (ConMultiArg_QualImp_Sub.Line 7))
+                                   (area (ConMultiArg_QualImp_Sub.Box 3 5))
+            $finish 0

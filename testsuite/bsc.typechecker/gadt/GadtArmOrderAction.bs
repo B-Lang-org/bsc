@@ -1,0 +1,16 @@
+package GadtArmOrderAction where
+
+-- The first arm cannot fix the type of u, and the use of u is inside an
+-- action block.  The second arm fixes that type, so the case typechecks.
+{-# verilog sysGadtArmOrderAction #-}
+sysGadtArmOrderAction :: Module Empty
+sysGadtArmOrderAction = module
+    s :: Reg (Bit 4) <- mkReg 0
+    done :: Reg Bool <- mkReg False
+    let step u = ((case (cmpNat :: NatCmp 5 5) of {
+                      NatEq -> action { s := u; done := True };
+                      NatLt -> s := u;
+                      NatGt -> s := 5 }) :: Action)
+    rules
+        "go": when not done ==> step 3
+        "show": when done ==> action { $display "%0d" s; $finish 0 }

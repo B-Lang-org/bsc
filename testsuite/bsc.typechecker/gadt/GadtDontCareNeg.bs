@@ -1,0 +1,23 @@
+package GadtDontCareNeg where
+
+-- A don't-care value of a where-declared type cannot be inspected: its
+-- constructor is not known during elaboration (S0015).
+data Tag a where
+    KBool :: Bool -> Tag Bool
+    KAny  :: Tag a
+
+f :: Tag Bool -> Bit 8
+f t = case t of
+        KBool b -> if b then 1 else 2
+        KAny -> 3
+
+{-# verilog sysGadtDontCareNeg #-}
+sysGadtDontCareNeg :: Module Empty
+sysGadtDontCareNeg = module
+    c :: Reg Bool <- mkReg False
+    rules
+        "r": when True ==> action
+            let x :: Tag Bool
+                x = if c then _ else KAny
+            $display "%0d" (f x)
+            $finish 0

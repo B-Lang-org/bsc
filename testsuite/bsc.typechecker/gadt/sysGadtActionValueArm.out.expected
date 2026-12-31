@@ -1,0 +1,4 @@
+miss v=0
+hit v=2 depth2=1
+hit v=4 depth2=1
+produced=3 hits=2 misses=1

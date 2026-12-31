@@ -1,0 +1,30 @@
+package GadtImpCondOf where
+
+-- impCondOf on values of where-declared types reports the implicit
+-- conditions of the constructor's fields, as it does for ordinary types.
+import FIFOF
+
+data Tag a where
+    KBit :: Bit 4 -> Tag (Bit 4)
+    KAny :: Tag a
+data Two where
+    MkTwo :: (Bits a sa) => a -> Bool -> Two
+
+{-# verilog sysGadtImpCondOf #-}
+sysGadtImpCondOf :: Module Empty
+sysGadtImpCondOf = module
+    c :: Reg (Bit 4) <- mkReg 0
+    f :: FIFOF (Bit 4) <- mkFIFOF
+    g :: FIFOF Bool <- mkFIFOF
+    rules
+        "enq": when c == 2 ==> f.enq 5
+        "enqg": when c == 4 ==> g.enq True
+        "tick": when True ==> action
+            c := c + 1
+            $display "c=%0d direct=%0d con=%0d sel=%0d two=%0d just=%0d" c
+                (pack (impCondOf f.first))
+                (pack (impCondOf (KBit f.first)))
+                (pack (impCondOf (if c[0:0] == 1 then KBit f.first else KAny)))
+                (pack (impCondOf (MkTwo f.first g.first)))
+                (pack (impCondOf (Just f.first)))
+            if c == 7 then $finish 0 else noAction

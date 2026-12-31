@@ -52,6 +52,8 @@ package Prelude(
         primValueOf,
         primStringOf,
         StringProxy,
+        NatCmp(..), cmpNat,
+        StrEq(..), eqStr,
         _when_,
         primExtract,
         Position__, getStringPosition, setStringPosition, printPosition, noPosition, getEvalPosition,
@@ -3051,6 +3053,25 @@ primitive primValueOf :: Bit n -> Integer
 -- The string value of a string type (wrapped in a proxy type)
 data (StringProxy :: $ -> *) s = StringProxy
 primitive primStringOf :: StringProxy s -> String
+
+-- Type-level numeric comparison and string equality witnesses
+data NatCmp a b where
+    NatLt :: (Add a d b, Add 1 e d, Add 1 _ b) => NatCmp a b
+    NatEq :: NatCmp a a
+    NatGt :: (Add b d a, Add 1 e d, Add 1 _ a) => NatCmp a b
+
+data (StrEq :: $ -> $ -> *) a b where
+    StrSame :: StrEq a a
+    StrDiff :: StrEq a b
+
+primitive primCmpNat :: NatCmp a b
+primitive primEqStr  :: StrEq a b
+
+cmpNat :: NatCmp a b
+cmpNat = primCmpNat
+
+eqStr :: StrEq a b
+eqStr = primEqStr
 
 -- add an implicit condition to an expression
 primitive primWhen :: Bit 1 -> a -> a

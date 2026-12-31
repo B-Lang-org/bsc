@@ -1,0 +1,73 @@
+package MemBanks where
+
+import Vector
+
+interface MemIfc a d =
+    write :: a -> d -> Action
+    read  :: a -> d
+
+-- Fixed-width 16-bit leaf memory macro
+mkRawBank16 :: Module (MemIfc (Bit 2) (Bit 16))
+mkRawBank16 = module
+    cells :: Vector 4 (Reg (Bit 16)) <- replicateM (mkReg 0)
+    interface MemIfc
+        write addr val = (select cells addr) := val
+        read addr = (select cells addr)._read
+
+-- Polymorphic memory backed by zero, one, or striped 16-bit leaf banks
+mkPolyMem :: (Bits d w) => Module (MemIfc (Bit 2) d)
+mkPolyMem =
+    case (cmpNat :: NatCmp w 0) of
+        NatEq -> module
+            interface MemIfc
+                write _ _ = noAction
+                read _ = unpack 0
+        NatLt -> error "unreachable"
+        NatGt -> mkNonZeroMem
+
+mkNonZeroMem :: (Bits d w, Add 1 _ w) => Module (MemIfc (Bit 2) d)
+mkNonZeroMem =
+    case (cmpNat :: NatCmp w 16) of
+        NatLt -> module
+            bank <- mkRawBank16
+            interface MemIfc
+                write addr val = bank.write addr (zeroExtend (pack val))
+                read addr = unpack (truncate (bank.read addr))
+        NatEq -> module
+            bank <- mkRawBank16
+            interface MemIfc
+                write addr val = bank.write addr (pack val)
+                read addr = unpack (bank.read addr)
+        NatGt -> module
+            loBank <- mkRawBank16
+            hiRest <- mkNonZeroMem
+            interface MemIfc
+                write addr val = action
+                    let (hiBits, loBits) = split (pack val)
+                    loBank.write addr loBits
+                    hiRest.write addr hiBits
+                read addr = unpack (hiRest.read addr ++ loBank.read addr)
+
+{-# verilog sysMemBanks #-}
+sysMemBanks :: Module Empty
+sysMemBanks = module
+    step  :: Reg (UInt 2) <- mkReg 0
+    mem0  :: MemIfc (Bit 2) PrimUnit <- mkPolyMem
+    mem6  :: MemIfc (Bit 2) (UInt 6) <- mkPolyMem
+    mem16 :: MemIfc (Bit 2) (Bit 16) <- mkPolyMem
+    mem36 :: MemIfc (Bit 2) (Bit 36) <- mkPolyMem
+    rules
+        "write_phase": when step == 0 ==> action
+            mem0.write 2'd1 ()
+            mem6.write 2'd1 45
+            mem16.write 2'd2 16'hBEEF
+            mem36.write 2'd3 36'h9_CAFE_1234
+            step := 1
+        "read_phase": when step == 1 ==> action
+            let _ = mem0.read 2'd1
+            $display "m6=%0d m16=%0h m36=%0h"
+                (mem6.read 2'd1)
+                (mem16.read 2'd2)
+                (mem36.read 2'd3)
+            step := 2
+            $finish 0

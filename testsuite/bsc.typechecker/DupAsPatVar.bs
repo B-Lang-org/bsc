@@ -1,0 +1,5 @@
+package DupAsPatVar where
+
+-- A variable bound twice in one pattern, the second time by an as-pattern
+f :: (Bool, Bool) -> Bool
+f (x, x@_) = x

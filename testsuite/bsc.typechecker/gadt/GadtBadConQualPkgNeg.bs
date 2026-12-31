@@ -1,0 +1,6 @@
+package GadtBadConQualPkgNeg where
+
+-- A foreign package qualifier on a where-constructor return type must fail
+-- with P0229 even when the unqualified base name and arity match.
+data Maybe a where
+    BadCon :: Bool -> Prelude.Maybe Bool

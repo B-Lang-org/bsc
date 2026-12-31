@@ -1,0 +1,20 @@
+package GadtSealInstanceNeg where
+
+-- The constructor stores the context `Seal KeyTag a`.  The instance
+-- `Seal KeyTag Box` with the dependency k -> v is not evidence that `a` is
+-- `Box` inside the arm: only a stored type equality refines a type.
+data KeyTag = KeyTag
+
+struct Box =
+    bf :: Bool
+
+class Seal k v | k -> v where {}
+instance Seal KeyTag Box where {}
+
+data SealBox a where
+    MkSealBox :: (Seal KeyTag a) => a -> SealBox a
+
+unsealBox :: SealBox a -> Bool
+unsealBox (MkSealBox x) =
+    case x of
+      Box { bf = b } -> b

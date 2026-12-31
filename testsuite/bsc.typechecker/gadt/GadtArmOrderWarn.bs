@@ -1,0 +1,16 @@
+package GadtArmOrderWarn where
+
+-- The first arm is checked again after the other arms have fixed the
+-- result type.  Its warning (a field without a value) is reported once.
+struct P = { a :: Bit 4; b :: Bit 4 }
+
+{-# verilog sysGadtArmOrderWarn #-}
+sysGadtArmOrderWarn :: Module Empty
+sysGadtArmOrderWarn = module
+    s :: Reg (Bit 4) <- mkReg 0
+    rules
+        "r": when True ==>
+            case (cmpNat :: NatCmp 5 5) of
+                NatEq -> let { p = P { a = 3 } } in s := p.a
+                NatLt -> s := 4
+                NatGt -> s := 5

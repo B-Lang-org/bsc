@@ -1,0 +1,4 @@
+package ProvisoAnonPretty where
+
+roundTrip :: (Bits a _, Add 1 _ 8) => a -> a
+roundTrip x = unpack (pack x)

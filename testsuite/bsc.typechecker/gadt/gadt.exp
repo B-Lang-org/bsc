@@ -1,0 +1,139 @@
+# Tests for Classic proviso wildcards, GADTs, existentials, and cmpNat/eqStr
+
+test_c_veri ProvisoAnon
+compile_fail_error ProvisoAnonAmbigNeg.bs T0079
+compile_fail_error ProvisoAnonCaptureNeg.bs T0079
+compile_fail_error ProvisoAnonNestedAmbigNeg.bs T0079
+compile_fail_error ProvisoAnonBaseTypeNeg.bs P0005
+# not in the context of a class declaration; allowed in an instance context
+compile_fail_error ProvisoAnonClassNeg.bs P0005
+compile_pass ProvisoAnonInstance.bs
+
+compile_pass GadtConBuild.bs
+compile_pass GadtConBuildBSV.bsv
+compile_fail_error GadtBadConSigNeg.bs P0229
+compile_fail_error GadtBadConQualPkgNeg.bs P0229
+compile_fail_error GadtEmptyConNamesNeg.bs P0005
+compile_fail_error GadtBadProvisoNonClassNeg.bs T0006
+compile_fail_error GadtBadProvisoArityNeg.bs T0028
+compile_fail_error GadtDeriveEqNeg.bs T0000
+compile_fail_error GadtHiddenEvNeg.bsv T0016
+compile_fail_error GadtRuleCond.bs T0178
+compile_fail_error GadtRuleCondBSV.bsv T0178
+
+test_c_veri GadtEval
+test_c_veri_bsv GadtEvalBSV
+test_c_veri ExistBits
+test_c_veri ExistSameTagIf
+test_c_veri ExistPermuteProvisos
+test_c_veri_bsv GadtBSVStructPat
+test_c_veri GadtAsPat
+test_c_veri TreeSum
+
+compile_object_pass GadtExport.bs
+test_c_veri GadtImport
+compile_object_pass GadtShadowPlainLib.bs
+# with the trace of generated type variables: the split of sibling patterns
+# must not depend on how those variables are named or traced
+compile_pass GadtEdgeCases.bs "-trace-tcvar"
+test_c_veri GadtEdgeCases
+compile_pass_no_warning GadtGhcCases.bs
+test_c_veri GadtGhcCases
+compile_pass GadtFDProvisoArm.bs
+compile_fail_error GadtExRelEscapeNeg.bs T0161
+compile_fail_error GadtSealInstanceNeg.bs T0020
+compile_fail_error GadtGhcWeirdNeg.bs T0175
+compile_fail_error GadtGhcBadSynRetNeg.bs P0229
+
+compile_fail_error GadtDupPatVarNeg.bs T0011
+compile_fail_error GadtDupPatVarRevNeg.bs T0011
+compile_fail_error GadtDupQualGenNeg.bs T0011
+compile_fail_error GadtBSVStructPatEvNeg.bsv T0016
+compile_fail_error GadtEscape.bs T0161
+compile_fail_error GadtScrutUnknown.bs T0177
+compile_fail_error GadtResultUnknown.bs T0175
+compile_fail_error GadtNever.bs T0188
+compile_verilog_fail_error GadtDynSel.bs G0147 1 sysGadtDynSel
+
+# A function-valued arm with the constructor chosen at run time
+test_c_veri GadtArmFnDyn
+
+# A value made from bits: the arm of the constructor with its tag cannot be
+# elaborated; an arm of another constructor is not selected
+compile_verilog_fail_error GadtChrMatchNeg.bs G0147 1 sysGadtChrMatchNeg
+test_c_veri GadtChrOtherTag
+
+# A don't-care value cannot be inspected
+compile_verilog_fail_error GadtDontCareNeg.bs S0015 1 sysGadtDontCareNeg
+
+# An arm uses the contexts of the enclosing definition
+test_c_veri GadtArmEnclosingCtx
+
+# The hidden type variables of a constructor have no name in an arm
+test_c_veri GadtHiddenTyVarName
+compile_fail_error GadtHiddenTyVarScopeNeg.bs T0049
+
+# The result type of a constructor signature with a literal at its head
+compile_fail_error GadtBadConNumHeadNeg.bs P0229
+compile_fail_error GadtBadConStrHeadNeg.bs P0229
+
+# A where-form declaration whose constructors store nothing is an enumeration
+test_c_veri GadtWhereEnum
+
+# Hidden types that differ only in the kind of a quantified variable
+test_c_veri ExistSameTagIfKind
+
+# Constructors with a payload struct through a qualified import
+compile_object_pass GadtQualLib.bs
+test_c_veri GadtQualImport
+
+# Implicit conditions of the fields of a constructor
+test_c_veri GadtImpCondOf
+
+# The result type of a case is not yet known: the order of the arms does
+# not matter, and a case on the right of a bind takes the monad of the block
+test_c_veri GadtArmOrder
+test_c_veri_bsv GadtArmOrderBSV
+test_c_veri GadtArmOrderAction
+# an arm that is checked a second time reports its warning once
+compile_verilog_pass_warning GadtArmOrderWarn.bs T0054 1 sysGadtArmOrderWarn
+test_c_veri GadtModuleBind
+test_c_veri_bsv GadtModuleBindBSV
+test_c_veri_bsv GadtModuleBindStmtBSV
+
+# In a lambda expression, a variable is bound and matched with case
+test_c_veri GadtLambdaCase
+
+# Patterns are refined from left to right
+test_c_veri GadtPatOrder
+compile_fail_error GadtPatOrderNeg.bs T0030
+
+# An ActionValue through the test and the body of a nested refutable arm
+test_c_veri GadtActionValueArm
+
+test_c_veri CmpNat
+test_c_veri_bsv CmpNatBSV
+test_c_veri EqStr
+test_c_veri_bsv EqStrBSV
+compile_fail_error EqStrUnconstrainedNeg.bs T0033
+test_c_veri MemBanks
+if { $vtest == 1 } {
+    compile_verilog_pass SizeZeroReg.bs mkZeroRegMod
+    find_n_strings mkZeroRegMod.v "posedge CLK" 0
+    compile_verilog_pass SizeZeroReg.bs mkEightRegMod
+    find_n_strings mkEightRegMod.v "posedge CLK" 1
+}
+test_c_veri SizeZeroReg
+test_c_veri CmpNatEdge
+# a type argument that has no value
+compile_verilog_fail_error CmpNatNoValueNeg.bs G0146 1 sysCmpNatNoValueNeg
+compile_verilog_fail_error EqStrNoValueNeg.bs G0146 1 sysEqStrNoValueNeg
+
+compile_fail_error GadtScrutNatEqNeg.bs T0177
+compile_fail_error GadtContradictNumNeg.bs T0020
+
+# the packages that the Bluetcl script loads
+compile_pass GadtMixedExBluetcl.bs
+compile_pass GadtWildCon.bs
+compile_pass GadtWhereEnum.bs
+bluetcl_run_compare_pass GadtBluetcl.tcl "" "" {-e /position.*%/s/\[0-9\]/N/g}

@@ -1,0 +1,53 @@
+package ExistSameTagIfKind where
+
+-- Two values of an existential type whose hidden types differ only in the
+-- kind of a quantified variable.  Under a run-time condition the two
+-- constructor applications must not be merged into one.  In the second
+-- pair the two applications also store the same expression.
+type (DropNum :: # -> *) n = Bool
+type (DropStar :: * -> *) a = Bool
+
+struct SNum =
+    fn :: DropNum n -> Bool
+struct SStar =
+    fs :: DropStar a -> Bool
+
+field1 :: Meta m (Meta n (Meta p q)) -> q
+field1 (Meta (Meta (Meta q))) = q
+
+data Box where
+    Hide :: a -> Box
+
+sameAs :: r -> Box -> Bool
+sameAs ref (Hide x) = typeOf x == typeOf ref
+
+data Phantom a = Phantom
+
+boxOf :: r -> Box
+boxOf _ = Hide (Phantom :: Phantom r)
+
+samePhantom :: r -> Box -> Bool
+samePhantom _ (Hide x) = typeOf x == typeOf (Phantom :: Phantom r)
+
+{-# verilog sysExistSameTagIfKind #-}
+sysExistSameTagIfKind :: Module Empty
+sysExistSameTagIfKind = module
+  sel :: Reg Bool <- mkReg True
+  step :: Reg (UInt 2) <- mkReg 0
+  let sn :: SNum
+      sn = SNum { fn = \ _ -> True }
+      ss :: SStar
+      ss = SStar { fs = \ _ -> True }
+  rules
+    "r0": when step == 0 ==> action
+      $display "direct %s" (if typeOf (field1 (from sn)) == typeOf (field1 (from ss)) then "equal" else "different")
+      $display "const n %s" (if sameAs (field1 (from sn)) (Hide (field1 (from sn))) then "same" else "differ")
+      $display "const s %s" (if sameAs (field1 (from sn)) (Hide (field1 (from ss))) then "same" else "differ")
+      $display "sel=1 %s" (if sameAs (field1 (from sn)) (if sel then Hide (field1 (from sn)) else Hide (field1 (from ss))) then "same" else "differ")
+      $display "same payload sel=1 %s" (if samePhantom (field1 (from sn)) (if sel then boxOf (field1 (from sn)) else boxOf (field1 (from ss))) then "same" else "differ")
+      sel := False
+      step := 1
+    "r1": when step == 1 ==> action
+      $display "sel=0 %s" (if sameAs (field1 (from sn)) (if sel then Hide (field1 (from sn)) else Hide (field1 (from ss))) then "same" else "differ")
+      $display "same payload sel=0 %s" (if samePhantom (field1 (from sn)) (if sel then boxOf (field1 (from sn)) else boxOf (field1 (from ss))) then "same" else "differ")
+      $finish 0

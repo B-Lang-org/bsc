@@ -1,0 +1,6 @@
+package ProvisoAnonClassNeg where
+
+-- A wildcard is not allowed in the context of a class declaration: its
+-- parameters have to be named to be determined by the class parameters.
+class (Bits a _) => PackClass a where
+    pc :: a -> Bool

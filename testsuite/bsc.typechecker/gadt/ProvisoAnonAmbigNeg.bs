@@ -1,0 +1,5 @@
+package ProvisoAnonAmbigNeg where
+
+-- Unconstrained wildcard in a Classic proviso is still rejected by T0079.
+bad :: (Eq _) => a -> a
+bad x = x

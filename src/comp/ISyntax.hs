@@ -782,7 +782,7 @@ data IConInfo a =
           -- only used after doing appropriate ICIs, otherwise turns into _,
           --   which is "convenient for some transformations" (_s can be "optimized later")
           -- (used to bind variables in pattern matching)
-        | ICOut { iConType :: IType, conTagInfo :: ConTagInfo  }
+        | ICOut { iConType :: IType, conTagInfo :: ConTagInfo, outCont :: Maybe Int }
           -- tuple constructor
           -- fieldIds names fields of struct that turned into this tuple
         | ICTuple { iConType :: IType, fieldIds :: [Id] }
@@ -915,7 +915,10 @@ cmpC c1 c2 =
         -- on the identifier equality from ICon
         ICCon { iConType = t1 } -> compare t1 (iConType c2)
         ICIs { iConType = t1 } -> compare t1 (iConType c2)
-        ICOut { iConType = t1 } -> compare t1 (iConType c2)
+        ICOut { iConType = t1, outCont = mc1 } ->
+            case c2 of
+              ICOut { iConType = t2, outCont = mc2 } -> compare (t1, mc1) (t2, mc2)
+              _ -> internalError "ISyntax.cmpIConInfo: ICOut"
         ICTuple { iConType = t1 } -> compare t1 (iConType c2)
         ICSel { iConType = t1 } -> compare t1 (iConType c2)
         ICVerilog { iConType = t1, vInfo = s1 } ->
@@ -1186,7 +1189,7 @@ instance PPrint (IExpr a) where
     pPrint d@PDReadable p (ICon i (ICDef _ _)) = ppId d i <> text "="
     pPrint d@PDReadable p (ICon i (ICVerilog { vInfo = vi })) = pparen True $ text "verilog" <+> pPrint d 0 vi
     pPrint d@PDReadable p (ICon i (ICIs _ _)) = ppId d i <> text "?"
-    pPrint d@PDReadable p (ICon i (ICOut _ _)) = text "out" <> ppId d i
+    pPrint d@PDReadable p (ICon i (ICOut _ _ _)) = text "out" <> ppId d i
     pPrint d@PDReadable p (ICon i (ICSel _ _ _)) = text "." <> ppId d i
     pPrint d@PDReadable _ (ICon i (ICPrim _ p)) = text (show p)
     pPrint d@PDReadable _ (ICon i (ICIFace _ _ is)) = ppId d i <> text"{" <> sep (map (pPrint d 10) is) <> text "}"
@@ -1243,7 +1246,7 @@ instance NFData (IConInfo a) where
     rnf (ICForeign x1 x2 x3 x4 x5) = rnf5 x1 x2 x3 x4 x5
     rnf (ICCon x1 x2) = rnf2 x1 x2
     rnf (ICIs x1 x2) = rnf2 x1 x2
-    rnf (ICOut x1 x2) = rnf2 x1 x2
+    rnf (ICOut x1 x2 x3) = rnf3 x1 x2 x3
     rnf (ICTuple x1 x2) = rnf2 x1 x2
     rnf (ICSel x1 x2 x3) = rnf3 x1 x2 x3
     rnf (ICVerilog x1 x2 x3 x4) = rnf4 x1 x2 x3 x4
@@ -1466,7 +1469,7 @@ showTypelessCI (ICPrim {iConType = t, primOp = p}) = "(ICPrim _ " ++ (show p) ++
 showTypelessCI (ICForeign {iConType = t, fName = n, isC = b, foports = f}) = "(ICForeign _ " ++ n ++ " " ++ show b ++ " " ++ (show f) ++ ")"
 showTypelessCI (ICCon {iConType = t, conTagInfo = cti}) = "(ICCon _ " ++ (ppReadable cti) ++ ")"
 showTypelessCI (ICIs {iConType = t, conTagInfo = cti}) = "(ICIs _ " ++ (ppReadable cti) ++ ")"
-showTypelessCI (ICOut {iConType = t, conTagInfo = cti}) = "(ICOut _ " ++ (ppReadable cti) ++ ")"
+showTypelessCI (ICOut {iConType = t, conTagInfo = cti, outCont = mc}) = "(ICOut _ " ++ (ppReadable cti) ++ " " ++ show mc ++ ")"
 showTypelessCI (ICTuple {iConType = t, fieldIds = fs}) = "(ICTuple _ " ++ (show fs) ++ ")"
 showTypelessCI (ICSel {iConType = t, selNo = i, numSel = j}) = "(ICSel _ " ++ (show i) ++ " " ++ (show j) ++ ")"
 showTypelessCI (ICVerilog {iConType = t, isUserImport = ui, vInfo = v, vMethTs = vts}) = "(ICVerilog _ " ++ {--(show v)--} "<vmodinfo>" ++ " [_])"

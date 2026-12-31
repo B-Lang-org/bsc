@@ -1,0 +1,23 @@
+package CmpNatEdge where
+
+-- cmpNat at zero and at values wider than 64 bits; the arms in each order
+cmp :: NatCmp a b -> Bit 2
+cmp NatLt = 0
+cmp NatEq = 1
+cmp NatGt = 2
+
+cmpRev :: NatCmp a b -> Bit 2
+cmpRev NatGt = 2
+cmpRev NatEq = 1
+cmpRev NatLt = 0
+
+{-# verilog sysCmpNatEdge #-}
+sysCmpNatEdge :: Module Empty
+sysCmpNatEdge = module
+    rules
+        "r": when True ==> action
+            $display "%0d %0d %0d" (cmp (cmpNat :: NatCmp 0 0)) (cmp (cmpNat :: NatCmp 0 1)) (cmp (cmpNat :: NatCmp 1 0))
+            $display "%0d %0d %0d" (cmp (cmpNat :: NatCmp (TExp 128) (TExp 128)))
+                                   (cmp (cmpNat :: NatCmp (TExp 128) (TAdd (TExp 128) 1)))
+                                   (cmpRev (cmpNat :: NatCmp (TAdd (TExp 128) 1) (TExp 128)))
+            $finish 0

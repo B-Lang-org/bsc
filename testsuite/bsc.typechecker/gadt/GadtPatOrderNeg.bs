@@ -1,0 +1,11 @@
+package GadtPatOrderNeg where
+
+-- Patterns are refined from left to right: a pattern on the left of the
+-- constructor pattern is checked without its equalities (as in GHC).
+data Expr a where
+    IntLit  :: UInt 8 -> Expr (UInt 8)
+    BoolLit :: Bool -> Expr Bool
+
+eqRev :: a -> Expr a -> Bool
+eqRev 0 (IntLit n) = n == 0
+eqRev _ _ = False

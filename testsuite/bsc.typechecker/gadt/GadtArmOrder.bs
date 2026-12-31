@@ -1,0 +1,25 @@
+package GadtArmOrder where
+
+-- The order of the arms does not decide whether a case typechecks when its
+-- result type is not yet known (here: directly as the body of a rule).
+-- An arm that refines cannot fix that type; another arm can.
+{-# verilog sysGadtArmOrder #-}
+sysGadtArmOrder :: Module Empty
+sysGadtArmOrder = module
+    r :: Reg (Bit 4) <- mkReg 0
+    s :: Reg (Bit 4) <- mkReg 0
+    done :: Reg Bool <- mkReg False
+    rules
+        "strSameFirst": when not done ==>
+            case (eqStr :: StrEq "a" "a") of
+                StrSame -> r := 1
+                StrDiff -> r := 2
+        "natEqFirst": when not done ==>
+            case (cmpNat :: NatCmp 5 5) of
+                NatEq -> s := 3
+                NatLt -> s := 4
+                NatGt -> s := 5
+        "step": when not done ==> done := True
+        "show": when done ==> action
+            $display "%0d %0d" r s
+            $finish 0

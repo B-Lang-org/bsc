@@ -1,0 +1,5 @@
+package GadtBadConSigNeg where
+
+-- Return type has wrong arity for header (expects 1 type argument, got 0): P0229
+data Bad a where
+    Wrong :: Bool -> Bad

@@ -1,0 +1,18 @@
+package GadtGhcWeirdNeg where
+
+-- Unannotated extraction of an existential field whose type is refined by a
+-- sibling GADT sub-pattern attempts to unify the outer inferred result
+-- metavariable inside an active equality scope (T0175).
+data ExpGADT t where
+    ExpByte :: Bit 8 -> ExpGADT (Bit 8)
+
+data Hidden where
+    MkHidden :: ExpGADT t -> ExpGADT t -> Hidden
+
+badWeird :: Hidden -> Bool
+badWeird h0 =
+    let weird1 h =
+          case h of
+            MkHidden (ExpByte _) a -> a
+    in case weird1 h0 of
+         ExpByte _ -> True

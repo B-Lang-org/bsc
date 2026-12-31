@@ -1,0 +1,35 @@
+package GadtPatOrder where
+
+-- Patterns are refined from left to right: the equalities of a constructor
+-- pattern are available to the patterns on its right.
+data Expr a where
+    IntLit  :: UInt 8 -> Expr (UInt 8)
+    BoolLit :: Bool -> Expr Bool
+
+eqDefault :: Expr a -> a -> Bool
+eqDefault (IntLit n) 0 = n == 0
+eqDefault _ _ = False
+
+struct Box =
+    bf :: Bool
+
+data Key a where
+    KeyBox :: Key Box
+    KeyInt :: Key (UInt 8)
+
+unseal :: Key a -> a -> Bool
+unseal KeyBox (Box { bf = b }) = b
+unseal _ _ = False
+
+unsealPair :: (Key a, a) -> Bool
+unsealPair (KeyBox, Box { bf = b }) = b
+unsealPair _ = False
+
+{-# verilog sysGadtPatOrder #-}
+sysGadtPatOrder :: Module Empty
+sysGadtPatOrder = module
+    rules
+        "r": when True ==> action
+            $display "%0d %0d %0d %0d" (pack (eqDefault (IntLit 0) 0)) (pack (eqDefault (BoolLit True) True))
+                     (pack (unseal KeyBox (Box { bf = True }))) (pack (unsealPair (KeyBox, Box { bf = True })))
+            $finish 0

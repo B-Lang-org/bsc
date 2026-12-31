@@ -1,0 +1,5 @@
+package ProvisoAnonBaseTypeNeg where
+
+-- Anonymous _ wildcards are allowed only inside provisos, not in base types.
+bad :: _ -> Bool
+bad _ = True

@@ -1,0 +1,8 @@
+package GadtGhcBadSynRetNeg where
+
+-- A type synonym as the return head of a `data ... where` constructor
+-- signature must be rejected with P0229.
+type RetSyn = BadD Bool
+
+data BadD a where
+    BadC :: RetSyn

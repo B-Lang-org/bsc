@@ -1,0 +1,18 @@
+package GadtExRelEscapeNeg where
+
+class Rel a b | a -> b where {}
+instance Rel Bool Bool where {}
+
+data Ex where
+    MkEx :: (Rel Bool y) => y -> Ex
+
+-- The stored context `Rel Bool y` does not make the hidden type `y` equal to
+-- Bool: an instance is not evidence of an equality for a stored context.
+-- So `sink == y` would let the hidden type escape into the type of `sink`
+-- (T0161).
+bad :: Ex -> Bool
+bad ex =
+    letseq sink = _
+           ok = case ex of
+                  MkEx y -> (sink == y)
+    in  ok && sink

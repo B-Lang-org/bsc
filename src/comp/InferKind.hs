@@ -82,12 +82,24 @@ inferKDefn isPrelTE as (Ctype ik vs ct) = do
     unifyDefAlias i con_k as' mk ct ctk
 inferKDefn isPrelTE as (Cdata { cd_name = ik,
                                 cd_type_vars = vs,
+                                cd_original_summands = ocs,
                                 cd_internal_summands = cs }) = do
     let i = iKName ik
         con_k = mustFindK i as
+        isWhereData = any (\cos -> case cos_con_type cos of Just _ -> True; Nothing -> False) ocs
+        hdrSet = S.fromList vs
     (as', mk) <- unifyDefArgs i con_k vs
     let as'' = map_insertMany as' as
-    mapM_ (\ summand -> kcCTypeStar isPrelTE as'' (cis_arg_type summand)) cs
+        doSummand summand
+          | isWhereData = do
+              let ex_vs = [ v
+                          | v <- S.toList (getFQTyVars (CQType [] (cis_arg_type summand)))
+                          , not (S.member v hdrSet) ]
+              ex_as <- mapM makeAssump ex_vs
+              kcCTypeStar isPrelTE (map_insertMany ex_as as'') (cis_arg_type summand)
+          | otherwise =
+              kcCTypeStar isPrelTE as'' (cis_arg_type summand)
+    mapM_ doSummand cs
     unifyDefStar i con_k as' mk
 inferKDefn isPrelTE as (Cstruct _ _ ik vs fs _) = do
     let i = iKName ik

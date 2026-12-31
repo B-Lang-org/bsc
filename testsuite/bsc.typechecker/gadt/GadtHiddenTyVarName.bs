@@ -1,0 +1,52 @@
+package GadtHiddenTyVarName where
+
+-- A type variable that a constructor hides has no name inside an arm.  A
+-- local type signature that happens to use the spelling of the declaration
+-- has its own variables.
+data Ex where
+    MkEx :: (Bits a sa) => a -> Ex
+
+outer :: Ex -> Bool
+outer (MkEx x) =
+    let inner :: a -> a
+        inner v = v
+    in  inner True
+
+widen8 :: Ex -> Bit 8
+widen8 (MkEx x) =
+    let widen :: (Bits a sa, Add sa k 8) => a -> Bit 8
+        widen v = zeroExtend (pack v)
+    in  widen (5 :: Bit 3)
+
+-- the Prelude declares NatLt with the hidden variables d and e
+viaNat :: Bit n -> Bool
+viaNat x = case (cmpNat :: NatCmp n 8) of
+             NatLt -> let twice :: (d -> d) -> d -> d
+                          twice g v = g (g v)
+                      in  twice not True
+             NatEq -> True
+             NatGt -> False
+
+data Box where
+    Mk :: Bit n -> Box
+
+useBox :: Box -> Bool
+useBox (Mk _) =
+    let ident :: n -> n
+        ident v = v
+    in  ident True
+
+-- a variable of the enclosing signature with the hidden variable's spelling
+-- keeps its meaning inside the arm
+sizeOfOuter :: (Bits b sa) => b -> Ex -> Integer
+sizeOfOuter _ (MkEx x) = valueOf sa
+
+{-# verilog sysGadtHiddenTyVarName #-}
+sysGadtHiddenTyVarName :: Module Empty
+sysGadtHiddenTyVarName = module
+    rules
+        "r": when True ==> action
+            let e = MkEx (0 :: Bit 8)
+            $display "%0d %0d %0d %0d %0d" (pack (outer e)) (widen8 e) (pack (viaNat (0 :: Bit 3)))
+                     (pack (useBox (Mk (0 :: Bit 5)))) (sizeOfOuter (0 :: Bit 3) e)
+            $finish 0

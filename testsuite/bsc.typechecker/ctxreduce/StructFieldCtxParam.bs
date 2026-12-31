@@ -1,0 +1,10 @@
+package StructFieldCtxParam where
+
+-- A context on a field of an ordinary struct that mentions the parameter of
+-- the struct is reduced as before this feature (struct parameters are bound
+-- during context reduction only for the payload struct of a constructor).
+struct PE n =
+    fixedHdr :: (Add 1 n 2) => Bit n -> Bool
+
+use1 :: PE 1 -> Bool
+use1 x = x.fixedHdr (1 :: Bit 1)

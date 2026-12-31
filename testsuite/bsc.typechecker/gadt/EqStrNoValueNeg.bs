@@ -1,0 +1,13 @@
+package EqStrNoValueNeg where
+
+-- eqStr on a string type that has no value (made from a negative number).
+g :: StrEq a b -> Bit 8
+g StrSame = 1
+g StrDiff = 2
+
+{-# verilog sysEqStrNoValueNeg #-}
+sysEqStrNoValueNeg :: Module Empty
+sysEqStrNoValueNeg = module
+    r :: Reg (Bit 8) <- mkReg 0
+    rules
+        "r": when True ==> r := g (eqStr :: StrEq (TNumToStr (TSub 0 1)) "x")

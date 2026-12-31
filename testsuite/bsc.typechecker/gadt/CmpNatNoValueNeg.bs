@@ -1,0 +1,14 @@
+package CmpNatNoValueNeg where
+
+-- cmpNat on a numeric type that has no value (a division by zero).
+f :: NatCmp a b -> Bit 8
+f NatLt = 1
+f NatEq = 2
+f NatGt = 3
+
+{-# verilog sysCmpNatNoValueNeg #-}
+sysCmpNatNoValueNeg :: Module Empty
+sysCmpNatNoValueNeg = module
+    r :: Reg (Bit 8) <- mkReg 0
+    rules
+        "r": when True ==> r := f (cmpNat :: NatCmp (TDiv 1 0) 2)

@@ -1,0 +1,27 @@
+package ExistPermuteProvisos where
+
+-- Existential variables appear in different order between value arguments (a, b)
+-- and written provisos (Bits b n, Bits a m; Eq b, Eq a), exercising wrapper
+-- binder permutation between ce_exist payload order and CDefT quantify order.
+data PackPair where
+    PackIt :: (Bits b n, Bits a m, Eq b, Eq a) => a -> b -> PackPair
+
+bitLen :: (Bits a n) => a -> Integer
+bitLen _ = valueOf n
+
+totalBitsAndSelfEq :: PackPair -> UInt 16
+totalBitsAndSelfEq (PackIt x y) =
+    if (x == x) && (y == y)
+    then fromInteger (bitLen x + bitLen y)
+    else 0
+
+{-# verilog sysExistPermuteProvisos #-}
+sysExistPermuteProvisos :: Module Empty
+sysExistPermuteProvisos = module
+    done :: Reg Bool <- mkReg False
+    rules
+        "run": when not done ==> action
+            let p = PackIt (8'h12 :: Bit 8) (True, 4'hA :: Bit 4)
+            $display "sum=%0d" (totalBitsAndSelfEq p)
+            done := True
+            $finish 0

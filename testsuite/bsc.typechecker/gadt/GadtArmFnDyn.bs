@@ -1,0 +1,35 @@
+package GadtArmFnDyn where
+
+-- An arm whose result is a function, with the constructor chosen at run
+-- time.  The arm that is not selected gives an unused value of the function
+-- type (an unused value cannot be applied to the pending argument).
+data Op where
+    OpXor :: (Bits a 8) => a -> Op
+    OpNot :: Op
+
+apply :: Op -> Bit 8 -> Bit 8
+apply (OpXor k) = \x -> x ^ pack k
+apply OpNot     = \x -> invert x
+
+data Tag a where
+    KBool :: Bool -> Tag Bool
+    KAny  :: Tag a
+
+mkArmFn :: Tag a -> (Bool -> Bool)
+mkArmFn t = case t of { KBool b -> (\x -> b && x); KAny -> (\_ -> False) }
+
+applyArm :: Tag a -> Bool -> Bool
+applyArm t arg = mkArmFn t arg
+
+{-# verilog sysGadtArmFnDyn #-}
+sysGadtArmFnDyn :: Module Empty
+sysGadtArmFnDyn = module
+    cnt :: Reg (Bit 8) <- mkReg 0
+    rules
+        "r": when True ==> action
+            let c = (cnt[0:0] == 1)
+                f = apply (if c then OpXor (3 :: Bit 8) else OpNot)
+                v = applyArm (if c then KBool True else KAny) (cnt[1:1] == 1)
+            $display "%0d %0d" (f cnt) (pack v)
+            cnt := cnt + 1
+            if cnt == 5 then $finish 0 else noAction

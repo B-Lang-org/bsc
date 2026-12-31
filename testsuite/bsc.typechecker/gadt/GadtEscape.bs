@@ -1,0 +1,12 @@
+package GadtEscape where
+
+data SizedBits where
+    Exact :: Bit n -> SizedBits
+
+-- Existential type variable n must not escape into inferred return type (T0161)
+top :: Bool
+top =
+    let bad x =
+            case x of
+                Exact b -> b
+    in  bad (Exact (1'b1 :: Bit 1)) == 1'b1
