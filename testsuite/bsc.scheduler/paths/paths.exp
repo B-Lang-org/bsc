@@ -24,9 +24,29 @@ find_regexp sysMethodEnableToArgMux.v {
 }
 
 # --------------------------------------------------
+# Test that a path to an output port that two value methods share reaches
+# both methods.  The expected output also fixes the order of the methods
+# in the cycle report, which follows the order of the path edges.
+
+compile_verilog_fail_error SharedOutputPortPath.bsv G0032
+compare_file SharedOutputPortPath.bsv.bsc-vcomp-out
+
+# --------------------------------------------------
 # Test that paths through module arguments are detected
 
 compile_verilog_fail_error PortPath.bsv G0032
+
+# Test that a path from one module argument is not taken as a path from
+# the other module arguments
+
+test_veri_only_bsv_modules PortPathUnrelated {mkPortPathUnrelated_Sub}
+
+find_regexp mkPortPathUnrelated_Mid.v {
+// Combinational paths from inputs to outputs:
+//   v -> m
+}
+find_regexp_fail mkPortPathUnrelated_Mid.v {held.* -> m}
+compile_verilog_fail_error InstanceArgLoop.bsv G0032
 
 # --------------------------------------------------
 # Tests for path analysis through split (multi-port) method inputs/outputs.
