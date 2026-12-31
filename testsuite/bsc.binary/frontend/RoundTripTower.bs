@@ -1,0 +1,54 @@
+package RoundTripTower where
+
+-- Types that are shared graphs: T(n) = (T(n-1), T(n-1)), built by n let
+-- bindings.  The two definitions build the same types separately, so the
+-- format 2 writer meets a type both as one heap object, many times, and
+-- as two equal objects (frontend.exp).
+
+dup :: a -> (a, a)
+dup x = (x, x)
+
+ok :: a -> Bool
+ok _ = True
+
+top1 :: Bool
+top1 =
+  let b0 = True
+      b1 = dup b0
+      b2 = dup b1
+      b3 = dup b2
+      b4 = dup b3
+      b5 = dup b4
+      b6 = dup b5
+      b7 = dup b6
+      b8 = dup b7
+      b9 = dup b8
+      b10 = dup b9
+      b11 = dup b10
+      b12 = dup b11
+      b13 = dup b12
+      b14 = dup b13
+      b15 = dup b14
+      b16 = dup b15
+  in  ok b16
+
+top2 :: Bool
+top2 =
+  let c0 = True
+      c1 = dup c0
+      c2 = dup c1
+      c3 = dup c2
+      c4 = dup c3
+      c5 = dup c4
+      c6 = dup c5
+      c7 = dup c6
+      c8 = dup c7
+      c9 = dup c8
+      c10 = dup c9
+      c11 = dup c10
+      c12 = dup c11
+      c13 = dup c12
+      c14 = dup c13
+      c15 = dup c14
+      c16 = dup c15
+  in  ok c16

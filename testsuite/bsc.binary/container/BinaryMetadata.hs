@@ -4,7 +4,7 @@ module Main (main) where
 import Control.Monad (forM_, unless)
 import qualified Data.ByteString.Lazy as BL
 
-import BinData (Bin, decodeStrict, encodeIO)
+import BinData (Bin, decodeStrict, encodeIO, encodeV2)
 import CType (Type(..), TyCon(..), TyVar(..), TISort(..), Kind(..), StructSubType(..))
 import FStringCompat (mkFString)
 import Id (Id, IdProp(..), getIdPosition, getIdProps, mkId, setIdProps)
@@ -23,7 +23,7 @@ checkField name wrap project = do
           let after = observe (decodeStrict (BL.toStrict bytes))
           unless (after == expected) $
             putStrLn (name ++ " " ++ fmt ++ " " ++ show expected ++ " -> " ++ show after)
-  mapM_ checkOne [("bo", encodeIO)]
+  mapM_ checkOne [("bo", encodeIO), ("v2", encodeV2)]
 
 check :: Bin a => String -> (Position -> a) -> (a -> Maybe Position) -> IO ()
 check name wrap project =
