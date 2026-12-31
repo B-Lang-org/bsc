@@ -451,7 +451,14 @@ skipToEOL lf f l ""        = lexerr f l 0 LexMissingNL
 lexLitChar'                :: String -> Maybe (Char, Int, String)
 lexLitChar' ('\\':s)        = lexEsc s
         where
-        lexEsc ('x':s)        = let (n,s') = span isHexDigit s in Just (chr (fromInteger (readN 16 n)), 2+length n, s')
+        -- \x with no hex digits is an error, not '\NUL'.
+        -- Check the code before chr, which fails above 0x10FFFF.
+        lexEsc ('x':s)        = case span isHexDigit s of
+                                  ([], _) -> Nothing
+                                  (n, s') -> let v = hexEscCode n
+                                             in  if isCharCode v
+                                                 then Just (chr (fromInteger v), 2+length n, s')
+                                                 else Nothing
         lexEsc ('n':s)  = Just ('\n', 1, s)
         lexEsc ('t':s)  = Just ('\t', 1, s)
         lexEsc ('r':s)  = Just ('\r', 1, s)
@@ -469,6 +476,16 @@ readN :: Integer -> String -> Integer
 readN radix s =
      foldl1 (\n d -> n * radix + d)
             (map (toInteger . digitToInt) s)
+
+-- The code of a \x escape, for the range check.  Seven digits after the
+-- leading zeros are already out of range, so later digits are not read
+-- and a long escape costs time proportional to its length.
+hexEscCode :: String -> Integer
+hexEscCode ds = readN 16 ('0' : take 7 (dropWhile (== '0') ds))
+
+-- Surrogates have no UTF-8 encoding and cannot round-trip through a .bo file.
+isCharCode :: Integer -> Bool
+isCharCode v = 0 <= v && v <= 0x10FFFF && (v < 0xD800 || v > 0xDFFF)
 
 -- maxexp = 10000 :: Int                -- don't allow exponents greater than this since it would take up too much memory
 

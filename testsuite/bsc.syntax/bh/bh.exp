@@ -131,6 +131,42 @@ compile_fail LexPos_Task.bs
 check_lex_pos LexPos_Task.bs 7 14
 check_lex_pos LexPos_Task.bs 10 14
 
+# Reject invalid scalar values at the opening quote, including values
+# that would wrap to valid characters when converted to a machine word
+# and a surrogate that is written with leading zeros.
+compile_fail_error StringEscTooBig.bs P0001
+check_lex_pos StringEscTooBig.bs 4 4 P0001
+compile_fail_error CharEscTooBig.bs P0000
+check_lex_pos CharEscTooBig.bs 4 4 P0000
+compile_fail_error StringEscWrap.bs P0001
+check_lex_pos StringEscWrap.bs 5 4 P0001
+compile_fail_error CharEscWrap.bs P0000
+check_lex_pos CharEscWrap.bs 5 4 P0000
+compile_fail_error CharEscSurrogate.bs P0000
+check_lex_pos CharEscSurrogate.bs 4 4 P0000
+compile_fail_error StringEscSurrogate.bs P0001
+check_lex_pos StringEscSurrogate.bs 4 4 P0001
+compile_fail_error StringEscZerosSurrogate.bs P0001
+check_lex_pos StringEscZerosSurrogate.bs 5 4 P0001
+# ... and the codes next to those limits are accepted, with or without
+# leading zeros, and have the same values when read back from the .bo file
+compile_pass HexEscRange.bs
+test_c_veri_bs_modules HexEscRangeTest {}
+
+# A \x escape with no hex digits is a lexical error at the literal's
+# position (bsc used to crash with "Prelude.foldl1: empty list")
+compile_fail_error StringEscNoDigits.bs P0001
+check_lex_pos StringEscNoDigits.bs 4 4 P0001
+compile_fail_error CharEscNoDigits.bs P0000
+check_lex_pos CharEscNoDigits.bs 4 4 P0000
+
+# A \x escape with digits gives that character, and the escape counts
+# as many columns as it has characters
+test_c_veri_bs_modules HexEscTest {}
+compile_fail LexPos_HexEsc.bs
+check_lex_pos LexPos_HexEsc.bs 7 30
+check_lex_pos LexPos_HexEsc.bs 10 27
+
 # -----
 
 # Allow _ in numeric literals

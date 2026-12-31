@@ -1,0 +1,5 @@
+package CharEscWrap where
+
+-- 2^64 + 0x41: the low 64 bits are the code of 'A'
+c :: Char
+c = '\x10000000000000041'
