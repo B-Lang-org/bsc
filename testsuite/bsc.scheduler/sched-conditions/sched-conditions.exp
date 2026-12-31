@@ -65,3 +65,61 @@ find_n_warning \
 
 # ---------------
 
+# Rule pairs whose conditions read no common state.  The rule-level tests do
+# not ask the solver about such a pair, so the conflict map must: a condition
+# that can never hold, or conditions over a foreign function, make the pair
+# exclusive.  Each solver has its own form of the query with the conditions
+# of both rules and of both uses, so the tests run with both.
+
+if { $vtest == 1} {
+
+foreach {sfx sat} {{} -sat-yices -STP -sat-stp} {
+
+if {$sfx ne ""} {
+    foreach f {UnsatRule Foreign FalseMethod FalseMethodParent FalseRule FourTerms Mixed
+               Conflict} {
+        copy SchedConds$f.bsv SchedConds$f$sfx.bsv
+    }
+}
+
+# Rule "never" cannot fire, so it does not conflict with rule "other"
+compile_verilog_pass_warning SchedCondsUnsatRule$sfx.bsv G0021 1 {} $sat
+find_n_warning [make_bsc_vcomp_output_name SchedCondsUnsatRule$sfx.bsv] G0010 0
+
+# A foreign predicate and its negation are exclusive
+compile_verilog_pass_no_warning SchedCondsForeign$sfx.bsv {} $sat
+
+# A method that is never ready is conflict-free with every method
+compile_verilog_pass_warning SchedCondsFalseMethod$sfx.bsv G0022 1 {} "-show-schedule $sat"
+find_regexp mkSchedCondsFalseMethod.sched {Conflict-free: m1, m2}
+find_n_warning [make_bsc_vcomp_output_name SchedCondsFalseMethod$sfx.bsv] G0036 0
+
+# ... so a rule of a parent module may call it together with another method
+compile_verilog_pass SchedCondsFalseMethodParent$sfx.bsv {} $sat
+
+# A rule whose condition is False, when kept in the schedule, conflicts with
+# no rule
+compile_verilog_pass_warning SchedCondsFalseRule$sfx.bsv G0021 1 {} "-no-remove-false-rules $sat"
+find_n_warning [make_bsc_vcomp_output_name SchedCondsFalseRule$sfx.bsv] G0036 0
+
+# The query that needs the conditions of both rules and of both uses
+compile_verilog_pass_no_warning SchedCondsFourTerms$sfx.bsv {} $sat
+
+# A rule condition against a use condition of a rule without condition
+compile_verilog_pass_no_warning SchedCondsMixed$sfx.bsv {} $sat
+
+# A real conflict between rules over separate state is still reported
+compile_verilog_pass_warning SchedCondsConflict$sfx.bsv G0010 1 {} $sat
+
+if {$sfx ne ""} {
+    foreach f {UnsatRule Foreign FalseMethod FalseMethodParent FalseRule FourTerms Mixed
+               Conflict} {
+        erase SchedConds$f$sfx.bsv
+    }
+}
+
+}
+
+}
+
+# ---------------
