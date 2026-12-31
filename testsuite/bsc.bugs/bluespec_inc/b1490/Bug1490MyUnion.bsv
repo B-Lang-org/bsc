@@ -6,7 +6,7 @@ typedef union tagged {
    void F;
    } MyBool deriving(Eq,Bits);
 
-typedef 19 Ports;
+typedef 32 Ports;
 
 Integer ports = valueof(Ports);
 

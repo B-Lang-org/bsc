@@ -1,6 +1,6 @@
 import Vector::*;
 
-typedef 21 Ports;
+typedef 32 Ports;
 
 Integer ports = valueof(Ports);
 
