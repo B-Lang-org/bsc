@@ -1,0 +1,7 @@
+# The position that the evaluator reports for several expression forms
+# (the first useful position, else the first position that is not empty)
+
+if {$vtest == 1} {
+compile_verilog_pass EvalPosition.bs sysEvalPosition
+compare_file EvalPosition.bs.bsc-vcomp-out
+}

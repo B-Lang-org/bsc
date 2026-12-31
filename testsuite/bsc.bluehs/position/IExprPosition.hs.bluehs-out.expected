@@ -1,0 +1,44 @@
+isNoPosition, noPosition: True
+isNoPosition, noPosition with the library flag: True
+isNoPosition, the command line: False
+isNoPosition, a useful position: False
+isNoPosition, a library position: False
+scan: useful start, rest not evaluated: "Design.bsv", line 3, column 5
+scan: empty start, useful element, rest not evaluated: "Design.bsv", line 7, column 1
+scan: library start, library, useful, rest not evaluated: "Design.bsv", line 3, column 5
+scan: library start, later library element: "Prelude.bs", line 20, column 4 (library)
+scan: library start, elements without position: "Prelude.bs", line 10, column 2 (library)
+scan: empty start, library, empty, useful: "Design.bsv", line 7, column 1
+scan: flagged empty start, no elements: Unknown position
+scan: empty start, flagged empty element: Unknown position
+lambda: useful binder, body not evaluated: "Design.bsv", line 3, column 5
+lambda: library binder, useful body: "Design.bsv", line 7, column 1
+lambda: library binder, library body: "Prelude.bs", line 10, column 2 (library)
+lambda: library binder, body without position: "Prelude.bs", line 10, column 2 (library)
+lambda: library binder, flagged empty body: "Prelude.bs", line 10, column 2 (library)
+lambda: binder without position, useful body: "Design.bsv", line 3, column 5
+lambda: binder without position, library body: "Prelude.bs", line 20, column 4 (library)
+lambda: binder without position, body without position: Unknown position
+lambda: binder without position, flagged empty body: Unknown position
+lambda: flagged empty binder, useful body: "Design.bsv", line 7, column 1
+lambda: flagged empty binder, body without position: Unknown position
+lambda in a lambda: library binders, useful body: "Design.bsv", line 3, column 5
+type lambda: useful binder, body not evaluated: "Design.bsv", line 7, column 1
+type lambda: library binder, useful body: "Design.bsv", line 3, column 5
+type lambda: binder without position, library body: "Prelude.bs", line 10, column 2 (library)
+type lambda: binder without position, flagged empty body: Unknown position
+application: useful head, arguments not evaluated: "Design.bsv", line 3, column 5
+application: head without position, useful argument, rest not evaluated: "Design.bsv", line 7, column 1
+application: library head, library, useful, rest not evaluated: "Design.bsv", line 3, column 5
+application: library head, library argument, argument without position: "Prelude.bs", line 20, column 4 (library)
+application: head without position, library, empty, library: "Prelude.bs", line 10, column 2 (library)
+application: head and arguments without position: Unknown position
+application: flagged empty head, no arguments: Unknown position
+application: the head is a lambda with a library binder: "Design.bsv", line 7, column 1
+heap reference: no stamp: Unknown position
+heap reference: one useful stamp: "Design.bsv", line 3, column 5
+heap reference: one library stamp: "Prelude.bs", line 10, column 2 (library)
+heap reference: one flagged empty stamp: Unknown position
+heap reference: two useful stamps: "Design.bsv", line 3, column 5
+heap reference: two library stamps: "Prelude.bs", line 10, column 2 (library)
+heap reference: library stamp, then useful stamp: "Stamps.bsv", line 2, column 1

@@ -1,0 +1,14 @@
+# Tests of the position of an expression through bluehs scripts, which run
+# only if bluehs is installed (with "make install-bluehs")
+
+# Needed to initialize $bluehs when checking locally
+bsc_initialize
+
+if { ! [file exists "$bluehs"] } {
+    note "bluehs is NOT available"
+} else {
+
+# ISyntax.getIExprPosition, Position.firstPosWith and Position.isNoPosition
+bluehs_run_compare_pass IExprPosition.hs
+
+}

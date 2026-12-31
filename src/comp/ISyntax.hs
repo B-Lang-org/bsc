@@ -1321,15 +1321,14 @@ isPassThroughOp i = (i == idBit) ||
 -- only term-side Ids and heap-ref stamps are consulted.
 getIExprPosition :: IExpr a -> Position
 
-getIExprPosition (ILam i _ e) =
-    firstPos [getIdPosition i, getIExprPosition e]
+getIExprPosition (ILam i _ e) = posIdThenExpr i e
 
 getIExprPosition (IAps e _ es) =
-    firstPos (getIExprPosition e : map getIExprPosition es)
+    firstPosWith getIExprPosition (getIExprPosition e) es
 
 getIExprPosition (IVar i) = getIdPosition i
 
-getIExprPosition (ILAM i _ e) = firstPos [getIdPosition i, getIExprPosition e]
+getIExprPosition (ILAM i _ e) = posIdThenExpr i e
 getIExprPosition (ICon i _) = getIdPosition i
 -- The positions stamped on the heap ref (collected out of band when
 -- expressions are rewritten).
@@ -1340,8 +1339,22 @@ getIExprPosition (ICon i _) = getIdPosition i
 -- Issue #863 tracks stamping at the evaluator sites; a rule that
 -- merges stamps instead of replacing them needs more than a set
 -- (recency is not representable in a set).
-getIExprPosition (IRefT _ _ poss _) =
-    firstPos (S.toAscList poss)
+getIExprPosition (IRefT _ _ poss _)
+    | S.size poss == 1 = let p = S.findMin poss  -- firstPos [p], no list
+                         in  if isNoPosition p then noPosition else p
+    | otherwise = firstPos (S.toAscList poss)
+
+-- firstPos [getIdPosition i, getIExprPosition e], stopping at i when useful.
+posIdThenExpr :: Id -> IExpr a -> Position
+posIdThenExpr i e =
+    case getIdPosition i of
+      !p | not (isNoPosition p) && isUsefulPosition p -> p
+         | isNoPosition p ->
+             let !q = getIExprPosition e
+             in if isNoPosition q then noPosition else q
+         | otherwise ->
+             let !q = getIExprPosition e
+             in if not (isNoPosition q) && isUsefulPosition q then q else p
 
 --------
 
