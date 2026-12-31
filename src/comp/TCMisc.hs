@@ -457,14 +457,6 @@ sat dvs ps p =
     satTrace ("sat: trying " ++ ppReadable p ++ " in " ++ ppReadable ps) $ do
     whole_stack <- getSatStack
     bound_tyvars <- getBoundTVs
-    let IsIn p_cl p_tys = toPred p
-        recordATFs s_final =
-          let resolvedTys = apSub s_final p_tys
-          in sequence_
-               [ recordATFResult (tcon_name atfTC)
-                                 [resolvedTys !! i | i <- paramIdxs]
-                                 (resolvedTys !! targetIdx)
-               | (atfTC, paramIdxs, targetIdx) <- assocTypes p_cl ]
     let lookfor_result :: Maybe (Bind, (Subst, [(Type,Type)]))
         -- I'm a little worried that matching against the whole_stack
         -- will have lexical scoping issues where p will match against
@@ -532,7 +524,6 @@ sat dvs ps p =
                 case result of
                   SolveResult [] sbs s_final -> do
                     recordPackageUse mpkg
-                    recordATFs s_final
                     return (SatResult [] sbs s_final (notCommittable ctx_commit))
                   SolveResult needed sbs s_final -> do
                     -- A coherent match whose context is not yet satisfied:
@@ -573,9 +564,7 @@ sat dvs ps p =
                         -- are decided here first.
                         SolveResult needed' sbs' _ <-
                             solveNumericResiduals ps result
-                        when (null needed') $ do
-                            recordPackageUse mpkg
-                            recordATFs s_final
+                        when (null needed') $ recordPackageUse mpkg
                         return (SatResult needed' sbs' s_final commitment)
             Just (Reduction qs sb us (Just (h@(IsIn c _))) mpkg) | fromMaybe ai (allowIncoherent c) ->
               satTrace ("sat calls satMany (incoherent) ") $ do
@@ -588,11 +577,6 @@ sat dvs ps p =
                 SolveResult ps@(_:_) sbs s_final -> return (SatResult ps sbs s_final Incoherent)
                 SolveResult [] sbs s_final -> do
                   recordPackageUse mpkg
-                  -- No recordATFs here: an incoherent match is an
-                  -- information-dependent choice (context-, flag- and
-                  -- import-order-dependent), so its ATF projection must
-                  -- not be recorded where the .bo cache would deliver it
-                  -- to importing compiles as if it were canonical.
                   let (vp_pred, inst_pred) = niceTypes (apSub s_final (toPred p, h))
                   let pos = getPosition $ getVPredPositions p
                   let VPred dictId _ = p

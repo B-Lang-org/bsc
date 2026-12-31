@@ -1,0 +1,86 @@
+package ATFPolyNestedDeep where
+
+-- Test: a deep nest of ATF applications over a type variable,
+-- Elem (Elem (... (Elem f))), 40 levels.  None of them can be reduced
+-- until f is known.  The compile time must not double with each
+-- level: with doubling, a compile at this depth cannot terminate.
+
+class Container f e | f -> e where
+  type Elem f = e
+  extract :: f -> e
+
+data Box a = Box a
+
+instance Container (Box a) a where
+  extract (Box x) = x
+
+-- E<n> f is Elem applied n times to f.
+type E1 f = Elem f
+type E2 f = Elem (E1 f)
+type E3 f = Elem (E2 f)
+type E4 f = Elem (E3 f)
+type E5 f = Elem (E4 f)
+type E6 f = Elem (E5 f)
+type E7 f = Elem (E6 f)
+type E8 f = Elem (E7 f)
+type E9 f = Elem (E8 f)
+type E10 f = Elem (E9 f)
+type E11 f = Elem (E10 f)
+type E12 f = Elem (E11 f)
+type E13 f = Elem (E12 f)
+type E14 f = Elem (E13 f)
+type E15 f = Elem (E14 f)
+type E16 f = Elem (E15 f)
+type E17 f = Elem (E16 f)
+type E18 f = Elem (E17 f)
+type E19 f = Elem (E18 f)
+type E20 f = Elem (E19 f)
+type E21 f = Elem (E20 f)
+type E22 f = Elem (E21 f)
+type E23 f = Elem (E22 f)
+type E24 f = Elem (E23 f)
+type E25 f = Elem (E24 f)
+type E26 f = Elem (E25 f)
+type E27 f = Elem (E26 f)
+type E28 f = Elem (E27 f)
+type E29 f = Elem (E28 f)
+type E30 f = Elem (E29 f)
+type E31 f = Elem (E30 f)
+type E32 f = Elem (E31 f)
+type E33 f = Elem (E32 f)
+type E34 f = Elem (E33 f)
+type E35 f = Elem (E34 f)
+type E36 f = Elem (E35 f)
+type E37 f = Elem (E36 f)
+type E38 f = Elem (E37 f)
+type E39 f = Elem (E38 f)
+type E40 f = Elem (E39 f)
+
+deepExtract :: (Container f e0, Container (E1 f) e1, Container (E2 f) e2,
+                Container (E3 f) e3, Container (E4 f) e4, Container (E5 f) e5,
+                Container (E6 f) e6, Container (E7 f) e7, Container (E8 f) e8,
+                Container (E9 f) e9, Container (E10 f) e10, Container (E11 f) e11,
+                Container (E12 f) e12, Container (E13 f) e13, Container (E14 f) e14,
+                Container (E15 f) e15, Container (E16 f) e16, Container (E17 f) e17,
+                Container (E18 f) e18, Container (E19 f) e19, Container (E20 f) e20,
+                Container (E21 f) e21, Container (E22 f) e22, Container (E23 f) e23,
+                Container (E24 f) e24, Container (E25 f) e25, Container (E26 f) e26,
+                Container (E27 f) e27, Container (E28 f) e28, Container (E29 f) e29,
+                Container (E30 f) e30, Container (E31 f) e31, Container (E32 f) e32,
+                Container (E33 f) e33, Container (E34 f) e34, Container (E35 f) e35,
+                Container (E36 f) e36, Container (E37 f) e37, Container (E38 f) e38,
+                Container (E39 f) e39) =>
+               f -> E40 f
+deepExtract x = extract $ extract $ extract $ extract $ extract $ extract $ extract $ extract $
+                extract $ extract $ extract $ extract $ extract $ extract $ extract $ extract $
+                extract $ extract $ extract $ extract $ extract $ extract $ extract $ extract $
+                extract $ extract $ extract $ extract $ extract $ extract $ extract $ extract $
+                extract $ extract $ extract $ extract $ extract $ extract $ extract $ extract x
+
+-- Concrete: f is Box applied 40 times to Integer, so E40 f is Integer.
+test :: Integer
+test = deepExtract $ Box $ Box $ Box $ Box $ Box $ Box $ Box $ Box $
+                     Box $ Box $ Box $ Box $ Box $ Box $ Box $ Box $
+                     Box $ Box $ Box $ Box $ Box $ Box $ Box $ Box $
+                     Box $ Box $ Box $ Box $ Box $ Box $ Box $ Box $
+                     Box $ Box $ Box $ Box $ Box $ Box $ Box $ Box 42

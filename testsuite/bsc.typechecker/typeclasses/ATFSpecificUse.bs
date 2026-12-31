@@ -1,0 +1,18 @@
+package ATFSpecificUse where
+
+import ATFSpecificDef
+import ATFSpecificMid
+
+-- Third package: it has no use of its own, and elaborates useIt.  The
+-- width has to come from the instance of ATFSpecificMid, which is the
+-- more specific of the two that are visible here.
+
+{-# verilog sysATFSpecificUse #-}
+sysATFSpecificUse :: Module Empty
+sysATFSpecificUse = module
+  r :: Reg (Bit 4) <- mkRegU
+  rules
+    "test": when True ==>
+      action
+        useIt r
+        $finish 0

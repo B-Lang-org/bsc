@@ -1,0 +1,27 @@
+package ATFKindMatch where
+
+-- The variables of the first instance get the kinds * -> * (g) and
+-- * (a), so that instance does not apply to UInt 8: UInt has the kind
+-- # -> *.  The second instance applies.  Both apply to Maybe Bool, and
+-- the first one is more specific.
+
+class WidthTag t n | t -> n where
+  type WTag t = n
+
+instance WidthTag (g a) 2 where {}
+instance WidthTag x 5 where {}
+
+c1 :: Integer
+c1 = valueOf (WTag (UInt 8))
+
+c2 :: Integer
+c2 = valueOf (WTag (Maybe Bool))
+
+{-# verilog sysATFKindMatch #-}
+sysATFKindMatch :: Module Empty
+sysATFKindMatch = module
+  rules
+    "test": when True ==>
+      action
+        $display "%0d %0d" c1 c2
+        $finish 0

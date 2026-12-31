@@ -1,0 +1,42 @@
+package ATFSpecificDef where
+
+-- First package of the test: the general pair instance.  In this package
+-- PickWidth (OkTag, OkTag) is 32, as in the closed use below.
+
+data OkTag = OkTag
+
+class (Pick :: * -> # -> *) a n | a -> n where
+  type PickWidth a = n
+  encodePick :: a -> Bit n
+
+instance Pick OkTag 16 where
+  encodePick _ = 16'h1234
+
+instance (Pick a sa, Pick b sb) => Pick (a, b) (TAdd sa sb) where
+  encodePick (x, y) = encodePick x ++ encodePick y
+
+data Encoded a = Encoded (Bit (PickWidth a))
+
+wrapPick :: (Pick a n) => a -> Encoded a
+wrapPick x = Encoded (encodePick x)
+
+-- Values and a width that are made here from the type of the field.
+encUnknown :: (Pick a n) => a -> Encoded a
+encUnknown _ = Encoded _
+
+encOnes :: (Pick a n) => a -> Encoded a
+encOnes _ = Encoded (-1)
+
+encWidth :: (Pick a n) => a -> Integer
+encWidth _ = valueOf (PickWidth a)
+
+useUnknown :: (Pick a n) => Reg (Bit n) -> a -> Action
+useUnknown r x = case encUnknown x of
+                   Encoded b -> r := b
+
+showOnes :: (Pick a n) => a -> Action
+showOnes x = case encOnes x of
+               Encoded b -> $display "w=%0d ones=%b" (encWidth x) b
+
+closedPair :: Encoded (OkTag, OkTag)
+closedPair = wrapPick (OkTag, OkTag)

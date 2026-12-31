@@ -3,7 +3,6 @@
 module TIMonad(
         TI,
         apSubTI,
-        CATFCache, mergeCATFCaches,
         TIResult(..), runTI, err, errs, twarn, handle,
         getAllowIncoherent, maskAllowIncoherent,
         getFlags, setFlags, getSymTab,
@@ -20,7 +19,7 @@ module TIMonad(
         literalCls, realLiteralCls, sizedLiteralCls, stringLiteralCls,
         numEqCls,
         updAssumpPos,
-        recordPackageUse, recordATFResult,
+        recordPackageUse,
         incrementSatStack, decrementSatStack, getSatStack, mkTSSatElement, TSSatElement,
               pushSatStackContext, popSatStackContext
         , tiRecoveringFromError
@@ -51,7 +50,6 @@ import Control.Monad(when)
 import Control.Monad.Except(ExceptT, runExceptT, throwError, catchError)
 import Control.Monad.State(State, StateT, runState, runStateT,
                            lift, gets, get, put, modify)
-import qualified Data.Map as M
 import qualified Data.Set as S
 import Data.Maybe(fromMaybe)
 import Util(headOrErr)
@@ -86,14 +84,8 @@ data TStatePersistent = TStatePersistent {
    -- or only for marked typeclasses
    tsAllowIncoherent :: Bool,
    tsWarns :: [WMsg], -- accumulated warning messages
-   tsUsedPackages :: S.Set Id, -- packages from which symbols were used
-   tsATFCache :: CATFCache
+   tsUsedPackages :: S.Set Id -- packages from which symbols were used
 }
-
-type CATFCache = M.Map (Id, [Type]) Type
-
-mergeCATFCaches :: CATFCache -> CATFCache -> CATFCache
-mergeCATFCaches = M.union
 
 -- typechecking state that is restored in case of error
 data TStateRecover = TStateRecover {
@@ -169,8 +161,7 @@ initPersistentState flags ai s = TStatePersistent {
     tsWarns = [],
     tsAllowIncoherent = ai,
     tsRecoveredErrors = [],
-    tsUsedPackages = S.empty,
-    tsATFCache = M.empty
+    tsUsedPackages = S.empty
   }
 
 initRecoverState :: TStateRecover
@@ -186,16 +177,14 @@ initRecoverState = TStateRecover {
 data TIResult a = TIResult {
     tiResult       :: Either [EMsg] a,
     tiWarnings     :: [WMsg],
-    tiUsedPackages :: S.Set Id,
-    tiATFCache     :: CATFCache
+    tiUsedPackages :: S.Set Id
   }
 
 runTI :: Flags -> Bool -> SymTab -> TI a -> TIResult a
 runTI flags ai s m = TIResult {
     tiResult       = mkFinalResult result rec_errors,
     tiWarnings     = tsWarns pState,
-    tiUsedPackages = tsUsedPackages pState,
-    tiATFCache     = tsATFCache pState
+    tiUsedPackages = tsUsedPackages pState
   }
   where (result, pState) = runTIState flags ai s m
         rec_errors = tsRecoveredErrors pState
@@ -291,11 +280,6 @@ recordPackageUse :: Maybe Id -> TI ()
 recordPackageUse Nothing = return ()  -- no package to record
 recordPackageUse (Just pkg) = lift (modify (addPackage pkg))
   where addPackage pkg s = s { tsUsedPackages = S.insert pkg (tsUsedPackages s) }
-
-recordATFResult :: Id -> [Type] -> Type -> TI ()
-recordATFResult atfId args result =
-    lift (modify addATF)
-  where addATF s = s { tsATFCache = M.insert (atfId, args) result (tsATFCache s) }
 
 -- XXX maybe someday get rid of this function and replace with catchError
 handle :: TI a -> (EMsgs -> TI a) -> TI a

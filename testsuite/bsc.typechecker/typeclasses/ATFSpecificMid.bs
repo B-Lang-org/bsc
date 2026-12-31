@@ -1,0 +1,14 @@
+package ATFSpecificMid where
+
+import ATFSpecificDef
+
+-- Second package: a more specific instance than the one of
+-- ATFSpecificDef.  The uses below are resolved with it, so
+-- PickWidth (OkTag, OkTag) is 4 here.
+instance Pick (OkTag, OkTag) 4 where
+  encodePick _ = 4'hA
+
+useIt :: Reg (Bit 4) -> Action
+useIt r = do
+  useUnknown r (OkTag, OkTag)
+  showOnes (OkTag, OkTag)

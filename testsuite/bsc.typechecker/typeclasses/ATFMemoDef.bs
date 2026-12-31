@@ -1,0 +1,33 @@
+package ATFMemoDef where
+
+-- First package of a pair that one bsc process compiles (see
+-- ATFMemoUse.bs).  Here SzOf Foo is 3, by the general instance.
+
+class Sz a n | a -> n where
+  type SzOf a = n
+  szval :: a -> Bit n
+
+instance Sz a 3 where
+  szval _ = 5
+
+data Foo = Foo
+
+instance Sz Bool 1 where
+  szval _ = 1
+
+data Box a = Box (Bit (SzOf a))
+
+ax :: Box Foo
+ax = Box 5
+
+unA :: Box Foo -> Bit 3
+unA (Box b) = b
+
+{-# verilog sysATFMemoDef #-}
+sysATFMemoDef :: Module Empty
+sysATFMemoDef = module
+  rules
+    "test": when True ==>
+      action
+        $display "A %b" (unA ax)
+        $finish 0

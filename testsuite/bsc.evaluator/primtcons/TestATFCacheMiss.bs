@@ -8,9 +8,9 @@ uncook x = Raw (pack x)
 -- checkPair only requires Bits(a) in its proviso but internally
 -- creates Raw((a, a)) via the tuple Bits instance.  The concrete
 -- SizeOf((UInt 5, UInt 5)) is derived polymorphically inside the
--- body, so ctxreduce does not record it.  During iExpand the type
+-- body, so the typechecker never solves it.  During iExpand the type
 -- variable is substituted, producing a concrete ATF application
--- that is not in the cache -- a cache miss resolved by normTFun.
+-- that the normalizer reduces from the instances of Bits.
 checkPair :: (Bits a sa) => a -> Bool
 checkPair x = case uncook (x, x) of
                 Raw b -> msb b == 1

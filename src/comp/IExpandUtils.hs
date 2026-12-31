@@ -23,7 +23,7 @@ module IExpandUtils(
         addStateVar, step, updHeap, getHeap, {- filterHeapPtrs, -}
         getSymTab, getDefEnv, getFlags, getErrHandle, getModuleName,
         getBNotCache, updBNotCache,
-        getTypeNormalizer, getTypeNormalizerC, fullTypeNormalizer, mergeATFCache,
+        getTypeNormalizer, getTypeNormalizerC, fullTypeNormalizer,
         instFunType,
         getNewRuleSuffix, updNewRuleSuffix,
         mapPExprPosition,
@@ -107,7 +107,8 @@ import Util
 import Verilog(vKeywords, vIsValidIdent)
 import Changed
 
-import IConv(iConvT)
+import ATFRules(ATFRules, atfReduceGroundApp)
+import IType(iTypeAtfFree)
 import IOUtil(progArgs)
 import ISyntaxXRef(mapIExprPosition2)
 import IStateLoc(IStateLoc, IStateLocPathComponent(..), StateLocMap,
@@ -149,10 +150,8 @@ doTracePortTypes :: Bool
 doTracePortTypes = elem "-trace-port-types" progArgs
 doTraceLoc :: Bool
 doTraceLoc = elem "-trace-state-loc" progArgs
-doTraceATFCache :: Bool
-doTraceATFCache = elem "-trace-atf-cache" progArgs
-doTraceATFCacheMiss :: Bool
-doTraceATFCacheMiss = doTraceATFCache || elem "-trace-atf-cache-miss" progArgs
+doTraceATFRules :: Bool
+doTraceATFRules = elem "-trace-atf-rules" progArgs
 
 -----------------------------------------------------------------------------
 
@@ -606,15 +605,15 @@ data GState = GState {
         -- aggressive conditions
         aggressive_cond :: Bool,
 
-        atfCache :: !IATFCache
+        atfRules :: !ATFRules
         }
 
 initGState :: ErrorHandle -> Flags ->
               SymTab -> M.Map Id HExpr ->
-              IATFCache ->
+              ATFRules ->
               Id -> Bool -> [PProp] ->
               GState
-initGState errh flags symt alldefs atf_cache defId is_noinlined_func pps =
+initGState errh flags symt alldefs atf_rules defId is_noinlined_func pps =
     let gsro = GStateRO { errHandle = errh,
                           symtab = symt,
                           checkMaxStep = redStepsMaxIntervals flags /= 0,
@@ -667,7 +666,7 @@ initGState errh flags symt alldefs atf_cache defId is_noinlined_func pps =
                       badEvaluation = False,
                       raiseDeferred = False,
                       aggressive_cond = aggImpConds flags,
-                      atfCache = atf_cache
+                      atfRules = atf_rules
  }
     in  gs
 
@@ -684,16 +683,15 @@ data GOutput a = GOutput { go_clock_domains :: [(ClockDomain, [HClock])],
                            go_comments_map :: [(Id,[String])],
                            go_backend_specific :: Bool,
                            go_ffcallNo :: Int,
-                           go_atfCache :: IATFCache,
                            goutput :: a }
 
 runG :: ErrorHandle -> Flags ->
         SymTab -> M.Map Id HExpr ->
-        IATFCache ->
+        ATFRules ->
         Id -> Bool -> [PProp] -> G a ->
         IO (GOutput a)
-runG errh flags symt alldefs atf_cache defId is_noinlined_func pps gFn =
-  do let gs = initGState errh flags symt alldefs atf_cache defId is_noinlined_func pps
+runG errh flags symt alldefs atf_rules defId is_noinlined_func pps gFn =
+  do let gs = initGState errh flags symt alldefs atf_rules defId is_noinlined_func pps
      (retval, gs') <- runStateT gFn gs
      -- convert the relevant info in the final GState into the GOutput
      do
@@ -741,7 +739,6 @@ runG errh flags symt alldefs atf_cache defId is_noinlined_func pps gFn =
                      go_comments_map = M.toList (commentsMap gs'),
                      go_backend_specific = backend_specific gs',
                      go_ffcallNo = ffcallNo gs',
-                     go_atfCache = atfCache gs',
                      goutput = retval
                     })
 
@@ -2600,52 +2597,59 @@ updHeap tag (p, HeapData ref) e = do
 
 -- Type normalization function used in evaluation.
 -- Fully traverse and reduce all type function applications where possible.
-fullTypeNormalizer :: Flags -> SymTab -> IATFCache -> IType -> Changed IType
-fullTypeNormalizer _ _ _ (ITCon _ _ _) = Unchanged
-fullTypeNormalizer _ _ _ (ITNum _)     = Unchanged
-fullTypeNormalizer _ _ _ (ITStr _)     = Unchanged
-fullTypeNormalizer _ _ _ (ITVar _)     = Unchanged
-fullTypeNormalizer flags symt cache (ITForAll i k t) = changed1 (ITForAll i k) t'
-  where t' = fullTypeNormalizer flags symt cache t
-fullTypeNormalizer flags symt cache t@(ITAp _ _)
+fullTypeNormalizer :: ATFRules -> IType -> Changed IType
+-- Only an application of an ATF is rewritten below, so a type without
+-- one is already normal: a primitive type function at ground arguments
+-- is folded when its node is built.
+fullTypeNormalizer _ t | iTypeAtfFree t = Unchanged
+fullTypeNormalizer _ (ITCon _ _ _) = Unchanged
+fullTypeNormalizer _ (ITNum _)     = Unchanged
+fullTypeNormalizer _ (ITStr _)     = Unchanged
+fullTypeNormalizer _ (ITVar _)     = Unchanged
+fullTypeNormalizer rules (ITForAll i k t) = changed1 (ITForAll i k) t'
+  where t' = fullTypeNormalizer rules t
+fullTypeNormalizer rules t@(ITAp _ _)
     | atfHead t
-    , (f@(ITCon atfId _ (TIatf { atf_param_idxs = pIdxs })), as) <- splitITAp t
+    , (f@(ITCon atfId _ so@(TIatf { atf_param_idxs = pIdxs })), as) <- splitITAp t
     , length as == length pIdxs  -- Only attempt to reduce type functions that are fully applied.
-    , as' <- map (changedOrId $ fullTypeNormalizer flags symt cache) as
-    , all canNorm as'
-    = Changed $ case M.lookup (atfId, as') cache of
+    , let cas = map (fullTypeNormalizer rules) as
+          as' = zipWith changedOr as cas
+    = if not (all canNorm as')
+      then rebuild t (reverse cas)
+      else Changed $
+      let app = foldl ITAp f as'
+      in case atfReduceGroundApp rules app atfId so as' of
         Just result ->
-          tracep doTraceATFCache
-            ("fullTypeNormalizer - ATF cache hit: " ++ ppReadable (atfId, as') ++
+          tracep doTraceATFRules
+            ("fullTypeNormalizer - reduced: " ++ ppReadable (atfId, as') ++
              " -> " ++ ppReadable result)
             result
-        Nothing -> normTFun $ foldl ITAp f as'
+        Nothing -> internalError (
+            "IExpandUtils.fullTypeNormalizer: unreduced ground type-function application: " ++
+            ppReadable app)
   where atfHead (ITAp g _) = atfHead g
         atfHead (ITCon _ _ (TIatf {})) = True
         atfHead _ = False
-        -- The cache is keyed on concrete types; ITVar and ITForAll can't be looked up
+        -- Reduction is evaluation over the family's instance equations,
+        -- so it needs ground arguments; ITVar or ITForAll means the
+        -- application is dormant (not yet reducible), not a miss.
         canNorm (ITVar _)        = False
         canNorm (ITForAll _ _ _) = False
         canNorm (ITAp f a)       = canNorm f && canNorm a
         canNorm _                = True
-        normTFun t =
-          let t' = tracep doTraceATFCacheMiss
-                     ("fullTypeNormalizer - ATF cache miss: " ++ ppReadable t)
-                     (iConvT flags symt $ iToCT t)
-          in case splitITAp t' of
-               ((ITCon _ _ (TIatf {})), _) -> internalError $
-                    "fullTypeNormalizer - unsimplified: " ++ ppReadable (t,t')
-               _ -> t'
-fullTypeNormalizer flags symt cache (ITAp f a) = changed2 ITAp f a f' a'
-  where f' = fullTypeNormalizer flags symt cache f
-        a' = fullTypeNormalizer flags symt cache a
+        -- An application that cannot be reduced yet: the result of the
+        -- clause below, from the arguments normalized above (last one
+        -- first).  Falling through would normalize them again.
+        rebuild (ITAp g a) (ca:cas) = changed2 ITAp g a (rebuild g cas) ca
+        rebuild _ _ = Unchanged
+fullTypeNormalizer rules (ITAp f a) = changed2 ITAp f a f' a'
+  where f' = fullTypeNormalizer rules f
+        a' = fullTypeNormalizer rules a
 
 getTypeNormalizerC :: G (IType -> Changed IType)
 getTypeNormalizerC = do
-  flags <- getFlags
-  symt <- getSymTab
-  cache <- getATFCache
-  return $ fullTypeNormalizer flags symt cache
+  rules <- getATFRules
+  return $ fullTypeNormalizer rules
 
 getTypeNormalizer :: G (IType -> IType)
 getTypeNormalizer = fmap changedOrId getTypeNormalizerC
@@ -2698,17 +2702,10 @@ getErrHandle :: G ErrorHandle
 getErrHandle = do s <- get
                   return (errHandle (ro s))
 
-{-# INLINE getATFCache #-}
-getATFCache :: G IATFCache
-getATFCache = do s <- get
-                 return (atfCache s)
-
-mergeATFCache :: IATFCache -> G ()
-mergeATFCache new_entries =
-    when (not (M.null new_entries)) $ do
-      when doTraceATFCache $
-        traceM $ "mergeATFCache: " ++ ppReadable new_entries
-      modify (\s -> s { atfCache = mergeIATFCaches new_entries (atfCache s) })
+{-# INLINE getATFRules #-}
+getATFRules :: G ATFRules
+getATFRules = do s <- get
+                 return (atfRules s)
 
 {-# INLINE getWireSetCache #-}
 getWireSetCache :: G (M.Map HeapPointer HWireSet)
