@@ -208,16 +208,24 @@ optimizeConcats pkg =
                         APrim aid (ATBit nbits) PrimExtract [e, aNat (base + lo + nbits - 1), aNat (base + lo) ]
                       extract e nbits lo =
                         APrim dummy_id (ATBit nbits) PrimExtract [e, aNat (lo + nbits - 1), aNat lo]
-                      restructure grp sz []     = [grp]
-                      restructure grp sz (e:es) =
+                      -- A group ends at every 32-bit word boundary, so it is
+                      -- a value of at most 32 bits and never a wide concat
+                      -- that needs a temporary.  rgrp is the group being
+                      -- collected, in reverse order.
+                      restructure []   sz []     = []
+                      restructure rgrp sz []     = [reverse rgrp]
+                      restructure rgrp sz (e:es) =
                         let bits_left_in_dword = if ((sz /= 0) && ((sz `rem` 32) == 0)) then 32 else (sz `rem` 32);
                             e_sz = aSize e
-                        in if e_sz <= bits_left_in_dword
-                           then restructure (grp ++ [e]) (sz - e_sz) es
+                        in if e_sz < bits_left_in_dword
+                           then restructure (e:rgrp) (sz - e_sz) es
+                           else if e_sz == bits_left_in_dword
+                           then -- e completes the word
+                                (reverse (e:rgrp)):(restructure [] (sz - e_sz) es)
                            else -- need to break e across word boundary
                                 let ehi = extract e bits_left_in_dword (e_sz - bits_left_in_dword)
                                     elo = extract e (e_sz - bits_left_in_dword) 0
-                                in (grp ++ [ehi]):(restructure [] (sz - bits_left_in_dword) (elo:es))
+                                in (reverse (ehi:rgrp)):(restructure [] (sz - bits_left_in_dword) (elo:es))
                       args'' = [ case grp of
                                     []  -> internalError "SimPackageOpt: optimizeConcats has empty arg group"
                                     [e] -> e
