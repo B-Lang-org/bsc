@@ -1,0 +1,7 @@
+package NoResetArg where
+
+{-# synthesize mkNoResetArg { no_default_reset, default_reset = rst } #-}
+mkNoResetArg :: (IsModule m mType) => Reset -> m Empty
+mkNoResetArg rst = module
+  rules
+    "done": when True ==> $finish 0

@@ -1,0 +1,14 @@
+package DoubleDefaultResetPort where
+
+-- Error: the port of the default reset is named twice
+-- (also when an argument is designated as the default reset)
+
+{-# synthesize mkDoubleDefaultResetPort {
+     default_reset = rst,
+     default_reset_port = "XRST",
+     default_reset_port = "YRST" } #-}
+mkDoubleDefaultResetPort :: (IsModule m mType) => Reset -> m Empty
+mkDoubleDefaultResetPort rst = module
+  r :: Reg Bool <- mkReg False
+  rules
+    "flip": when True ==> r := not r
