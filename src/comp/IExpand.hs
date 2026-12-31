@@ -3730,7 +3730,8 @@ conAp' tfs (ICPrim _ PrimUIntBitsToInteger) fe [T (ITNum k), E e] = evalStaticOp
 
 conAp' tfs (ICPrim _ PrimIntBitsToInteger) fe [T (ITNum k), E e] = evalStaticOp e itInteger handleInt
   where handleInt (ICon i ci@(ICInt { iVal = v@IntLit {ilValue = l} })) = do
-          if l < 2^(k-1) then
+          -- at size zero there is no sign bit (and 2^(k-1) would fail)
+          if k == 0 || l < 2^(k-1) then
             return $ pExpr $ ICon i (ci {iConType = itInteger})
            else
             return $ pExpr $ ICon i (ci {iConType = itInteger, iVal = v {ilValue = l - 2^k}})
