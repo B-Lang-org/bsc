@@ -504,7 +504,7 @@ tiExpr as td (CBinOp e1 op e2) = tiExpr as td (cVApply op [e1, e2])
 tiExpr as td (CHasType (CAny {}) qt@(CQType [_] nt)) | nt == noType = do
     qual_type <- mkQualType qt
     case qual_type of
-      [PredWithPositions p poss] :=> _ -> do
+      [PredWithPositions p poss _] :=> _ -> do
           -- poss is probably a list of only one position
           VPred i pwp <- mkVPredFromPred poss p
           let pwp' = addPredPositions pwp poss
@@ -2570,10 +2570,25 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
         -- The intermediate type is ambiguous.
         (rs_amb, rs_unamb) = partition (any (`elem` amb_vars) . tv) rs
 
+    -- A ground context may have become satisfiable only after the
+    -- last satisfy pass: the residual of a committed instance
+    -- reduction is grounded by whatever later unification or fundep
+    -- improvement fixes its variables.  Solve them with a final
+    -- "satisfy" and report only the survivors.  The solved ones are
+    -- bound here ("sbs_uds") rather than deferred: a top-level
+    -- definition has no enclosing binding that could solve them.
+    (uds_unsat, sbs_uds) <- if null uds
+                            then return ([], emptySBs)
+                            else satisfy eqs uds
+
     -- Apply the substitution to the code fragments
     let alts'' = apSub s alts'                  -- new alternatives
         me''   = apSub s me'                    -- update guards
-    asbs <- warnTransitiveIncoherent (apSub s sbs1)  -- new dict bindings
+    -- new dict bindings (the earlier bindings may refer to "sbs_uds").
+    -- If a context is left unsatisfied, an error is reported below and
+    -- the bindings of the final solve are not needed, so not built.
+    let sbs_new = if null uds_unsat then sbs_uds <++ sbs1 else sbs1
+    asbs <- warnTransitiveIncoherent (apSub s sbs_new)
 
     -- Determine the generic variables and produce the inferred type scheme
     let
@@ -2643,8 +2658,10 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
     -- The predicates which will be returned, to be handled by the
     -- enclosing binding.  It includes the deferred predicates "ds"
     -- and the predicates for the interface method ready expression
-    -- "mps" (if this is in an interface).
-    let rds = mps ++ ds
+    -- "mps" (if this is in an interface).  The contexts with no vars
+    -- ("uds") are left out: on the success path below they were all
+    -- solved and bound above.
+    let rds = mps ++ filter (not . null . tv) ds
 
     -- Does the expected type scheme match the given scheme?
     if xsc /= nsc then
@@ -2668,9 +2685,9 @@ tiExpl''' as0 i sc alts me (oqt@(oqs :=> ot), vts) = do
         handleAmbiguousContext (getPosition i) amb_vars rs_amb
      else
      -- Were any contexts without variables left unsatisfied?
-     if not (null uds) then
+     if not (null uds_unsat) then
         -- Report reduction errors
-        handleContextReduction Nothing (getPosition i) uds
+        handleContextReduction Nothing (getPosition i) uds_unsat
      else
         -- No ambiguous variables, so...
         -- Produce the return values (deferred preds, CDefl)
@@ -2884,7 +2901,7 @@ tiImpls recursive as ibs = do
     -- be resolved).  so we do that reduction here.
 
     let eqs = []
-    (ps'', sbs2, s_agg) <- reducePredsAggressive Nothing eqs ps'
+    SolveResult ps'' sbs2 s_agg <- reducePredsAggressive Nothing eqs ps'
 
     when (not . null $ ps') $ do
       if (not . null $ ps'') then
