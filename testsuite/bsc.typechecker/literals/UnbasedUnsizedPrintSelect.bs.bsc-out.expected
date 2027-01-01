@@ -1,0 +1,12 @@
+checking package dependencies
+compiling UnbasedUnsizedPrintSelect.bs
+Error: "UnbasedUnsizedPrintSelect.bs", line 5, column 4: (T0020)
+  Type error at:
+    '1[3:0]
+
+  Expected type:
+    Prelude.Bool
+
+  Inferred type:
+    Prelude.Bit 4
+

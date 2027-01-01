@@ -1265,6 +1265,8 @@ instance PPrint CExpr where
     pPrint d p (CCon i es) = pPrint d p (CApply (CCon i []) es)
     pPrint d p (Ccase pos e arms) = pparen (p > 0) $ ppCase d e arms
     pPrint d p (CAny {}) = text "_"
+    -- '0 and '1 are printed as they were written, not as their desugaring
+    pPrint d p (CVar i) | Just lit <- unbasedUnsizedLit i = text lit
     pPrint d p (CVar i) = ppVarId d i
     pPrint d p (CStruct _ tyc []) | tyc == idPrimUnit = text "()"
     pPrint d p (CStruct _ tyc ies) = pparen (p > 0) $ pPrint d (maxPrec+1) tyc <+> t "{" <+> sepList (map f ies ++ [t"}"]) (t";")

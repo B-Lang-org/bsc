@@ -48,6 +48,11 @@ compare_file UnbasedUnsizedStructBool.bs.bsc-out
 # An error that is not about the literal's type is reported as it is
 compile_fail_error UnbasedUnsizedNoPrelude.bs T0004 1 {-no-use-prelude}
 compare_file UnbasedUnsizedNoPrelude.bs.bsc-out
+# Other messages print the literal as it was written, in BH and in BSV
+compile_fail_error UnbasedUnsizedPrintSelect.bs T0020
+compare_file UnbasedUnsizedPrintSelect.bs.bsc-out
+compile_fail_error UnbasedUnsizedPrintAsIfc.bsv T0020
+compare_file UnbasedUnsizedPrintAsIfc.bsv.bsc-out
 
 # -----
 

@@ -1,0 +1,5 @@
+package UnbasedUnsizedPrintSelect() where
+
+-- An error on a larger expression shows the literal as it was written
+b :: Bool
+b = '1[3:0]
