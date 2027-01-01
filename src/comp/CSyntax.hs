@@ -228,7 +228,7 @@ data CDefn
         -- The names are as the exporting package holds them: as written
         -- in the source for a class that it defines, and qualified for a
         -- class that it imported with its methods.
-        | CIclass (Maybe Bool) [CPred] IdK [Id] CFunDeps [CAssocDepFun] [Id] [Position] -- positions of use that caused export
+        | CIclass (Maybe Bool) [CPred] IdK [Id] CFunDeps [CAssocDepFun] [Id] [Position] -- positions of use that caused export (none if exported by name)
         | CIValueSign Id CQType
         deriving (Eq, Ord, Show)
 

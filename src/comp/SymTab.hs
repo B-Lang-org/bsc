@@ -7,7 +7,7 @@ module SymTab(
               emptySymtab,
               addVars, addTypes, addTypesHiding, addCons, addFields, addClasses,
               addVarsUQ, addTypesUQ, addClassesUQ, mkDefaultQuals,
-              addTypesQ, addFieldsQ,
+              addTypesQ, addFieldsQ, removeTypes,
               findVar, findCon, findConVis, findType,
               findField, findFieldVis, findSClass, mustFindClass,
               findFieldInfo,
@@ -21,6 +21,7 @@ import Prelude hiding ((<>))
 import Data.List(find)
 import Data.Maybe(isNothing, isJust)
 import qualified Data.Map as M
+import qualified Data.Set as Set
 import Eval(NFData(..), rnf8)
 import PPrint
 import Id
@@ -280,6 +281,11 @@ addClasses :: (Id -> [Id]) -> SymTab -> [Class] -> SymTab
 addClasses mkQuals (S v c t f cl) cls =
     S v c t f
           (foldr (uncurry M.insert) cl (addQuals mkQuals (map (\c -> (typeclassId $ name c, c)) cls)))
+
+-- remove the types and classes that are entered under the given names
+removeTypes :: Set.Set Id -> SymTab -> SymTab
+removeTypes is (S v c t f cl) =
+    S v c (t `M.withoutKeys` is) f (cl `M.withoutKeys` is)
 
 -- -----
 

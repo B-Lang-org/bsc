@@ -191,6 +191,18 @@ find_n_warning [make_bsc_output_name ReExportSame_TopBad.bsv] T0157 1
 find_n_warning [make_bsc_output_name ReExportSame_TopBad2.bsv] T0157 1
 
 # ---------------
+# A type or class that is in a signature only because an exported definition
+# uses it does not take the unqualified name from one that is exported
+
+compile_pass UnexportedName_Z.bs
+compile_pass UnexportedName_A.bs
+compile_verilog_pass UnexportedName_Top.bs
+if { $vtest == 1 } {
+find_regexp sysUnexportedName.v {reg \[7 : 0\] t;}
+}
+compile_pass UnexportedName_NoClash.bs
+
+# ---------------
 # Test bad exports
 
 # -----

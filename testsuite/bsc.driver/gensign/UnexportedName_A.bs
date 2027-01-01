@@ -1,0 +1,15 @@
+package UnexportedName_A(Convert(..), Tag, tag) where
+
+-- This package exports another class Convert and another type Tag
+
+class Convert a where
+  same :: a -> a -> Bool
+
+instance Convert Bool where
+  same x y = x == y
+
+data Tag = Tag (Bit 8)
+  deriving (Bits)
+
+tag :: Tag
+tag = Tag 1

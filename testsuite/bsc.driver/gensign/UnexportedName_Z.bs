@@ -1,0 +1,23 @@
+package UnexportedName_Z(toBool, Box, box) where
+
+-- The class Convert is not exported, but the type of toBool uses it, so the
+-- signature of this package has an entry for it.  The same goes for the type
+-- Tag, which the hidden constructor of Box uses.
+
+class Convert a where
+  convert :: a -> Bool
+
+instance Convert Bool where
+  convert x = x
+
+toBool :: (Convert a) => a -> Bool
+toBool x = convert x
+
+data Tag = TagA | TagB
+  deriving (Bits)
+
+data Box = Box Tag
+  deriving (Bits)
+
+box :: Box
+box = Box TagA
