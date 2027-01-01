@@ -867,6 +867,10 @@ data ErrMsg =
             String -- ^ type
             Bool   -- ^ is type poly
         | EForeignFuncDuplicates String [(String,Position)]
+        | EForeignFuncDPINameClash String -- ^ DPI import name
+        | EForeignFuncDPIWrapperClash
+            String -- ^ C function, with the name of a wrapper
+            String -- ^ polymorphic function that needs the wrapper
 
         | ENoInlineAction String
         | ENoInlineContext String
@@ -4023,6 +4027,18 @@ getErrorText (WSVStdIdentExternal name) =
             "and cannot be renamed in the generated Verilog.  Some tools " ++
             "(for example verilator) will fail to parse code that uses " ++
             "this name.  Consider renaming it in the source."))
+
+getErrorText (EForeignFuncDPINameClash name) =
+    (Generate 149, empty,
+     s2par ("Two foreign functions need the DPI import name " ++ quote name ++
+            " (a polymorphic function is imported under its name followed " ++
+            "by the widths of the use).  Rename one of the functions."))
+
+getErrorText (EForeignFuncDPIWrapperClash c_name poly_name) =
+    (Generate 150, empty,
+     s2par ("The foreign function " ++ quote c_name ++ " has the name of " ++
+            "the C wrapper that is generated for the polymorphic foreign " ++
+            "function " ++ quote poly_name ++ ".  Rename one of the functions."))
 
 
 ---------------------------------------------------------------------------
