@@ -1,0 +1,41 @@
+package IntParamMul where
+interface IntParamMulIfc =
+    showVals :: Action
+{-# verilog mkIntParamMulSub { parameter a, parameter b } #-}
+mkIntParamMulSub :: Integer -> Integer -> Module IntParamMulIfc
+mkIntParamMulSub a b =
+  module
+    rx :: Reg (UInt 32) <- mkReg 5
+    let va :: UInt 32
+        va = fromInteger a
+        vb :: UInt 32
+        vb = fromInteger b
+        p :: UInt 64
+        p = unsignedMul va vb
+        pr :: UInt 64
+        pr = unsignedMul (va + vb) rx
+        z :: UInt 64
+        z = zeroExtend va + zeroExtend vb
+        ba :: Bit 32
+        ba = pack va
+        ash :: Bit 32
+        ash = signedShiftRight ba (2 :: Bit 3)
+        lsh :: Bit 32
+        lsh = ba >> (2 :: Bit 3)
+    interface
+      showVals = do
+        $display "prod=%h prod_reg=%h" p pr
+        $display "sum64=%h" z
+        $display "nestlt=%b nestdiv=%h" ((va + vb) < vb) ((va + vb) / vb)
+        $display "eq=%b asr=%h lsr=%h" (va == vb) ash lsh
+        $display "slt=%b" (signedLT ba (pack vb))
+{-# verilog sysIntParamMul #-}
+sysIntParamMul :: Module Empty
+sysIntParamMul =
+  module
+    s :: IntParamMulIfc <- mkIntParamMulSub (negate 10) 5
+    c :: Reg (Bit 2) <- mkReg 0
+    rules
+      "cnt": when True ==> c := c + 1
+      "show": when c == 0 ==> s.showVals
+      "fin": when c == 1 ==> $finish 0

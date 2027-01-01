@@ -764,6 +764,9 @@ vExpr vco (APrim aid t p es) = VEOp (idToVId aid) (vExpr vco (APrim aid t p (ini
 -- vExpr vco (AMethCall t i m []) = VEVar (vMethId i m 1 MethodResult M.Empty)
 -- vExpr vco (AMethCall t i m _) = internalError "AVerilog.vExpr: AMethCall with args"
 -- vExpr vco (AMethValue t i m) = VEVar (vMethId i m 1 MethodResult M.Empty)
+-- Icarus Verilog ignores $signed of a plain parameter in a $display
+vExpr vco (AFunCall _ _ n@"$signed" _ [e@(ASParam {})]) =
+  VEFctCall (mkVId (vCommentTaskName vco n)) [VEConcat [vExpr vco e]]
 vExpr vco (AFunCall _ _ n isC es) =
   let name = vCommentTaskName vco (if isC then vNameToTask (vco_use_dpi vco) n else n)
   in VEFctCall (mkVId name) (map (vExpr vco) es)
@@ -941,13 +944,21 @@ vState  flags rewire_map avinst =
                                     Just i' <- M.lookup i rewire_map = ASPort t i'
         rewire_inout e = e
 
+        -- A synthesized module gets a negative Integer or Int 32 parameter as
+        -- a plain decimal number, which is signed in Verilog; the parameter's
+        -- range makes it the same 32 bits. (The digits of -2^31 don't fit.)
+        argVE (Param _) (ASInt i (ATBit 32) (IntLit _ _ n))
+            | isSignedId i, n > 2^(31 :: Int), not (avi_user_import avinst) =
+                VEConst (n - 2^(32 :: Int))
+        argVE _ e = vExpr vco e
+
         -- list of (parameter or port name, assigned expression)
         -- e.g., (port (CLK, [clock]),    CLK)
         --       (param width;,           32'd32)
         -- make sure to filter-out 0-width ports and parameters
         -- we also rewire inout ports that might have been renamed
         -- because of a connection
-        arges = [(vai, vExpr vco e') | (vai, e) <- zip (vArgs vi) es,
+        arges = [(vai, argVE vai e') | (vai, e) <- zip (vArgs vi) es,
                                        let e' = rewire_inout e,
                                        isNotZeroSized (aType e) ]
 

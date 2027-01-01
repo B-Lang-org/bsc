@@ -1,0 +1,65 @@
+#
+# Tests for Integer module arguments as parameters
+#
+
+# An Integer module argument is only supported on a synthesis boundary
+# as a parameter (with the "parameter" pragma / keyword).  The value is
+# supplied as signed 32-bit two's complement: conversions to fewer bits
+# select the low bits, and conversions to wider types sign-extend.
+
+# Test that an Integer parameter can be displayed and used in hardware
+# expressions (via fromInteger), and that a parent module can provide
+# the value
+test_c_veri_bs_modules IntParam mkIntParamSub
+
+if { $vtest == 1 } {
+    # the parameter is declared as 32 bits, with a zero default
+    string_occurs mkIntParamSub.v {parameter [31 : 0] val = 32'b0;}
+    # a use at fewer bits selects the low bits
+    string_occurs mkIntParamSub.v {val[7:0]}
+    # the parent provides the elaborated value
+    find_regexp sysIntParam.v {\.val\((32\'d)?5\)}
+}
+
+# Test conversions at several widths and types, for several values
+test_c_veri_bs_modules IntParamWidths mkIntParamWidthsSub
+
+# Test that conversions at different widths are different values to the
+# scheduler and the optimizer
+test_c_veri_bs_modules IntParamSched mkIntParamSchedSub
+
+# Test unsigned operations, widening products, and nested expressions
+# over Integer parameters
+test_c_veri_bs_modules IntParamTwo mkIntParamTwoSub
+test_c_veri_bs_modules IntParamMul mkIntParamMulSub
+test_c_veri_bs_modules IntParamNest mkIntParamNestSub
+
+# Test passing the parameter on to the parameters of submodules
+test_c_veri_bsv_modules IntParamFwd \
+    {mkIntParamFwdInt mkIntParamFwdBit mkIntParamFwdMid}
+
+if { $vtest == 1 } {
+    string_occurs mkIntParamFwdMid.v {.val(val)}
+    string_occurs mkIntParamFwdMid.v {.v(val[7:0])}
+}
+
+# require the parameter pragma on Integer module arguments
+compile_verilog_fail_error IntParamErr1.bs G0120
+compile_object_fail_error IntParamErr1.bs G0120
+
+# the value provided for the parameter must fit in signed 32 bits
+# [-2^31, 2^31 - 1]
+compile_verilog_fail_error IntParamErr2.bs T0051
+compile_object_fail_error IntParamErr2.bs T0051
+compile_verilog_fail_error IntParamErr3.bs T0051
+compile_object_fail_error IntParamErr3.bs T0051
+
+# A parameter is printed as signed only where its Bluespec type is signed
+test_c_veri_bsv_modules IntParamDisplay mkIntParamDisplaySub
+
+# The parent writes a negative value as such if the Bluespec type is signed
+if { $vtest == 1 } {
+    find_regexp sysIntParamDisplay.v {\.n\(-5\)}
+    find_regexp sysIntParamDisplay.v {\.m\(-7\)}
+    find_regexp sysIntParamDisplay.v {\.mask\(32'hFFFFFFFF\)}
+}

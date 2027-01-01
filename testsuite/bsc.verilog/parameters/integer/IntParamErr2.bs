@@ -1,0 +1,18 @@
+package IntParamErr2 where
+
+-- The value given for a synthesized Integer parameter must fit in
+-- signed 32-bit two's complement [-2^31, 2^31 - 1]; -2^31 - 1 is rejected.
+
+{-# verilog mkIntParamErr2Sub { parameter val } #-}
+mkIntParamErr2Sub :: Integer -> Module Empty
+mkIntParamErr2Sub val =
+  module
+    rules
+      "test": when True ==>
+        action
+          $display "val = %0d" val
+          $finish 0
+
+{-# verilog sysIntParamErr2 #-}
+sysIntParamErr2 :: Module Empty
+sysIntParamErr2 = mkIntParamErr2Sub (negate 0x80000001)

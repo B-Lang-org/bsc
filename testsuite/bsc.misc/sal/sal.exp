@@ -113,6 +113,19 @@ compare_file_filter_ids CTX_mkStringInstArg_Sub.sal
 
 # -----
 
+# Test Integer types
+
+if { $vtest == 1 } {
+compile_verilog_pass IntegerInstArg.bsv {} $opts
+# an Integer instantiation argument is represented as 32 bits
+string_occurs CTX_mkIntegerInstArg_Sub.sal \
+    {ctor (val_n : Bit{32}!T) : STATE = (# param_n := val_n #) ;}
+string_occurs CTX_sysIntegerInstArg.sal \
+    {CTX_mkIntegerInstArg_Sub!ctor(Bit{32}!mkConst(17))}
+}
+
+# -----
+
 # Test when a design uses dynamic instantiation arguments
 
 if { $vtest == 1 } {

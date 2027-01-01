@@ -1,0 +1,23 @@
+package IntParamNest where
+interface IntParamNestIfc =
+    showVals :: Action
+{-# verilog mkIntParamNestSub { parameter a, parameter b } #-}
+mkIntParamNestSub :: Integer -> Integer -> Module IntParamNestIfc
+mkIntParamNestSub a b =
+  module
+    let va :: UInt 32
+        va = fromInteger a
+        vb :: UInt 32
+        vb = fromInteger b
+    interface
+      showVals = $display "nestlt=%b" ((va + vb) < vb)
+{-# verilog sysIntParamNest #-}
+sysIntParamNest :: Module Empty
+sysIntParamNest =
+  module
+    s :: IntParamNestIfc <- mkIntParamNestSub (negate 10) 5
+    c :: Reg (Bit 2) <- mkReg 0
+    rules
+      "cnt": when True ==> c := c + 1
+      "show": when c == 0 ==> s.showVals
+      "fin": when c == 1 ==> $finish 0
