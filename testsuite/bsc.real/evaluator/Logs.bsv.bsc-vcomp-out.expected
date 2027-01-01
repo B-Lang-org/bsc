@@ -7,5 +7,8 @@ Compilation message: "Logs.bsv", line 15, column 28: log2(128.0) = 7.0
 Compilation message: "Logs.bsv", line 16, column 22: 100.0 = 100.0
 Compilation message: "Logs.bsv", line 17, column 29: log10(100.0) = 2.0
 Compilation message: "Logs.bsv", line 18, column 28: logb(3,9.0) = 2.0
+Compilation message: "Logs.bsv", line 25, column 30: (-1.0) ** 0.5 = NaN
+Compilation message: "Logs.bsv", line 26, column 26: log2(NaN) = NaN
+Compilation message: "Logs.bsv", line 27, column 27: log10(NaN) = NaN
 Verilog file created: sysLogs.v
 All packages are up to date.
