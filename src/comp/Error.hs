@@ -60,7 +60,8 @@ import ErrorUtil(internalError)
 import Data.List(sortBy, intercalate, nub, delete, partition)
 import Data.Char(toUpper)
 
-import Util(quote, unwordsOr, unwordsAnd, itos, doubleQuote, fst3, fth4)
+import Util(quote, unwordsOr, unwordsAnd, itos, doubleQuote, fst3, fth4,
+            stableOrdNub)
 import IntegerUtil(integerFormat)
 import Position
 import PPrint
@@ -773,6 +774,9 @@ data ErrMsg =
         | EWeakCtxBitExtendNeedsAddCtx String [String] String [String] [Position]
         | EContextReduction String [Position] [(String, Position)]
         | EContextReductionReduces String [String] [Position] [(String, Position)]
+        | EFunDepConflict String String String [Position]
+            -- class name, context, conflicting instance head, positions
+        | WFunDepCoverage String String [String]
         | ECtxRedWrongBitSize String Integer Integer [Position]
         | ECtxRedBitwiseBool [Position]
         | ECtxRedBitwise String [Position]
@@ -2061,6 +2065,45 @@ getErrorText (EContextReduction context positions vps) =
      in  msg
     )
 
+getErrorText (EFunDepConflict cls context inst positions) =
+    (Type 159, empty,
+     let ctx = if isClassic() then "context" else "proviso"
+         intro_msg =
+           s2par ("The " ++ ctx ++ " cannot be satisfied:") $$
+           nest 2 (text context)
+         conflict_msg =
+           s2par ("Its arguments select the instance:") $$
+           nest 2 (text inst) $$
+           s2par ("(instances of class " ++ quote cls ++ " are selected " ++
+                  "by the arguments at the input positions of the " ++
+                  "class's functional dependencies), but the types the " ++
+                  "instance determines at the dependent positions differ " ++
+                  "from the types the " ++ ctx ++ " requires.")
+         pos_msg =
+           s2par ("The " ++ ctx ++ " was implied by expressions at " ++
+                  "the following positions:") $$
+           nest 2 (vcat (map (text . prPosition) (stableOrdNub positions)))
+         msg = if null positions
+               then intro_msg $$ conflict_msg
+               else intro_msg $$ conflict_msg $$ pos_msg
+     in  msg
+    )
+
+getErrorText (WFunDepCoverage inst cls vars) =
+    (Type 160, empty,
+     s2par ("The instance " ++ quote inst ++ " does not cover the " ++
+            "functional dependencies of class " ++ quote cls ++ ": " ++
+            unwordsAnd (map quote vars) ++
+            (if length vars == 1 then " appears" else " appear") ++
+            " in a dependent (determined) position without being " ++
+            "determined by the input positions, directly or through " ++
+            "the instance's " ++
+            (if isClassic() then "context" else "provisos") ++ ". " ++
+            "The same inputs can then be satisfied with many " ++
+            "different results.  If the class's resolution is " ++
+            "intentionally not a function of its inputs, declare the " ++
+            "class " ++ quote "incoherent" ++ "."))
+
 -- Type 32 was EContextReductionVar until it merged with EContextReduction
 -- sufficiently long ago that we can reuse the number now
 getErrorText (EContextReductionReduces context reduced_contexts positions vps) =
@@ -2848,12 +2891,16 @@ getErrorText (EInvalidSizedLiteral lit sz) =
 getErrorText (ECtxErrPrimParam ty poss hasVar) =
     (Type 133, empty,
      let s = if (length poss > 1) then "s" else ""
-         intro_msg =
-           s2par ("Parameters to imported modules can be of type " ++
-                  "Integer, String, Real, or any type which has an " ++
-                  "instance of Bits. A parameter of type " ++ quote ty ++
-                  " is declared at the following position" ++ s ++ ":") $$
-           nest 2 (vcat (map (text . prPosition) (nub poss)))
+         intro = "Parameters to imported modules can be of type " ++
+                 "Integer, String, Real, or any type which has an " ++
+                 "instance of Bits. A parameter of type " ++ quote ty
+         intro_msg
+           -- the error is reported at the only declaration
+           | null poss = s2par (intro ++ " is declared here.")
+           | otherwise =
+               s2par (intro ++ " is declared at the following position" ++
+                      s ++ ":") $$
+               nest 2 (vcat (map (text . prPosition) (nub poss)))
          proviso_msg ps =
            s2par ("Perhaps a proviso is needed:") $$
            -- should only be one Bits proviso, but just in case...
@@ -2865,12 +2912,16 @@ getErrorText (ECtxErrPrimParam ty poss hasVar) =
 getErrorText (ECtxErrPrimPort ty poss hasVar) =
     (Type 134, empty,
      let s = if (length poss > 1) then "s" else ""
-         intro_msg =
-           s2par ("Ports of imported modules can be of any type which " ++
-                  "has an instance of Bits. " ++
-                  "A port of type " ++ quote ty ++
-                  " is declared at the following position" ++ s ++ ":") $$
-           nest 2 (vcat (map (text . prPosition) (nub poss)))
+         intro = "Ports of imported modules can be of any type which " ++
+                 "has an instance of Bits. " ++
+                 "A port of type " ++ quote ty
+         intro_msg
+           -- the error is reported at the only declaration
+           | null poss = s2par (intro ++ " is declared here.")
+           | otherwise =
+               s2par (intro ++ " is declared at the following position" ++
+                      s ++ ":") $$
+               nest 2 (vcat (map (text . prPosition) (nub poss)))
          proviso_msg ps =
            s2par ("Perhaps a proviso is needed:") $$
            -- should only be one Bits proviso, but just in case...
