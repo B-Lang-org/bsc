@@ -5,7 +5,7 @@ import Position(noPosition)
 import Flags(Flags)
 import Id(mkId, getIdBaseString)
 import FStringCompat(mkFString)
-import Control.Monad.State
+import Control.Monad.State.Strict
 import qualified Data.Map as M
 import ASyntax
 import ASyntaxUtil(mapMAExprs)
@@ -28,7 +28,7 @@ instPrefix = "instance_"
 
 data NIState = NIState {
     -- unique name generator
-    nis_uniqueId :: Integer,
+    nis_uniqueId :: !Integer,
     -- definitions processed so far
     nis_defs     :: [ADef],
     -- reverse lookup of defs processed or added so far,
@@ -36,7 +36,8 @@ data NIState = NIState {
     nis_rlookup  :: M.Map (AExpr,AType) AId
   }
 
--- Monad type
+-- Force state updates as we walk the defs.  Only addExpr needs the
+-- reverse lookup, so leave that field lazy.
 type NIStateMonad a = State NIState a
 
 -- Monad Util
@@ -47,7 +48,7 @@ addDef newdef@(ADef i t e _) = do
            olddefs <- gets nis_defs
            rlm <- gets nis_rlookup
            let rlm1 = M.insert (e,t) i rlm
-           put (state { nis_defs = (newdef:olddefs), nis_rlookup = rlm1 })
+           put $! state { nis_defs = (newdef:olddefs), nis_rlookup = rlm1 }
 
 -- Generates a new Id from the expression to give to it
 -- (This is only ever used for ANoInlineFunCall, so it need not be so general.)
@@ -55,7 +56,7 @@ genIdFromAExpr :: AExpr -> NIStateMonad AId
 genIdFromAExpr expr = do
     state <- get
     uniqueNum <- gets nis_uniqueId
-    put (state { nis_uniqueId = uniqueNum + 1 })
+    put $! state { nis_uniqueId = uniqueNum + 1 }
     let newIdStr = signalNameFromAExpr expr ++ aNoInlinePref ++ itos uniqueNum
     return $ mkId
                noPosition -- XXX aexpr should have an instance of HasPosition
@@ -184,7 +185,15 @@ updateNoInlineDefs defs =
                 d' = (ADef di dt (ANoInlineFunCall ft fi f' es) props)
             in  (n+1, d':ds)
         updateDef d (n, ds) = (n, d:ds)
+
+        -- Visit the defs in the same order as foldr.  Forcing the pair
+        -- alone would leave a chain of additions in the instance number.
+        updateDefs :: (Integer, [ADef]) -> [ADef] -> (Integer, [ADef])
+        updateDefs acc [] = acc
+        updateDefs acc (d:ds) =
+            case updateDef d acc of
+              acc'@(n, ds') -> n `seq` ds' `seq` updateDefs acc' ds
     in
-        snd $ foldr updateDef (0,[]) defs
+        snd $ updateDefs (0,[]) (reverse defs)
 
 -- ===============
