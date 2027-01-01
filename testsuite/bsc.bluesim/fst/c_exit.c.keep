@@ -1,0 +1,6 @@
+#include <stdlib.h>
+
+void c_exit(void)
+{
+  exit(0);
+}

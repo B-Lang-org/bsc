@@ -1596,7 +1596,7 @@ isOkId i = not ((isInternal i) || (isBadId i) || (isFromRHSId i))
 -- The declaration will include all of the state elements and local
 -- defs, along with rule and method declarations.
 simCCBlockToClassDeclaration :: Bool -> SBMap -> SimCCBlock -> CCFragment
-simCCBlockToClassDeclaration genVCD sb_map sb =
+simCCBlockToClassDeclaration genWaveform sb_map sb =
   let clks        = [ decl $ clockType (mkVar (mkClkDefName dom))
                     | dom <- sb_domains sb]
       clk_defs    = [comment "Clock handles" (private clks)]
@@ -1665,16 +1665,16 @@ simCCBlockToClassDeclaration genVCD sb_map sb =
       vcd_hdr     = decl $ vcdHdrFnProto Nothing
       is_string_type (ATString _) = True
       is_string_type _            = False
-      -- with -dump-formats none (genVCD False) no VCD helper functions are
+      -- with -dump-formats none (genWaveform False) no VCD helper functions are
       -- emitted, so their prototypes must not be declared either
-      has_members = genVCD && any (not . null) [ sb_resetDefs sb
+      has_members = genWaveform && any (not . null) [ sb_resetDefs sb
                                      , [ (t,i)
                                        | (t,i) <- ((sb_privateDefs sb) ++ (sb_publicDefs sb))
                                        , not (is_string_type t)
                                        ]
                                      ]
-      has_prims = genVCD && or [ isPrimBlock sub | (sub,_,_) <- sb_state sb ]
-      has_submodules = genVCD && or [ not (isPrimBlock sub) | (sub,_,_) <- sb_state sb ]
+      has_prims = genWaveform && or [ isPrimBlock sub | (sub,_,_) <- sb_state sb ]
+      has_submodules = genWaveform && or [ not (isPrimBlock sub) | (sub,_,_) <- sb_state sb ]
       vcd_changes = [ decl $ vcdFnProto sb Nothing ]
                     ++
                     (if has_members
@@ -1767,7 +1767,7 @@ symOrd (str1,sym1) (str2,sym2) =
 
 simCCBlockToClassDefinition :: Bool -> SBMap -> M.Map (Bool,AId) ClockDomain ->
                                SimCCBlock -> StmtsConv
-simCCBlockToClassDefinition genVCD sb_map sch_map sb =
+simCCBlockToClassDefinition genWaveform sb_map sch_map sb =
   do let scope = Just (pfxMod ++ (sb_name sb))
          state_defs = map (addSBArgs sb_map) (sb_state sb)
          task_id_set = S.fromList (sb_taskDefs sb)
@@ -1919,15 +1919,15 @@ simCCBlockToClassDefinition genVCD sb_map sch_map sb =
                          ]
          meth_map = M.fromList [ (i,d) | (d,is) <- ids_by_clock', i <- is ]
          clk_map = M.unions [ rl_map, meth_map, sch_map ]
-         -- with -dump-formats none (genVCD False) these are emptied, which (via
+         -- with -dump-formats none (genWaveform False) these are emptied, which (via
          -- the null-checks below) collapses the per-signal VCD defs, the value-
          -- dumping helpers, and the submodule recursion to empty method stubs
-         prims = if not genVCD then [] else sortBy cmpIdByName
+         prims = if not genWaveform then [] else sortBy cmpIdByName
                         (catMaybes [ if isPrimBlock sub
                                      then Just inst
                                      else Nothing
                                    | (sub,inst,_) <- sb_state sb ])
-         sub_modules = if not genVCD then [] else sortBy cmpIdByName
+         sub_modules = if not genWaveform then [] else sortBy cmpIdByName
                               (catMaybes [ if isPrimBlock sub
                                            then Nothing
                                            else Just inst
@@ -1935,7 +1935,7 @@ simCCBlockToClassDefinition genVCD sb_map sch_map sb =
          cmp_def (_,i1,_) (_,i2,_) = i1 `cmpIdByName` i2
          is_string_type (ATString _) = True
          is_string_type _            = False
-         members = if not genVCD then [] else sortBy cmp_def $
+         members = if not genWaveform then [] else sortBy cmp_def $
                           [ (t,i,True)
                           | (t,i) <- (sb_resetDefs sb)
                           ] ++
@@ -1944,7 +1944,7 @@ simCCBlockToClassDefinition genVCD sb_map sch_map sb =
                                       (sb_publicDefs sb))
                           , not (is_string_type t)
                           ]
-         ports = if not genVCD then [] else sortBy cmp_def
+         ports = if not genWaveform then [] else sortBy cmp_def
                         [ (t,vName_to_id vn,True)
                         | (t,_,vn) <- sb_methodPorts sb ]
          num_ids = (length members) + (length ports) + (length prims)
@@ -1989,7 +1989,11 @@ simCCBlockToClassDefinition genVCD sb_map sch_map sb =
          vcd_recurse =
            [ decl $ (unsigned . int) $ (mkVar "l") `assign` new_l ] ++
            sub_calls
-         scope_start = [ stmt $ (var "vcd_write_scope_start") `cCall` [var "sim_hdl", var "inst_name"] ]
+         -- the module name is recorded as the scope's component type;
+         -- formats that can express it (FST) make it visible to viewers
+         scope_start = [ stmt $ (var "vcd_write_scope_start") `cCall`
+                                  [ var "sim_hdl", var "inst_name"
+                                  , mkStr (sb_name sb) ] ]
          scope_end = [ stmt $ (var "vcd_write_scope_end") `cCall` [var "sim_hdl"] ]
          vcd_dump_defs_body =
            block (scope_start ++
