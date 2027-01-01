@@ -1,0 +1,6 @@
+both 00000102
+first 3
+second 4
+show_both 00000304
+replicateM 5 6 7
+if 8

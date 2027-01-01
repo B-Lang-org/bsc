@@ -4215,6 +4215,23 @@ conAp' i (ICPrim _ PrimArrayDynUpdate) f
       internalError ("conAp' PrimArrayDynUpdate: " ++ ppReadable as')
   bldApUH' "DynUpd" f as
 
+-- A foreign function call has a number, which connects its value with its
+-- action.  The call expression can be shared by several performances of one
+-- ActionValue, so each performance gives the call a new number.
+conAp' _ (ICPrim _ PrimPerform) _ [T _, E _, E av] =
+    evalStaticOp' True True False av (iGetType av)
+        (\ _ (p, e) -> addPredG p $ handlePerform e)
+  where handlePerform (IAps (ICon i fc@(ICForeign {})) ts es) = do
+          fc' <- renumber fc
+          return $ P pTrue (IAps (ICon i fc') ts es)
+        handlePerform (ICon i fc@(ICForeign {})) = do
+          fc' <- renumber fc
+          return $ P pTrue (ICon i fc')
+        handlePerform e = return $ P pTrue e
+        renumber fc = do
+          n <- newFFCallNo
+          return $ fc { fcallNo = Just (toInteger n) }
+
 -- assuming any remaining primitives are non-strict
 conAp' _ ic@(ICPrim { }) f as = do
   bldAp' "ICPrim" f as

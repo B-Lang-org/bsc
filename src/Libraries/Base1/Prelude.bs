@@ -937,7 +937,7 @@ instance Applicative ActionValue
 -- Sequencing and forcing re-evaluation with ActionWorld works because
 -- we don't float expressions past lambda-bindings they don't depend on
 -- if that changes, this would have to be revisited
--- (possibly making ActionWorld an argument of foreign-function calls)
+-- (see also primPerform, for foreign function calls)
 instance Monad ActionValue
   where
     bind (ActionValue x) f = ActionValue (\aw ->
@@ -1039,9 +1039,16 @@ bitsToActionValue_  (ActionValue av) =
     letseq av' = av ActionWorld
     in ActionValue_ { avValue_ = av'.avValue; avAction_ = av'.avAction}
 
+-- Each time an ActionValue is performed, it is applied to an ActionWorld.
+-- If av_ is a foreign function call, primPerform makes a separate call of it
+-- each time.  (The ActionWorld argument keeps the application inside the
+-- lambda, so that it is evaluated again for each performance.)
+primitive primPerform :: ActionWorld -> ActionValue_ a -> ActionValue_ a
+
 bitsFromActionValue_ :: ActionValue_ a -> ActionValue a
 bitsFromActionValue_ av_ = ActionValue (\ aw ->
-    AVStruct { avValue = av_.avValue_; avAction = av_.avAction_; avWorld = aw})
+    letseq av = primPerform aw av_
+    in AVStruct { avValue = av.avValue_; avAction = av.avAction_; avWorld = aw})
 
 -- ----------------------------------------------------------------
 

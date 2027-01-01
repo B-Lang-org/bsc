@@ -25,12 +25,12 @@ signed_0___d1 :: Bit 32;
 signed_0___d1  = Prelude.$signed 32'd0;
 -- IdProp signed_0___d1[IdP_from_rhs,IdP_signed]
 TASK_sformatAV___d2 :: Bit 32;
-TASK_sformatAV___d2  = Prelude.$sformatAV#0;
+TASK_sformatAV___d2  = Prelude.$sformatAV#2;
 -- IdProp TASK_sformatAV___d2[IdP_from_rhs]
 -- AP rules
 rule RL_r "r":
  when 1'd1
-  ==> { Prelude.$sformatAV#0 signed_0___d1; Prelude.$display TASK_sformatAV_PLUS_8___d3; }
+  ==> { Prelude.$sformatAV#2 signed_0___d1; Prelude.$display TASK_sformatAV_PLUS_8___d3; }
 []
 clock domain = Just (0), resets = []
 -- AP scheduling pragmas

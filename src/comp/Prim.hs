@@ -321,6 +321,8 @@ data PrimOp =
         | PrimGetParamName -- get the parameter name associated with the function value
 
         | PrimEQ3 -- === / Verilog case equality
+
+        | PrimPerform -- perform an ActionValue_ (gives a foreign call its number)
         deriving (Eq, Ord, Show, Enum, Bounded, Generic.Data, Generic.Typeable)
 
 -- Just some size, have to be coordinated with Prelude.bs
@@ -482,6 +484,7 @@ toPrim i = tp (getIdBaseString i)                -- XXXXX
 
         tp "primSeq" = PrimSeq
         tp "primSeqCond" = PrimSeqCond
+        tp "primPerform" = PrimPerform
 
         tp "primIntegerAdd" = PrimIntegerAdd
         tp "primIntegerSub" = PrimIntegerSub
@@ -873,6 +876,7 @@ instance NFData PrimOp where
     rnf PrimSetSelPosition = ()
     rnf PrimGetParamName = ()
     rnf PrimEQ3 = ()
+    rnf PrimPerform = ()
 
 -----
 
