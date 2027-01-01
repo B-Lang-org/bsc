@@ -767,9 +767,11 @@ any type on which the overloaded function \texttt{fromInteger} is
 defined.  The function \te{fromInteger} is part of the \te{Literal}
 typeclass, described in {\LibRefGuide}.
 
-The literal \texttt{'0} just stands for 0.  The literal \texttt{'1} stands
-for a value in which all bits are 1 (the width depends on the
-context).
+The literals \texttt{'0} and \texttt{'1} are not overloaded in this
+way.  Their type is \te{Bit\#(n)}, and the compiler takes the width
+from the context: the first is the value in which all bits are 0, the
+second the value in which all bits are 1.  For a value of another type
+in the \te{Bits} typeclass, write \te{unpack('1)}.
 
 % ----------------------------------------------------------------
 

@@ -1,0 +1,5 @@
+package SyntaxErrorAfterLetBrace where
+
+-- After an explicit open brace, another one is not expected
+g :: Bool
+g = let { )

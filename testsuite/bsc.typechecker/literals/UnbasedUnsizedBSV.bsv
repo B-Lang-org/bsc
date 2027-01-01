@@ -1,4 +1,4 @@
-package UnbasedUnsized;
+package UnbasedUnsizedBSV;
 
 Bit#(8)  zeros8  = '0;
 Bit#(8)  ones8   = '1;
