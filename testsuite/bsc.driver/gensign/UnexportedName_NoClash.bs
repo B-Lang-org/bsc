@@ -1,0 +1,9 @@
+package UnexportedName_NoClash where
+
+-- Without another class of that name, the name of a class that is not
+-- exported can still be used
+
+import UnexportedName_Z
+
+both :: (Convert a) => a -> a -> Bool
+both x y = toBool x && toBool y

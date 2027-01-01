@@ -1,0 +1,23 @@
+package UnexportedName_Top where
+
+-- Convert and Tag are the class and the type that UnexportedName_A exports.
+-- The other package is loaded later and has entries with the same names.
+
+import UnexportedName_A
+import UnexportedName_Z
+
+both :: (Convert a) => a -> a -> Bool
+both x y = same x y
+
+myTag :: Tag
+myTag = tag
+
+{-# synthesize sysUnexportedName #-}
+sysUnexportedName :: Module Empty
+sysUnexportedName = module
+  t :: Reg Tag <- mkReg myTag
+  b :: Reg Box <- mkReg box
+  rules
+    "r": when True ==> do
+      $display (both True True) " " (pack t)
+      $finish 0

@@ -110,7 +110,8 @@ mkSymTab errh (CPackage mi _ imps impsigs _ ds _) =
         -- a symbol table containing all pre-defined items and all items
         -- from imported packages (except instances and classes)
         -- instances and classes are handled later because of error-handling
-        (simp, impClsErrs) = foldl (addImpSyms errh insts) (spre, []) impsigs
+        (simp, _, impClsErrs) =
+            foldl (addImpSyms errh insts) (spre, S.empty, []) impsigs
 
         -- all types available to this packaged (predefined and imported)
         preIds = S.fromList (map fst (getAllTypes simp))
@@ -1243,9 +1244,12 @@ groundT _ _ = internalError "MakeSymTab.groundT"
 
 -----
 
+-- Besides the symbol table and the errors, this carries the unqualified names
+-- in the symbol table that refer to types which are not exported.
 addImpSyms :: ErrorHandle ->
-              QInsts -> (SymTab, [EMsg]) -> CImportedSignature -> (SymTab, [EMsg])
-addImpSyms errh insts (s, errs0) (CImpSign name qf (CSignature pkgName _ _ ds)) =
+              QInsts -> (SymTab, S.Set Id, [EMsg]) -> CImportedSignature ->
+              (SymTab, S.Set Id, [EMsg])
+addImpSyms errh insts (s0, unexp_names0, errs0) (CImpSign name qf (CSignature pkgName _ _ ds)) =
 --        trace ("DEBUG: addImpSyms: " ++ name ++ "\n") $
         let mi = Nothing
             src_pkg = Just pkgName
@@ -1255,13 +1259,49 @@ addImpSyms errh insts (s, errs0) (CImpSign name qf (CSignature pkgName _ _ ds)) 
                 if qf
                 then [name]
                 else mkDefaultQuals name
-            (s1, errs1) = mkTypeSyms errh mkQuals Nothing src_pkg M.empty ds insts s
+
+            -- A type or class can be in the signature without being
+            -- exported, because an exported definition uses it.  When
+            -- another package exports a type with the same unqualified
+            -- name, that name refers to the exported type, whatever the
+            -- order of the packages.
+            (unexp_ds, exp_ds) = partition isUnexportedTDef ds
+            unexp_ids = S.fromList (concatMap getTDefIds unexp_ds)
+            new_names is = if qf then S.empty
+                           else S.fromList (map unQualId is)
+            exp_names = new_names (concatMap getTDefIds exp_ds)
+            s = removeTypes (S.intersection unexp_names0 exp_names) s0
+            unexp_names1 = unexp_names0 `S.difference` exp_names
+            isTaken i = isJust (findType s i) && i `S.notMember` unexp_names1
+            mkTypeQuals i
+                | i `S.member` unexp_ids, isTaken (unQualId i) = [i]
+                | otherwise = mkQuals i
+            unexp_names = unexp_names1 `S.union`
+                          S.filter (not . isTaken) (new_names (S.toList unexp_ids))
+
+            (s1, errs1) = mkTypeSyms errh mkTypeQuals Nothing src_pkg M.empty ds insts s
             s2 = symAddFields mkQuals mi src_pkg s1 ds
             s3 = symAddVars mkQuals mi src_pkg s2 ds
         in  case (getTopVars s3 mi src_pkg ds) of
             Left msgs -> bsErrorUnsafe errh (errmsgs msgs)
             Right vs  ->
-                (symAddCons mkQuals mi src_pkg (addVars mkQuals s3 vs) ds, errs0 ++ errs1)
+                (symAddCons mkQuals mi src_pkg (addVars mkQuals s3 vs) ds,
+                 unexp_names, errs0 ++ errs1)
+
+-- Whether a type definition in a signature is there only because an exported
+-- definition uses the type (see "udef" in GenSign)
+isUnexportedTDef :: CDefn -> Bool
+isUnexportedTDef (CItype {}) = True
+isUnexportedTDef (CIclass _ _ _ _ _ _ _ use_positions) = not (null use_positions)
+isUnexportedTDef _ = False
+
+-- The types, classes and type functions that a definition in a signature
+-- declares
+getTDefIds :: CDefn -> [Id]
+getTDefIds (Cclass _ _ ik _ _ ats _) = iKName ik : map ca_name ats
+getTDefIds (CIclass _ _ ik _ _ ats _ _) = iKName ik : map ca_name ats
+getTDefIds d | isTDef d, Right i <- getName d = [i]
+getTDefIds _ = []
 
 -----
 
