@@ -1,0 +1,5 @@
+unsigned int next_count(void)
+{
+  static unsigned int n = 0;
+  return ++n;
+}

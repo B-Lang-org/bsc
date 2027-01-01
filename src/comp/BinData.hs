@@ -42,6 +42,7 @@ import VModInfo
 import SchedInfo(SchedInfo(..), MethodConflictInfo(..),
                  extractFromMethodConflictInfo)
 import Pragma
+import DefProp
 import ASyntax
 import ISyntax
 import IType(iTypeNodeId)
@@ -742,6 +743,7 @@ instance Bin IdProp where
                                   = do putI 35 ; toBin poss
     writeBytes IdPParserGenerated = putI 36
     writeBytes IdPIncoherent      = putI 37
+    writeBytes IdPCAF             = putI 38
     readBytes = do
         i <- getI
         case i of
@@ -774,6 +776,7 @@ instance Bin IdProp where
           35 -> do poss <- fromBin; return (IdPInlinedPositions poss)
           36 -> return IdPParserGenerated
           37 -> return IdPIncoherent
+          38 -> return IdPCAF
           n  -> internalError $ "BinData.Bin(IdProp).readBytes: " ++ show n
 
 
@@ -1127,6 +1130,9 @@ instance Bin DefProp where
     writeBytes (DefP_Method i) = do putI 1 ; toBin i
     writeBytes (DefP_Instance i) = do putI 2 ; toBin i
     writeBytes DefP_NoCSE = putI 3
+    writeBytes (DefP_DictRendering s) = do putI 4 ; toBin s
+    writeBytes (DefP_DictKids ks) = do putI 5 ; toBin ks
+    writeBytes (DefP_DictTypes ts) = do putI 6 ; toBin ts
     readBytes = do
       select <- getI
       case select of
@@ -1134,6 +1140,9 @@ instance Bin DefProp where
         1 -> do i <- fromBin ; return $ DefP_Method i
         2 -> do i <- fromBin ; return $ DefP_Instance i
         3 -> return DefP_NoCSE
+        4 -> do s <- fromBin ; return $ DefP_DictRendering s
+        5 -> do ks <- fromBin ; return $ DefP_DictKids ks
+        6 -> do ts <- fromBin ; return $ DefP_DictTypes ts
         n -> internalError $ "BinData.Bin(DefProp).readBytes: " ++ show n
 
 -- ------------
