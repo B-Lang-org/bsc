@@ -59,6 +59,8 @@ import "BVI" ConvertToZ = module vMkConvertToZ (ConvertToZ#(i))
 			     parameter width = valueOf(si);
 			     no_reset;
 			     method OUT convert(IN, CTL);
+				path (IN, OUT);
+				path (CTL, OUT);
                                 schedule convert CF convert ;
 			  endmodule
 
@@ -98,6 +100,7 @@ import "BVI" ConvertFromZ = module vMkConvertFromZ (ConvertFromZ#(i))
 			       parameter width = valueOf(si);
 			       no_reset;
 			       method OUT convert(IN);
+			       path (IN, OUT);
 			       schedule convert CF convert;
 			    endmodule
 
@@ -137,6 +140,8 @@ import "BVI" ResolveZ = module vMkResolveZ  (ResolveZ#(i))
 			   parameter width = valueOf(si);
 			   no_reset;
 			   method OUT resolve(IN_0, IN_1);
+			      path (IN_0, OUT);
+			      path (IN_1, OUT);
                               schedule resolve CF resolve;
 			endmodule
 

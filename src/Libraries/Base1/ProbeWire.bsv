@@ -45,6 +45,7 @@ import "BVI" ProbeWire =
      default_clock clk();
      default_reset rst();
      method OUT id(IN);
+     path (IN, OUT);
      schedule id C id;
   endmodule
 
