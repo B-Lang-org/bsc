@@ -9,7 +9,7 @@ module FileNameUtil where
 --
 -- ==================================================
 
-import System.Directory
+import Data.List(isPrefixOf, stripPrefix)
 import Numeric(showInt)
 
 import Util(rTake)
@@ -159,17 +159,16 @@ mangleFileName s =
 
 -- =====
 
--- This creates a full file path from the relative path and the pwd.
--- The pwd is encoded in the full path using /// (instead of /).
--- This allows either the full or relative path to be extracted for
--- output (in error messages, cross reference info, etc).
--- Paths which were provided absolutely have /// at the beginning.
+-- The /// marker separates the directory from the name used in diagnostics.
+-- A relative name gets "." as its directory, which keeps the working
+-- directory out of .bo and .ba files and stays valid because bsc never
+-- changes directory.  An absolute name stays as the user gave it.
 
-createEncodedFullFilePath :: FilePath -> FilePath -> FilePath
-createEncodedFullFilePath filePath pwd
-    | head (filePath ++ " ") == '/'     = "//" ++ filePath
-    | take 2 (filePath ++ "  ") == "./" = pwd ++ "///" ++ (drop 2 filePath)
-    | otherwise                         = pwd ++ "///" ++ filePath
+createEncodedFullFilePath :: FilePath -> FilePath
+createEncodedFullFilePath filePath
+    | "/" `isPrefixOf` filePath  = "//" ++ filePath
+    | "./" `isPrefixOf` filePath = ".///" ++ (drop 2 filePath)
+    | otherwise                  = ".///" ++ filePath
 
 -- /// is replaced with /
 getFullFilePath :: FilePath -> FilePath
@@ -202,6 +201,15 @@ getRelativeFilePathInternal path =
        then drop 3 rest
        else getRelativeFilePathInternal (drop 1 rest)
 
+-- bsc expands "%" to the installation directory itself, so the .ba copy of
+-- a flag gets the "%" back.  Runtime flags need the real path.
+storedPath :: FilePath -> FilePath -> FilePath
+storedPath bsdir path
+    | path == dir = "%"
+    | Just rel <- stripPrefix (dir ++ "/") path = "%/" ++ rel
+    | otherwise = path
+  where dir = reverse (dropWhile (== '/') (reverse bsdir))
+
 -- =====
 
 -- When we create a name with mkVName (as an example), we pass it vdir
@@ -213,11 +221,10 @@ getRelativeFilePathInternal path =
 genFileName :: (Maybe String -> String -> String -> String) ->
                Maybe String -> String -> String -> IO (String)
 genFileName mkFn mdir prefix basename = do
-    pwd <- getCurrentDirectory
     let dir_encoded =
             case mdir of
               Nothing -> Nothing
-              Just dir -> Just (createEncodedFullFilePath dir pwd)
+              Just dir -> Just (createEncodedFullFilePath dir)
     -- XXX why mangleFileName???
     return (mkFn dir_encoded prefix (mangleFileName basename))
 

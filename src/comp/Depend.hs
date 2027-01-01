@@ -7,7 +7,7 @@ import Data.List(nub)
 import Control.Monad(when)
 import System.Process(system)
 import System.Exit(ExitCode(..))
-import System.Directory(getModificationTime, getCurrentDirectory)
+import System.Directory(getModificationTime)
 import System.Time -- XXX: in old-time package
 import System.IO.Error(ioeGetErrorType)
 import GHC.IO.Exception(IOErrorType(..))
@@ -354,8 +354,7 @@ parseFile errh flags fatal_name_mismatch fname = do
     let dumpnames = (Just (baseName (dropSuf fname)), Nothing, Nothing)
 
     -- parseSrc needs encoded path for position tracking
-    pwd <- getCurrentDirectory
-    let fname_encoded = createEncodedFullFilePath fname pwd
+    let fname_encoded = createEncodedFullFilePath fname
 
     start flags DFcpp
     file <- doCPP errh flags fname_encoded

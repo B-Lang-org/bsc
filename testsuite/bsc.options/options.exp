@@ -122,7 +122,15 @@ files_exist { simfiles/mkDummyModule.cxx \
 #files_exist simfiles/mkDummyModule.cexe
 }
 
-# Test the above flags with absolute paths?
+# An absolute path is used and shown as it was given, also when it is under
+# the working directory.
+if {$vtest == 1} {
+set absdir [file normalize $here]
+touch DummyModule.bsv
+compile_verilog_pass DummyModule.bsv "" "-vdir $absdir/vfiles"
+find_n_strings [make_bsc_vcomp_output_name DummyModule.bsv] \
+               "Verilog file created: $absdir/vfiles/mkDummyModule.v" 1
+}
 
 
 ###########
