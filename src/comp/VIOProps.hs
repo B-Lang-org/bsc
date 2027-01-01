@@ -1,6 +1,6 @@
 module VIOProps (VIOProps, getIOProps) where
 
-import Data.List(intersect)
+import Data.List(foldl', intersect)
 import Data.Maybe(catMaybes, isNothing)
 import qualified Data.Map as M
 import qualified Data.Set as S
@@ -369,10 +369,10 @@ getIOProps flags ppp@(ASPackage _ _ _ os is ios vs _ ds io_ds fs _ _ _) =
 -- defs being followed is small, so this seems like the right trade-off.
 --
 getDefUses :: [ADef] -> M.Map AId (S.Set AId)
-getDefUses defs = foldl addDef M.empty defs
+getDefUses defs = foldl' addDef M.empty defs
   where
     addDef :: M.Map AId (S.Set AId) -> ADef -> M.Map AId (S.Set AId)
-    addDef m0 def@(ADef def_id _ def_e _) = foldl (addUses) m0 used
+    addDef m0 def@(ADef def_id _ def_e _) = foldl' addUses m0 used
       where
         used = aVars def_e
         addUses :: M.Map AId (S.Set AId) -> AId -> M.Map AId (S.Set AId)
