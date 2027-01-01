@@ -576,6 +576,19 @@ idRulesAt pos = prelude_id pos fsRules
 idConstAllBitsSetAt pos = prelude_id pos fsConstAllBitsSet
 idConstAllBitsUnsetAt pos = prelude_id pos fsConstAllBitsUnset
 
+-- What '1 (True) or '0 (False) desugars to, marked so that type errors
+-- can mention the literal instead of the desugaring
+idUnbasedUnsizedAt :: Position -> Bool -> Id
+idUnbasedUnsizedAt pos True  = addIdProp (idConstAllBitsSetAt pos) IdPUnbasedUnsized
+idUnbasedUnsizedAt pos False = addIdProp (idConstAllBitsUnsetAt pos) IdPUnbasedUnsized
+
+-- The literal that an Id made by idUnbasedUnsizedAt was written as
+unbasedUnsizedLit :: Id -> Maybe String
+unbasedUnsizedLit i
+    | not (hasIdProp i IdPUnbasedUnsized) = Nothing
+    | getIdBase i == fsConstAllBitsSet = Just "'1"
+    | otherwise = Just "'0"
+
 -- | List declaration desugaring
 idListAt :: Position -> Id
 idListAt pos = prelude_id pos fsList

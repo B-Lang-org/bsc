@@ -1,0 +1,5 @@
+package UnbasedUnsizedGluedUnderscore() where
+
+-- An underscore is an identifier character, so '0_ is an error
+zeros :: Bit 8
+zeros = '0_

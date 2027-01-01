@@ -1,0 +1,5 @@
+package UnbasedUnsizedColumn() where
+
+-- What follows the literal on its line has the right position
+zeros :: Bit 8
+zeros = '0 + True

@@ -1,0 +1,7 @@
+package UnbasedUnsizedStructBool() where
+
+import UnbasedUnsizedStruct
+
+-- f is left to its default, '0, which can't be a Bool
+flag :: Flag
+flag = Flag { a = 0 }

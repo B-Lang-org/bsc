@@ -12,7 +12,42 @@ compile_pass BinaryLiteral.bsv
 
 # Unbased unsized bit literals ('0 all-zeros, '1 all-ones) in BH and BSV
 compile_pass UnbasedUnsized.bs
-compile_pass UnbasedUnsized.bsv
+compile_pass UnbasedUnsizedBSV.bsv
+compile_pass UnbasedUnsizedEOF.bs
+
+# In BH, '0 and '1 can't be glued to a following identifier character
+compile_fail_error UnbasedUnsizedGluedVar.bs P0228
+compare_file UnbasedUnsizedGluedVar.bs.bsc-out
+compile_fail_error UnbasedUnsizedGluedDigit.bs P0228
+compare_file UnbasedUnsizedGluedDigit.bs.bsc-out
+compile_fail_error UnbasedUnsizedGluedUnderscore.bs P0228
+compare_file UnbasedUnsizedGluedUnderscore.bs.bsc-out
+# The error is at the literal when the literal is a function argument
+compile_fail_error UnbasedUnsizedGluedApp.bs P0228
+compare_file UnbasedUnsizedGluedApp.bs.bsc-out
+# An escape sequence that decodes to 0 is just a bad Char literal
+compile_fail_error UnbasedUnsizedEscape.bs P0000
+# What follows a literal on its line is reported at the right column
+compile_fail_error UnbasedUnsizedColumn.bs T0080
+compare_file UnbasedUnsizedColumn.bs.bsc-out
+
+# Type errors mention the literal, not what it desugars to
+compile_fail_error UnbasedUnsizedTypeBool.bs T0170
+compare_file UnbasedUnsizedTypeBool.bs.bsc-out
+compile_fail_error UnbasedUnsizedTypeUInt.bsv T0170
+compare_file UnbasedUnsizedTypeUInt.bsv.bsc-out
+# Applying the literal is still the error for applying a non-function
+compile_fail_error UnbasedUnsizedTypeApply.bs T0083
+compare_file UnbasedUnsizedTypeApply.bs.bsc-out
+# A literal in a struct field default is typechecked where the struct is
+# used, in another package
+compile_pass UnbasedUnsizedStruct.bs
+compile_pass UnbasedUnsizedStructUse.bs
+compile_fail_error UnbasedUnsizedStructBool.bs T0170
+compare_file UnbasedUnsizedStructBool.bs.bsc-out
+# An error that is not about the literal's type is reported as it is
+compile_fail_error UnbasedUnsizedNoPrelude.bs T0004 1 {-no-use-prelude}
+compare_file UnbasedUnsizedNoPrelude.bs.bsc-out
 
 # -----
 

@@ -1,0 +1,12 @@
+checking package dependencies
+compiling UnbasedUnsizedTypeApply.bs
+Error: "UnbasedUnsizedTypeApply.bs", line 5, column 4: (T0083)
+  The following expression does not expect arguments, but was used with
+  arguments:
+    '0
+  The expected type is:
+    Prelude.Bit a__
+
+  But it was used with the following type:
+    b__ -> Prelude.Bit 8
+

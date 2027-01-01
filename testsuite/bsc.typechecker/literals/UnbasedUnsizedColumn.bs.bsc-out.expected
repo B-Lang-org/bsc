@@ -1,0 +1,12 @@
+checking package dependencies
+compiling UnbasedUnsizedColumn.bs
+Error: "UnbasedUnsizedColumn.bs", line 5, column 13: (T0080)
+  Type error at the use of the following function:
+    True
+
+  The expected return type of the function:
+    Prelude.Bit 8
+
+  The return type according to the use:
+    Prelude.Bool
+
