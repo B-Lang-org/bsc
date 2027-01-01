@@ -8,11 +8,9 @@ Error: "NoInline_ResNotInBits.bsv", line 4, column 12: (T0043)
   Cannot synthesize this module or function: The interface method
   `fnNoInline_ResNotInBits' uses type(s) that are not in the Bits or
   SplitPorts typeclasses: NoInline_ResNotInBits::L
-Error: Unknown position: (T0032)
+Error: "NoInline_ResNotInBits.bsv", line 4, column 12: (T0032)
   This expression requires the following proviso which could not be resolved:
     WrapMethod#(function NoInline_ResNotInBits::L f(Bool x1), function a__ f(Bit#(1) x1))
-  The proviso was implied by expressions at the following positions:
-    "NoInline_ResNotInBits.bsv", line 4, column 12
   An instance for this proviso exists, but it depends on the following
   provisos for which there are no instances:
     PrimSeqTupleBits#(a__),

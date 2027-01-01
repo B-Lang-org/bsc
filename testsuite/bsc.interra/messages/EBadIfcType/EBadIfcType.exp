@@ -17,3 +17,9 @@ compile_fail_error EBadIfcType_module.bs T0043 1 "-verilog -g function_GCD"
 compile_fail_error EBadIfcType_polymorphic.bs T0043 1 "-verilog -g mkFib"
 #compile_verilog_fail EBadIfcType_polymorphic.bs mkFib
 #compare_file EBadIfcType_polymorphic.bs.bsc-vcomp-out
+
+# an interface of the library: both errors are reported in the user's
+# file, not at the declaration of the method in the library
+compile_fail_error EBadIfcType_library.bsv T0043 2 "-verilog"
+find_n_strings [make_bsc_output_name EBadIfcType_library.bsv] {GetPut.bs} 0
+find_n_strings [make_bsc_output_name EBadIfcType_library.bsv] {"EBadIfcType_library.bsv", line 8} 2
