@@ -15,5 +15,19 @@ Compilation message: "Bits.bsv", line 99, column 19: r5 = 0.0
 Compilation message: "Bits.bsv", line 100, column 19: r6 = -0.0
 Compilation message: "Bits.bsv", line 101, column 19: r7 = 8.344026969402005e-309
 Compilation message: "Bits.bsv", line 102, column 19: r8 = -4.172013484701003e-309
+Compilation message: "Bits.bsv", line 120, column 35: 0000000000000000 = bits of 0.0
+Compilation message: "Bits.bsv", line 121, column 36: 8000000000000000 = bits of -0.0
+Compilation message: "Bits.bsv", line 122, column 35: 3ff0000000000000 = bits of 1.0
+Compilation message: "Bits.bsv", line 123, column 36: c004000000000000 = bits of -2.5
+Compilation message: "Bits.bsv", line 124, column 34: 7ff0000000000000 = bits of r3
+Compilation message: "Bits.bsv", line 125, column 34: fff0000000000000 = bits of r4
+Compilation message: "Bits.bsv", line 126, column 34: 0000000000000000 = bits of r5
+Compilation message: "Bits.bsv", line 127, column 34: 8000000000000000 = bits of r6
+Compilation message: "Bits.bsv", line 128, column 34: 0006000000000000 = bits of r7
+Compilation message: "Bits.bsv", line 129, column 34: 8003000000000000 = bits of r8
+Compilation message: "Bits.bsv", line 130, column 50: 0000000000000001 = round trip of 0000000000000001
+Compilation message: "Bits.bsv", line 131, column 50: 800fffffffffffff = round trip of 800fffffffffffff
+Compilation message: "Bits.bsv", line 132, column 50: 400921fb54442d18 = round trip of 400921fb54442d18
+Compilation message: "Bits.bsv", line 133, column 50: deadbeefcafebabe = round trip of deadbeefcafebabe
 Verilog file created: sysBits.v
 All packages are up to date.
