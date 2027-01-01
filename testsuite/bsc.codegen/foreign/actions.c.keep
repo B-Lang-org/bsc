@@ -36,3 +36,10 @@ void poly_action(unsigned int* ret, unsigned int* arg, unsigned int n)
     }
   }
 }
+
+unsigned int next_value(void)
+{
+  static unsigned int n = 0;
+  n = n + 1;
+  return n;
+}

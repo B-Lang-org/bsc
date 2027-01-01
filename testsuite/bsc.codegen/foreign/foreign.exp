@@ -53,6 +53,8 @@ test_c_veri_bsv_multi BDPIActionValueIgnoreWideReturn mkBDPIActionValueIgnoreWid
 test_c_veri_bsv_multi BDPIActionValueIgnorePolyReturn mkBDPIActionValueIgnorePolyReturn $actionvaluemods3
 # Fails due to evaluator bug
 test_c_veri_bsv_multi BDPIActionValue_ mkBDPIActionValue_ $actionvaluemods1
+# One ActionValue that is performed several times
+test_c_veri_bsv_multi BDPIActionValueTwice mkBDPIActionValueTwice { next_value.ba actions.c }
 
 # ---------------
 # Functions with wide data
