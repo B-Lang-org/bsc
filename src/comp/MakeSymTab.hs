@@ -596,6 +596,11 @@ getFields mi s (Cstruct vis _ ik vs ifs fieldNames) =
       i = iKName ik
       n = genericLength vs
 
+      -- The field of a superclass is named by the class as written in the
+      -- class context.  Keep a package qualifier that the source gave, so
+      -- that the name agrees with the field list in the class's type info.
+      fieldId f = if isUnqualId f then qual mi f else f
+
       -- We need a quantify which will reorder the type variables, to put
       -- the struct type variables first (because moveForAll will later
       -- assume they are first and move the struct argument immediately
@@ -620,7 +625,7 @@ getFields mi s (Cstruct vis _ ik vs ifs fieldNames) =
               Right (ps' :=> TAp (TAp arr at') t') | arr == tArrow ->
                   (qual mi i,
                    n,
-                   qual mi (cf_name field) :>:
+                   fieldId (cf_name field) :>:
                    quantifyWithStructArgument ps' at' t',
                    vis,
                    fromMaybe [] (cf_pragmas field),
@@ -645,6 +650,11 @@ getFields mi s (Cclass _ ps ik vs _ _ ifs) =
                          cf_orig_type = Nothing }
             sifs = zipWith zfunc (super cls) ps
         in  getFields mi s (Cstruct True SClass ik vs (ifs ++ sifs) [])
+
+-- A class imported without its methods still has its superclasses,
+-- so add the fields that hold the superclass dictionaries
+getFields mi s (CIclass incoh ps ik vs fds ats _ _) =
+        getFields mi s (Cclass incoh ps ik vs fds ats [])
 
 getFields _ _ _ = []
 

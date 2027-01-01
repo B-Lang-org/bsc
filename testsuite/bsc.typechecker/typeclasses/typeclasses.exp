@@ -72,6 +72,18 @@ compile_verilog_pass ClassKind3.bsv
 test_c_veri MutualRecContainer
 
 # --------------------------------------------------
+# Test a superclass written with its package qualifier in the class context
+
+compile_pass QualifiedSuperclass.bsv
+compile_pass QualifiedSuperclassImport.bs
+if { $vtest == 1 } {
+compile_verilog_pass QualifiedSuperclass.bsv
+find_n_strings mkQualifiedSuperclass.v {32'd103), $signed(32'd27)} 1
+compile_verilog_pass QualifiedSuperclassImport.bs
+find_n_strings mkQualifiedSuperclassImport.v {32'd103)} 1
+}
+
+# --------------------------------------------------
 # Test associated type families (ATF) in Classic syntax
 
 compile_pass ATFDecl.bs
@@ -219,5 +231,9 @@ compare_file ClassExportNoDotsField.bs.bsc-out
 # Nor when another type has a field with the name of a hidden method
 compile_fail_error ClassExportNoDotsFieldName.bs T0139
 compare_file ClassExportNoDotsFieldName.bs.bsc-out
+
+# The superclasses of the class can be used, and an instance can be
+# declared when the class has no methods
+test_c_veri ClassExportNoDotsSuper
 
 # --------------------------------------------------
