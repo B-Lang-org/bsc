@@ -232,10 +232,12 @@ addTypesHiding hidden mkQuals (S v c t f cl) its =
           -- are these needed?
           (TIabstract, TIabstract) -> it1
           (TIabstract, _)          -> it2
-          -- abstract typeclasses have hidden methods, but might still
-          -- have superclasses (so the count is not necessarily zero)
+          -- The same class can be imported with and without its methods;
+          -- keep the entry with the methods.  An entry without methods
+          -- still lists the superclasses, so the count is not necessarily
+          -- zero.  A local class always shadows an imported class.
           (TIstruct SClass fs1, TIstruct SClass fs2)
-            | exposedOld key it2 fs2 > exposedNew it1 fs1 -> it2
+            | isJust (ti_pkg it1) && exposedOld key it2 fs2 > exposedNew it1 fs1 -> it2
           _ -> it1
     -- A class has the same sort with or without its methods, so compare
     -- the members that each entry exposes.  The fields of the entry

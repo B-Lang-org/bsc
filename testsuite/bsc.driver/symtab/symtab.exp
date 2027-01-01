@@ -45,5 +45,14 @@ find_n_strings TypeclassDupAbstractOnly.symtab-out \
 # imported typeclass of the same name whose methods are hidden
 compile_pass TypeclassHiddenLocal.bsv
 
+# A local class shadows an imported class even if it has fewer methods.
+compile_pass TypeclassLocal.bs
+# The same when the imported class is a Prelude class,
+compile_pass TypeclassLocalPrelude.bs
+# and when it is imported both with and without its methods.
+compile_pass TypeclassLocalDup.bsv
+# Both classes can have instances, and methods with the same name.
+test_c_veri TypeclassLocalMethods
+
 # -----
 
