@@ -1,0 +1,5 @@
+package SyntaxErrorAfterLet where
+
+-- The expected tokens should include the open brace
+g :: Bool
+g = let )
