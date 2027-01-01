@@ -1614,6 +1614,8 @@ module mkDualRam( DualPortRamIfc #(addr_t, data_t) )
    method      write(WADDR, DIN) enable(WE) clocked_by( clk )      reset_by( no_reset ) ;
    method DOUT read(RADDR)                  clocked_by( no_clock ) reset_by( no_reset ) ;
 
+   path ( RADDR, DOUT ) ;
+
    // read and write are independent
       schedule write CF read ;
       schedule read  CF read ;
@@ -1642,6 +1644,8 @@ module mkNullCrossing( Clock dClk, a_type dataIn,
 
    port DIN clocked_by( ssClk ) reset_by( ssRst ) = dataIn ;
    method DOUT _read() clocked_by( ddClk ) reset_by( no_reset ) ;
+
+   path ( DIN, DOUT ) ;
 
       schedule   _read CF _read ;
 

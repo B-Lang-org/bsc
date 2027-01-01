@@ -720,3 +720,30 @@ find_regexp_fail LoopConfinedArg2.bs.bsc-vcomp-out {Argument 1 port 2 of method 
 find_regexp_fail LoopConfinedArg2.bs.bsc-vcomp-out {Return value 2 of method `op'}
 
 }
+
+# --------------------------------------------------
+# Combinational paths of imported modules in the library
+
+if {$vtest == 1} {
+compile_verilog_pass LibraryPaths.bsv
+find_regexp mkLibraryPathsRam.v {
+// Combinational paths from inputs to outputs:
+//   get_addr -> get
+//
+}
+find_regexp mkLibraryPathsProbe.v {
+// Combinational paths from inputs to outputs:
+//   through_x -> through
+//
+}
+find_regexp mkLibraryPathsZ.v {
+// Combinational paths from inputs to outputs:
+//   \(through_x, through_enable_x, through_y, through_enable_y\) -> through
+//
+}
+find_regexp mkLibraryPathsCrossing.v {
+// Combinational paths from inputs to outputs:
+//   x -> _read
+//
+}
+}
