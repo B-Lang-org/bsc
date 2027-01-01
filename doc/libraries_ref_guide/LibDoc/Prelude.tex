@@ -88,6 +88,16 @@ Note: the numeric keyword is not required
 
 The functions {\tt pack} and {\tt unpack} are provided to convert
 elements to {\tt Bit\#()} and to convert {\tt Bit\#()} elements to another datatype.
+
+Instances of \te{Bits} must be mutually inverse, up to don't-care bits:
+\te{unpack(pack(x))} must equal \te{x}, and \te{pack(unpack(b))} must
+equal \te{b} at every bit where \te{pack} produces a determinate value.
+Derived instances satisfy this law.  The compiler relies on it: a
+matching \te{pack}/\te{unpack} pair may be cancelled during elaboration
+without evaluating the instance methods, for example when a value read
+from one register is written to another.  An instance that
+``normalizes'' values in \te{pack} or \te{unpack} will not see that
+applied on such round trips.
 \begin{center}
 \begin{tabular}{|p{1 in}|p{4in}|}
 \hline

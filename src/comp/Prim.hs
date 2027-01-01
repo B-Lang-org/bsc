@@ -321,6 +321,15 @@ data PrimOp =
         | PrimGetParamName -- get the parameter name associated with the function value
 
         | PrimEQ3 -- === / Verilog case equality
+
+        -- pack and unpack of Bits, as applied by the Prelude wrappers;
+        -- they never survive past IExpand
+        -- NB: Adding a PrimOp changes the .bo format: bump GenBin.header.
+        -- New ops go at the end of the enumeration, so stored code of
+        -- existing ops does not move.  The .ba tag (GenABin.header) changes
+        -- only if the op can reach ASyntax.
+        | PrimPack
+        | PrimUnpack
         deriving (Eq, Ord, Show, Enum, Bounded, Generic.Data, Generic.Typeable)
 
 -- Just some size, have to be coordinated with Prelude.bs
@@ -565,6 +574,9 @@ toPrim i = tp (getIdBaseString i)                -- XXXXX
         tp "primBuildArray" = PrimBuildArray
 
         tp "primSetSelPosition" = PrimSetSelPosition
+
+        tp "primPack" = PrimPack
+        tp "primUnpack" = PrimUnpack
         tp s = internalError ("unknown primitive: " ++ s ++ " " ++ prPosition (getIdPosition i))
 
 instance PPrint PrimOp where
@@ -873,6 +885,8 @@ instance NFData PrimOp where
     rnf PrimSetSelPosition = ()
     rnf PrimGetParamName = ()
     rnf PrimEQ3 = ()
+    rnf PrimPack = ()
+    rnf PrimUnpack = ()
 
 -----
 

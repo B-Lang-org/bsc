@@ -1,0 +1,58 @@
+package StructGuardRoundTrip(MixPair(..), PlainPair(..), Ifc(..), mkStructGuardRoundTrip) where
+
+import FIFO
+
+-- A lawful Bits instance that mixes both fields with arithmetic so that
+-- unfolding pack/unpack eagerly does not slice away the unused field's
+-- implicit condition.
+struct MixPair =
+  hi :: Bit 4
+  lo :: Bit 4
+
+instance Bits MixPair 8 where
+  pack x = (x.hi ++ x.lo) + 1
+  unpack w =
+    let z = w - 1
+    in  MixPair { hi = z[7:4]; lo = z[3:0] }
+
+struct PlainPair =
+  hi :: Bit 4
+  lo :: Bit 4
+ deriving (Bits)
+
+interface Ifc =
+  ic :: Bool {-# always_ready #-}
+
+-- Struct round trips with distinct FIFOs per field: pack unfolds eagerly
+-- when an unused field carries an implicit condition (both unevaluated and
+-- already evaluated to WHNF), keeping the guard on the rule and reporting
+-- both fields' guards in impCondOf.
+{-# verilog mkStructGuardRoundTrip #-}
+mkStructGuardRoundTrip :: Module Ifc
+mkStructGuardRoundTrip = module
+  fa :: FIFO (Bit 4) <- mkFIFO
+  fb :: FIFO (Bit 4) <- mkFIFO
+  fc :: FIFO (Bit 4) <- mkFIFO
+  fd :: FIFO (Bit 4) <- mkFIFO
+  gate :: Reg Bool <- mkRegU
+  r :: Reg (Bit 4) <- mkRegU
+  probe :: Reg Bool <- mkRegU
+  dst1 :: Reg (Bit 4) <- mkRegU
+  dst2 :: Reg (Bit 4) <- mkRegU
+
+  let inc :: Bit 4
+      inc = fb.first + 1
+
+  rules
+    "force_whnf": when gate ==> probe := (inc == 0)
+    "direct": when True ==>
+      let p = MixPair { hi = r; lo = fa.first }
+          q :: MixPair = unpack (pack p)
+      in  dst1 := q.hi
+    "whnf_field": when True ==>
+      let p = MixPair { hi = r; lo = inc }
+          q :: MixPair = unpack (pack p)
+      in  dst2 := q.hi
+
+  interface Ifc
+    ic = impCondOf (pack (PlainPair { hi = fc.first; lo = fd.first }))

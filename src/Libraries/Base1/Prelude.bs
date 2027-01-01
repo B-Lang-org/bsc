@@ -2,6 +2,9 @@ package Prelude(
         {-Add(..), Max(..), Log(..),-}
         Functor(..), (<$>), Applicative(..), Monad(..), MonadFix(..),
         Bits(..), Eq(..),
+        -- the wrappers, which shadow the Bits class methods; without this,
+        -- importers would get the methods from Bits(..)
+        pack, unpack,
         Literal(..), RealLiteral(..), SizedLiteral(..), StringLiteral(..),
         Ord(..), Bounded(..), Bitwise(..), BitReduction(..), FShow(..), DefaultValue(..),
         PrimParam(..), PrimPort(..),
@@ -400,10 +403,31 @@ class (Monad m) => MonadFix m where
 --@     function a unpack(Bit#(n) x);
 --@ endtypeclass
 --@ \end{libverbatim}
+--@ Instances must be mutually inverse, up to don't-cares:
+--@ unpack (pack x) equals x, and pack (unpack b) equals b at every bit
+--@ where pack is determinate.  The compiler relies on this: a matching
+--@ pack/unpack pair may be cancelled during elaboration without
+--@ evaluating the instance methods.
 class coherent Bits a n | a -> n where
     type SizeOf a = n
     pack   :: a -> Bit n
     unpack :: Bit n -> a
+
+-- The Bits class methods as primitives that take the dictionary, so that the
+-- evaluator can cancel matching pairs without evaluating the methods.
+-- Not exported: user code reaches them through pack and unpack below.
+primitive primPack   :: (Bits a n) => a -> Bit n
+primitive primUnpack :: (Bits a n) => Bit n -> a
+
+-- These deliberately shadow the Bits class methods of the same names (see the
+-- note on the insertion order in MakeSymTab.mkSymTab), so that every call goes
+-- through the primitives.  Instance declarations still define the methods,
+-- because those are found through the class's field list.
+pack :: (Bits a n) => a -> Bit n
+pack x = primPack x
+
+unpack :: (Bits a n) => Bit n -> a
+unpack b = primUnpack b
 
 --@ The class of types on which equality is defined.
 --@ \index{Eq@\te{Eq} (type class)}

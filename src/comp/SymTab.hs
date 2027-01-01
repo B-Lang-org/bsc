@@ -210,6 +210,10 @@ emptySymtab = S M.empty M.empty M.empty M.empty M.empty
 
 -- mkQuals applied to identifier returns a list of forms of that identifier
 -- which should be added to the symbol table (qual, unqual, re-qual)
+--
+-- NOTE: a later insertion silently replaces an earlier one of the same name.
+-- The Prelude's pack and unpack rely on this to shadow the Bits class methods
+-- (see MakeSymTab.mkSymTab), so do not reject duplicates here.
 addVars :: (Id -> [Id]) -> SymTab -> [(Id, VarInfo)] -> SymTab
 addVars mkQuals (S v c t f cl) ivs =
     S (foldr (uncurry M.insert) v (addQuals mkQuals ivs)) c t f cl

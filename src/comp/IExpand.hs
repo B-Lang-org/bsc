@@ -34,6 +34,7 @@ import System.IO(Handle, BufferMode(..), IOMode(..), stdout, stderr,
 import System.FilePath(isRelative)
 import qualified Data.Array as Array
 import qualified Data.IntMap as IM
+import qualified Data.IntSet as IS
 import qualified Data.Map as M
 import qualified Data.Set as S
 import Debug.Trace(traceM)
@@ -53,7 +54,7 @@ import FStringCompat
 import PreStrings(fsUnderscore)
 import PreIds
 import Flags
-import SymTab(SymTab)
+import SymTab(SymTab, findType, TypeInfo(..))
 import Error(internalError, EMsg, ErrMsg(..), ErrorHandle,
              recordHandleOpen, recordHandleClose)
 import Position
@@ -105,6 +106,12 @@ doDebug = elem "-trace-debug" progArgs
 doFunExpand, doFunExpand2 :: Bool
 doFunExpand = elem "-trace-fun-expand" progArgs
 doFunExpand2 = length (filter (== "-trace-fun-expand") progArgs) > 1
+
+-- -hack-eager-pack-unpack
+--   Debugging aid: never hold pack/unpack coercions, but unfold them at once
+--   (in ISimplify or here), to compare results with and without cancelling.
+doEagerPackUnpack :: Bool
+doEagerPackUnpack = elem "-hack-eager-pack-unpack" progArgs
 
 -- doConAp
 --   Trace the entrance and exit to "conAp" (called when evaluating ICon)
@@ -560,7 +567,8 @@ eqPtrs heap ptrs =
         heapOf p =
                 case (getHeapCell p) of
                 HNF { hc_pexpr = P _ e } -> e
-                e -> internalError ("eqPtrs.heapOf " ++ ppReadable e)
+                e -> internalError ("eqPtrs.heapOf: cell " ++ show p ++
+                                    " not in NF: " ++ ppReadable e)
         hptrs (IAps f _ es) = foldr (union . hptrs) [] (f:es)
         hptrs (ICon _ (ICStateVar { iVar = IStateVar { isv_iargs = es } }))
                             = foldr (union . hptrs) [] es
@@ -2711,6 +2719,19 @@ walkNF e =
                     upd p0 e ws
                 (ICon _ (ICLazyArray arr_t arr _)) -> do
                     internalError "walkNF array"
+
+                -- A held coercion becomes its applied form.  The cell is updated
+                -- too: walked structures keep pointers to their sub-cells, and
+                -- eqPtrs and canLiftCond' need those in NF.
+                (ICon _ (ICLazyPack { lzApplied = a })) -> do
+                    _ <- evalUH a  -- force the applied cell to WHNF
+                    (P pa a', ws) <- walkNF a
+                    upd (pConj p0 pa) a' ws
+                (ICon _ (ICLazyUnpack { lzApplied = a })) -> do
+                    _ <- evalUH a
+                    (P pa a', ws) <- walkNF a
+                    upd (pConj p0 pa) a' ws
+
                 -- any remaining constants, etc. cannot have a HWireSet attached
                 _ -> upd p0 e wsEmpty
 
@@ -2840,7 +2861,8 @@ evalUH e = do
 --
 evaleUH :: HExpr -> G HExpr
 evaleUH e = do
-  (_, P p e') <- evalUH e
+  -- callers need a constructor or a literal, not a held coercion
+  (_, P p e') <- evalUHSqueezed e
   when (p /= pTrue) $ do
     e' <- unheapAll e
     -- XXX this error message should be improved
@@ -2896,6 +2918,13 @@ evalStaticOp' doUH doBK doUndet e resultType handler = do
     ICon i (ICUndet { iuKind = k }) | doUndet -> do
       let kind_integer = undefKindToInteger k
       addPredG p $ doBuildUndefined resultType (getPosition i) kind_integer []
+
+    -- use the applied form of a held coercion; its own cell is not updated,
+    -- so other uses can still cancel
+    ICon _ (ICLazyPack { lzApplied = a }) ->
+      addPredG p $ evalStaticOp' doUH doBK doUndet a resultType handler
+    ICon _ (ICLazyUnpack { lzApplied = a }) ->
+      addPredG p $ evalStaticOp' doUH doBK doUndet a resultType handler
 
     -- found dynamic expression
     IAps f@(ICon _ (ICPrim _ PrimIf)) [t] [cnd, thn, els] -> do
@@ -3212,6 +3241,124 @@ bldApUH' s f as = do
         when doConAp $ traceM ("bldApUH' " ++ s ++ " " ++ ppReadable e)
         return (P pTrue e)
 
+-- evalUH for consumers that need the real value (e.g. strict primitives): a
+-- held coercion is replaced by its applied form.  This recurses because a
+-- method body can itself produce a coercion.
+evalUHSqueezed :: HExpr -> G (HExpr, PExpr)
+evalUHSqueezed e = do
+    r@(_, P p e') <- evalUH e
+    case e' of
+      ICon _ (ICLazyPack { iConType = t, lzApplied = a }) -> squeeze p t a
+      ICon _ (ICLazyUnpack { iConType = t, lzApplied = a }) -> squeeze p t a
+      _ -> return r
+  where
+    -- Callers may rebuild from the first component alone, so it must carry
+    -- the condition p of this use, as the PExpr does.  The applied cell does
+    -- not know p, so if p is not trivial, make a new cell that holds both.
+    squeeze p t a = do
+        (aee, P pa aw) <- evalUHSqueezed a
+        if p == pTrue
+          then return (aee, P pa aw)
+          else do
+            let pe = P (pConj p pa) aw
+            ee <- toHeapWHNF "squeeze-held" t pe Nothing
+            return (ee, pe)
+
+-- The selector for a Bits class method, as IConv.iConvField would build it, with
+-- the field index taken from the symbol table.  The type of the primitive is
+-- also the type of the selector.
+mkBitsMethodSel :: Id -> IType -> Id -> G HExpr
+mkBitsMethodSel prim_i selty meth_i = do
+    symt <- getSymTab
+    case findType symt idBits of
+      Just (TypeInfo _ _ _ (TIstruct _ fs) _)
+        | Just k <- findIndex (qualEq meth_i) fs ->
+          return (ICon (setIdPosition (getIdPosition prim_i) meth_i)
+                       (ICSel { iConType = selty,
+                                selNo = toInteger k,
+                                numSel = toInteger (length fs) }))
+      ti -> internalError ("mkBitsMethodSel: " ++ ppReadable (meth_i, ti))
+
+-- Unfold primPack/primUnpack to the class method, found by name in the
+-- evaluated dictionary.
+unfoldBitsCoercion :: String -> Id -> HExpr -> [Arg] -> G PExpr
+unfoldBitsCoercion tag meth_i dictE rest = do
+    (_, P pd d) <- evalUH dictE
+    case d of
+      IAps (ICon _ (ICTuple { fieldIds = fs })) _ ms
+        | Just k <- findIndex (qualEq meth_i) fs,
+          (m : _) <- drop k ms ->
+            addPredG pd $ evalAp tag m rest
+      _ -> internalError ("unfoldBitsCoercion (" ++ tag ++ "): " ++
+                          "unexpected dictionary: " ++ ppReadable d)
+
+-- Whether no implicit condition can be reached from an expression.  This
+-- searches heap cells and definitions depth first and evaluates nothing.  A
+-- cell is marked clean when its visit starts, so a cycle ends there.  The first
+-- condition found ends the search: the cells on the path to it are marked
+-- guarded, and the clean marks of this search are dropped as unproven.
+isPredFree :: HExpr -> G Bool
+isPredFree e = do
+    old <- getPredFree
+    ok <- pfExpr e
+    when (not ok) $ do
+      new <- getPredFree
+      putPredFree new { pfCleanPtrs = pfCleanPtrs old, pfCleanDefs = pfCleanDefs old }
+    return ok
+
+pfExpr :: HExpr -> G Bool
+pfExpr (IRefT _ p _ r) = pfCell p r
+pfExpr (IAps f _ es)   = allM pfExpr (f:es)
+pfExpr (ILam _ _ e)    = pfExpr e
+pfExpr (ILAM _ _ e)    = pfExpr e
+pfExpr (IVar _)        = return True
+pfExpr (ICon i ic)     = case ic of
+    ICDef { iConDef = e }       -> pfDef i e
+    ICValue { iValDef = e }     -> pfDef i e
+    ICPrim { primOp = op }      -> return (op `notElem` [PrimWhen, PrimWhenPred, PrimSeqCond])
+    ICPred { iPred = p }        -> return (p == pTrue)
+    ICLazyArray { iArray = a }  -> allM (\ (ArrayCell p r) -> pfCell p r) (Array.elems a)
+    ICLazyPack { lzOrig = e }   -> pfExpr e
+    ICLazyUnpack { lzOrig = e } -> pfExpr e
+    ICMethod { iMethod = e }    -> pfExpr e
+    _                           -> return True
+
+pfCell :: HeapPointer -> HeapData -> G Bool
+pfCell p r = do
+    pf <- getPredFree
+    if p `IS.member` pfCleanPtrs pf then return True
+      else if p `IS.member` pfGuardedPtrs pf then return False
+      else do
+        putPredFree pf { pfCleanPtrs = IS.insert p (pfCleanPtrs pf) }
+        c <- getHeap r
+        ok <- case c of
+                HUnev { hc_hexpr = e }      -> pfExpr e
+                HWHNF { hc_pexpr = P q e }  -> if q == pTrue then pfExpr e else return False
+                HNF { hc_pexpr = P q e }    -> if q == pTrue then pfExpr e else return False
+                HLoop {}                    -> return False
+        when (not ok) $ do
+          pf' <- getPredFree
+          putPredFree pf' { pfGuardedPtrs = IS.insert p (pfGuardedPtrs pf') }
+        return ok
+
+pfDef :: Id -> HExpr -> G Bool
+pfDef i e = do
+    pf <- getPredFree
+    if i `S.member` pfCleanDefs pf then return True
+      else if i `S.member` pfGuardedDefs pf then return False
+      else do
+        putPredFree pf { pfCleanDefs = S.insert i (pfCleanDefs pf) }
+        ok <- pfExpr e
+        when (not ok) $ do
+          pf' <- getPredFree
+          putPredFree pf' { pfGuardedDefs = S.insert i (pfGuardedDefs pf') }
+        return ok
+
+allM :: (a -> G Bool) -> [a] -> G Bool
+allM _ []     = return True
+allM f (x:xs) = do ok <- f x
+                   if ok then allM f xs else return False
+
 conAp' :: Id -> IConInfo HeapData -> HExpr -> [Arg] -> G PExpr
 
 -- Delta rules: execute primitives (constants)
@@ -3222,6 +3369,9 @@ conAp' _ (ICMethArg { })  e as = bldApUH' "ICMethArg" e as
 conAp' _ (ICModPort { })  e as = bldApUH' "ICModPort" e as
 conAp' _ (ICModParam { }) e as = bldApUH' "ICModParam" e as
 conAp' _ (ICValue { })    e as = bldApUH' "ICValue" e as
+-- held coercions are WHNF values
+conAp' _ (ICLazyPack { })   e as = bldApUH' "ICLazyPack" e as
+conAp' _ (ICLazyUnpack { }) e as = bldApUH' "ICLazyUnpack" e as
 
 -- Constants
 conAp' _ (ICInt { })    e as = bldApUH' "ICInt" e as
@@ -3257,13 +3407,18 @@ conAp' i (ICPrim _ PrimBuildUndefined) _ (T t : E pos_e : E kind_e : as) = do
   kind_integer <- evalInteger kind_e
   doBuildUndefined t pos kind_integer as
 
-conAp' i (ICPrim _ PrimIsRawUndefined) _ (T t : E e : as) = do
+conAp' i (ICPrim _ PrimIsRawUndefined) f (T t : E e : as) = do
   -- XXX should we propagate the implicit condition here?
   (P p e') <- eval1 e
   -- traceM ("IsRawUndefined: " ++ show e')
   case e' of
     ICon _ (ICUndet { }) -> -- do traceM ("IsRawUndefined: True")
                                return (P p iTrue)
+    -- a held coercion answers as its applied form would
+    ICon _ (ICLazyPack { lzApplied = a }) ->
+        addPredG p $ evalAp "PrimIsRawUndefined" f (T t : E a : as)
+    ICon _ (ICLazyUnpack { lzApplied = a }) ->
+        addPredG p $ evalAp "PrimIsRawUndefined" f (T t : E a : as)
     _ -> -- do traceM ("IsRawUndefined: False")
             return (P p iFalse)
 
@@ -3622,6 +3777,73 @@ conAp' _ (ICPrim _ PrimZeroExt) _ [t2@(T t), t1, t3, e] =
 conAp' i (ICPrim _ PrimTrunc) _   [_, n@(T _), m@(T _), e@(E _)] =
         evalAp "PrimTrunc" (icSelect (getIdPosition i)) [n, T (mkNumConT 0), m, e]
 
+-- primPack/primUnpack: pack and unpack, as applied by the Prelude wrappers.
+-- At type Bit n they are the identity (Bits is coherent, so the Prelude's
+-- instance is the only one).  The heap then looks as it would without them.
+conAp' _ (ICPrim _ PrimPack) _ (T ta : T tn : E _ : E x : rest)
+    | ta == aitBit tn = evalAp "PrimPack-id" x rest
+conAp' _ (ICPrim _ PrimUnpack) _ (T ta : T tn : E _ : E x : rest)
+    | ta == aitBit tn = evalAp "PrimUnpack-id" x rest
+
+-- Hold a coercion (ICLazyPack/ICLazyUnpack) if its operand is determined at the
+-- top level and free of implicit conditions.  Consumers that need the value
+-- evaluate lzApplied; a matching opposite coercion returns lzOrig and never
+-- looks at the dictionary.  Equal type arguments are enough for a match,
+-- because Bits is coherent.
+-- All others unfold at once, so that implicit conditions, undefined values and
+-- static folding (constants, for unpack) behave as they would without holding.
+-- Zero- and one-bit coercions are never held: there is nothing to save, and held
+-- Bools would get into the handling of rule conditions.  (ISimplify has already
+-- resolved those with a known dictionary.)
+conAp' i ci@(ICPrim _ PrimPack) _ [T ta, T tn, E d, E x]
+    | not doEagerPackUnpack, tn /= ITNum 0, tn /= ITNum 1 = do
+        (xee, P px xw) <- evalUH x
+        case xw of
+          ICon _ (ICLazyUnpack { lzTa = ta', lzOrig = b }) | ta == ta' ->
+              return (P px b)
+          ICon _ (ICUndet {}) ->
+              unfoldBitsCoercion "PrimPack" idPack d [E xee]
+          _ | px /= pTrue ->
+              unfoldBitsCoercion "PrimPack" idPack d [E xee]
+          _ -> do
+              pf <- isPredFree xee
+              if not pf
+                then unfoldBitsCoercion "PrimPack" idPack d [E xee]
+                else do
+                  sel <- mkBitsMethodSel i (iConType ci) idPack
+                  aref <- toHeap "coerce" (aitBit tn)
+                                 (IAps sel [ta, tn] [d, xee]) Nothing
+                  let node = ICLazyPack { iConType = aitBit tn, lzTa = ta,
+                                          lzTn = tn, lzOrig = xee,
+                                          lzApplied = aref }
+                  return (P pTrue (ICon i node))
+conAp' i ci@(ICPrim _ PrimUnpack) _ [T ta, T tn, E d, E x]
+    | not doEagerPackUnpack, tn /= ITNum 0, tn /= ITNum 1 = do
+        (xee, P px xw) <- evalUH x
+        case xw of
+          ICon _ (ICLazyPack { lzTa = ta', lzOrig = v }) | ta == ta' ->
+              return (P px v)
+          ICon _ (ICUndet {}) ->
+              unfoldBitsCoercion "PrimUnpack" idUnpack d [E xee]
+          ICon _ (ICInt {}) ->
+              unfoldBitsCoercion "PrimUnpack" idUnpack d [E xee]
+          _ | px /= pTrue ->
+              unfoldBitsCoercion "PrimUnpack" idUnpack d [E xee]
+          _ -> do
+              sel <- mkBitsMethodSel i (iConType ci) idUnpack
+              aref <- toHeap "coerce" ta
+                             (IAps sel [ta, tn] [d, xee]) Nothing
+              let node = ICLazyUnpack { iConType = ta, lzTa = ta,
+                                        lzTn = tn, lzOrig = xee,
+                                        lzApplied = aref }
+              return (P pTrue (ICon i node))
+
+-- not held, or without an operand (e.g. from "map pack xs")
+conAp' _ (ICPrim _ PrimPack) _ (T _ : T _ : E d : rest) =
+        unfoldBitsCoercion "PrimPack" idPack d rest
+conAp' _ (ICPrim _ PrimUnpack) _ (T _ : T _ : E d : rest) =
+        unfoldBitsCoercion "PrimUnpack" idUnpack d rest
+
 -- Special case of doPrimOp that checks bounds and keeps the base.
 conAp' tfs (ICPrim _ PrimIntegerToBit) fe [T ty@(ITNum k), E e] = evalStaticOp e (itBitN k) handleInt
   where handleInt (ICon i (ICInt { iVal = il@(IntLit { ilValue = l, ilWidth = w, ilBase = b }) }))
@@ -3681,7 +3903,8 @@ conAp' tfs (ICPrim _ PrimIsStaticInteger) fe [E e] = do
                              return (pExpr iFalse)
 
 conAp' tfs (ICPrim _ PrimAreStaticBits) fe [T t, E e] = do
-  (_, P _ e') <- evalUH e
+  -- look through a held pack: a packed constant is static
+  (_, P _ e') <- evalUHSqueezed e
   -- traceM ("primIsStaticInteger " ++ ppReadable e)
   case e' of
     ICon i (ICInt { }) -> do -- traceM ("true\n")
@@ -3882,7 +4105,7 @@ conAp' _ prim@(ICPrim _ op) fe@(ICon prim_id _) [E e1, E e2]
 -- Strict primitives
 conAp' _ (ICPrim _ op) fe@(ICon prim_id _) as | strictPrim op = do
         when doDebug $ traceM ("prim " ++ ppReadable (mkAp fe as))
-        let f (E e) = do (ee, P p e') <- evalUH e; return $ (p, E ee, E e')
+        let f (E e) = do (ee, P p e') <- evalUHSqueezed e; return $ (p, E ee, E e')
             f a     = return (pTrue, a, a)
         pas <- mapM f as
         let (ps, ees, as') = unzip3 pas
@@ -4111,7 +4334,8 @@ conAp' i (ICPrim _ PrimArrayUpdate) f as = do
 
 conAp' sel_i sel_c@(ICPrim _ PrimArrayDynSelect) _
            as@(T elem_ty: T sz_t@(ITNum idx_sz): E arr_e: E idx_e: as') = do
-  (idx_e', _) <- evalUH idx_e
+  -- look through a held pack, so that a constant index is seen as constant
+  (idx_e', _) <- evalUHSqueezed idx_e
   let handleDynSel (ICon arr_i (ICLazyArray arr_ty arr Nothing)) = do
         -- check for constant index
         case idx_e' of
@@ -4327,6 +4551,10 @@ getBuriedPreds (IAps ic@(ICon i_sel (ICSel { })) ts1 [e])
     | (i_sel == idAVValue_ || i_sel == idAVAction_) = do
   --traceM("getBuriedPreds: AV sel")
   getBuriedPreds e
+-- The payload of a held coercion has no implicit condition, unless improveIf
+-- merged two of them under a selector that has one.
+getBuriedPreds (ICon _ (ICLazyPack { lzOrig = o })) = getBuriedPreds o
+getBuriedPreds (ICon _ (ICLazyUnpack { lzOrig = o })) = getBuriedPreds o
 getBuriedPreds e@(ICon _ _) = do
   --traceM("getBuriedPreds: con: e = " ++ ppReadable e ++ show e)
   return pTrue
@@ -4500,6 +4728,11 @@ doIf f@(ICon _ (ICPrim _ PrimIf)) [T t, E cnd, E thn, E els] = do
     case cnd' of
       ICon _ (ICInt { iVal = IntLit { ilValue = 0 } }) -> addPredG p $ eval1 els
       ICon _ (ICInt { iVal = IntLit { ilValue = 1 } }) -> addPredG p $ eval1 thn
+      -- use the applied form of a held coercion, so that constants still fold
+      ICon _ (ICLazyPack { lzApplied = a }) ->
+          addPredG p $ doIf f [T t, E a, E thn, E els]
+      ICon _ (ICLazyUnpack { lzApplied = a }) ->
+          addPredG p $ doIf f [T t, E a, E thn, E els]
       _ ->
       -- The condition did not evaluate, but there is still a chance to proceed.
       -- If the then and else branch are "equal" the condition can be ignored.
@@ -4518,7 +4751,18 @@ doIf f@(ICon _ (ICPrim _ PrimIf)) [T t, E cnd, E thn, E els] = do
                 -- return a flag about whether or not we were successful
                 (e', b)  <- improveIf f t ecnd thn' els'
                 when doTraceIf $ traceM("improveIf result: " ++ ppReadable (b, e'))
-                case (b, pthn == pels) of
+                -- if only one held coercion is left, the selector is gone, so
+                -- its implicit condition must be added here
+                let isDropU (ICon _ (ICUndet { iuKind = u })) = improveIfUndet u t
+                    isDropU _                                 = False
+                    drops = b && ((isHeldCoercion thn' && isDropU els') ||
+                                  (isDropU thn' && isHeldCoercion els') ||
+                                  (isHeldCoercion thn' && isHeldCoercion els' && e' == thn'))
+                pcnd <- if drops
+                          then do (P q _, _) <- evalNF ecnd
+                                  return (pConj p q)
+                          else return pTrue
+                addPredG pcnd $ case (b, pthn == pels) of
                   -- back out the change if a useful merge did not occur (for better "heaping")
                   (False, _) -> bldAp' "PrimIf" f [T t, E ecnd, E ethn, E eels]
                   -- if we merged and the implicit conditions match we can have a simple PExpr
@@ -4533,6 +4777,74 @@ doIf f as = internalError("IExpand.doIf : " ++ ppReadable f ++ ppReadable as)
 -- improve the static elaboration of the output of an if
 -- to prevent exponential growth with conditional assignments and updates
 improveIf :: HExpr -> IType -> HExpr -> HExpr -> HExpr -> G (HExpr, Bool)
+-- Merge two held coercions of the same kind and type into one without
+-- evaluating either method: lzOrig and lzApplied each become an if over the two
+-- sides.  A mux such as r2 <= (c ? r1 : r3) can then still cancel against a
+-- later opposite coercion.  If both sides hold the same cell, one is enough.
+improveIf f t cnd thn@(ICon i1 n1@(ICLazyPack { lzTa = ta1, lzTn = tn1,
+                                                lzOrig = o1, lzApplied = a1 }))
+                  (ICon _ (ICLazyPack { lzTa = ta2, lzTn = tn2,
+                                        lzOrig = o2, lzApplied = a2 }))
+    | ta1 == ta2, tn1 == tn2 =
+    if o1 == o2
+     then return (thn, True)
+     else do
+       when doTraceIf $ traceM("improveIf held pack merge: " ++ ppReadable (ta1, tn1))
+       -- lzOrig must be an evaluated cell, because cancelling hands it to
+       -- consumers that unheap it.  Evaluate the if, rather than just mark
+       -- it as evaluated: if its arms are not merged, every later projection
+       -- walks both again, which is exponential in the depth of a shared
+       -- mux chain.
+       o' <- toHeapCon "improve-if-held" ta1 (IAps f [ta1] [cnd, o1, o2]) Nothing
+       _ <- eval1 o'
+       a' <- toHeapCon "improve-if-held" t (IAps f [t] [cnd, a1, a2]) Nothing
+       return (ICon i1 (n1 { lzOrig = o', lzApplied = a' }), True)
+improveIf f t cnd thn@(ICon i1 n1@(ICLazyUnpack { lzTa = ta1, lzTn = tn1,
+                                                  lzOrig = o1, lzApplied = a1 }))
+                  (ICon _ (ICLazyUnpack { lzTa = ta2, lzTn = tn2,
+                                          lzOrig = o2, lzApplied = a2 }))
+    | ta1 == ta2, tn1 == tn2 =
+    if o1 == o2
+     then return (thn, True)
+     else do
+       when doTraceIf $ traceM("improveIf held unpack merge: " ++ ppReadable (ta1, tn1))
+       -- as for pack, lzOrig must be an evaluated cell
+       o' <- toHeapWHNF "improve-if-held" (aitBit tn1) (P pTrue (IAps f [aitBit tn1] [cnd, o1, o2])) Nothing
+       a' <- toHeapCon "improve-if-held" t (IAps f [t] [cnd, a1, a2]) Nothing
+       return (ICon i1 (n1 { lzOrig = o', lzApplied = a' }), True)
+-- A held coercion against an undefined value: drop the undefined side if the
+-- policy allows it, like the clauses at the end of this function.  This must
+-- come before the next clauses, which evaluate the method and so lose the
+-- cancellation.  They apply if the policy refuses (a user-written don't-care,
+-- or a mux of type Bit).
+improveIf f t cnd thn els@(ICon _ (ICUndet { iuKind = u }))
+    | isHeldCoercion thn, improveIfUndet u t = do
+  when doTraceIf $ traceM ("improveIf held/Undet (els) triggered " ++ ppReadable (cnd, thn, els))
+  return (thn, True)
+improveIf f t cnd thn@(ICon _ (ICUndet { iuKind = u })) els
+    | isHeldCoercion els, improveIfUndet u t = do
+  when doTraceIf $ traceM ("improveIf held/Undet (thn) triggered " ++ ppReadable (cnd, thn, els))
+  return (els, True)
+-- A held coercion against anything else: use its applied form, so that it can
+-- merge with the other side.  Otherwise a chain of conditional updates of an
+-- unpacked register never merges, and elaboration grows exponentially.  If the
+-- applied form has an implicit condition, the if is left unmerged.
+improveIf f t cnd thn@(ICon _ (ICLazyPack { lzApplied = a })) els = do
+    (_, P pa aw) <- evalUH a
+    if pa == pTrue then improveIf f t cnd aw els
+     else return (IAps f [t] [cnd, thn, els], False)
+improveIf f t cnd thn@(ICon _ (ICLazyUnpack { lzApplied = a })) els = do
+    (_, P pa aw) <- evalUH a
+    if pa == pTrue then improveIf f t cnd aw els
+     else return (IAps f [t] [cnd, thn, els], False)
+improveIf f t cnd thn els@(ICon _ (ICLazyPack { lzApplied = a })) = do
+    (_, P pa aw) <- evalUH a
+    if pa == pTrue then improveIf f t cnd thn aw
+     else return (IAps f [t] [cnd, thn, els], False)
+improveIf f t cnd thn els@(ICon _ (ICLazyUnpack { lzApplied = a })) = do
+    (_, P pa aw) <- evalUH a
+    if pa == pTrue then improveIf f t cnd thn aw
+     else return (IAps f [t] [cnd, thn, els], False)
 -- merge cells if the arrays have the same size (since our bounds are always 0 .. n - 1)
 improveIf f t cnd (ICon i1 (ICLazyArray { iConType = ct1, iArray = arr1 }))
                   (ICon i2 (ICLazyArray { iConType = ct2, iArray = arr2 })) | Array.bounds arr1 == Array.bounds arr2 =
@@ -4744,6 +5056,11 @@ improveIfUndet UDontCare _ = False
 -- Removing undefined bits gets in the way of pack . unpack optimization
 improveIfUndet _         t = not $ isBitType t
 
+isHeldCoercion :: HExpr -> Bool
+isHeldCoercion (ICon _ (ICLazyPack { }))   = True
+isHeldCoercion (ICon _ (ICLazyUnpack { })) = True
+isHeldCoercion _                           = False
+
 -- simplify evaluated dyn-sel expressions, not just to reduce the order of
 -- growth of elaboration, but also to avoid triggering elaboration errors
 -- in those trimmed paths
@@ -4884,7 +5201,7 @@ pushBNot pos fe e = pushBNot' pos fe S.empty e
 
 pushBNot' :: Position -> HExpr -> S.Set HeapPointer -> HExpr -> G PExpr
 pushBNot' pos fe visited e = do
-    (ee, P pe ew) <- evalUH e
+    (ee, P pe ew) <- evalUHSqueezed e
     let mkey = case ee of
                  IRefT _ ptr _ _ -> Just ptr
                  _ -> Nothing
@@ -5391,6 +5708,14 @@ instance HeapToDef HExpr where
                     Just e -> (mapIExprPosition True (r, e))
                     Nothing -> internalError ("hToDef IRefT " ++ show p)
         in value
+    -- walkNF replaces every held coercion, so one that is left is a bug; report
+    -- it here, not far downstream
+    hToDef _ e@(ICon _ (ICLazyPack { })) =
+        internalError ("hToDef: held coercion escaped elaboration: " ++
+                       showTypeless e)
+    hToDef _ e@(ICon _ (ICLazyUnpack { })) =
+        internalError ("hToDef: held coercion escaped elaboration: " ++
+                       showTypeless e)
     hToDef m e = e
 
 instance HeapToDef HStateVar where
