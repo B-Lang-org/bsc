@@ -1,0 +1,8 @@
+incr cnt=0
+show rg=0
+incr cnt=1
+show rg=1
+incr cnt=2
+show rg=2
+show rg=3
+show rg=3

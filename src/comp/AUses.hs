@@ -58,7 +58,8 @@ module AUses(
               RuleUses(..),
               Rule(..), ruleName, rulePred, ruleAncestor,
               rumToObjectMap, rumToMethodUseMap,
-              rumGetMethodIds, rumRuleUsesFF,
+              rumGetMethodIds,
+              rumRuleUsesTaskAction, rulesWithEscapingTaskValue,
               getMethodActionUses, rumGetActionUses, lookupMethodActionUse,
               ruleMethodUsesToUUs
              ) where
@@ -78,6 +79,8 @@ import PVPrint
 import ErrorUtil(internalError)
 import Prim
 import IntLit
+import PreIds(idSVA)
+import VModInfo(VModInfo(..), VPathInfo(..), VFieldInfo(..), vfMethodArgPorts)
 import Control.Monad(liftM, mapAndUnzipM)
 import Control.Monad.State.Strict(State, runState, get, put)
 -- import Debug.Trace
@@ -435,15 +438,93 @@ rumGetActionUses m r = case M.lookup r m of
 
 -- The following are intended as more abstract entry points for ASchedule:
 
--- whether a rule uses foreign functions
-rumRuleUsesFF :: RuleUsesMap -> ARuleId -> Bool
-rumRuleUsesFF m r =
+-- whether a rule executes a sequential foreign task action (AFCall or
+-- ATaskAction), excluding pure combinational AFunCall expressions such as
+-- $signed / $unsigned.  $SVA does not count: the Verilog back end turns it
+-- into an assertion statement outside the block of the tasks.
+rumRuleUsesTaskAction :: RuleUsesMap -> ARuleId -> Bool
+rumRuleUsesTaskAction m r =
     case M.lookup r m of
-      Just (_, RuleUses preds domain range) ->
-          let eUsesFF = not . M.null . getFFuncExprUses
-              aUsesFF = not . M.null . getFFuncActionUses
-          in  eUsesFF preds || eUsesFF domain || aUsesFF range
+      Just (_, RuleUses _ _ range) ->
+          any (/= idSVA) (M.keys (getFFuncActionUses range))
       _ -> errNotInUseMap r
+
+-- The rules (user rules and the rules of interface methods) from which the
+-- result of a value-returning foreign task (an ATaskAction whose result has
+-- a destination) can get out in the clock cycle of the call:
+--  * the result is (part of) the condition or an argument of a call to a
+--    submodule method that has a combinational path from an input to an
+--    output of the submodule (a wire, for example), or
+--  * the result is (part of) the return value of an ActionValue method.
+-- A result that is only an argument of another task (such as $time in a
+-- $display), only stored in a register, or not used at all does not count.
+rulesWithEscapingTaskValue ::
+    [ADef] -> [AVInst] -> [AIFace] -> [ARule] -> S.Set ARuleId
+rulesWithEscapingTaskValue ds insts ifcs urules =
+    let
+        ifcRules (AIAction { aif_body = rs })      = rs
+        ifcRules (AIActionValue { aif_body = rs }) = rs
+        ifcRules _                                 = []
+
+        -- the ids that hold a task result (as recorded by aTaskSplice):
+        -- local defs, or the return value of an ActionValue method
+        -- (a result that is discarded or has no bits has no such id)
+        result_ids :: [AId]
+        result_ids =
+            [ i | r <- concatMap ifcRules ifcs ++ urules,
+                  ATaskAction { ataskact_temp = Just i } <- arule_actions r ]
+
+        -- map from an id to the local defs that use it
+        users :: M.Map AId [AId]
+        users = M.fromListWith (++)
+                    [ (v, [i]) | ADef i _ e _ <- ds, v <- aVars e ]
+
+        -- add the local defs whose value depends on a result
+        close :: S.Set AId -> [AId] -> S.Set AId
+        close seen [] = seen
+        close seen (i:is)
+            | i `S.member` seen = close seen is
+            | otherwise = close (S.insert i seen)
+                                (M.findWithDefault [] i users ++ is)
+
+        result_defs :: S.Set AId
+        result_defs = close S.empty result_ids
+
+        usesResult :: AExpr -> Bool
+        usesResult e = any (`S.member` result_defs) (aVars e)
+
+        -- the submodule methods with a combinational path from one of
+        -- their inputs (an argument or the enable) to an output
+        path_meths :: S.Set (AId, AId)
+        path_meths =
+            S.fromList
+                [ (avi_vname avi, vf_name f)
+                | avi <- insts,
+                  let vmi = avi_vmi avi,
+                  let VPathInfo nns = vPath vmi,
+                  let srcs = S.fromList (map fst nns),
+                  f@(Method {}) <- vFields vmi,
+                  let ins = vfMethodArgPorts f ++
+                            [ en | Just en <- [vf_enable f] ],
+                  any ((`S.member` srcs) . fst) ins ]
+
+        -- (the first argument of a call is its condition)
+        callExports (ACall { aact_objid = o, acall_methid = m,
+                             aact_args = es }) =
+            any usesResult es && (o, unQualId m) `S.member` path_meths
+        callExports _ = False
+
+        ruleExports r = any callExports (arule_actions r)
+
+        ifcExports (AIActionValue { aif_body = rs,
+                                    aif_value = ADef i _ e _ })
+            | i `S.member` result_defs || usesResult e = map arule_id rs
+        ifcExports ifc = [ arule_id r | r <- ifcRules ifc, ruleExports r ]
+    in
+        if (null result_ids)
+        then S.empty
+        else S.fromList (concatMap ifcExports ifcs ++
+                         [ arule_id r | r <- urules, ruleExports r ])
 
 -- convert a RuleUseMap to a map from rule Id to the list of Ids of
 -- submodules whose methods are used by the rule

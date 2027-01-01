@@ -256,3 +256,82 @@ if { $vtest == 1 } {
 }
 
 # ---
+
+# The Verilog executes the tasks of a clock domain in one block, in
+# earliness order.  When a rule or method executes a task and a later one
+# executes a value-returning task (such as $stime) whose result can get out
+# in the same cycle, the order is exported in the method schedule (SBR), so
+# that a caller cannot feed the result back into the earlier one.  Other
+# orders between tasks (between two $display calls, for example) do not
+# restrict method use, unless the user asks for an order (for example with
+# (* execution_order *)).
+
+test_c_veri_bsv_modules TaskBetweenMethods_Atomic {mkTaskBetweenMethods_Sub}
+test_c_veri_bsv_modules TaskBetweenMethods_TwoAV {mkTaskBetweenMethods_TwoAV_Sub}
+compile_verilog_fail_error TaskBetweenMethods_OneRule.bsv G0004
+compile_object_fail_error  TaskBetweenMethods_OneRule.bsv G0004
+compile_verilog_fail_error TaskBetweenMethods_MethRule.bsv G0004
+compile_object_fail_error  TaskBetweenMethods_MethRule.bsv G0004
+compile_verilog_fail_error TaskBetweenMethods_TwoMeth.bsv G0004
+compile_object_fail_error  TaskBetweenMethods_TwoMeth.bsv G0004
+compile_verilog_pass_no_warning TaskBetweenMethods_VoidCF.bsv
+compile_object_pass TaskBetweenMethods_VoidCF.bsv
+if { $ctest == 1 } {
+    no_warnings TaskBetweenMethods_VoidCF.bsv.bsc-ccomp-out
+}
+link_objects_pass {} sysTaskBetweenMethods_VoidCF
+compile_verilog_fail_error TaskBetweenMethods_VoidExecOrder.bsv G0004
+compile_object_fail_error  TaskBetweenMethods_VoidExecOrder.bsv G0004
+
+# The exact relations: a method that executes a task is SBR with a later
+# method only if the result of the task of that method can get out
+if { $vtest == 1 } {
+    compile_verilog_schedule_pass TaskBetweenMethods_Sched.bsv
+    set sched_out [make_bsc_sched_output_name TaskBetweenMethods_Sched.bsv]
+    string_occurs $sched_out {m1 SBR [imported, ret, retExpr, toBypass, toChain, toCond, toPulse, toSub, toWire]}
+    string_occurs $sched_out {m1 CF [get, retOld, toPrint, toReg, toSub, toTimeArg, unused, zeroWidth]}
+    # the relation is SBR also when the order goes through two rules
+    string_occurs $sched_out {tput SBR tget}
+    # a foreign function in an expression is not a task
+    string_occurs $sched_out {[rget, rput] CF rget}
+    # tasks in different clock domains have no order
+    string_occurs $sched_out {ca CF cb}
+
+    # $SVA is not a task of the block
+    compile_verilog_schedule_pass TaskBetweenMethods_Sva.bsv "" "-passthrough-assertions"
+    set sched_out [make_bsc_sched_output_name TaskBetweenMethods_Sva.bsv]
+    string_occurs $sched_out {[m1, m2] CF m2}
+}
+
+# A task in a method and a task in a rule have no order: Bluesim must still
+# find an order after it has replaced two methods with the rule that calls
+# them.  (The simulators print the lines of a cycle in different orders, so
+# the output is sorted.)
+test_c_veri_bsv_modules TaskBetweenMethods_MethAndRule {mkTaskBetweenMethods_MethAndRule_Sub} "" "" "" 1
+
+# $time as an argument of $display does not change the schedule of a caller
+test_c_veri_bsv_modules TaskBetweenMethods_DebugRules {mkTaskBetweenMethods_DebugRules_Sub} "" "" "" 1
+
+# Two rules of a caller can use an SBR pair in the same cycle, in the order
+# of the relation, and the result of the cycle arrives
+test_c_veri_bsv_modules TaskBetweenMethods_Forward {mkTaskBetweenMethods_Forward_Sub}
+
+# No restriction when the value-returning task is the earlier of the two:
+# the result arrives in the same cycle in both simulators
+test_c_veri_bsv_modules TaskBetweenMethods_ValueFirst {mkTaskBetweenMethods_ValueFirst_Sub}
+
+# The relation cannot tell a caller that uses the result from one that
+# does not: both are rejected
+compile_verilog_fail_error TaskBetweenMethods_NoFlow.bsv G0004
+compile_object_fail_error  TaskBetweenMethods_NoFlow.bsv G0004
+
+# An exported order takes part in the check for a path from the scheduling
+# of a method to its execution
+compile_verilog_pass TaskBetweenMethods_Cycle.bsv mkTaskBetweenMethods_Cycle_Reg
+compile_verilog_fail_error TaskBetweenMethods_Cycle.bsv G0095 1 mkTaskBetweenMethods_Cycle_Wire
+if { $vtest == 1 } {
+    string_occurs [make_bsc_vcomp_output_name TaskBetweenMethods_Cycle.bsv] \
+        {earliness order chosen by the compiler (due to system task or foreign}
+}
+
+# ---

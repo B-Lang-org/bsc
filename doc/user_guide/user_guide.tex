@@ -4082,6 +4082,35 @@ vary between Bluesim and Verilog.  This is an artifact of undefined
 ordering in the Verilog execution model.  The compiler will generate a
 warning whenever possible.
 
+\item Within one separately-synthesized module and one clock domain,
+the generated Verilog executes the system tasks and imported functions
+in a single sequential block, in the order in which the rules and
+methods of the module are scheduled.  A value returned by such a call
+(for example by \te{\$stime}, or by an imported function of type
+{\bf\tt ActionValue}) is therefore not yet available to a call that
+executes earlier in the block.  When one method of a module executes a
+system task, and a later method of the same module makes the result of
+such a call visible in the same clock cycle (it returns the result, or
+it sends the result to a submodule from which it can be read in the
+same cycle), the compiler records in the schedule of the module that
+the first method must be sequenced before the second and that the two
+cannot be called from one rule.  A rule that calls both methods is
+rejected with error {\bf\tt G0004}, also when it does not pass the
+result from the second method to the first, and two rules that would
+pass it conflict.  Which of the two methods is the earlier one follows
+from the schedule of the module; when nothing else orders them, it is
+the method that the interface declares first.  The restriction does
+not apply when the method with the value-returning call is the earlier
+one, and it does not apply between tasks that return no value, such as
+two calls of \te{\$display}.
+It is also not applied to a pair of methods that a register or other
+state already sequences in the same order.
+The restriction does not reach across the boundary of the module:
+when a parent module passes a result that it receives from a method of
+a submodule to a system task of its own, the Verilog simulator can
+still execute the task of the parent first, as described in the
+previous item.
+
 
 \end{itemize} 
 
