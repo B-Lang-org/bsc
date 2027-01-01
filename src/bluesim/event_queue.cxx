@@ -192,8 +192,9 @@ void EventQueue::remove(tSimStateHdl simHdl, tEventPredicate pred)
   if (pred == NULL)
     return;
 
+  // an earlier call during the same event can have removed it already
   if (in_event)
-    removed_self = pred(simHdl, executing_event);
+    removed_self |= pred(simHdl, executing_event);
 
   unsigned int i = 0;
   while (i < count)
