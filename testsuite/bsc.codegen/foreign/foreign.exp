@@ -194,7 +194,7 @@ string_does_not_occur sysDPIPolyNoCall.v {DPI-C}
 test_dpi_link_and_run sysDPIPolyNoCall { poly_action.ba actions.c }
 
 # two functions that need one import name
-compile_verilog_fail_error DPIPolyNameClash.bsv S0015 1 "" "-use-dpi"
+compile_verilog_fail_error DPIPolyNameClash.bsv G0149 1 "" "-use-dpi"
 
 # a polymorphic function is not imported under its C name, so that name
 # is free for an object of the module; other functions keep their C name
@@ -206,3 +206,23 @@ find_n_strings sysDPIPolyStdName.v {reg [11 : 0] process_;} 1
 }
 
 # ---------------
+
+# ---------------
+# String arguments keep their place in a call with -use-dpi
+
+erase DPIStringArgs.bo
+compile_verilog_pass DPIStringArgs.bsv "" "-use-dpi"
+if { $vtest == 1 } {
+    find_n_strings sysDPIStringArgs.v {$display("[%s] x=%d", "", x)} 1
+    find_n_strings sysDPIStringArgs.v {$display("%s", name)} 1
+    find_n_strings sysDPIStringArgs.v {log_msg("", x)} 1
+    find_n_strings sysDPIStringArgs.v {log_msg(name, x)} 1
+    find_n_strings sysDPIStringArgs.v {log_poly__w32("", x)} 1
+}
+
+# A generated C wrapper cannot have the name of an imported C function
+
+if { $vtest == 1 } {
+    erase DPIWrapperName.bo
+    compile_verilog_fail_error DPIWrapperName.bsv G0150 1 "" "-use-dpi"
+}

@@ -54,7 +54,7 @@ import VPrims(verilogInstancePrefix, viWidth)
 import BackendNamingConventions(createVerilogNameMapForAVInst,
                                 xLateFStringUsingFStringMap)
 import ForeignFunctions(ForeignFunction(..), ForeignFuncMap,
-                        isPoly, isWide, isMappedAVId,
+                        isAbsent, isPoly, isWide, isMappedAVId,
                         isPolyFF, mkDPIMonoName, dpiPolyWidths,
                         dpiActionRetWidth)
 
@@ -229,7 +229,7 @@ vForeignCall vco f@(AForeignCall aid taskid (c:es) ids resets) ffmap =
               else taskid
     retW = dpiActionRetWidth (vco_def_widths vco) ids
     vtaskid = VId (vCommentTaskName vco dpiName) aid Nothing
-    call_es = dpiCallArgs vco es
+    call_es = dpiCallArgs vco taskid es
     (ids',es') = let lv = headOrErr "vForeignCall: missing return value" ids
                  in case isAForeignCallWithRetAsArg vco ffmap f of
                      (Just ty) -> ([], (ASDef ty lv) : call_es)
@@ -613,7 +613,7 @@ vDefMpd vco (ADef i_t t_t@(ATBit _) fn@(AFunCall {}) _) ffmap
                                          (map (aSize . aType) (ae_args fn))
                     else vNameToTask False (ae_funname fn)
         vtaskid = VId name (ae_objid fn) Nothing
-        call_args = dpiCallArgs vco (ae_args fn)
+        call_args = dpiCallArgs vco (ae_funname fn) (ae_args fn)
         sensitivityList = nub (concatMap aIds call_args)
         ev = foldr1 VEEOr (map (VEE . VEVar) sensitivityList)
         ret_arg = if aSize t_t == 0 && vco_use_dpi vco
@@ -793,7 +793,7 @@ vExpr vco (AFunCall t _ n isC es) =
                     then dpiMonoCallName vco n (Just (aSize t)) (map (aSize . aType) es)
                     else vNameToTask False n
       name = vCommentTaskName vco (if isC then foreignName else n)
-      callEs = if isC then dpiCallArgs vco es else es
+      callEs = if isC then dpiCallArgs vco n es else es
   in VEFctCall (mkVId name) (map (vExpr vco) callEs)
 vExpr vco (ASInt idt (ATBit w) (IntLit _ b i))  = VEWConst (idToVId idt) w b i
 vExpr vco (ASReal _ _ r)                        = VEReal r
@@ -1252,12 +1252,15 @@ dpiMonoCallName vco base mretW argWs =
     Just ff | isPolyFF ff -> mkDPIMonoName base (dpiPolyWidths ff mretW argWs)
     _                     -> base
 
--- Under DPI, zero-width arguments have no SystemVerilog operand (the wrapper
--- supplies zeroed storage for the C pointer, matching mkDPIDeclarations).
-dpiCallArgs :: VConvtOpts -> [AExpr] -> [AExpr]
-dpiCallArgs vco es
-  | vco_use_dpi vco = [ e | e <- es, aSize (aType e) /= 0 ]
-  | otherwise       = es
+-- Under DPI, a zero-width bit argument of an imported C function has no
+-- SystemVerilog operand, matching mkDPIDeclarations.  Strings always stay:
+-- an empty one also has size zero.
+dpiCallArgs :: VConvtOpts -> String -> [AExpr] -> [AExpr]
+dpiCallArgs vco name es
+  | vco_use_dpi vco, Just ff <- M.lookup name (vco_ffmap vco) =
+      [ e | (t, e) <- zip (ff_args ff) es
+          , not (isAbsent t || (isPoly t && aSize (aType e) == 0)) ]
+  | otherwise = es
 
 
 -- ==============================

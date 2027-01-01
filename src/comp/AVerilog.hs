@@ -26,7 +26,7 @@ import FileNameUtil(hasSuf)
 import PFPrint
 import Error(internalError, ErrorHandle, bsWarning, bsError,
              ErrMsg(WSVReservedIdent, WSVStdIdentRenamed, WSVStdIdentExternal,
-                    EGeneric))
+                    EForeignFuncDPINameClash, EForeignFuncDPIWrapperClash))
 import Position(getPosition, Position)
 import Flags(Flags, systemVerilogOutput,
              removeReg, removeCross, removeInoutConnect, removeUnusedMods,
@@ -67,9 +67,11 @@ aVerilog errh flags pps aspack ffmap =
     do -- The import of a polymorphic function is named after the function
        -- and the widths of the use, which can be the name of another foreign
        -- function.  A module cannot declare two imports with one name.
-       if (null dpi_name_clashes)
+       -- Nor can a generated C wrapper have the name of a C function.
+       let dpi_clashes = dpi_name_clashes ++ dpi_wrapper_clashes
+       if (null dpi_clashes)
          then return ()
-         else bsError errh dpi_name_clashes
+         else bsError errh dpi_clashes
        let vprog0 = VProgram (map renameInoutPorts mods) dpi_decls comments
        -- Gate the identifier legalization below on a cheap scan of the
        -- positions where a colliding name can originate.  The scan is
@@ -337,14 +339,17 @@ aVerilog errh flags pps aspack ffmap =
     -- create import-DPI statements, if using DPI
 
         dpi_name_clashes =
-            [ (getPosition i,
-               EGeneric ("Two foreign functions need the DPI import name `" ++
-                         s ++ "' (a polymorphic function is imported " ++
-                         "under its name followed by the widths of the " ++
-                         "use).  Rename one of the functions."))
+            [ (getPosition i, EForeignFuncDPINameClash s)
             | (s, (i:_:_)) <- M.toList $ M.fromListWith (flip (++))
                                   [ (s', [i'])
                                   | VDPI (VId s' i' _) _ _ _ _ <- dpi_decls ] ]
+
+        dpi_wrapper_clashes =
+            [ (getPosition i, EForeignFuncDPIWrapperClash c f)
+            | VDPI _ (Just w) (Just f) _ _ <- dpi_decls
+            , (c, i) <- M.toList c_functions, c == w ]
+          where c_functions = M.fromList [ (fromMaybe s mc, i')
+                                         | VDPI (VId s i' _) _ mc _ _ <- dpi_decls ]
 
         dpi_decls = if (useDPI flags)
                     then mkDPIDeclarations $ getDPIInstantiations ffmap aspack
