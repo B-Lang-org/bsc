@@ -35,3 +35,6 @@ if {$ctest == 1} {
 test_c_veri_bsv VCDTest1
 
 test_c_veri_bsv VCDTest2
+
+# A rule that calls $dumpvars, in a design with a second clock
+test_c_only_bsv DumpvarsTwoClocks
