@@ -178,6 +178,12 @@ mkSymTab errh (CPackage mi _ imps impsigs _ ds _) =
         -- finally, add constructors, fields, and variables
         -- XXX and something about top vars?
         -- XXX and something about instances?
+        --
+        -- NOTE: the order matters.  Class methods are added before top-level
+        -- definitions, so a top-level definition silently replaces a method of
+        -- the same name.  The Prelude relies on this: its pack and unpack shadow
+        -- the Bits methods.  Instance declarations still find the methods,
+        -- through the field table (see convInst).
         final_symT =
             let s1 = symAddCons mkQuals mmi local_pkg symT ds
                 s2 = symAddFields mkQuals mmi local_pkg s1 ds
@@ -1240,6 +1246,7 @@ addImpSyms errh insts (s, errs0) (CImpSign name qf (CSignature pkgName _ _ ds)) 
                 else mkDefaultQuals name
             (s1, errs1) = mkTypeSyms errh mkQuals Nothing src_pkg M.empty ds insts s
             s2 = symAddFields mkQuals mi src_pkg s1 ds
+            -- NOTE: methods before top-level values, as in mkSymTab
             s3 = symAddVars mkQuals mi src_pkg s2 ds
         in  case (getTopVars s3 mi src_pkg ds) of
             Left msgs -> bsErrorUnsafe errh (errmsgs msgs)

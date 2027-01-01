@@ -1,0 +1,27 @@
+package HeldMux where
+struct S = { a :: Bit 4; b :: Bit 4 } deriving (Bits)
+data T = MkT (Bit 8)
+instance Bits T 8 where
+  pack (MkT v) = primSeq (message "ENTERED-PACK" ()) (v + 1)
+  unpack v = primSeq (message "ENTERED-UNPACK" ()) (MkT (v - 1))
+{-# verilog mkHeldMux #-}
+mkHeldMux :: Module Empty
+mkHeldMux = module
+  c :: Reg Bool <- mkRegU
+  x :: Reg (Bit 8) <- mkRegU
+  y :: Reg (Bit 8) <- mkRegU
+  o1 :: Reg T <- mkRegU
+  o2 :: Reg (Bit 8) <- mkRegU
+  o3 :: Reg (Bit 8) <- mkRegU
+  o4 :: Reg T <- mkRegU
+  let p1 :: Bit 8
+      p1 = pack (MkT x)
+      p2 :: Bit 8
+      p2 = pack (MkT y)
+      f :: T -> Bit 8
+      f (MkT v) = v
+  rules
+    "mp": when True ==> o1 := unpack (if c then p1 else p2)
+    "mpuse": when True ==> o2 := f (unpack (if c then p1 else p2))
+    "same": when True ==> o3 := f (unpack (if c then p1 else p1))
+    "mix": when True ==> o4 := unpack (if c then p1 else 0x33)

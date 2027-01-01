@@ -1,0 +1,20 @@
+package VecPayload(Ifc(..), mkVecPayload) where
+
+import Vector
+import FIFO
+
+-- impCondOf of pack on a bare Vector whose element cells carry an
+-- implicit condition: pack unfolds eagerly and preserves the condition.
+interface Ifc =
+  rdy :: Bool {-# always_ready #-}
+
+{-# verilog mkVecPayload #-}
+mkVecPayload :: Module Ifc
+mkVecPayload = module
+  f :: FIFO (Bit 4) <- mkFIFO
+  let vv :: Vector 2 (Bit 4)
+      vv = replicate f.first
+  rules
+    "deq": when True ==> f.deq
+  interface Ifc
+    rdy = impCondOf (pack vv)

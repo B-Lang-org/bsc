@@ -1,0 +1,55 @@
+package PayloadMuxGuard(mkPayloadMuxGuard) where
+
+import FIFO
+import Vector
+
+data E = EA | EB | EC | ED | EE deriving (Bits, Eq)
+
+-- lawful instances that mix the fields, so eager unfolding keeps every guard
+struct EPair = { x :: Bit 8; e :: E }
+instance Bits EPair 11 where
+  pack p = (p.x + zeroExtend (pack p.e)) ++ pack p.e
+  unpack v = EPair { x = v[10:3] - zeroExtend v[2:0]; e = unpack v[2:0] }
+
+struct BPair = { bx :: Bit 8; bb :: Bit 3 }
+instance Bits BPair 11 where
+  pack p = (p.bx + zeroExtend p.bb) ++ p.bb
+  unpack v = BPair { bx = v[10:3] - zeroExtend v[2:0]; bb = v[2:0] }
+
+rtE :: Bit 8 -> E -> Bit 8
+rtE a s = let { q :: EPair; q = unpack (pack (EPair { x = a; e = s })) } in q.x
+rtB :: Bit 8 -> Bit 3 -> Bit 8
+rtB a s = let { q :: BPair; q = unpack (pack (BPair { bx = a; bb = s })) } in q.bx
+
+{-# verilog mkPayloadMuxGuard #-}
+mkPayloadMuxGuard :: Module Empty
+mkPayloadMuxGuard = module
+  f1 :: FIFO (UInt 1) <- mkFIFO
+  f2 :: FIFO E <- mkFIFO
+  f3 :: FIFO Bool <- mkFIFO
+  f4 :: FIFO Bool <- mkFIFO
+  f5 :: FIFO (UInt 1) <- mkFIFO
+  ix :: Reg (UInt 1) <- mkRegU
+  r1 :: Reg E <- mkRegU
+  r2 :: Reg E <- mkRegU
+  b1 :: Reg (Bit 3) <- mkRegU
+  b2 :: Reg (Bit 3) <- mkRegU
+  x :: Reg (Bit 8) <- mkRegU
+  ps :: Vector 3 (Reg Bool) <- replicateM mkRegU
+  os :: Vector 5 (Reg (Bit 8)) <- replicateM mkRegU
+  let eidx :: E
+      eidx = select (r1 :> r2 :> nil) f1.first
+      earr :: E
+      earr = select (r1 :> f2.first :> nil) ix
+      hsel :: E
+      hsel = if f3.first then r2 else r1
+  rules
+    -- evaluate the three fields before the round trips below
+    "w0": when True ==> (select ps 0) := eidx == EB
+    "w1": when True ==> (select ps 1) := earr == EB
+    "w2": when True ==> (select ps 2) := hsel == EB
+    "held_index": when True ==> (select os 0) := rtE x eidx
+    "held_element": when True ==> (select os 1) := rtE x earr
+    "held_selector": when True ==> (select os 2) := rtE x hsel
+    "bit_selector": when True ==> (select os 3) := rtB x (if f4.first then b2 else b1)
+    "bit_index": when True ==> (select os 4) := rtB x (select (b1 :> b2 :> nil) f5.first)

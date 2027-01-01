@@ -1,9 +1,11 @@
 module ISimplify(iSimplify) where
 
-import Data.List((\\))
+import Data.List((\\), findIndex)
 import qualified Data.Map as M
 import qualified Data.Set as S
 import Util(fromJustOrErr)
+import IOUtil(progArgs)
+import PreIds(idPack, idUnpack)
 import PPrint
 import IntLit
 import ErrorUtil
@@ -57,6 +59,19 @@ iSimpAp n (ILam i _ e) [] (a:as)
 iSimpAp _ (ICon _ (ICPrim _ prim)) ts es | m /= Nothing = r
   where m = doPrim prim ts es
         r = fromJustOrErr "iSimpAp ICPrim Nothing" m
+-- Resolve a pack/unpack primitive whose dictionary is known, as the ICSel case
+-- below does for method selections.  This is only for zero- and one-bit
+-- coercions, which the evaluator never holds (or for all of them, under
+-- -hack-eager-pack-unpack; see IExpand).  It keeps the static folding of Bool
+-- logic, and does the work once per .bo file instead of once per use.
+iSimpAp n (ICon _ (ICPrim _ p)) ts (dict : es)
+    | p == PrimPack || p == PrimUnpack, n,
+      doEagerPackUnpack || smallWidth ts,
+      Just meth <- selectDictMethod meth_i dict
+    = iSimpAp n meth [] es
+  where meth_i = if p == PrimPack then idPack else idUnpack
+        smallWidth [_, ITNum w] = w <= 1
+        smallWidth _ = False
 iSimpAp n f@(ICon _ (ICSel { selNo = k })) ts
         es@(def : as) | n && m /= Nothing = {-trace (ppReadable (IAps f ts es, e'))-} e'
   where m = selectTuple (fromInteger k) def
@@ -74,6 +89,21 @@ selectTuple k (IAps (ICon iii (ICDef { iConDef = body })) ts []) =
         IAps (ICon _ (ICTuple { })) _ ms -> Just $ ms !! k
         _ -> Nothing
 selectTuple _ _ = Nothing
+
+-- like selectTuple, but finds the field by name
+selectDictMethod :: (NFData a) => Id -> IExpr a -> Maybe (IExpr a)
+selectDictMethod meth (ICon di (ICDef { iConDef = IAps (ICon _ (ICTuple { fieldIds = fs })) _ ms }))
+    | Just k <- findIndex (qualEq meth) fs, k < length ms,
+      let e = ms !! k, di `notElem` dVars e = Just e
+selectDictMethod meth (IAps (ICon _ (ICDef { iConDef = body })) ts []) =
+        case iSimpAp False body ts [] of
+        IAps (ICon _ (ICTuple { fieldIds = fs })) _ ms
+            | Just k <- findIndex (qualEq meth) fs, k < length ms -> Just (ms !! k)
+        _ -> Nothing
+selectDictMethod _ _ = Nothing
+
+doEagerPackUnpack :: Bool
+doEagerPackUnpack = elem "-hack-eager-pack-unpack" progArgs
 
 -- XXX should we do more PrimOps here?
 doPrim :: PrimOp -> [IType] -> [IExpr a] -> Maybe (IExpr a)

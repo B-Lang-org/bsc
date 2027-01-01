@@ -22,6 +22,7 @@ module IExpandUtils(
         addStateVar, step, updHeap, getHeap, {- filterHeapPtrs, -}
         getSymTab, getDefEnv, getFlags, getErrHandle, getModuleName,
         getBNotCache, updBNotCache,
+        PredFree(..), getPredFree, putPredFree,
         getTypeNormalizer, getTypeNormalizerC, fullTypeNormalizer, mergeATFCache,
         instFunType,
         getNewRuleSuffix, updNewRuleSuffix,
@@ -75,6 +76,7 @@ import Data.Char(isAlphaNum)
 import System.Time -- XXX: from old-time package
 import Debug.Trace(traceM)
 import qualified Data.Array as Array
+import qualified Data.IntSet as IS
 import qualified Data.Map as M
 import qualified Data.Set as S
 import qualified Data.Generics as Generic
@@ -328,6 +330,12 @@ canLiftCond' m (ICon _ (ICMethArg _)) = (False, m)
 -- other arrays are unexpected
 canLiftCond' m (ICon _ (ICLazyArray arr_ty arr u)) =
     internalError ("IExpandUtils.canLiftCond: unexpected array")
+-- doIf, evalStaticOp' and walkNF replace held coercions before this is asked;
+-- this code is pure and cannot evaluate them
+canLiftCond' m (ICon _ (ICLazyPack {})) =
+    internalError ("IExpandUtils.canLiftCond: unexpected held coercion (pack)")
+canLiftCond' m (ICon _ (ICLazyUnpack {})) =
+    internalError ("IExpandUtils.canLiftCond: unexpected held coercion (unpack)")
 canLiftCond' m (ICon _ _) = (True, m)
 canLiftCond' m ref@(IRefT t p poss r) =
     -- only follow references for which we haven't yet computed the answer
@@ -540,6 +548,9 @@ data GState = GState {
         -- negation through a shared if-DAG is O(cells), not O(paths).
         heapBNots      :: !(M.Map HeapPointer HExpr),
 
+        -- what IExpand.isPredFree has found so far
+        predFree       :: !PredFree,
+
         -- XXX what is the Id? flattened name?
         vars           :: [(Id, HStateVar)], -- instantiated verilog modules
         portTypeMap    :: PortTypeMap, -- map of state var -> port -> type
@@ -631,6 +642,7 @@ initGState errh flags symt alldefs atf_cache defId is_noinlined_func pps =
                       hp = 0,
                       heapWires = M.empty,
                       heapBNots = M.empty,
+                      predFree = PredFree IS.empty IS.empty S.empty S.empty,
                       vars = [],
                       portTypeMap = M.empty,
                       rules = iREmpty,
@@ -2700,6 +2712,23 @@ updBNotCache p e = do
   let cache' = M.insert p e (heapBNots s)
   put s { heapBNots = cache' }
 
+-- What IExpand.isPredFree has found: an implicit condition can be reached from
+-- the guarded cells and definitions, and none from the clean ones.
+data PredFree = PredFree {
+    pfCleanPtrs   :: !IS.IntSet,
+    pfGuardedPtrs :: !IS.IntSet,
+    pfCleanDefs   :: !(S.Set Id),
+    pfGuardedDefs :: !(S.Set Id)
+}
+
+getPredFree :: G PredFree
+getPredFree = do s <- get
+                 return (predFree s)
+
+putPredFree :: PredFree -> G ()
+putPredFree pf = do s <- get
+                    put $! s { predFree = pf }
+
 {-# INLINE getModuleName #-}
 getModuleName :: G String
 getModuleName = do
@@ -3480,6 +3509,10 @@ instance Wireable HExpr where
   extractWires (ICon i (ICModPort {})) = ?mkport i
 
   extractWires (ICon i (ICInout { iInout = inout })) = ?mkinout i inout
+
+  -- lzApplied adds only the dictionary, which has no wires
+  extractWires (ICon _ (ICLazyPack { lzOrig = o })) = extractWires o
+  extractWires (ICon _ (ICLazyUnpack { lzOrig = o })) = extractWires o
 
   extractWires _ = return ?z
 
