@@ -1,0 +1,18 @@
+#!/bin/sh
+
+# A simulator build script that builds nothing: it records what bsc
+# passes to a build script (see dump-formats.exp).
+
+if [ "$1" = "detect" ]; then
+  exit 0
+fi
+
+BSC_SIM_EXECUTABLE=$2
+shift 3
+
+echo "formats: $BSC_VSIM_TRACE_FORMATS" > $BSC_SIM_EXECUTABLE.capture
+echo "arguments: $*" >> $BSC_SIM_EXECUTABLE.capture
+
+echo '#!/bin/sh' > $BSC_SIM_EXECUTABLE
+chmod +x $BSC_SIM_EXECUTABLE
+exit 0

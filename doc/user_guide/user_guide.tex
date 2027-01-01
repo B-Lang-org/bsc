@@ -1252,6 +1252,17 @@ message each clock cycle.  These are specified from the command line:
 ./mkFoo.exe +bscvcd +bsccycle
 \end{centerboxverbatim}
 
+\index{+bscfst@\te{+bscfst} (Verilog simulation)}
+\index{+bscfsdb@\te{+bscfsdb} (Verilog simulation)}
+\index{FST!Verilog}
+The arguments \te{+bscfst} and \te{+bscfsdb} request a dump in the FST
+or the FSDB format, in the same way that \te{+bscvcd} requests a VCD
+file.  The dump files are named \te{dump.vcd}, \te{dump.fst} and
+\te{dump.fsdb}; another name can be given, as in \te{+bscvcd=waves.vcd}.
+A format can be dumped only when it was built into the simulation with
+the \te{-dump-formats} flag (Section \ref{flags-common}).  A request
+for any other format is reported, and no file is written.
+
 % -----
 
 \subsubsubsection{BSC pre-processor macros}
@@ -1481,6 +1492,9 @@ Note that not all simulators can generate an FSDB file.
 Additional command line arguments are required, dependent on the simulator.
 Bluesim does not generate FSDB files at this time.
 
+The \te{-dump-formats} flag (Section \ref{flags-common}) chooses, when
+the simulation executable is linked, the formats that it can dump.
+
 % ------------------------------------------------------------
 
 \section{BSC flags}
@@ -1534,6 +1548,7 @@ The following flags are the common flags used by the compiler.
 \index{-verilog@\te{-verilog} (compiler flag)}
 \index{-sim@\te{-sim} (compiler flag)}
 \index{-vsim@\te{-vsim} (compiler flag)}
+\index{-dump-formats@\te{-dump-formats} (compiler flag)}
 \index{-e@\te{-e} (compiler flag)}
 \index{-o@\te{-o} (compiler flag)}
 \index{-elab@\te{-elab} (compiler flag)}
@@ -1543,6 +1558,7 @@ The following flags are the common flags used by the compiler.
 -sim                  compile BSV generating Bluesim object
 -verilog              compile BSV generating Verilog file
 -vsim simulator       specify which Verilog simulator to use
+-dump-formats formats waveform dump formats built into the simulation
 -e module             top-level module for simulation
 -o name               name of generated executable
 -elab                 generate a .ba file after elaboration and scheduling
@@ -1618,6 +1634,45 @@ simulator is employed.  The natively supported  choices for
 and \te{xsim}.
 If a simulator is not specified \te{bsc} will attempt to detect one
 of the above simulators and use it.
+
+\index{waveform dump formats}
+The \te{-dump-formats} flag is used when linking.  It selects the
+waveform dump formats that are built into the simulation executable.
+Its argument is a comma-separated list of the formats \te{vcd},
+\te{fst} and \te{fsdb}, or the word \te{none}; the default is
+\te{vcd}.  A dump is still requested when the simulation is run
+(Section \ref{simulate}).  A request for a format that was not built in
+is reported, and no file is written.  With \te{none}, no dump can be
+requested; for Bluesim this also leaves the dump code out of the
+generated model, which makes a large model smaller and faster to build.
+Linking fails when a requested format cannot be written:
+
+\begin{center}
+\begin{tabular}{|l|l|}
+\hline
+Back end or Verilog simulator & Formats\\
+\hline\hline
+Bluesim & \te{vcd}\\
+\hline
+\te{iverilog} & \te{vcd}, \te{fst}\\
+\hline
+\te{verilator} & \te{vcd} or \te{fst} (one format in a build)\\
+\hline
+\te{vcs} & \te{vcd}, \te{fsdb}\\
+\hline
+other simulators & \te{vcd}\\
+\hline
+\end{tabular}
+\end{center}
+
+A simulator script given by its path (Section \ref{sec:using-verilog})
+finds the selected formats in the environment variable
+\textbf{\texttt{BSC\_VSIM\_TRACE\_FORMATS}}.  For \te{iverilog}, a
+simulation built with \te{fst} is a launcher script next to the
+\te{vvp} program file (\te{mkFoo.exe.vvp} for the executable
+\te{mkFoo.exe}).  The launcher starts \te{vvp} with its \te{-fst}
+argument when \te{+bscfst} is given; the direct call is
+\te{vvp mkFoo.exe.vvp -fst +bscfst}.
 
 
 When using Bluetcl (or applications built on Bluetcl) to analyze a compiled

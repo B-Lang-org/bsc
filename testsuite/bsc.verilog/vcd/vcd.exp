@@ -6,3 +6,13 @@ sim_verilog sysDumpOnOff
 
 #should be part of main vcd test, but Icarus does not support $dumpflush
 compile_verilog_pass DumpFlushTest.bsv
+
+# The dump argument of a generated simulation can name the file to write
+# (+bscvcd=<file>), on every simulator
+compile_verilog_pass DumpNamedFile.bsv
+link_verilog_pass sysDumpNamedFile.v sysDumpNamedFile
+if { $vtest == 1 } {
+    erase named.vcd
+    sim_verilog_vcd sysDumpNamedFile "+bscvcd=named.vcd"
+    string_occurs named.vcd {$enddefinitions}
+}

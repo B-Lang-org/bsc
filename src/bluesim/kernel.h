@@ -69,6 +69,8 @@ struct tVCDState {
 
   // external interface
   FILE* vcd_file;
+  unsigned int allowed_formats;         // BS_WAVE_FORMAT_* the model was
+                                        // built with (-dump-formats)
   bool vcd_enabled;
   bool vcd_checkpoint;
   tUInt32 vcd_depth;
