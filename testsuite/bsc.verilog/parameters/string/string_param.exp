@@ -14,4 +14,17 @@ compile_object_fail_error StringParamErr1.bsv G0120
 # fails with bad proviso error message, but shouldn't compile regardless
 compile_object_fail StringParamErr2.bsv 
 
-
+# -system-verilog-output declares a String parameter with its type.  The
+# deprecated spelling -system-verilog-tasks is an alias that warns (S0062).
+if { $vtest == 1 } {
+    erase StringParam.bo
+    compile_verilog_pass StringParam.bsv "" "-no-system-verilog-output"
+    find_n_strings mkStringParamSub.v {parameter a = "";} 1
+    find_n_strings mkStringParamSub.v {parameter string} 0
+    erase StringParam.bo
+    compile_verilog_pass StringParam.bsv "" "-system-verilog-output"
+    find_n_strings mkStringParamSub.v {parameter string a = "";} 1
+    erase StringParam.bo
+    compile_verilog_pass_warning StringParam.bsv S0062 1 "" "-system-verilog-tasks"
+    find_n_strings mkStringParamSub.v {parameter string a = "";} 1
+}

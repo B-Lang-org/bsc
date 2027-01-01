@@ -7,7 +7,7 @@ sim_output_status mkTestbench_DynamicAssert 1 {-m 10010}
 compare_file "mkTestbench_DynamicAssert.out"
 }
 if {$vtest == 1} {
-compile_verilog_pass DynamicAssert.bsv mkTestbench_DynamicAssert "-check-assert -system-verilog-tasks"
+compile_verilog_pass DynamicAssert.bsv mkTestbench_DynamicAssert "-check-assert -system-verilog-output"
 link_verilog_pass mkTestbench_DynamicAssert.v mkTestbench_DynamicAssert
 sim_verilog_status mkTestbench_DynamicAssert 1 {-m 10010}
 }
@@ -21,7 +21,7 @@ sim_output_status mkTestbench_ContinuousAssert 1 {-m 10010}
 compare_file "mkTestbench_ContinuousAssert.out"
 }
 if {$vtest == 1} {
-compile_verilog_pass ContinuousAssert.bsv mkTestbench_ContinuousAssert "-check-assert -system-verilog-tasks"
+compile_verilog_pass ContinuousAssert.bsv mkTestbench_ContinuousAssert "-check-assert -system-verilog-output"
 link_verilog_pass mkTestbench_ContinuousAssert.v mkTestbench_ContinuousAssert
 sim_verilog_status mkTestbench_ContinuousAssert 1 {-m 10010}
 }
