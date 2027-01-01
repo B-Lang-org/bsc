@@ -488,7 +488,9 @@ sat dvs ps p =
                       then return (notCommittable ctx_commit)
                       else do
                         stack_eps <- getExplPreds
-                        let p_pred = apSub s_final (toPred p)
+                        -- the predicate before the match, so that the dependent
+                        -- types it fills in don't reject a match with a given
+                        let p_pred = toPred p
                             givens = concatMap bySuperE (ps ++ stack_eps)
                             unifiable (EPred _ gp) =
                                 predUnify bound_tyvars p_pred gp

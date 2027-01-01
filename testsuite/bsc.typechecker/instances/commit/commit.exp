@@ -126,3 +126,24 @@ compile_pass GivenAfterConflict.bs
 # resolved inside the function, with or without the legacy flag
 compile_fail_error OverlapBoundVars.bsv T0030
 compile_fail_error OverlapBoundVars.bsv T0030 1 {-legacy-defer-instances}
+
+# A proviso that fixes the dependent type of a class differently from the
+# instance that matches must keep that instance from being chosen.  The
+# proviso is compared with the predicate before the match, because the match
+# already fills in the dependent type of the instance.
+proc given_output_test { top } {
+    global vtest
+    compile_verilog_pass $top.bsv
+    if { $vtest == 1 } {
+        find_regexp mk$top.v {assign out1 = 8'h55 ;}
+        find_regexp mk$top.v {assign out2 = 8'h55 ;}
+        find_regexp mk$top.v {assign out3 = 8'd85 ;|assign out3 = 8'h55 ;}
+        find_regexp mk$top.v {assign out4 = 8'd85 ;|assign out4 = 8'h55 ;}
+    }
+}
+
+# the dependent type of the proviso is a fixed type
+given_output_test GivenOutputTypeTop
+
+# the dependent type of the proviso is a type variable
+given_output_test GivenOutputVarTop
