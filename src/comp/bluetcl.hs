@@ -684,6 +684,7 @@ tclPackage ["clear"] = do
                                      tp_hashmap = M.empty,
                                      tp_symtab  = emptySymtab,
                                      tp_cpack   = clrCPkg (tp_cpack gv) })
+  resetSynonymMemos
   return $ TLst []
 ---------
 tclPackage ["types",pkg] = do
