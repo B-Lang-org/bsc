@@ -67,7 +67,6 @@ import Data.Maybe
 import qualified Data.Generics as Generic
 import qualified Data.Map.Strict as M
 import qualified Data.IntMap.Strict as IM
-import qualified Data.IntSet as IS
 import Data.IORef(IORef, newIORef, readIORef, modifyIORef', atomicModifyIORef')
 import Control.Exception(SomeException, SomeAsyncException(..),
                          fromException, throwIO, try, evaluate)
@@ -461,8 +460,8 @@ mkTAp f a
       if fi < 0 || ai < 0 || not (ccFusable fi) || not (ccFusable ai)
         then do bump cnRefuseChild; return (TAp_ (-1) f a)
       else do
-        let fc = canonNode f
-            ac = canonNode a
+        let !fc = canonNode f
+            !ac = canonNode a
         if ccIsRedex fc ac
           then do bump cnRefuseRedex; return (TAp_ (-1) f a)
           else do
@@ -537,10 +536,8 @@ mkTCon tc
       -- throws, so if a stored kind or sort held one, that output
       -- leaks even though the exit is honoured.
       mkey <- try (evaluate (ccForceLeaf tc))
-      case (mkey :: Either SomeException (Maybe (CCKey, Bool))) of
-        Left e
-          | rethrowsPastCons e -> throwIO e
-          | otherwise -> do bump cnRefuseKeyErr; return (TCon_ (-1) tc)
+      case mkey of
+        Left e -> refuseErr e
         Right Nothing -> do bump cnRefuseLeaf; return (TCon_ (-1) tc)
         Right (Just (key, hasOcc)) -> do
           CCState _ lm _ <- readIORef ccState
@@ -549,19 +546,32 @@ mkTCon tc
               bump cnConsConHit
               return (mkLeafOcc hasOcc canon tc)
             Nothing -> do
-              (canon, isNew) <- atomicModifyIORef' ccState (insLeaf key)
-              bump (if isNew then cnConsConNew else cnConsConHit)
-              return (mkLeafOcc hasOcc canon tc)
+              -- evaluated here, and not in insLeaf, so that an exception
+              -- cannot end up in the table
+              let tidy = ccTidyTyCon tc
+              mtc <- try (evaluate (tidy `deepseq` tidy))
+              case mtc of
+                Left e -> refuseErr e
+                Right tc' -> do
+                  (canon, isNew) <- atomicModifyIORef' ccState (insLeaf key tc')
+                  bump (if isNew then cnConsConNew else cnConsConHit)
+                  return (mkLeafOcc hasOcc canon tc)
   where
-    insLeaf key st@(CCState apm lm n) =
+    refuseErr :: SomeException -> IO Type
+    refuseErr e
+      | rethrowsPastCons e = throwIO e
+      | otherwise = do bump cnRefuseKeyErr; return (TCon_ (-1) tc)
+    insLeaf key tc' st@(CCState apm lm n) =
         case M.lookup key lm of
           Just c  -> (st, (c, False))
           -- the canonical node carries the normalized payload with
           -- noPosition and empty IdProps
-          Nothing -> let c = TCon_ n (ccTidyTyCon tc)
+          Nothing -> let c = TCon_ n tc'
                      in  (CCState apm (M.insert key c lm) (n+1), (c, True))
     mkLeafOcc False canon _ = canon
-    mkLeafOcc True canon@(TCon_ _ c) orig = TConOcc canon (ccAtCaller c orig)
+    mkLeafOcc True canon@(TCon_ _ c) orig =
+        let tc' = ccAtCaller c orig
+        in  rnfOccTyCon tc' `seq` TConOcc canon tc'
     mkLeafOcc True canon _ = canon
 
 -- Share the canonical leaf directly when the caller carries no position
@@ -764,34 +774,20 @@ instance PPrint Type where
     pPrint d p (TDefMonad _) = text ("TDefMonad")
     pPrint d p (TGen _ n) = pparen True (text "TGen" <+> pPrint d p n)
 
--- Canonical nodes deep-force once per cons id (cf. itRnfOnce in
--- IType.hs).  Everything still gets forced exactly once per node, but
--- the walk is linear rather than per-path on a shared DAG.  Raw nodes
--- have no id, so they take the plain walk.
-{-# NOINLINE ctRnfSeen #-}
-ctRnfSeen :: IORef IS.IntSet
-ctRnfSeen = unsafePerformIO $ newIORef IS.empty
-
-ctRnfOnce :: Int -> () -> ()
-ctRnfOnce i force = unsafeDupablePerformIO $ do
-    s <- readIORef ctRnfSeen
-    if IS.member i s
-      then return ()
-      else do -- force BEFORE marking (cf. itRnfOnce)
-              _ <- return $! force
-              atomicModifyIORef' ctRnfSeen (\ ss -> (IS.insert i ss, ()))
-              return ()
-
+-- The position and properties of a leaf, which are all that an occurrence
+-- node adds to its canonical node
 rnfOccTyCon :: TyCon -> ()
 rnfOccTyCon (TyCon i _ _) = rnf i
 rnfOccTyCon (TyNum _ p)   = rnf p
 rnfOccTyCon (TyStr _ p)   = rnf p
 
 instance NFData Type where
-    rnf (TCon_ i c) | i >= 0 = ctRnfOnce i (rnf c)
-    rnf (TConOcc canon tc) = rnf canon `seq` rnfOccTyCon tc
-    rnf (TAp_ i t1 t2) | i >= 0 = ctRnfOnce i (rnf2 t1 t2)
-    rnf (TApOcc canon t1 t2) = rnf canon `seq` rnf2 t1 t2
+    -- mkTCon and mkTAp evaluate canonical and occurrence nodes fully when
+    -- they build them, so there is nothing left to walk
+    rnf (TCon_ i _) | i >= 0 = ()
+    rnf (TConOcc _ _) = ()
+    rnf (TAp_ i _ _) | i >= 0 = ()
+    rnf (TApOcc _ _ _) = ()
     rnf (TVar v) = rnf v
     rnf (TCon c) = rnf c
     rnf (TAp t1 t2) = rnf2 t1 t2
